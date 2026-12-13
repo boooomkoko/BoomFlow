@@ -46,6 +46,17 @@ let((text)
 	)
 )
 )
+procedure( boomflow_bridge_is_ipc_connect_timeout(line)
+let((text)
+	text = lowerCase(sprintf(nil "%L" line))
+	or(
+		rexMatchp("connection timeout" text)
+		rexMatchp("rendezvous timeout" text)
+		rexMatchp("cannot launch server" text)
+		rexMatchp("failed to start on" text)
+	)
+)
+)
 
 procedure( boomflow_form_file_exists(formFile @optional featureName)
 let((ok name)
@@ -362,6 +373,45 @@ let((msg)
 unless(boundp('boomflow_bridge_max_queue)
 	boomflow_bridge_max_queue = 64
 )
+unless(boundp('boomflow_bridge_deferred_init_ms)
+	boomflow_bridge_deferred_init_ms = 500
+)
+unless(boundp('boomflow_bridge_ready_timeout_ms)
+	boomflow_bridge_ready_timeout_ms = 12000
+)
+
+procedure( boomflow_bridge_clear_ready_timer()
+	when(boundp('boomflow_global)
+		when(boomflow_global->BridgeReadyTimerId
+			when(boomflow_bridge_function_defined('axlUIWTimerRemove)
+				errset(axlUIWTimerRemove(boomflow_global->BridgeReadyTimerId))
+			)
+			boomflow_global->BridgeReadyTimerId = nil
+		)
+	)
+)
+
+procedure( boomflow_bridge_clear_restart_timer()
+	when(boundp('boomflow_global)
+		when(boomflow_global->BridgeRestartTimerId
+			when(boomflow_bridge_function_defined('axlUIWTimerRemove)
+				errset(axlUIWTimerRemove(boomflow_global->BridgeRestartTimerId))
+			)
+			boomflow_global->BridgeRestartTimerId = nil
+		)
+	)
+)
+
+procedure( boomflow_bridge_clear_deferred_init_timer()
+	when(boundp('boomflow_global)
+		when(boomflow_global->BridgeDeferredInitTimerId
+			when(boomflow_bridge_function_defined('axlUIWTimerRemove)
+				errset(axlUIWTimerRemove(boomflow_global->BridgeDeferredInitTimerId))
+			)
+			boomflow_global->BridgeDeferredInitTimerId = nil
+		)
+	)
+)
 
 procedure( boomflow_bridge_clear_timers()
 	when(boundp('boomflow_global)
@@ -377,6 +427,7 @@ procedure( boomflow_bridge_clear_timers()
 			)
 			boomflow_global->BridgeDrainTimerId = nil
 		)
+		boomflow_bridge_clear_ready_timer()
 	)
 )
 
@@ -590,23 +641,34 @@ let((cand1 cand2)
 )
 )
 procedure( boomflow_bridge_handle_stdout_line(line)
-let((port tokens requestId command)
+let((port tokens requestId command prevFailures)
 	when(line && line != ""
 		; TCP Server 启动完成，格式: READY:port
 		when(rexMatchp("^READY:" line)
 			tokens = parseString(line ":")
 			when(length(tokens) >= 2
 				port = atoi(cadr(tokens))
-				when(boundp('boomflow_global)
-					boomflow_global->BridgeTcpPort = port
-					boomflow_global->BridgeMode = "tcp"
-					boomflow_global->BridgeConsecutiveFailures = 0
-					boomflow_global->BridgeLastStderr = nil
-				)
-				boomflow_log_info(">>BoomFlow TCP bridge ready on port: %d\n" port)
-				boomflow_bridge_push_design_name()
-				unless(boomflow_global->BridgeDesignTimerId
-					boomflow_global->BridgeDesignTimerId = axlUIWTimerAdd(nil 3000 nil 'boomflow_bridge_push_design_name)
+				when(numberp(port) && port > 0
+					prevFailures = 0
+					when(boundp('boomflow_global)
+						prevFailures = or(boomflow_global->BridgeConsecutiveFailures 0)
+						boomflow_bridge_clear_ready_timer()
+						boomflow_global->BridgeTcpPort = port
+						boomflow_global->BridgeMode = "tcp"
+						boomflow_global->BridgeConsecutiveFailures = 0
+						boomflow_global->BridgeLastStderr = nil
+					)
+					if(prevFailures > 0 then
+						boomflow_log_critical(">>BoomFlow TCP bridge recovered on port: %d\n" port)
+					else
+						boomflow_log_info(">>BoomFlow TCP bridge ready on port: %d\n" port)
+					)
+					boomflow_bridge_push_design_name()
+					when(boomflow_bridge_function_defined('axlUIWTimerAdd)
+						unless(boomflow_global->BridgeDesignTimerId
+							boomflow_global->BridgeDesignTimerId = axlUIWTimerAdd(nil 3000 nil 'boomflow_bridge_push_design_name)
+						)
+					)
 				)
 			)
 		)
@@ -630,7 +692,6 @@ procedure( boomflow_bridge_is_stale_cid(a)
 		boundp('boomflow_global)
 		a
 		!stringp(a)
-		boomflow_global->BridgeTcpServerCid
 		a != boomflow_global->BridgeTcpServerCid
 	)
 )
@@ -684,6 +745,10 @@ prog((line)
 		when(boomflow_log_verbose || boomflow_bridge_is_critical_stderr(line) || (boundp('boomflow_global) && !boomflow_global->BridgeTcpPort)
 			boomflow_log_critical(">>BoomFlow bridge stderr: %s\n" line)
 		)
+		; cdsServIpc 握手阶段超时/失败时不会触发 on_exit，需在此主动清理并重试
+		when(boundp('boomflow_global) && !boomflow_global->BridgeTcpPort && !boomflow_global->BridgeStopping && boomflow_bridge_is_ipc_connect_timeout(line)
+			boomflow_bridge_handle_startup_failure(line)
+		)
 	)
 	return(t)
 )
@@ -697,15 +762,17 @@ let((cid)
 		boomflow_global->BridgeTcpPort = nil
 		boomflow_global->BridgeMode = nil
 		boomflow_global->BridgeStdoutBuf = ""
+		boomflow_bridge_clear_timers()
+		boomflow_bridge_clear_restart_timer()
+		boomflow_bridge_clear_deferred_init_timer()
 		when(cid
 			when(boomflow_bridge_function_defined('ipcWriteProcess)
-				errset(ipcWriteProcess(cid "SHUTDOWN\n") t)
+				errset(ipcWriteProcess(cid "SHUTDOWN\n"))
 			)
 			when(boomflow_bridge_function_defined('ipcKillProcess)
-				errset(ipcKillProcess(cid) t)
+				errset(ipcKillProcess(cid))
 			)
 		)
-		boomflow_bridge_clear_timers()
 		boomflow_bridge_reset_processing_state()
 	)
 	t
@@ -720,32 +787,102 @@ procedure( boomflow_bridge_backoff_ms(failures)
 		(t 8000)
 	)
 )
+procedure( boomflow_bridge_schedule_retry(wasReady @optional reason)
+prog((failures delayMs lastErr)
+	unless(boundp('boomflow_global)
+		return(nil)
+	)
+	when(boomflow_global->BridgeStopping
+		return(nil)
+	)
+	lastErr = reason
+	unless(lastErr && lastErr != ""
+		lastErr = boomflow_global->BridgeLastStderr
+	)
+	failures = if(wasReady then 0 else or(boomflow_global->BridgeConsecutiveFailures 0) + 1)
+	boomflow_global->BridgeConsecutiveFailures = failures
+	if(failures >= 5 then
+		if(lastErr && lastErr != "" then
+			boomflow_log_critical(">>BoomFlow TCP bridge failed %d times before ready (last error: %s). Auto-retry paused; run 'BoomFlow' or 'skill boomflow_bridge_restart()' after fixing.\n" failures lastErr)
+		else
+			boomflow_log_critical(">>BoomFlow TCP bridge failed %d times before ready. Auto-retry paused; run 'BoomFlow' or 'skill boomflow_bridge_restart()' after fixing.\n" failures)
+		)
+		return(nil)
+	else
+		delayMs = if(wasReady then 500 else boomflow_bridge_backoff_ms(failures))
+		when(boomflow_bridge_function_defined('axlUIWTimerAdd)
+			unless(boomflow_global->BridgeRestartTimerId
+				boomflow_global->BridgeRestartTimerId = axlUIWTimerAdd(nil delayMs t 'boomflow_bridge_restart_watcher_cb)
+			)
+		)
+		if(wasReady then
+			boomflow_log_critical(">>BoomFlow TCP bridge exited; restarting in %dms.\n" delayMs)
+		else
+			if(lastErr && lastErr != "" then
+				boomflow_log_critical(">>BoomFlow TCP bridge start failed (%s), retrying in %dms (%d/5).\n" lastErr delayMs failures)
+			else
+				boomflow_log_critical(">>BoomFlow TCP bridge start failed, retrying in %dms (%d/5).\n" delayMs failures)
+			)
+		)
+		return(t)
+	)
+)
+)
+procedure( boomflow_bridge_handle_startup_failure(reason)
+prog((cid)
+	unless(boundp('boomflow_global)
+		return(nil)
+	)
+	when(boomflow_global->BridgeStopping || boomflow_global->BridgeTcpPort
+		return(nil)
+	)
+	cid = boomflow_global->BridgeTcpServerCid
+	boomflow_global->BridgeTcpServerCid = nil
+	boomflow_global->BridgeTcpPort = nil
+	boomflow_global->BridgeMode = nil
+	boomflow_global->BridgeStdoutBuf = ""
+	when(reason && reason != ""
+		boomflow_global->BridgeLastStderr = reason
+	)
+	boomflow_bridge_clear_timers()
+	boomflow_bridge_reset_processing_state()
+	when(cid && boomflow_bridge_function_defined('ipcKillProcess)
+		errset(ipcKillProcess(cid))
+	)
+	boomflow_bridge_schedule_retry(nil reason)
+	return(t)
+)
+)
+procedure( boomflow_bridge_ready_watchdog_cb(@optional window timerId elapsedTime)
+	when(boundp('boomflow_global)
+		boomflow_global->BridgeReadyTimerId = nil
+		unless(boomflow_global->BridgeStopping || boomflow_global->BridgeTcpPort
+			boomflow_bridge_handle_startup_failure("startup READY timeout")
+		)
+	)
+)
+procedure( boomflow_bridge_arm_ready_watchdog()
+	when(boundp('boomflow_global)
+		boomflow_bridge_clear_ready_timer()
+		when(boomflow_bridge_function_defined('axlUIWTimerAdd)
+			boomflow_global->BridgeReadyTimerId = axlUIWTimerAdd(nil boomflow_bridge_ready_timeout_ms t 'boomflow_bridge_ready_watchdog_cb)
+		)
+	)
+)
 procedure( boomflow_bridge_restart_watcher_cb(@optional window timerId elapsedTime)
-let((failures delayMs)
 	when(boundp('boomflow_global)
 		boomflow_global->BridgeRestartTimerId = nil
 		unless(boomflow_global->BridgeStopping
 			if(boomflow_bridge_start_tcp_server() then
 				boomflow_log_info(">>BoomFlow TCP bridge restarted.\n")
 			else
-				failures = or(boomflow_global->BridgeConsecutiveFailures 0) + 1
-				boomflow_global->BridgeConsecutiveFailures = failures
-				if(failures >= 5 then
-					boomflow_log_critical(">>BoomFlow TCP bridge start failed %d times; auto-retry paused. Run 'skill boomflow_bridge_restart()' after fixing.\n" failures)
-				else
-					delayMs = boomflow_bridge_backoff_ms(failures)
-					boomflow_log_critical(">>BoomFlow TCP bridge restart failed, retrying in %dms (%d/5).\n" delayMs failures)
-					unless(boomflow_global->BridgeRestartTimerId
-						boomflow_global->BridgeRestartTimerId = axlUIWTimerAdd(nil delayMs t 'boomflow_bridge_restart_watcher_cb)
-					)
-				)
+				boomflow_bridge_schedule_retry(nil "bridge process start failed")
 			)
 		)
 	)
 )
-)
 procedure( boomflow_bridge_on_exit(@optional a b c)
-prog((wasReady failures delayMs stopping lastErr)
+prog((wasReady stopping lastErr)
 	when(boomflow_bridge_is_stale_cid(a)
 		return(nil)
 	)
@@ -764,21 +901,7 @@ prog((wasReady failures delayMs stopping lastErr)
 		boomflow_bridge_clear_timers()
 		boomflow_bridge_reset_processing_state()
 		unless(stopping
-			failures = if(wasReady then 0 else or(boomflow_global->BridgeConsecutiveFailures 0) + 1)
-			boomflow_global->BridgeConsecutiveFailures = failures
-			if(failures >= 5 then
-				if(lastErr && lastErr != "" then
-					boomflow_log_critical(">>BoomFlow TCP bridge exited %d times before ready (last error: %s). Auto-retry paused; run 'skill boomflow_bridge_restart()' after fixing.\n" failures lastErr)
-				else
-					boomflow_log_critical(">>BoomFlow TCP bridge exited %d times before ready. Auto-retry paused; run 'skill boomflow_bridge_restart()' after fixing.\n" failures)
-				)
-			else
-				delayMs = if(wasReady then 500 else boomflow_bridge_backoff_ms(failures))
-				unless(boomflow_global->BridgeRestartTimerId
-					boomflow_global->BridgeRestartTimerId = axlUIWTimerAdd(nil delayMs t 'boomflow_bridge_restart_watcher_cb)
-				)
-				boomflow_log_critical(">>BoomFlow TCP bridge exited.\n")
-			)
+			boomflow_bridge_schedule_retry(wasReady lastErr)
 		)
 	)
 	unless(boundp('boomflow_global)
@@ -788,19 +911,26 @@ prog((wasReady failures delayMs stopping lastErr)
 )
 )
 procedure( boomflow_bridge_start_tcp_server()
-prog((cmdLine ret cid binPath scriptPath designName)
+prog((cmdLine ret cid oldCid binPath scriptPath designName)
 	unless(boundp('boomflow_global)
 		defvar(boomflow_global ncons(nil))
 	)
-	when(boomflow_bridge_is_tcp_server_alive()
+	when(boomflow_bridge_is_tcp_server_alive() && (boomflow_global->BridgeTcpPort || boomflow_global->BridgeReadyTimerId)
 		return(t)
 	)
-	when(boomflow_global->BridgeTcpServerCid
-		boomflow_global->BridgeTcpServerCid = nil
-	)
+	oldCid = boomflow_global->BridgeTcpServerCid
+	boomflow_global->BridgeTcpServerCid = nil
+	boomflow_global->BridgeTcpPort = nil
+	boomflow_global->BridgeMode = nil
 	boomflow_global->BridgeStopping = nil
 	boomflow_global->BridgeStdoutBuf = ""
 	boomflow_global->BridgeLastStderr = nil
+	boomflow_bridge_clear_timers()
+	boomflow_bridge_clear_restart_timer()
+	boomflow_bridge_clear_deferred_init_timer()
+	when(oldCid && boomflow_bridge_function_defined('ipcKillProcess)
+		errset(ipcKillProcess(oldCid))
+	)
 	; 即将启动全新的桥接服务器：清理可能残留的在途命令状态
 	boomflow_bridge_reset_processing_state()
 	unless(boomflow_bridge_ipc_available()
@@ -844,7 +974,7 @@ prog((cmdLine ret cid binPath scriptPath designName)
 	)
 	boomflow_global->BridgeTcpServerCid = cid
 	when(cid
-		boomflow_global->BridgeRestartTimerId = nil
+		boomflow_bridge_arm_ready_watchdog()
 		boomflow_log_info(">>BoomFlow TCP bridge server started: %L\n" cid)
 		return(t)
 	)
@@ -861,27 +991,17 @@ prog((tmpRoot bridgeDir)
 	unless(boundp('boomflow_global)
 		defvar(boomflow_global ncons(nil))
 	)
-	when(boomflow_bridge_is_tcp_server_alive()
+	when(boomflow_bridge_is_tcp_server_alive() && boomflow_global->BridgeTcpPort
 		return(t)
-	)
-	when(boomflow_global->BridgeTcpServerCid
-		boomflow_global->BridgeTcpServerCid = nil
 	)
 	tmpRoot = boomflow_bridge_get_tempdir()
 	bridgeDir = strcat(tmpRoot "/boomflow_bridge")
-	shell(sprintf(nil "cmd /c if not exist %L mkdir %L" bridgeDir bridgeDir))
+	unless(isDir(bridgeDir)
+		shell(sprintf(nil "cmd /c if not exist %L mkdir %L" bridgeDir bridgeDir))
+	)
 	boomflow_global->BridgeDir = bridgeDir
-	boomflow_global->BridgeProcessing = nil
-	boomflow_global->BridgePending = nil
-	boomflow_global->BridgeDrainTimerId = nil
-	boomflow_global->BridgeRestartTimerId = nil
-	boomflow_global->BridgeMode = nil
-	boomflow_global->BridgeTcpPort = nil
-	boomflow_global->BridgeTcpServerCid = nil
 	boomflow_global->BridgeStopping = nil
 	boomflow_global->BridgeConsecutiveFailures = 0
-	boomflow_global->BridgeStdoutBuf = ""
-	boomflow_global->BridgeLastStderr = nil
 	unless(boomflow_global->BridgeInstanceId
 		boomflow_global->BridgeInstanceId = axlTempFile()
 	)
@@ -889,10 +1009,49 @@ prog((tmpRoot bridgeDir)
 		boomflow_log_info(">>BoomFlow TCP bridge ready: %s\n" bridgeDir)
 		return(t)
 	else
-		boomflow_log_critical(">>BoomFlow TCP bridge start failed.\n")
+		boomflow_bridge_schedule_retry(nil boomflow_global->BridgeLastStderr)
 		return(nil)
 	)
 )
+)
+procedure( boomflow_bridge_deferred_init_cb(@optional window timerId elapsedTime)
+	when(boundp('boomflow_global)
+		boomflow_global->BridgeDeferredInitTimerId = nil
+		unless(boomflow_global->BridgeStopping
+			unless(boomflow_bridge_is_tcp_server_alive() && (boomflow_global->BridgeTcpPort || boomflow_global->BridgeReadyTimerId)
+				boomflow_bridge_init()
+			)
+		)
+	)
+)
+procedure( boomflow_bridge_schedule_init()
+prog(()
+	unless(boundp('boomflow_global)
+		defvar(boomflow_global ncons(nil))
+	)
+	when(boomflow_bridge_is_tcp_server_alive() && (boomflow_global->BridgeTcpPort || boomflow_global->BridgeReadyTimerId)
+		return(t)
+	)
+	boomflow_global->BridgeStopping = nil
+	if(boomflow_bridge_function_defined('axlUIWTimerAdd) then
+		unless(boomflow_global->BridgeDeferredInitTimerId
+			boomflow_global->BridgeDeferredInitTimerId = axlUIWTimerAdd(nil boomflow_bridge_deferred_init_ms t 'boomflow_bridge_deferred_init_cb)
+		)
+		return(t)
+	else
+		return(boomflow_bridge_init())
+	)
+)
+)
+procedure( boomflow_cmd_entry()
+	boomflow_menu_load()
+	when(boundp('boomflow_global)
+		unless(boomflow_bridge_is_tcp_server_alive() && boomflow_global->BridgeTcpPort
+			boomflow_log_critical(">>BoomFlow TCP bridge is offline; restarting...\n")
+			boomflow_bridge_restart()
+		)
+	)
+	t
 )
 procedure( boomflow_int()
 prog((file port InstallPath tt)
@@ -926,8 +1085,10 @@ prog((file port InstallPath tt)
 	)
 	boomflow_global->InstallPath = InstallPath
 	boomflow_global->RuntimeLoaded = t
-	boomflow_bridge_init()
-	axlCmdRegister("BoomFlow" 'boomflow_menu_load ?cmdType "general")
+	; 延迟至 Allegro 完成设计加载并进入 UI 事件循环后再拉起 cdsServIpc，
+	; 避免打开大板子阻塞主线程导致 cdsServIpc 握手超时。
+	boomflow_bridge_schedule_init()
+	axlCmdRegister("BoomFlow" 'boomflow_cmd_entry ?cmdType "general")
 	boomflow_menu_load()
 	printf("\n\n>>BoomFlow loaded. If menu is not visible, run command: BoomFlow\n\n")
 )
