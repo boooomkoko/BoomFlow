@@ -71,6 +71,8 @@ fn export_bindings() {
 
     // Quick Export V2 Contracts (Tier 1)
     export_type::<quick_export::QuickExportContext>(&out_dir, &mut names);
+    export_type::<quick_export::QuickExportFabDrawingPayload>(&out_dir, &mut names);
+    export_type::<quick_export::QuickExportFabDrawingResult>(&out_dir, &mut names);
     export_type::<quick_export::QuickExportRunPayload>(&out_dir, &mut names);
     export_type::<quick_export::QuickExportProgressEvent>(&out_dir, &mut names);
     export_type::<quick_export::QuickExportRunResult>(&out_dir, &mut names);

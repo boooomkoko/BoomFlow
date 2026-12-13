@@ -4,4 +4,4 @@ import type { QuickExportFileItem } from "./QuickExportFileItem";
 import type { QuickExportRunStats } from "./QuickExportRunStats";
 import type { QuickExportStepStatus } from "./QuickExportStepStatus";
 
-export type QuickExportRunResult = { ok: boolean, hasWarnings: boolean, designName: string, outputRoot: string, camDir: string, asmDir: string, smtDir: string, pdfDir: string, dxfDir: string, backupPath?: string, gerberZipPath?: string, fullArchiveZipPath?: string, readmePath?: string, steps: Array<QuickExportStepStatus>, files: Array<QuickExportFileItem>, diagnostics: Array<QuickExportDiagnostic>, stats: QuickExportRunStats, };
+export type QuickExportRunResult = { ok: boolean, hasWarnings: boolean, designName: string, outputRoot: string, camDir: string, asmDir: string, smtDir: string, pdfDir: string, dxfDir: string, backupPath?: string, gerberZipPath?: string, fullArchiveZipPath?: string, readmePath?: string, fabDrawingPdfPath?: string, steps: Array<QuickExportStepStatus>, files: Array<QuickExportFileItem>, diagnostics: Array<QuickExportDiagnostic>, stats: QuickExportRunStats, };

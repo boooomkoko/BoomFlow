@@ -161,6 +161,8 @@ pub fn run() {
             commands::quick_grids,
             commands::quick_export,
             quick_export::quick_export_get_context,
+            quick_export::quick_export_place_fab_drawing,
+            quick_export::quick_export_clear_fab_drawing,
             quick_export::quick_export_run,
             quick_export::quick_export_reveal_path,
             quick_export::quick_export_read_log,

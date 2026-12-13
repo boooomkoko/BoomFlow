@@ -80,6 +80,10 @@ pub struct QuickExportStackupEntry {
     #[serde(default)]
     pub thickness_mm: f64,
     #[serde(default)]
+    pub dk: f64,
+    #[serde(default)]
+    pub df: f64,
+    #[serde(default)]
     pub is_negative: bool,
 }
 
@@ -129,6 +133,28 @@ pub struct QuickExportSubclasses {
     pub has_nc_route_path: bool,
     #[serde(default)]
     pub has_drill_legend: bool,
+    #[serde(default)]
+    pub has_fab_drawing: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct QuickExportDrillSpan {
+    #[serde(default)]
+    pub start_layer: String,
+    #[serde(default)]
+    pub end_layer: String,
+    #[serde(default)]
+    pub start_index: usize,
+    #[serde(default)]
+    pub end_index: usize,
+    #[serde(default)]
+    pub count: usize,
+    #[serde(default)]
+    pub is_through: bool,
+    #[serde(default)]
+    pub is_laser: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -160,7 +186,11 @@ pub struct QuickExportDrillStats {
     #[serde(default)]
     pub unique_hole_sizes: usize,
     #[serde(default)]
+    pub stacked_via_combo_count: usize,
+    #[serde(default)]
     pub hole_groups: Vec<QuickExportHoleGroup>,
+    #[serde(default)]
+    pub drill_spans: Vec<QuickExportDrillSpan>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -277,6 +307,127 @@ impl Default for QuickExportSteps {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct QuickExportFabDrawingOptions {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub include_cross_section_chart: bool,
+    #[serde(default = "default_true")]
+    pub include_stackup_table: bool,
+    #[serde(default = "default_true")]
+    pub arrange_hdi_drill_legends: bool,
+    #[serde(default = "default_true")]
+    pub include_fab_notes: bool,
+    #[serde(default = "default_true")]
+    pub include_dimensions: bool,
+    #[serde(default = "default_true")]
+    pub include_title_block: bool,
+    #[serde(default = "default_true")]
+    pub include_sheet_frame: bool,
+    #[serde(default)]
+    pub include_film_block: bool,
+    #[serde(default)]
+    pub include_tooling_corners: bool,
+    #[serde(default = "default_ipc_class")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"class2\" | \"class3\""))]
+    pub ipc_class: String,
+    #[serde(default = "default_surface_finish")]
+    #[cfg_attr(
+        feature = "ts-export",
+        ts(type = "\"enig\" | \"hasl_lf\" | \"osp\" | \"immersion_silver\" | \"immersion_tin\"")
+    )]
+    pub surface_finish: String,
+    #[serde(default = "default_sm_color")]
+    #[cfg_attr(
+        feature = "ts-export",
+        ts(type = "\"green\" | \"black\" | \"matte_black\" | \"blue\" | \"red\" | \"white\" | \"yellow\"")
+    )]
+    pub soldermask_color: String,
+    #[serde(default = "default_silk_color")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"white\" | \"black\" | \"yellow\""))]
+    pub silkscreen_color: String,
+    #[serde(default = "default_true")]
+    pub copper_fill_microvias: bool,
+    #[serde(default = "default_true")]
+    pub keep_non_functional_pads: bool,
+}
+
+impl Default for QuickExportFabDrawingOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            include_cross_section_chart: true,
+            include_stackup_table: true,
+            arrange_hdi_drill_legends: true,
+            include_fab_notes: true,
+            include_dimensions: true,
+            include_title_block: true,
+            include_sheet_frame: true,
+            include_film_block: false,
+            include_tooling_corners: false,
+            ipc_class: default_ipc_class(),
+            surface_finish: default_surface_finish(),
+            soldermask_color: default_sm_color(),
+            silkscreen_color: default_silk_color(),
+            copper_fill_microvias: true,
+            keep_non_functional_pads: true,
+        }
+    }
+}
+
+impl QuickExportFabDrawingOptions {
+    pub fn any_module_enabled(&self) -> bool {
+        self.include_cross_section_chart
+            || self.include_stackup_table
+            || self.arrange_hdi_drill_legends
+            || self.include_fab_notes
+            || self.include_dimensions
+            || self.include_title_block
+            || self.include_sheet_frame
+            || self.include_film_block
+            || self.include_tooling_corners
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct QuickExportFabDrawingPayload {
+    #[serde(default = "default_outline")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"OUTLINE\" | \"DESIGN_OUTLINE\""))]
+    pub outline_class: String,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub options: QuickExportFabDrawingOptions,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct QuickExportFabDrawingResult {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub created_objects: usize,
+    #[serde(default)]
+    pub arranged_drill_tables: usize,
+    #[serde(default)]
+    pub drill_span_count: usize,
+    #[serde(default)]
+    pub stacked_via_combos: usize,
+    #[serde(default)]
+    pub cleared_layers: usize,
+    #[serde(default)]
+    pub cleared_objects: usize,
+    #[serde(default)]
+    pub layers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct QuickExportRunPayload {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -351,6 +502,8 @@ pub struct QuickExportRunPayload {
     pub create_full_archive_zip: bool,
     #[serde(default = "default_true")]
     pub generate_readme: bool,
+    #[serde(default)]
+    pub fab_drawing: QuickExportFabDrawingOptions,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -460,6 +613,9 @@ pub struct QuickExportRunResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub readme_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub fab_drawing_pdf_path: Option<String>,
     pub steps: Vec<QuickExportStepStatus>,
     pub files: Vec<QuickExportFileItem>,
     pub diagnostics: Vec<QuickExportDiagnostic>,
@@ -555,6 +711,18 @@ fn default_smt_unit() -> String {
 fn default_fab_preset() -> String {
     "jlcpcb".to_string()
 }
+fn default_ipc_class() -> String {
+    "class2".to_string()
+}
+fn default_surface_finish() -> String {
+    "enig".to_string()
+}
+fn default_sm_color() -> String {
+    "green".to_string()
+}
+fn default_silk_color() -> String {
+    "white".to_string()
+}
 
 // =============================================================================
 // Tauri Commands
@@ -563,6 +731,21 @@ fn default_fab_preset() -> String {
 #[tauri::command]
 pub async fn quick_export_get_context(app: AppHandle) -> CommandResult<QuickExportContext> {
     run_blocking_command(move || fetch_context(&app)).await
+}
+
+#[tauri::command]
+pub async fn quick_export_place_fab_drawing(
+    app: AppHandle,
+    payload: QuickExportFabDrawingPayload,
+) -> CommandResult<QuickExportFabDrawingResult> {
+    run_blocking_command(move || place_fab_drawing(&app, payload)).await
+}
+
+#[tauri::command]
+pub async fn quick_export_clear_fab_drawing(
+    app: AppHandle,
+) -> CommandResult<QuickExportFabDrawingResult> {
+    run_blocking_command(move || clear_fab_drawing(&app)).await
 }
 
 #[tauri::command]
@@ -744,6 +927,61 @@ fn fetch_context(app: &AppHandle) -> CommandResult<QuickExportContext> {
     Ok(ctx)
 }
 
+fn place_fab_drawing(
+    app: &AppHandle,
+    payload: QuickExportFabDrawingPayload,
+) -> CommandResult<QuickExportFabDrawingResult> {
+    let outline_class = if payload.outline_class.eq_ignore_ascii_case("DESIGN_OUTLINE") {
+        "DESIGN_OUTLINE"
+    } else {
+        "OUTLINE"
+    };
+    let rev = payload.revision.as_deref().unwrap_or("").trim().to_string();
+    let opts = &payload.options;
+    let val = call_skill_json(
+        app,
+        "boomflow_QTE_PlaceFabDrawing",
+        vec![
+            Value::String(outline_class.to_string()),
+            Value::String(rev),
+            json!(opts.include_cross_section_chart),
+            json!(opts.include_stackup_table),
+            json!(opts.arrange_hdi_drill_legends),
+            json!(opts.include_fab_notes),
+            json!(opts.include_dimensions),
+            json!(opts.include_title_block),
+            json!(opts.include_film_block),
+            json!(opts.include_tooling_corners),
+            Value::String(opts.ipc_class.clone()),
+            Value::String(opts.surface_finish.clone()),
+            Value::String(opts.soldermask_color.clone()),
+            Value::String(opts.silkscreen_color.clone()),
+            json!(opts.copper_fill_microvias),
+            json!(opts.keep_non_functional_pads),
+            json!(opts.include_sheet_frame),
+        ],
+        120_000,
+    )?;
+    serde_json::from_value(val).map_err(|e| {
+        CommandError::new(
+            "QUICK_EXPORT_FAB_DECODE",
+            "Failed to decode PCB Fab Drawing result from Allegro.",
+            e.to_string(),
+        )
+    })
+}
+
+fn clear_fab_drawing(app: &AppHandle) -> CommandResult<QuickExportFabDrawingResult> {
+    let val = call_skill_json(app, "boomflow_QTE_ClearFabDrawing", vec![], 60_000)?;
+    serde_json::from_value(val).map_err(|e| {
+        CommandError::new(
+            "QUICK_EXPORT_FAB_CLEAR_DECODE",
+            "Failed to decode clear Fab Drawing result from Allegro.",
+            e.to_string(),
+        )
+    })
+}
+
 struct PipelineTracker<'a> {
     app: &'a AppHandle,
     run_id: String,
@@ -839,7 +1077,8 @@ fn run_pipeline(
         || steps.smt
         || steps.pdf
         || steps.dxf
-        || steps.ipc;
+        || steps.ipc
+        || (payload.fab_drawing.enabled && payload.fab_drawing.any_module_enabled());
     if !any_selected {
         return Err(CommandError::new(
             "QUICK_EXPORT_NO_STEPS",
@@ -893,8 +1132,25 @@ fn run_pipeline(
     let pdf_dir = output_root.join(format!("{pcbname}_PDF"));
     let dxf_dir = output_root.join(format!("{pcbname}_DXF"));
 
-    let needs_save = (payload.update_shapes_before_export || steps.drill || steps.set_gerber)
-        && (steps.gerber || steps.asm || steps.smt || steps.pdf || steps.dxf || steps.ipc);
+    // Always run Fab Drawing when explicitly enabled, OR when steps.drill regenerates
+    // NCLEGEND-* on a board that already has BoomFlow Fab Drawing placed (so drill never
+    // collapses the arranged HDI drill grid back into an overlapping pile!).
+    let run_fab_drawing = payload.fab_drawing.any_module_enabled()
+        && (payload.fab_drawing.enabled || (steps.drill && context.subclasses.has_fab_drawing));
+    let export_fab_pdf =
+        run_fab_drawing || (context.subclasses.has_fab_drawing && (steps.gerber || steps.pdf));
+
+    let needs_save = (payload.update_shapes_before_export
+        || steps.drill
+        || run_fab_drawing
+        || steps.set_gerber)
+        && (steps.gerber
+            || export_fab_pdf
+            || steps.asm
+            || steps.smt
+            || steps.pdf
+            || steps.dxf
+            || steps.ipc);
     let needs_post = steps.gerber
         || steps.smt
         || payload.create_gerber_zip
@@ -910,6 +1166,9 @@ fn run_pipeline(
     }
     if steps.drill {
         planned_keys.push("drill");
+    }
+    if run_fab_drawing {
+        planned_keys.push("fabDrawing");
     }
     if steps.set_gerber {
         planned_keys.push("setGerber");
@@ -928,6 +1187,9 @@ fn run_pipeline(
     }
     if steps.pdf {
         planned_keys.push("pdf");
+    }
+    if export_fab_pdf {
+        planned_keys.push("fabPdf");
     }
     if steps.dxf {
         planned_keys.push("dxf");
@@ -964,6 +1226,7 @@ fn run_pipeline(
     let mut gerber_zip_path: Option<String> = None;
     let mut full_archive_zip_path: Option<String> = None;
     let mut readme_path: Option<String> = None;
+    let mut fab_drawing_pdf_path: Option<String> = None;
 
     // 1. Optional Backup .brd before any modification
     if payload.backup_before_export {
@@ -1035,6 +1298,9 @@ fn run_pipeline(
         } else {
             let tmp_dir = std::env::temp_dir().join("boomflow_qte");
             let _ = fs::create_dir_all(&tmp_dir);
+            // Guard pcbenv/env during drill param generation so Allegro never writes
+            // nc_param.txt into a stale ads_sdart directory from pcbenv/env!
+            env_guard.set_ads_sdart(&tmp_dir);
             let uid = uuid::Uuid::new_v4().simple().to_string();
             let scr_path = tmp_dir.join(format!("drill_{uid}.scr"));
             let sentinel_path = tmp_dir.join(format!("drill_{uid}.done"));
@@ -1060,6 +1326,7 @@ fn run_pipeline(
                     );
                     let _ = fs::remove_file(&scr_path);
                     let _ = fs::remove_file(&sentinel_path);
+                    let _ = fs::remove_file(tmp_dir.join("nc_param.txt"));
                     if completed {
                         tracker.finish_step(
                             "drill",
@@ -1092,6 +1359,40 @@ fn run_pipeline(
                     });
                     tracker.finish_step("drill", st, "error", err.message, 0, 1);
                 }
+            }
+        }
+    }
+
+    // 3b. Optional PCB Fab Drawing Kit (Cross-section chart, Stackup table, HDI drill grid, Fab notes, Dims, Title block, Film blocks, Tooling)
+    if run_fab_drawing {
+        let st = tracker.start_step(
+            "fabDrawing",
+            "Placing PCB fabrication drawings & arranging drill legends...",
+        );
+        let fab_payload = QuickExportFabDrawingPayload {
+            outline_class: outline_class.to_string(),
+            revision: payload.revision.clone(),
+            options: payload.fab_drawing.clone(),
+        };
+        match place_fab_drawing(app, fab_payload) {
+            Ok(res) => {
+                let mut summary = format!("{} objects placed", res.created_objects);
+                if res.arranged_drill_tables > 0 {
+                    summary.push_str(&format!(", {} drill tables aligned", res.arranged_drill_tables));
+                }
+                if res.stacked_via_combos > 0 {
+                    summary.push_str(&format!(", {} stacked HDI combos", res.stacked_via_combos));
+                }
+                tracker.finish_step("fabDrawing", st, "done", summary, 0, 0);
+            }
+            Err(err) => {
+                diagnostics.push(QuickExportDiagnostic {
+                    severity: "warning".to_string(),
+                    source: "fabDrawing".to_string(),
+                    message: err.message.clone(),
+                    log_path: None,
+                });
+                tracker.finish_step("fabDrawing", st, "warning", err.message, 1, 0);
             }
         }
     }
@@ -1393,6 +1694,68 @@ fn run_pipeline(
         }
     }
 
+    // 9b. Vector Fabrication Drawing Blueprint PDF (<pcbname>_FAB_DRAWING.pdf)
+    if export_fab_pdf {
+        let st = tracker.start_step("fabPdf", "Exporting vector Fabrication Drawing PDF...");
+        let fab_pdf_dir = if steps.gerber {
+            let _ = fs::create_dir_all(&cam_dir);
+            cam_dir.clone()
+        } else if steps.pdf {
+            let _ = fs::create_dir_all(&pdf_dir);
+            pdf_dir.clone()
+        } else {
+            output_root.clone()
+        };
+        match call_skill_json(
+            app,
+            "boomflow_QTE_Step_ExportFabPdf",
+            vec![
+                Value::String(to_forward_slash(&fab_pdf_dir)),
+                Value::String(pcbname.clone()),
+                Value::String(outline_class.to_string()),
+            ],
+            180_000,
+        ) {
+            Ok(val) => {
+                let log_dir = val.get("logDir").and_then(Value::as_str).unwrap_or("");
+                let log_diags = parse_allegro_log_file(log_dir, "pdf_out.log");
+                let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
+                let errs = log_diags.iter().filter(|d| d.severity == "error").count();
+                diagnostics.extend(log_diags);
+                let file_str = val.get("file").and_then(Value::as_str).unwrap_or("");
+                let film = val.get("film").and_then(Value::as_str).unwrap_or("DRILL");
+                let size_bytes = val.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0);
+                if !file_str.is_empty() && Path::new(file_str).is_file() {
+                    fab_drawing_pdf_path = Some(file_str.to_string());
+                    // Also mirror into _PDF folder when both Gerber and Assembly PDF are enabled
+                    if steps.gerber && steps.pdf && pdf_dir.is_dir() {
+                        let pdf_copy = pdf_dir.join(format!("{pcbname}_FAB_DRAWING.pdf"));
+                        let _ = fs::copy(file_str, &pdf_copy);
+                    }
+                }
+                let kb = (size_bytes as f64) / 1024.0;
+                let status = if warns > 0 || errs > 0 { "warning" } else { "done" };
+                tracker.finish_step(
+                    "fabPdf",
+                    st,
+                    status,
+                    format!("{pcbname}_FAB_DRAWING.pdf ({kb:.0} KB · {film})"),
+                    warns,
+                    errs,
+                );
+            }
+            Err(err) => {
+                diagnostics.push(QuickExportDiagnostic {
+                    severity: "warning".to_string(),
+                    source: "fabPdf".to_string(),
+                    message: err.message.clone(),
+                    log_path: None,
+                });
+                tracker.finish_step("fabPdf", st, "warning", err.message, 1, 0);
+            }
+        }
+    }
+
     // 10. Mechanical DXF (Top & Bottom + Tracked Holes + Cutout + Optional PlaceBound)
     if steps.dxf {
         let st = tracker.start_step("dxf", "Exporting Top & Bottom DXF...");
@@ -1621,6 +1984,7 @@ fn run_pipeline(
         gerber_zip_path.as_deref(),
         full_archive_zip_path.as_deref(),
         readme_path.as_deref(),
+        fab_drawing_pdf_path.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -1684,6 +2048,7 @@ fn run_pipeline(
         gerber_zip_path,
         full_archive_zip_path,
         readme_path,
+        fab_drawing_pdf_path,
         steps: tracker.steps,
         files,
         diagnostics,
@@ -1761,8 +2126,10 @@ impl PcbEnvAdsSdartGuard {
     fn resolve_env_path(allegro_env_path: &str) -> Option<PathBuf> {
         let trimmed = allegro_env_path.trim();
         if !trimmed.is_empty() {
+            let lower = trimmed.to_ascii_lowercase().replace('\\', "/");
             let p = PathBuf::from(trimmed);
-            if p.is_file() {
+            // Ignore Cadence installation system env (share/pcb/text/env); prefer user pcbenv/env
+            if p.is_file() && !lower.contains("/share/pcb/text/env") {
                 return Some(p);
             }
         }
@@ -1936,6 +2303,14 @@ pub fn map_gerber_filename(
     if lower.ends_with(".ipc") {
         return (file_name.to_string(), "IPC-356 Netlist".to_string());
     }
+    if lower.ends_with(".pdf") {
+        let role = if lower.contains("fab_drawing") {
+            "Fabrication Drawing Blueprint (PDF)"
+        } else {
+            "Reference Drawing (PDF)"
+        };
+        return (file_name.to_string(), role.to_string());
+    }
 
     if !lower.ends_with(".art") {
         return (file_name.to_string(), classify_generic_role(file_name));
@@ -1944,7 +2319,9 @@ pub fn map_gerber_filename(
     // Standard non-copper CAM films
     let fixed_map: Option<(&str, &str)> = match stripped {
         "OUTLINE" | "BOARD_OUTLINE" | "DESIGN_OUTLINE" => Some(("GKO", "Board Outline (GKO)")),
-        "DRILL" | "NC_DRILL" | "DRILL_DRAWING" => Some(("GDD", "Drill Drawing (GDD)")),
+        "DRILL" | "NC_DRILL" | "DRILL_DRAWING" | "FAB_DRAWING" => {
+            Some(("GDD", "Drill & Fabrication Drawing (GDD)"))
+        }
         "SILK_TOP" | "SILKSCREEN_TOP" | "SST" => Some(("GTO", "Top Silkscreen (GTO)")),
         "SILK_BOTTOM" | "SILKSCREEN_BOTTOM" | "SSB" => Some(("GBO", "Bottom Silkscreen (GBO)")),
         "SOLD_TOP" | "SOLDERMASK_TOP" | "SMT" => Some(("GTS", "Top Soldermask (GTS)")),
@@ -2572,6 +2949,32 @@ pub fn build_fabrication_readme(
         "  Plated Holes (PTH)     : {}\r\n  Non-Plated Holes (NPTH): {}\r\n  Slot Holes             : {}\r\n  Blind/Buried Vias      : {}\r\n  Unique Hole Sizes      : {}\r\n",
         ds.plated_count, ds.non_plated_count, ds.slot_count, ds.blind_buried_via_count, ds.unique_hole_sizes
     ));
+    if !ds.drill_spans.is_empty() {
+        out.push_str("\r\n  Drill Spans (HDI / Layer Pairs):\r\n");
+        out.push_str("  Span       Layers                     Method        Count\r\n");
+        for sp in &ds.drill_spans {
+            let method = if sp.is_laser {
+                "LASER"
+            } else if sp.is_through {
+                "MECH PTH"
+            } else {
+                "MECH BURIED"
+            };
+            out.push_str(&format!(
+                "  {:<9}  {:<25}  {:<12}  {}\r\n",
+                format!("{}-{}", sp.start_index, sp.end_index),
+                format!("{} -> {}", sp.start_layer, sp.end_layer),
+                method,
+                sp.count
+            ));
+        }
+        if ds.stacked_via_combo_count > 0 {
+            out.push_str(&format!(
+                "  Stacked Microvia Combinations Detected: {}\r\n",
+                ds.stacked_via_combo_count
+            ));
+        }
+    }
     if !ds.hole_groups.is_empty() {
         out.push_str("\r\n  Diameter(mm)   Plating   Type        Count\r\n");
         for g in &ds.hole_groups {
@@ -2586,9 +2989,59 @@ pub fn build_fabrication_readme(
     }
     out.push_str("\r\n");
 
+    if payload.fab_drawing.enabled || context.subclasses.has_fab_drawing {
+        let fd = &payload.fab_drawing;
+        out.push_str("------------------------------------------------------------------------\r\n");
+        out.push_str("  3. FABRICATION DRAWING & PROCESS SPECIFICATIONS\r\n");
+        out.push_str("------------------------------------------------------------------------\r\n");
+        out.push_str(&format!(
+            "  IPC Standard      : {}\r\n",
+            if fd.ipc_class.eq_ignore_ascii_case("class3") {
+                "IPC-6012 Class 3"
+            } else {
+                "IPC-6012 Class 2"
+            }
+        ));
+        out.push_str(&format!(
+            "  Surface Finish    : {}\r\n",
+            fd.surface_finish.to_ascii_uppercase()
+        ));
+        out.push_str(&format!(
+            "  Soldermask Color  : {}\r\n",
+            fd.soldermask_color.to_ascii_uppercase()
+        ));
+        out.push_str(&format!(
+            "  Silkscreen Color  : {}\r\n",
+            fd.silkscreen_color.to_ascii_uppercase()
+        ));
+        if context.drill_stats.blind_buried_via_count > 0 || context.drill_stats.drill_spans.len() > 1
+        {
+            out.push_str(&format!(
+                "  HDI Microvia Fill : {}\r\n",
+                if fd.copper_fill_microvias {
+                    "Copper-Filled & Planarized (IPC-4761 Type VII)"
+                } else {
+                    "Standard"
+                }
+            ));
+            out.push_str(&format!(
+                "  Non-Func Pads NFP : {}\r\n",
+                if fd.keep_non_functional_pads {
+                    "Do NOT Delete Without Written Approval"
+                } else {
+                    "Fab Standard"
+                }
+            ));
+        }
+        out.push_str(&format!(
+            "  Drawing Outputs   : {}_FAB_DRAWING.pdf & *_DRILL / .GDD\r\n\r\n",
+            context.design_name
+        ));
+    }
+
     if !mapped_files.is_empty() {
         out.push_str("------------------------------------------------------------------------\r\n");
-        out.push_str("  3. GERBER & DRILL FILE MAPPING\r\n");
+        out.push_str("  GERBER & DRILL FILE MAPPING\r\n");
         out.push_str("------------------------------------------------------------------------\r\n");
         for (fname, role) in mapped_files {
             out.push_str(&format!("  {:<36}  ->  {}\r\n", fname, role));
@@ -2926,7 +3379,9 @@ fn classify_output_file(name: &str, rel_path: &str) -> (String, String) {
         return ("ipc".to_string(), "IPC-356 Netlist".to_string());
     }
     if low.ends_with(".pdf") {
-        let role = if low.contains("asm_top") {
+        let role = if low.contains("fab_drawing") {
+            "Fabrication Drawing Blueprint (PDF)"
+        } else if low.contains("asm_top") {
             "Top Assembly PDF"
         } else if low.contains("asm_bottom") {
             "Bottom Assembly PDF"
@@ -3370,6 +3825,7 @@ mod tests {
             create_gerber_zip: true,
             create_full_archive_zip: false,
             generate_readme: true,
+            fab_drawing: QuickExportFabDrawingOptions::default(),
         };
         let mapping = vec![
             ("DemoPCB.GTL".to_string(), "Top Copper (GTL)".to_string()),
@@ -3473,5 +3929,81 @@ SUMMARY:
         assert_eq!(resolve_gerber_format("inch_2_5", "mm"), ("INCHES", 2, 5));
         assert_eq!(resolve_gerber_format("legacy_5_5", "mils"), ("INCHES", 5, 5));
         assert_eq!(resolve_gerber_format("legacy_5_5", "mm"), ("MILLIMETERS", 5, 5));
+    }
+
+    #[test]
+    fn test_fab_drawing_options_defaults_and_hdi_readme() {
+        let opts = QuickExportFabDrawingOptions::default();
+        assert!(!opts.enabled);
+        assert!(opts.include_cross_section_chart);
+        assert!(opts.include_stackup_table);
+        assert!(opts.arrange_hdi_drill_legends);
+        assert!(opts.include_fab_notes);
+        assert!(opts.include_dimensions);
+        assert!(opts.include_title_block);
+        assert!(!opts.include_film_block);
+        assert!(!opts.include_tooling_corners);
+        assert!(opts.any_module_enabled());
+
+        let ctx = QuickExportContext {
+            design_name: "HdiBoard".into(),
+            copper_layers: sample_4layer_copper(),
+            drill_stats: QuickExportDrillStats {
+                plated_count: 500,
+                blind_buried_via_count: 450,
+                stacked_via_combo_count: 4,
+                drill_spans: vec![
+                    QuickExportDrillSpan {
+                        start_layer: "TOP".into(),
+                        end_layer: "L2".into(),
+                        start_index: 1,
+                        end_index: 2,
+                        count: 450,
+                        is_through: false,
+                        is_laser: true,
+                    },
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let payload = QuickExportRunPayload {
+            run_id: None,
+            outline_class: "OUTLINE".into(),
+            line_width: 6.0,
+            steps: QuickExportSteps::default(),
+            output_dir: None,
+            revision: Some("A05".into()),
+            use_timestamp_folder: false,
+            backup_before_export: false,
+            update_shapes_before_export: false,
+            run_db_doctor: false,
+            film_mode: "rebuild".into(),
+            gerber_format: "auto".into(),
+            include_ref_des_in_silk: true,
+            include_via_soldermask: true,
+            assembly_source: "assembly".into(),
+            include_outline_in_all_films: true,
+            include_board_paste: true,
+            vector_based_pad: false,
+            separate_pth_npth: false,
+            disabled_films: vec![],
+            pdf_mode: "both".into(),
+            dxf_include_cutout: true,
+            dxf_include_place_bound: false,
+            smt_exclude_dnp: true,
+            smt_unit: "mm".into(),
+            fab_preset: "jlcpcb".into(),
+            keep_raw_art_files: false,
+            create_gerber_zip: true,
+            create_full_archive_zip: false,
+            generate_readme: true,
+            fab_drawing: opts,
+        };
+        let txt = build_fabrication_readme(&ctx, &payload, "MILLIMETERS", 4, 4, &[]);
+        assert!(txt.contains("Drill Spans (HDI / Layer Pairs)"));
+        assert!(txt.contains("TOP -> L2"));
+        assert!(txt.contains("LASER"));
+        assert!(txt.contains("Stacked Microvia Combinations Detected: 4"));
     }
 }
