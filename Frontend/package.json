@@ -2,7 +2,7 @@
   "name": "boomflow",
   "author": "BoomFlow Team",
   "private": true,
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "BoomFlow desktop frontend on Tauri",
   "type": "module",
   "scripts": {
