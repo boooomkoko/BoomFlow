@@ -441,6 +441,23 @@ export function ExportProgressResults({
               </Button>
             )}
 
+            {result.fabDrawingPdfPath && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => onRevealPath(result.fabDrawingPdfPath!)}
+              >
+                <IconPlaceholder
+                  lucide="DraftingCompass"
+                  hugeicons="RulerIcon"
+                  remixicon="RiCompasses2Line"
+                  className="size-3.5"
+                />
+                {t("results.openFabPdf")}
+              </Button>
+            )}
+
             {result.readmePath && (
               <Button
                 type="button"

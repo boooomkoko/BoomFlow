@@ -87,6 +87,7 @@ export function QuickExportWorkbench() {
   const [loadingContext, setLoadingContext] = useState(false);
 
   const [running, setRunning] = useState(false);
+  const [fabBusy, setFabBusy] = useState<"place" | "clear" | null>(null);
   const [progress, setProgress] = useState<QuickExportProgressEvent | null>(null);
   const [result, setResult] = useState<QuickExportRunResult | null>(null);
   const [extraFiles, setExtraFiles] = useState<QuickExportFileItem[]>([]);
@@ -99,6 +100,7 @@ export function QuickExportWorkbench() {
   );
 
   const activeRunIdRef = useRef<string | null>(null);
+  const fabTouchedByUserRef = useRef(false);
   const runningRef = useRef(false);
   const mountedRef = useRef(true);
   const resizingRef = useRef(false);
@@ -185,16 +187,27 @@ export function QuickExportWorkbench() {
         const ctx = await boomflowApi.quickExportGetContext();
         if (!mountedRef.current) return;
         setContext(ctx);
-        // Auto-select detected outline subclass if user hasn't manually overridden it
+        // Auto-select detected outline subclass & sync Fab Drawing state when board already has BoomFlow Fab Drawing placed
         setConfig((prev) => {
+          let next = prev;
           if (
             !prev.outlineTouchedByUser &&
             ctx.outlineDetection.recommended &&
             prev.outlineClass !== ctx.outlineDetection.recommended
           ) {
-            return { ...prev, outlineClass: ctx.outlineDetection.recommended };
+            next = { ...next, outlineClass: ctx.outlineDetection.recommended };
           }
-          return prev;
+          if (
+            !fabTouchedByUserRef.current &&
+            ctx.subclasses.hasFabDrawing &&
+            !next.fabDrawing.enabled
+          ) {
+            next = {
+              ...next,
+              fabDrawing: { ...next.fabDrawing, enabled: true }
+            };
+          }
+          return next;
         });
       } catch (err) {
         if (!mountedRef.current) return;
@@ -226,6 +239,7 @@ export function QuickExportWorkbench() {
     const dispose = boomflowApi.onAllegroBridgeEvent((envelope) => {
       if (!mountedRef.current || runningRef.current) return;
       if (envelope.event === "design.changed") {
+        fabTouchedByUserRef.current = false;
         setConfig((prev) =>
           prev.outlineTouchedByUser ? { ...prev, outlineTouchedByUser: false } : prev
         );
@@ -236,6 +250,9 @@ export function QuickExportWorkbench() {
   }, [refreshContext]);
 
   const patchConfig = useCallback((patch: Partial<QuickExportUiConfig>) => {
+    if (patch.fabDrawing && "enabled" in patch.fabDrawing) {
+      fabTouchedByUserRef.current = true;
+    }
     setConfig((prev) => ({ ...prev, ...patch }));
   }, []);
 
@@ -278,8 +295,127 @@ export function QuickExportWorkbench() {
     () => STEP_KEYS.some((key) => config.steps[key]),
     [config.steps]
   );
-  const hasAnySelected = hasCoreStep || config.includeIbom;
-  const isInteractionLocked = busy || running || !bridgeAvailable;
+  const hasFabStep =
+    config.fabDrawing.enabled &&
+    (config.fabDrawing.includeSheetFrame ||
+      config.fabDrawing.includeCrossSectionChart ||
+      config.fabDrawing.includeStackupTable ||
+      config.fabDrawing.arrangeHdiDrillLegends ||
+      config.fabDrawing.includeFabNotes ||
+      config.fabDrawing.includeDimensions ||
+      config.fabDrawing.includeTitleBlock ||
+      config.fabDrawing.includeFilmBlock ||
+      config.fabDrawing.includeToolingCorners);
+  const hasAnySelected = hasCoreStep || config.includeIbom || hasFabStep;
+  const isInteractionLocked = busy || running || fabBusy !== null || !bridgeAvailable;
+
+  const handlePlaceFabDrawing = useCallback(async () => {
+    if (!bridgeAvailable) {
+      toast.error(t("bridgeNotAvailable"));
+      return;
+    }
+    const opts = config.fabDrawing;
+    const anyMod =
+      opts.includeSheetFrame ||
+      opts.includeCrossSectionChart ||
+      opts.includeStackupTable ||
+      opts.arrangeHdiDrillLegends ||
+      opts.includeFabNotes ||
+      opts.includeDimensions ||
+      opts.includeTitleBlock ||
+      opts.includeFilmBlock ||
+      opts.includeToolingCorners;
+    if (!anyMod) {
+      toast.warning(t("fabDrawing.toastSelectModule"));
+      return;
+    }
+    setFabBusy("place");
+    const res = await runToolAction(() =>
+      boomflowApi.quickExportPlaceFabDrawing({
+        outlineClass: config.outlineClass,
+        revision: config.revision.trim() || undefined,
+        options: { ...opts, enabled: true }
+      })
+    );
+    if (!mountedRef.current) return;
+    setFabBusy(null);
+    if (!res.ok) {
+      toast.error(t("fabDrawing.toastFailed"), {
+        description: resolveErrorText(res.error, t)
+      });
+      return;
+    }
+    // Automatically link Fab Drawing into 1-Click Export once placed in PCB preview!
+    fabTouchedByUserRef.current = true;
+    setConfig((prev) =>
+      prev.fabDrawing.enabled
+        ? prev
+        : { ...prev, fabDrawing: { ...prev.fabDrawing, enabled: true } }
+    );
+    const data = res.data;
+    if (data.drillSpanCount > 1 || data.stackedViaCombos > 0) {
+      toast.success(
+        t("fabDrawing.toastPlacedHdi", {
+          objects: data.createdObjects,
+          spans: data.drillSpanCount,
+          combos: data.stackedViaCombos,
+          drills: data.arrangedDrillTables
+        })
+      );
+    } else {
+      toast.success(
+        t("fabDrawing.toastPlaced", {
+          objects: data.createdObjects,
+          drills: data.arrangedDrillTables
+        })
+      );
+    }
+    void refreshContext(true);
+  }, [
+    bridgeAvailable,
+    config.fabDrawing,
+    config.outlineClass,
+    config.revision,
+    refreshContext,
+    runToolAction,
+    t
+  ]);
+
+  const handleClearFabDrawing = useCallback(async () => {
+    if (!bridgeAvailable) {
+      toast.error(t("bridgeNotAvailable"));
+      return;
+    }
+    setFabBusy("clear");
+    const res = await runToolAction(() => boomflowApi.quickExportClearFabDrawing());
+    if (!mountedRef.current) return;
+    setFabBusy(null);
+    if (!res.ok) {
+      toast.error(t("fabDrawing.toastFailed"), {
+        description: resolveErrorText(res.error, t)
+      });
+      return;
+    }
+    // Unlink Fab Drawing from 1-Click Export when user explicitly clears it from PCB
+    fabTouchedByUserRef.current = true;
+    setConfig((prev) =>
+      prev.fabDrawing.enabled
+        ? { ...prev, fabDrawing: { ...prev.fabDrawing, enabled: false } }
+        : prev
+    );
+    const data = res.data;
+    if (data.clearedObjects > 0) {
+      toast.success(
+        t("fabDrawing.toastCleared", {
+          layers: data.clearedLayers,
+          objects: data.clearedObjects
+        })
+      );
+    } else {
+      toast.info(t("fabDrawing.toastNothingToClear"));
+    }
+    void refreshContext(true);
+  }, [bridgeAvailable, refreshContext, runToolAction, t]);
 
   const handleRun = useCallback(async () => {
     if (!bridgeAvailable) {
@@ -525,10 +661,13 @@ export function QuickExportWorkbench() {
                 config={config}
                 context={context}
                 disabled={isInteractionLocked}
+                fabBusy={fabBusy}
                 onPatchConfig={patchConfig}
                 onApplyPreset={applyPreset}
                 onToggleStep={toggleStep}
                 onPickOutputDir={() => void handlePickOutputDir()}
+                onPlaceFabDrawing={() => void handlePlaceFabDrawing()}
+                onClearFabDrawing={() => void handleClearFabDrawing()}
               />
             </div>
           </ScrollArea>
@@ -606,10 +745,13 @@ export function QuickExportWorkbench() {
                     config={config}
                     context={context}
                     disabled={isInteractionLocked}
+                    fabBusy={fabBusy}
                     onPatchConfig={patchConfig}
                     onApplyPreset={applyPreset}
                     onToggleStep={toggleStep}
                     onPickOutputDir={() => void handlePickOutputDir()}
+                    onPlaceFabDrawing={() => void handlePlaceFabDrawing()}
+                    onClearFabDrawing={() => void handleClearFabDrawing()}
                   />
                 </div>
               </ScrollArea>

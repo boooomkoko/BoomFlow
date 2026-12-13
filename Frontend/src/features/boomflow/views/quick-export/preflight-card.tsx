@@ -106,6 +106,8 @@ export function PreflightCard({
   const pf = context.preflight;
   const ds = context.drillStats;
   const totalHoles = ds.platedCount + ds.nonPlatedCount;
+  const drillSpans = ds.drillSpans ?? [];
+  const isHdiBoard = ds.blindBuriedViaCount > 0 || drillSpans.length > 1;
 
   const checks: CheckPill[] = [
     pf.hasOutline
@@ -179,6 +181,14 @@ export function PreflightCard({
             <Badge variant="secondary" className="h-5 px-1.5 font-mono text-[10px]">
               {t("board.layers", { count: context.copperLayers.length || 2 })}
             </Badge>
+            {isHdiBoard && (
+              <Badge
+                variant="outline"
+                className="h-5 border-violet-500/35 bg-violet-500/10 px-1.5 font-mono text-[10px] text-violet-700 dark:text-violet-300"
+              >
+                {t("board.hdiBadge", { spans: Math.max(1, drillSpans.length) })}
+              </Badge>
+            )}
             {context.boardWidthMm > 0 && context.boardHeightMm > 0 && (
               <Badge variant="outline" className="h-5 px-1.5 font-mono text-[10px]">
                 {context.boardWidthMm.toFixed(1)} × {context.boardHeightMm.toFixed(1)} mm
@@ -399,6 +409,52 @@ export function PreflightCard({
                 </div>
               )}
             </div>
+
+            {/* HDI Drill Spans Breakdown (when multi-span HDI board detected) */}
+            {drillSpans.length > 1 && (
+              <div
+                className={cn(
+                  "border border-violet-500/25 bg-violet-500/5 p-2 sm:col-span-2",
+                  SHADCN_ITEM_RADIUS
+                )}
+              >
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-medium text-foreground">
+                    {t("board.drillSpansTitle", { count: drillSpans.length })}
+                  </span>
+                  {ds.stackedViaComboCount > 0 && (
+                    <Badge
+                      variant="outline"
+                      className="h-4 border-violet-500/35 px-1.5 text-[10px] text-violet-700 dark:text-violet-300"
+                    >
+                      {t("board.stackedCombos", { count: ds.stackedViaComboCount })}
+                    </Badge>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                  {drillSpans.map((sp) => (
+                    <div
+                      key={`${sp.startIndex}-${sp.endIndex}`}
+                      className="flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <span className="truncate font-mono text-foreground">
+                        {sp.startIndex}-{sp.endIndex} ({sp.startLayer}→{sp.endLayer})
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                        <Badge variant="secondary" className="h-4 px-1 text-[10px]">
+                          {sp.isLaser
+                            ? t("board.laserMethod")
+                            : sp.isThrough
+                              ? t("board.mechThrough")
+                              : t("board.mechBuried")}
+                        </Badge>
+                        <span className="font-mono">×{sp.count}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </CollapsibleContent>
       </Collapsible>

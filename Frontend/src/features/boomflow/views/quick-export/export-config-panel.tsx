@@ -26,13 +26,18 @@ import {
 import type {
   QuickExportAssemblySource,
   QuickExportContext,
+  QuickExportFabDrawingOptions,
   QuickExportFabPreset,
   QuickExportFilmMode,
   QuickExportGerberFormat,
+  QuickExportIpcClass,
   QuickExportOutlineClass,
   QuickExportPdfMode,
+  QuickExportSilkscreenColor,
   QuickExportSmtUnit,
-  QuickExportSteps
+  QuickExportSoldermaskColor,
+  QuickExportSteps,
+  QuickExportSurfaceFinish
 } from "@/features/boomflow/types";
 import { formatMiddleEllipsisPath } from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
@@ -48,10 +53,13 @@ interface ExportConfigPanelProps {
   config: QuickExportUiConfig;
   context: QuickExportContext | null;
   disabled: boolean;
+  fabBusy: "place" | "clear" | null;
   onPatchConfig: (patch: Partial<QuickExportUiConfig>) => void;
   onApplyPreset: (presetId: QuickExportScenePresetId) => void;
   onToggleStep: (key: keyof QuickExportSteps, checked: boolean) => void;
   onPickOutputDir: () => void;
+  onPlaceFabDrawing: () => void;
+  onClearFabDrawing: () => void;
 }
 
 const CORE_STEP_KEYS: Array<keyof QuickExportSteps> = [
@@ -117,14 +125,43 @@ export function ExportConfigPanel({
   config,
   context,
   disabled,
+  fabBusy,
   onPatchConfig,
   onApplyPreset,
   onToggleStep,
-  onPickOutputDir
+  onPickOutputDir,
+  onPlaceFabDrawing,
+  onClearFabDrawing
 }: ExportConfigPanelProps) {
   const { t } = useTranslation("quick-export");
+  const [fabKitOpen, setFabKitOpen] = useState(true);
+  const [fabSpecsOpen, setFabSpecsOpen] = useState(false);
   const [engineeringOpen, setEngineeringOpen] = useState(false);
   const [filmsOpen, setFilmsOpen] = useState(false);
+
+  const patchFabDrawing = (patch: Partial<QuickExportFabDrawingOptions>) => {
+    onPatchConfig({
+      fabDrawing: {
+        ...config.fabDrawing,
+        ...patch
+      }
+    });
+  };
+
+  const fabOpts = config.fabDrawing;
+  const anyFabModuleSelected =
+    fabOpts.includeSheetFrame ||
+    fabOpts.includeCrossSectionChart ||
+    fabOpts.includeStackupTable ||
+    fabOpts.arrangeHdiDrillLegends ||
+    fabOpts.includeFabNotes ||
+    fabOpts.includeDimensions ||
+    fabOpts.includeTitleBlock ||
+    fabOpts.includeFilmBlock ||
+    fabOpts.includeToolingCorners;
+  const isHdiContext =
+    (context?.drillStats.blindBuriedViaCount ?? 0) > 0 ||
+    (context?.drillStats.drillSpans?.length ?? 0) > 1;
 
   const plannedFilms = useMemo(() => buildPlannedFilms(context, config), [context, config]);
   const camFilms = useMemo(() => plannedFilms.filter((f) => !f.isHelper), [plannedFilms]);
@@ -157,7 +194,11 @@ export function ExportConfigPanel({
         dxf: true,
         ipc: true
       },
-      includeIbom: true
+      includeIbom: true,
+      fabDrawing: {
+        ...config.fabDrawing,
+        enabled: true
+      }
     });
   };
 
@@ -207,11 +248,10 @@ export function ExportConfigPanel({
             </Badge>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-          {SCENE_PRESETS.map((preset, idx) => {
+        <div className="grid grid-cols-2 gap-1.5">
+          {SCENE_PRESETS.map((preset) => {
             const active = config.activePreset === preset.id;
-            const isOddLast =
-              idx === SCENE_PRESETS.length - 1 && SCENE_PRESETS.length % 2 === 1;
+            const isFullWidth = preset.id === "allegro_native";
             return (
               <button
                 key={preset.id}
@@ -221,7 +261,7 @@ export function ExportConfigPanel({
                 className={cn(
                   "flex flex-col items-start gap-0.5 border px-2.5 py-2 text-left transition-colors",
                   SHADCN_ITEM_RADIUS,
-                  isOddLast && "col-span-2 sm:col-span-1",
+                  isFullWidth && "col-span-2",
                   active
                     ? "border-primary bg-primary/8 text-foreground shadow-xs"
                     : "border-border/70 bg-muted/20 text-foreground hover:border-border hover:bg-muted/45",
@@ -324,11 +364,40 @@ export function ExportConfigPanel({
             );
           })}
 
+          {/* Linked PCB Fab Drawing Toggle (first-class export step synced with lower Fab Drawing Kit) */}
+          <label
+            htmlFor="qe-step-fab-drawing"
+            className={cn(
+              "flex cursor-pointer items-start gap-2 border px-2.5 py-2 transition-colors select-none",
+              SHADCN_ITEM_RADIUS,
+              fabOpts.enabled
+                ? "border-primary/45 bg-primary/6"
+                : "border-border/60 bg-muted/15 opacity-80 hover:opacity-100",
+              disabled && "cursor-not-allowed opacity-55"
+            )}
+          >
+            <Checkbox
+              id="qe-step-fab-drawing"
+              checked={fabOpts.enabled}
+              disabled={disabled}
+              onCheckedChange={(v) => patchFabDrawing({ enabled: v === true })}
+              className="mt-0.5"
+            />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="text-xs font-medium leading-tight text-foreground">
+                {t("exportSteps.fabDrawing")}
+              </div>
+              <div className="text-[10px] leading-snug text-muted-foreground">
+                {t("exportSteps.fabDrawingDesc")}
+              </div>
+            </div>
+          </label>
+
           {/* Chained iBOM Toggle */}
           <label
             htmlFor="qe-step-ibom"
             className={cn(
-              "flex cursor-pointer items-start gap-2 border px-2.5 py-2 transition-colors select-none sm:col-span-2",
+              "flex cursor-pointer items-start gap-2 border px-2.5 py-2 transition-colors select-none",
               SHADCN_ITEM_RADIUS,
               config.includeIbom
                 ? "border-primary/45 bg-primary/6"
@@ -358,6 +427,343 @@ export function ExportConfigPanel({
             </div>
           </label>
         </div>
+      </section>
+
+      {/* 2b. PCB Fab Drawing Kit (NVIDIA-style Cross-Section, Stackup, HDI Drill Grid, Notes, Dims, Title, Film Blocks) */}
+      <section
+        className={cn(
+          "border border-border/75 bg-card shadow-xs",
+          SHADCN_PANEL_RADIUS
+        )}
+      >
+        <Collapsible open={fabKitOpen} onOpenChange={setFabKitOpen}>
+          <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted/35">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
+              <IconPlaceholder
+                lucide="DraftingCompass"
+                hugeicons="RulerIcon"
+                remixicon="RiCompasses2Line"
+                className="size-3.5 shrink-0 text-primary"
+              />
+              <span className="truncate">{t("fabDrawing.title")}</span>
+              {fabOpts.enabled ? (
+                <Badge
+                  variant="outline"
+                  className="h-4 shrink-0 border-emerald-500/35 bg-emerald-500/10 px-1.5 text-[9px] text-emerald-700 dark:text-emerald-300"
+                >
+                  {t("fabDrawing.linkedBadge")}
+                </Badge>
+              ) : (
+                context?.subclasses.hasFabDrawing && (
+                  <Badge
+                    variant="outline"
+                    className="h-4 shrink-0 border-amber-500/35 bg-amber-500/10 px-1.5 text-[9px] text-amber-700 dark:text-amber-300"
+                  >
+                    {t("fabDrawing.placedBadge")}
+                  </Badge>
+                )
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isHdiContext && (
+                <Badge
+                  variant="secondary"
+                  className="h-4 px-1.5 font-mono text-[9px] text-violet-700 dark:text-violet-300"
+                >
+                  HDI
+                </Badge>
+              )}
+              <IconPlaceholder
+                lucide={fabKitOpen ? "ChevronUp" : "ChevronDown"}
+                hugeicons={fabKitOpen ? "ArrowUp01Icon" : "ArrowDown01Icon"}
+                remixicon={fabKitOpen ? "RiArrowUpSLine" : "RiArrowDownSLine"}
+                className="size-3.5 text-muted-foreground"
+              />
+            </div>
+          </CollapsibleTrigger>
+
+          <CollapsibleContent className="space-y-2.5 border-t border-border/60 px-3 py-3">
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {t("fabDrawing.subtitle")}
+            </p>
+
+            {/* Standalone Preview & Clear Action Bar (preview auto-links into 1-Click Export) */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                className="flex-1"
+                disabled={disabled || !anyFabModuleSelected}
+                onClick={onPlaceFabDrawing}
+              >
+                <IconPlaceholder
+                  lucide={fabBusy === "place" ? "Loader2" : "PenTool"}
+                  hugeicons={fabBusy === "place" ? "Loading03Icon" : "PenTool02Icon"}
+                  remixicon={fabBusy === "place" ? "RiLoader4Line" : "RiDraftLine"}
+                  className={cn("size-3.5", fabBusy === "place" && "animate-spin")}
+                />
+                {fabBusy === "place" ? t("fabDrawing.placing") : t("fabDrawing.placeNow")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={disabled}
+                onClick={onClearFabDrawing}
+              >
+                <IconPlaceholder
+                  lucide={fabBusy === "clear" ? "Loader2" : "Trash2"}
+                  hugeicons={fabBusy === "clear" ? "Loading03Icon" : "Delete02Icon"}
+                  remixicon={fabBusy === "clear" ? "RiLoader4Line" : "RiDeleteBinLine"}
+                  className={cn("size-3.5", fabBusy === "clear" && "animate-spin")}
+                />
+                {fabBusy === "clear" ? t("fabDrawing.clearing") : t("fabDrawing.clearNow")}
+              </Button>
+            </div>
+
+            {/* Adaptive Engineering Sheet Frame (full-width top card) + 8 granular content modules in 2-col grid */}
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {(
+                [
+                  {
+                    key: "includeSheetFrame",
+                    title: t("fabDrawing.modules.sheetFrame"),
+                    desc: t("fabDrawing.modules.sheetFrameDesc"),
+                    badge: "ANSI",
+                    fullSpan: true
+                  },
+                  {
+                    key: "includeCrossSectionChart",
+                    title: t("fabDrawing.modules.crossSection"),
+                    desc: t("fabDrawing.modules.crossSectionDesc"),
+                    badge: isHdiContext ? "HDI" : undefined
+                  },
+                  {
+                    key: "includeStackupTable",
+                    title: t("fabDrawing.modules.stackupTable"),
+                    desc: t("fabDrawing.modules.stackupTableDesc")
+                  },
+                  {
+                    key: "arrangeHdiDrillLegends",
+                    title: t("fabDrawing.modules.arrangeDrills"),
+                    desc: t("fabDrawing.modules.arrangeDrillsDesc")
+                  },
+                  {
+                    key: "includeFabNotes",
+                    title: t("fabDrawing.modules.fabNotes"),
+                    desc: t("fabDrawing.modules.fabNotesDesc")
+                  },
+                  {
+                    key: "includeDimensions",
+                    title: t("fabDrawing.modules.dimensions"),
+                    desc: t("fabDrawing.modules.dimensionsDesc")
+                  },
+                  {
+                    key: "includeTitleBlock",
+                    title: t("fabDrawing.modules.titleBlock"),
+                    desc: t("fabDrawing.modules.titleBlockDesc")
+                  },
+                  {
+                    key: "includeFilmBlock",
+                    title: t("fabDrawing.modules.filmBlock"),
+                    desc: t("fabDrawing.modules.filmBlockDesc"),
+                    badge: "CAM"
+                  },
+                  {
+                    key: "includeToolingCorners",
+                    title: t("fabDrawing.modules.toolingCorners"),
+                    desc: t("fabDrawing.modules.toolingCornersDesc"),
+                    badge: "CAM"
+                  }
+                ] as const
+              ).map((mod) => {
+                const checked = fabOpts[mod.key];
+                const fullSpan = "fullSpan" in mod && mod.fullSpan;
+                return (
+                  <label
+                    key={mod.key}
+                    htmlFor={`qe-fab-${mod.key}`}
+                    className={cn(
+                      "flex cursor-pointer items-start gap-2 border px-2.5 py-2 transition-colors select-none",
+                      SHADCN_ITEM_RADIUS,
+                      fullSpan && "sm:col-span-2",
+                      checked
+                        ? "border-primary/45 bg-primary/5"
+                        : "border-border/60 bg-muted/15 opacity-80 hover:opacity-100",
+                      disabled && "cursor-not-allowed opacity-55"
+                    )}
+                  >
+                    <Checkbox
+                      id={`qe-fab-${mod.key}`}
+                      checked={checked}
+                      disabled={disabled}
+                      onCheckedChange={(v) => patchFabDrawing({ [mod.key]: v === true })}
+                      className="mt-0.5"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1 text-xs font-medium leading-tight text-foreground">
+                        <span className="truncate">{mod.title}</span>
+                        {"badge" in mod && mod.badge && (
+                          <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px]">
+                            {mod.badge}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="text-[10px] leading-snug text-muted-foreground">
+                        {mod.desc}
+                      </div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            {/* Collapsible Fab Specs (IPC Class, Surface Finish, Soldermask, Silkscreen, HDI rules) */}
+            <Collapsible open={fabSpecsOpen} onOpenChange={setFabSpecsOpen}>
+              <CollapsibleTrigger
+                className={cn(
+                  "flex w-full items-center justify-between border border-border/60 bg-muted/25 px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground",
+                  SHADCN_ITEM_RADIUS
+                )}
+              >
+                <span>{t("fabDrawing.specsTitle")}</span>
+                <div className="flex items-center gap-1.5">
+                  <Badge variant="outline" className="h-4 px-1.5 font-mono text-[9px] uppercase">
+                    {fabOpts.ipcClass} · {fabOpts.surfaceFinish}
+                  </Badge>
+                  <IconPlaceholder
+                    lucide={fabSpecsOpen ? "ChevronUp" : "ChevronDown"}
+                    hugeicons={fabSpecsOpen ? "ArrowUp01Icon" : "ArrowDown01Icon"}
+                    remixicon={fabSpecsOpen ? "RiArrowUpSLine" : "RiArrowDownSLine"}
+                    className="size-3.5"
+                  />
+                </div>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="space-y-2.5 pt-2.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="qe-fab-ipc" className="text-[11px] text-muted-foreground">
+                      {t("fabDrawing.ipcClass")}
+                    </Label>
+                    <Select
+                      value={fabOpts.ipcClass}
+                      disabled={disabled}
+                      onValueChange={(v) => patchFabDrawing({ ipcClass: v as QuickExportIpcClass })}
+                    >
+                      <SelectTrigger id="qe-fab-ipc" className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="class2">IPC-6012 Class 2</SelectItem>
+                          <SelectItem value="class3">IPC-6012 Class 3</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="qe-fab-finish" className="text-[11px] text-muted-foreground">
+                      {t("fabDrawing.surfaceFinish")}
+                    </Label>
+                    <Select
+                      value={fabOpts.surfaceFinish}
+                      disabled={disabled}
+                      onValueChange={(v) =>
+                        patchFabDrawing({ surfaceFinish: v as QuickExportSurfaceFinish })
+                      }
+                    >
+                      <SelectTrigger id="qe-fab-finish" className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="enig">{t("fabDrawing.finishes.enig")}</SelectItem>
+                          <SelectItem value="hasl_lf">{t("fabDrawing.finishes.hasl_lf")}</SelectItem>
+                          <SelectItem value="osp">{t("fabDrawing.finishes.osp")}</SelectItem>
+                          <SelectItem value="immersion_silver">
+                            {t("fabDrawing.finishes.immersion_silver")}
+                          </SelectItem>
+                          <SelectItem value="immersion_tin">
+                            {t("fabDrawing.finishes.immersion_tin")}
+                          </SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="qe-fab-sm" className="text-[11px] text-muted-foreground">
+                      {t("fabDrawing.soldermaskColor")}
+                    </Label>
+                    <Select
+                      value={fabOpts.soldermaskColor}
+                      disabled={disabled}
+                      onValueChange={(v) =>
+                        patchFabDrawing({ soldermaskColor: v as QuickExportSoldermaskColor })
+                      }
+                    >
+                      <SelectTrigger id="qe-fab-sm" className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="green">{t("fabDrawing.colors.green")}</SelectItem>
+                          <SelectItem value="black">{t("fabDrawing.colors.black")}</SelectItem>
+                          <SelectItem value="matte_black">
+                            {t("fabDrawing.colors.matte_black")}
+                          </SelectItem>
+                          <SelectItem value="blue">{t("fabDrawing.colors.blue")}</SelectItem>
+                          <SelectItem value="red">{t("fabDrawing.colors.red")}</SelectItem>
+                          <SelectItem value="white">{t("fabDrawing.colors.white")}</SelectItem>
+                          <SelectItem value="yellow">{t("fabDrawing.colors.yellow")}</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="qe-fab-silk" className="text-[11px] text-muted-foreground">
+                      {t("fabDrawing.silkscreenColor")}
+                    </Label>
+                    <Select
+                      value={fabOpts.silkscreenColor}
+                      disabled={disabled}
+                      onValueChange={(v) =>
+                        patchFabDrawing({ silkscreenColor: v as QuickExportSilkscreenColor })
+                      }
+                    >
+                      <SelectTrigger id="qe-fab-silk" className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="white">{t("fabDrawing.colors.white")}</SelectItem>
+                          <SelectItem value="black">{t("fabDrawing.colors.black")}</SelectItem>
+                          <SelectItem value="yellow">{t("fabDrawing.colors.yellow")}</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div className="space-y-0.5">
+                  <OptionSwitchRow
+                    id="qe-fab-cu-fill"
+                    label={t("fabDrawing.copperFillMicrovias")}
+                    checked={fabOpts.copperFillMicrovias}
+                    disabled={disabled}
+                    onChange={(v) => patchFabDrawing({ copperFillMicrovias: v })}
+                  />
+                  <OptionSwitchRow
+                    id="qe-fab-keep-nfp"
+                    label={t("fabDrawing.keepNonFunctionalPads")}
+                    checked={fabOpts.keepNonFunctionalPads}
+                    disabled={disabled}
+                    onChange={(v) => patchFabDrawing({ keepNonFunctionalPads: v })}
+                  />
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          </CollapsibleContent>
+        </Collapsible>
       </section>
 
       {/* 3. Output Path & Delivery Packaging */}

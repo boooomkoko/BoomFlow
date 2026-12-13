@@ -31,6 +31,8 @@ import type {
   PadCornerVoidPayload,
   PadCornerVoidPickResult,
   QuickExportContext,
+  QuickExportFabDrawingPayload,
+  QuickExportFabDrawingResult,
   QuickExportFileItem,
   QuickExportLogResult,
   QuickExportPayload,
@@ -155,6 +157,19 @@ export const allegroApi = {
   quickExportGetContext: bindApiMethod<[], QuickExportContext>("quickExportGetContext", {
     command: "quick_export_get_context"
   }),
+  quickExportPlaceFabDrawing: bindApiMethod<
+    [QuickExportFabDrawingPayload],
+    QuickExportFabDrawingResult
+  >("quickExportPlaceFabDrawing", {
+    command: "quick_export_place_fab_drawing",
+    argKey: "payload"
+  }),
+  quickExportClearFabDrawing: bindApiMethod<[], QuickExportFabDrawingResult>(
+    "quickExportClearFabDrawing",
+    {
+      command: "quick_export_clear_fab_drawing"
+    }
+  ),
   quickExportRun: bindApiMethod<[QuickExportRunPayload], QuickExportRunResult>("quickExportRun", {
     command: "quick_export_run",
     argKey: "payload"

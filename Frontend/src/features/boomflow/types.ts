@@ -3,8 +3,12 @@ import type {
   QuickExportContext,
   QuickExportCopperLayer,
   QuickExportDiagnostic,
+  QuickExportDrillSpan,
   QuickExportDrillStats,
   QuickExportExistingFilm,
+  QuickExportFabDrawingOptions,
+  QuickExportFabDrawingPayload,
+  QuickExportFabDrawingResult,
   QuickExportFileItem,
   QuickExportHoleGroup,
   QuickExportLogResult,
@@ -415,8 +419,12 @@ export type {
   QuickExportContext,
   QuickExportCopperLayer,
   QuickExportDiagnostic,
+  QuickExportDrillSpan,
   QuickExportDrillStats,
   QuickExportExistingFilm,
+  QuickExportFabDrawingOptions,
+  QuickExportFabDrawingPayload,
+  QuickExportFabDrawingResult,
   QuickExportFileItem,
   QuickExportHoleGroup,
   QuickExportLogResult,
@@ -443,6 +451,10 @@ export type QuickExportPdfMode = QuickExportRunPayload["pdfMode"];
 export type QuickExportSmtUnit = QuickExportRunPayload["smtUnit"];
 export type QuickExportStepStateKind = QuickExportStepStatus["status"];
 export type QuickExportFileCategory = QuickExportFileItem["category"];
+export type QuickExportIpcClass = QuickExportFabDrawingOptions["ipcClass"];
+export type QuickExportSurfaceFinish = QuickExportFabDrawingOptions["surfaceFinish"];
+export type QuickExportSoldermaskColor = QuickExportFabDrawingOptions["soldermaskColor"];
+export type QuickExportSilkscreenColor = QuickExportFabDrawingOptions["silkscreenColor"];
 
 export interface QuickExportPayload {
   outlineClass: QuickExportOutlineClass;

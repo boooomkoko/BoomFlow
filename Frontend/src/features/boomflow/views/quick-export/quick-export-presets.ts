@@ -1,6 +1,7 @@
 import type {
   QuickExportAssemblySource,
   QuickExportContext,
+  QuickExportFabDrawingOptions,
   QuickExportFabPreset,
   QuickExportFilmMode,
   QuickExportGerberFormat,
@@ -16,8 +17,7 @@ export type QuickExportScenePresetId =
   | "jlcpcb_pcb"
   | "jlcpcb_smt"
   | "hqpcb"
-  | "protel_std"
-  | "full_archive";
+  | "protel_std";
 
 export interface QuickExportUiConfig {
   activePreset: QuickExportScenePresetId | "custom";
@@ -52,6 +52,7 @@ export interface QuickExportUiConfig {
   createGerberZip: boolean;
   createFullArchiveZip: boolean;
   generateReadme: boolean;
+  fabDrawing: QuickExportFabDrawingOptions;
 }
 
 export interface PlannedFilmItem {
@@ -63,6 +64,25 @@ export interface PlannedFilmItem {
 }
 
 const STORAGE_KEY = "boomflow.quick-export.config.v2";
+
+export const DEFAULT_FAB_DRAWING_OPTIONS: QuickExportFabDrawingOptions = {
+  enabled: false,
+  includeCrossSectionChart: true,
+  includeStackupTable: true,
+  arrangeHdiDrillLegends: true,
+  includeFabNotes: true,
+  includeDimensions: true,
+  includeTitleBlock: true,
+  includeSheetFrame: true,
+  includeFilmBlock: false,
+  includeToolingCorners: false,
+  ipcClass: "class2",
+  surfaceFinish: "enig",
+  soldermaskColor: "green",
+  silkscreenColor: "white",
+  copperFillMicrovias: true,
+  keepNonFunctionalPads: true
+};
 
 export const DEFAULT_QUICK_EXPORT_CONFIG: QuickExportUiConfig = {
   activePreset: "jlcpcb_smt",
@@ -105,7 +125,8 @@ export const DEFAULT_QUICK_EXPORT_CONFIG: QuickExportUiConfig = {
   keepRawArtFiles: false,
   createGerberZip: true,
   createFullArchiveZip: false,
-  generateReadme: true
+  generateReadme: true,
+  fabDrawing: { ...DEFAULT_FAB_DRAWING_OPTIONS }
 };
 
 export interface ScenePresetDefinition {
@@ -247,37 +268,6 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
       generateReadme: true,
       keepRawArtFiles: false
     }
-  },
-  {
-    id: "full_archive",
-    badge: "ALL",
-    patch: {
-      steps: {
-        drill: true,
-        setGerber: true,
-        gerber: true,
-        asm: true,
-        smt: true,
-        pdf: true,
-        dxf: true,
-        ipc: true
-      },
-      includeIbom: true,
-      fabPreset: "jlcpcb",
-      gerberFormat: "auto",
-      includeRefDesInSilk: true,
-      includeViaSoldermask: true,
-      pdfMode: "both",
-      dxfIncludeCutout: true,
-      dxfIncludePlaceBound: true,
-      smtExcludeDnp: true,
-      smtUnit: "mm",
-      createGerberZip: true,
-      createFullArchiveZip: true,
-      generateReadme: true,
-      keepRawArtFiles: true,
-      backupBeforeExport: true
-    }
   }
 ];
 
@@ -287,14 +277,28 @@ export function loadQuickExportConfig(): QuickExportUiConfig {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_QUICK_EXPORT_CONFIG;
     const parsed = JSON.parse(raw) as Partial<QuickExportUiConfig>;
+    const validPresetIds = new Set<string>(SCENE_PRESETS.map((p) => p.id));
+    const normalizedPreset: QuickExportUiConfig["activePreset"] =
+      parsed.activePreset && validPresetIds.has(parsed.activePreset)
+        ? parsed.activePreset
+        : parsed.activePreset === "custom"
+          ? "custom"
+          : parsed.activePreset
+            ? "custom"
+            : DEFAULT_QUICK_EXPORT_CONFIG.activePreset;
     return {
       ...DEFAULT_QUICK_EXPORT_CONFIG,
       ...parsed,
+      activePreset: normalizedPreset,
       outlineTouchedByUser: false,
       disabledFilms: Array.isArray(parsed.disabledFilms) ? parsed.disabledFilms : [],
       steps: {
         ...DEFAULT_QUICK_EXPORT_CONFIG.steps,
         ...(parsed.steps ?? {})
+      },
+      fabDrawing: {
+        ...DEFAULT_FAB_DRAWING_OPTIONS,
+        ...(parsed.fabDrawing ?? {})
       }
     };
   } catch {
@@ -346,7 +350,8 @@ export function buildRunPayload(
     keepRawArtFiles: config.keepRawArtFiles,
     createGerberZip: config.createGerberZip,
     createFullArchiveZip: config.createFullArchiveZip,
-    generateReadme: config.generateReadme
+    generateReadme: config.generateReadme,
+    fabDrawing: { ...config.fabDrawing }
   };
 }
 
@@ -411,6 +416,24 @@ export function buildPlannedFilms(
     layers: [...optOutline]
   });
 
+  const fabActive = config.fabDrawing.enabled || Boolean(context?.subclasses.hasFabDrawing);
+  const fabDrillLayers: string[] = fabActive
+    ? [
+        ...(config.fabDrawing.includeCrossSectionChart
+          ? [
+              "MANUFACTURING/XSECTION_CHART",
+              "MANUFACTURING/BF_XSEC_VIAS",
+              "MANUFACTURING/BF_XSEC_TEXT"
+            ]
+          : []),
+        ...(config.fabDrawing.includeStackupTable ? ["MANUFACTURING/BF_STACKUP_TABLE"] : []),
+        ...(config.fabDrawing.includeFabNotes ? ["MANUFACTURING/BF_FAB_NOTES"] : []),
+        ...(config.fabDrawing.includeDimensions ? ["MANUFACTURING/BF_FAB_DIMS"] : []),
+        ...(config.fabDrawing.includeTitleBlock ? ["MANUFACTURING/BF_TITLE_BLOCK"] : []),
+        ...(config.fabDrawing.includeSheetFrame ? ["DRAWING FORMAT/BF_SHEET_FRAME"] : [])
+      ]
+    : [];
+
   items.push({
     name: `${pad2(seq++)}_DRILL`,
     mappedExt: isRaw ? ".art" : ".GDD",
@@ -420,7 +443,8 @@ export function buildPlannedFilms(
       ...optOutline,
       "BOARD GEOMETRY/DIMENSION",
       "MANUFACTURING/NCDRILL_LEGEND",
-      "MANUFACTURING/NCDRILL_FIGURE"
+      "MANUFACTURING/NCDRILL_FIGURE",
+      ...fabDrillLayers
     ]
   });
 
