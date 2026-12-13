@@ -18,3 +18,6 @@ Cadence/boomflow_bridge_server.exe
 
 # Local signing keys (never commit!)
 Frontend/.tauri-updater/*.key
+
+# Local promo video workspace (excluded from repository)
+video-promo/

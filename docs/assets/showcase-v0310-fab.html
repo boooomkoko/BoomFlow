@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BoomFlow v0.3.10 — Quick Export V2 &amp; Fab Drawing Showcase</title>
+  <style>
+    @font-face {
+      font-family: "Inter";
+      font-style: normal;
+      font-weight: 400;
+      src: url("../../Frontend/node_modules/@fontsource/inter/files/inter-latin-400-normal.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "Inter";
+      font-style: normal;
+      font-weight: 500;
+      src: url("../../Frontend/node_modules/@fontsource/inter/files/inter-latin-500-normal.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "Inter";
+      font-style: normal;
+      font-weight: 600;
+      src: url("../../Frontend/node_modules/@fontsource/inter/files/inter-latin-600-normal.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      font-style: normal;
+      font-weight: 500;
+      src: url("../../Frontend/node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      font-style: normal;
+      font-weight: 600;
+      src: url("../../Frontend/node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff2") format("woff2");
+    }
+
+    :root {
+      --font-sans: "Inter", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --background: oklch(1 0 0);
+      --foreground: oklch(0.145 0 0);
+      --secondary: oklch(0.965 0 0);
+      --muted-foreground: oklch(0.556 0 0);
+      --border: oklch(0.922 0 0);
+      --surface-subtle: oklch(0.982 0 0);
+      --emerald: oklch(0.627 0.17 152);
+      --grid-line: oklch(0.89 0 0 / 65%);
+      --window-border: rgba(15, 23, 42, 0.12);
+      --window-shadow:
+        0 2px 6px rgba(0, 0, 0, 0.05),
+        0 20px 48px -14px rgba(0, 0, 0, 0.14);
+    }
+
+    .dark {
+      --background: oklch(0.145 0 0);
+      --foreground: oklch(0.985 0 0);
+      --secondary: oklch(0.245 0 0);
+      --muted-foreground: oklch(0.708 0 0);
+      --border: oklch(1 0 0 / 10%);
+      --surface-subtle: oklch(0.175 0 0);
+      --emerald: oklch(0.723 0.175 152);
+      --grid-line: oklch(1 0 0 / 6.5%);
+      --window-border: rgba(255, 255, 255, 0.13);
+      --window-shadow:
+        0 2px 8px rgba(0, 0, 0, 0.38),
+        0 26px 56px -14px rgba(0, 0, 0, 0.72);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 1280px;
+      height: 760px;
+      overflow: hidden;
+      background: transparent;
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .canvas {
+      width: 1280px;
+      height: 760px;
+      background: var(--background);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .top-bar {
+      height: 62px;
+      padding: 0 28px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .top-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 9999px;
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--secondary);
+      color: var(--foreground);
+    }
+
+    .pill .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: var(--emerald);
+    }
+
+    .bar-title {
+      font-size: 15.5px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .bar-meta {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--muted-foreground);
+    }
+
+    .stage {
+      flex: 1;
+      padding: 20px 26px 22px;
+      background-color: var(--surface-subtle);
+      background-image: radial-gradient(var(--grid-line) 1px, transparent 1px);
+      background-size: 20px 20px;
+      display: grid;
+      grid-template-columns: 350px 1fr;
+      gap: 22px;
+      align-items: stretch;
+    }
+
+    .pane {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 2px;
+    }
+
+    .pane-title {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .pane-sub {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--muted-foreground);
+    }
+
+    .window-frame {
+      flex: 1;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--window-border);
+      box-shadow: var(--window-shadow);
+      background: var(--background);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 0;
+    }
+
+    .window-frame.ui-shot {
+      align-items: flex-start;
+    }
+
+    .window-frame.ui-shot img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .window-frame.pdf-sheet {
+      background: #ffffff;
+      padding: 10px;
+    }
+
+    .window-frame.pdf-sheet img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    .tag-strip {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 6px;
+      padding-top: 2px;
+      flex-shrink: 0;
+    }
+
+    .tag-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      white-space: nowrap;
+    }
+
+    .tag-chip strong {
+      color: var(--foreground);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="canvas">
+    <header class="top-bar">
+      <div class="top-left">
+        <span class="pill"><span class="dot"></span>v0.3.10 FLAGSHIP</span>
+        <span class="bar-title">Gerber 一键导出工作台 V2 &amp; 大厂级制板工艺图套件</span>
+      </div>
+      <span class="bar-meta">10L HDI 实板直出 · 21 组钻孔对均衡排布 · 自适应图框 · 矢量 FAB_DRAWING.pdf</span>
+    </header>
+    <main class="stage">
+      <div class="pane">
+        <div class="pane-head">
+          <span class="pane-title">01 · Gerber 一键导出工作台</span>
+          <span class="pane-sub">DFM 自检 · 分步管线</span>
+        </div>
+        <div class="window-frame ui-shot">
+          <img id="shot-qe" alt="BoomFlow Gerber 一键导出工作台 V2 实机界面" />
+        </div>
+      </div>
+
+      <div class="pane">
+        <div class="pane-head">
+          <span class="pane-title">02 · 实板直出矢量制板工艺图（Allegro 17.2 原生 pdf_out）</span>
+          <span class="pane-sub">607 × 434 mm · 1.40:1 ISO 比例</span>
+        </div>
+        <div class="window-frame pdf-sheet">
+          <img id="shot-pdf" alt="BoomFlow 自动生成的 10 层 HDI 制板工艺图矢量 PDF 实拍" />
+        </div>
+        <div class="tag-strip">
+          <span class="tag-chip"><strong>Zone A</strong> 1:1 板框与公差标注</span>
+          <span class="tag-chip"><strong>Zone B</strong> 三色 Shape 叠层/叠孔 + 叠层表</span>
+          <span class="tag-chip"><strong>Zone C</strong> 21 组 HDI 钻孔 11+10 网格</span>
+          <span class="tag-chip"><strong>Zone D/E</strong> IPC-6012 规范 + 贴边标题栏</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const theme = params.get("theme") === "dark" ? "dark" : "light";
+    if (theme === "dark") document.documentElement.classList.add("dark");
+    const screens = params.get("screens") || "./screens";
+    document.getElementById("shot-qe").src = `${screens}/quick-export-${theme}.png`;
+    document.getElementById("shot-pdf").src = `${screens}/fab-drawing-real.png`;
+  </script>
+</body>
+</html>
