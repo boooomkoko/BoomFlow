@@ -477,7 +477,11 @@ fn build_cadence_installation(
     let root_path = Path::new(&normalized_root);
     let allegro_exe = first_existing_relative_file(
         root_path,
-        &[&["tools", "bin", "allegro.exe"], &["allegro.exe"]],
+        &[
+            &["tools", "bin", "allegro.exe"],
+            &["tools", "pcb", "bin", "allegro.exe"],
+            &["allegro.exe"],
+        ],
     );
     let capture_exe = first_existing_relative_file(
         root_path,
@@ -731,6 +735,12 @@ fn add_allegro_candidates_from_root(root_path: &str, target: &mut BTreeSet<Strin
     let root = PathBuf::from(&normalized_root);
     push_candidate(root.join("allegro.exe"));
     push_candidate(root.join("tools").join("bin").join("allegro.exe"));
+    push_candidate(
+        root.join("tools")
+            .join("pcb")
+            .join("bin")
+            .join("allegro.exe"),
+    );
 
     for child_name in try_read_directory_names(&normalized_root) {
         let lower = child_name.to_lowercase();
@@ -738,6 +748,13 @@ fn add_allegro_candidates_from_root(root_path: &str, target: &mut BTreeSet<Strin
             push_candidate(
                 root.join(&child_name)
                     .join("tools")
+                    .join("bin")
+                    .join("allegro.exe"),
+            );
+            push_candidate(
+                root.join(&child_name)
+                    .join("tools")
+                    .join("pcb")
                     .join("bin")
                     .join("allegro.exe"),
             );
@@ -1446,6 +1463,55 @@ mod tests {
         let entries: Vec<&str> = isolated.split(';').collect();
         assert!(entries.contains(&r"C:\Cadence\SPB_16.6\tools\tcltk\8.4\bin"));
         assert!(!entries.iter().any(|e| e.contains("SPB_17.2")));
+    }
+
+    #[test]
+    fn recognizes_spb_166_tools_pcb_bin_allegro_exe() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("boomflow-spb166-pcb-bin-{stamp}"));
+        let spb166 = base.join("SPB_16.6");
+        let exe166 = spb166
+            .join("tools")
+            .join("pcb")
+            .join("bin")
+            .join("allegro.exe");
+        let cap166 = spb166.join("tools").join("capture").join("capture.exe");
+
+        fs::create_dir_all(exe166.parent().unwrap()).unwrap();
+        fs::create_dir_all(cap166.parent().unwrap()).unwrap();
+        fs::write(&exe166, b"").unwrap();
+        fs::write(&cap166, b"").unwrap();
+
+        let settings = SettingsState {
+            cadence_root: normalize_windows_path(spb166.to_string_lossy()),
+            ..SettingsState::default()
+        };
+
+        let env166 = resolve_cadence_env(&settings, None);
+        assert!(env166.detected);
+        assert!(env166.has_allegro);
+        assert!(paths_equal_ignore_case(
+            &env166.allegro_exe,
+            &exe166.to_string_lossy()
+        ));
+        assert!(env166.installations.iter().any(|inst| {
+            paths_equal_ignore_case(&inst.root, &spb166.to_string_lossy()) && inst.has_allegro
+        }));
+
+        let detected = discover_allegro_executables(&AutoDetectPayload {
+            preferred_path: Some(normalize_windows_path(spb166.to_string_lossy())),
+            timeout_ms: None,
+        });
+        assert!(detected.found);
+        assert!(paths_equal_ignore_case(
+            &detected.path,
+            &exe166.to_string_lossy()
+        ));
+
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

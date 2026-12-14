@@ -2,8 +2,8 @@ procedure( boomflow_ensure_runtime_loaded()
 	unless(boundp('boomflow_global)
 		defvar(boomflow_global ncons(nil))
 	)
-	unless(boomflow_global->InstallPath
-		boomflow_global->InstallPath = getWorkingDir()
+	unless(boomflow_global->InstallPath && boomflow_global->InstallPath != ""
+		boomflow_global->InstallPath = axlOSSlash(getWorkingDir())
 	)
 	unless(boomflow_global->RuntimeLoaded
 		boomflow_global->RuntimeLoaded = t
@@ -153,23 +153,39 @@ procedure( boomflow_about_CB(form)
 	)
 )
 
-procedure( boomflow_menu_load(@optional window timerId_lj elapsedTime)
-prog((port menuexit menuList tt menuListch chlist file line offset)
-	file = axlTempFile()
-	axlUIMenuDump(file)
-	port = infile(file)
-	menuexit = nil
-	while(gets(line port)
-		when(rexMatchp("\\[Tool About\\]" line)
-			menuexit = t
-		)
+procedure( boomflow_menu_load(@optional window timerId elapsedTime)
+prog((port menuexit menuList file line offset attempts)
+	unless(boundp('boomflow_global)
+		defvar(boomflow_global ncons(nil))
 	)
-	close(port)
-	deleteFile(file)
-	if(menuexit then
+	when(timerId
+		boomflow_global->MenuTimerId = nil
+	)
+	unless(boomflow_bridge_function_defined('axlUIMenuDump) && boomflow_bridge_function_defined('axlUIMenuFind) && boomflow_bridge_function_defined('axlUIMenuInsert)
+		return(nil)
+	)
+	file = axlTempFile()
+	errset(axlUIMenuDump(file))
+	port = if(file && isFile(file) then infile(file) else nil)
+	menuexit = nil
+	when(port
+		while(gets(line port)
+			when(rexMatchp("boomflow_about_show" line) || rexMatchp("\\[Tool About\\]" line)
+				menuexit = t
+			)
+		)
+		close(port)
+	)
+	when(file && isFile(file)
+		deleteFile(file)
+	)
+	when(menuexit
+		when(boomflow_global->MenuTimerId && boomflow_bridge_function_defined('axlUIWTimerRemove)
+			errset(axlUIWTimerRemove(boomflow_global->MenuTimerId) t)
+			boomflow_global->MenuTimerId = nil
+		)
+		boomflow_global->MenuLoadAttempts = 0
 		return(t)
-	else
-		timerId = axlUIWTimerAdd(nil 5000 t 'boomflow_menu_load)
 	)
 	menuList = '(
 		(popup "&BoomFlow")
@@ -179,37 +195,23 @@ prog((port menuexit menuList tt menuListch chlist file line offset)
 			("[Tool About]" "skill boomflow_about_show")
 		(end)
 	)
-	chlist = '(
-		"&BoomFlow" "\274\270\302\245\277\306\274\274"
-		"[Working Directory]" "[\344\257\300\300\304\277\302\274]"
-		"[Clean Directory]" "[\307\345\300\355\304\277\302\274]"
-		"[Tool About]" "[\271\330\323\332]"
-	)
-	offset = "-1"
-	when(axlVersion('version) < 17
-		menuListch = nil
-		foreach(n0 menuList
-			tt = member(car(n0) chlist)
-			tt0 = member(cadr(n0) chlist)
-			if(tt then
-				menuListch = cons(list(cadr(tt) cadr(n0)) menuListch)
-			else
-				if(tt0 then
-					menuListch = cons(list(car(n0) cadr(tt0)) menuListch)
-				else
-					menuListch = cons(n0 menuListch)
-				)
-			)
+	offset = if(axlVersion('version) < 17 then 100 else -1)
+	if(axlUIMenuFind(nil offset) then
+		axlUIMenuInsert(nil menuList)
+	else
+		when(offset != -1 && axlUIMenuFind(nil -1)
+			axlUIMenuInsert(nil menuList)
 		)
-		menuList = reverse(menuListch)
-		offset = "100"
-		file = axlTempFile()
-		axlUIMenuDump(file)
-		axlUIMenuLoad(file)
-		deleteFile(file)
 	)
-	axlUIMenuFind(nil readstring(offset))
-	axlUIMenuInsert(nil menuList)
+	; Allegro 启动阶段打开设计时可能重置菜单栏，最多有限次复检，避免死循环与第三方插件菜单冲突
+	attempts = if(timerId then or(boomflow_global->MenuLoadAttempts 0) + 1 else 0)
+	boomflow_global->MenuLoadAttempts = attempts
+	when(attempts < 6 && boomflow_bridge_function_defined('axlUIWTimerAdd)
+		unless(boomflow_global->MenuTimerId
+			boomflow_global->MenuTimerId = axlUIWTimerAdd(nil 5000 t 'boomflow_menu_load)
+		)
+	)
+	return(t)
 )
 )
 procedure( boomflow_Clean()
@@ -1053,35 +1055,161 @@ procedure( boomflow_cmd_entry()
 	)
 	t
 )
-procedure( boomflow_int()
-prog((file port InstallPath tt)
-	unless(boundp('boomflow_global)
-		defvar(boomflow_global ncons(nil))
+procedure( boomflow_strip_quotes(raw)
+let((s len)
+	s = if(stringp(raw) then raw else "")
+	len = strlen(s)
+	while(len > 0 && member(substring(s 1 1) '(" " "\t" "\r" "\n" "\""))
+		s = if(len <= 1 then "" else substring(s 2 len - 1))
+		len = strlen(s)
 	)
-	InstallPath = nil
+	while(len > 0 && member(substring(s len 1) '(" " "\t" "\r" "\n" "\""))
+		s = if(len <= 1 then "" else substring(s 1 len - 1))
+		len = strlen(s)
+	)
+	s
+)
+)
+procedure( boomflow_install_path_from_script(rawPath)
+prog((p lower parts root)
+	p = boomflow_strip_quotes(rawPath)
+	when(p == ""
+		return(nil)
+	)
+	p = axlOSSlash(p)
+	lower = lowerCase(p)
+	parts = parseString(p "/\\")
+	root = nil
+	cond(
+		(or(
+			rexMatchp("/cadence/allegro/boomflow_bridge\\.il$" lower)
+			rexMatchp("/cadence/allegro/boomflow_bridge\\.ile$" lower)
+			rexMatchp("/cadence/allegro/boomflow_bridge\\.eil$" lower)
+		)
+			when(length(parts) >= 4
+				root = buildString(reverse(cdddr(reverse(parts))) "/")
+			)
+		)
+		(or(
+			rexMatchp("/cadence/boomflow_bridge\\.il$" lower)
+			rexMatchp("/cadence/boomflow_bridge\\.ile$" lower)
+			rexMatchp("/cadence/boomflow_bridge\\.eil$" lower)
+		)
+			when(length(parts) >= 3
+				root = buildString(reverse(cddr(reverse(parts))) "/")
+			)
+		)
+		(t
+			when(length(parts) >= 3
+				root = buildString(reverse(cddr(reverse(parts))) "/")
+			)
+		)
+	)
+	when(root && root != "" && substring(p 1 1) == "/" && substring(root 1 1) != "/"
+		root = strcat("/" root)
+	)
+	if(root && root != "" && isDir(strcat(root "/Cadence")) then
+		return(root)
+	else
+		return(nil)
+	)
+)
+)
+procedure( boomflow_extract_load_path_from_line(line)
+prog((trimmed lower rest semi q1 q2 cand candLower)
+	unless(stringp(line)
+		return(nil)
+	)
+	trimmed = boomflow_strip_quotes(line)
+	when(trimmed == "" || substring(trimmed 1 1) == ";"
+		return(nil)
+	)
+	lower = lowerCase(line)
+	unless(or(
+		rexMatchp("boomflow_bridge\\.il" lower)
+		rexMatchp("boomflow_bridge\\.ile" lower)
+		rexMatchp("boomflow_bridge\\.eil" lower)
+	)
+		return(nil)
+	)
+	; 按双引号边界提取路径，保留目录中的空格与括号（如 D:/Program Files/BoomFlow）
+	rest = line
+	while(rest && rest != ""
+		q1 = nindex(rest "\"")
+		semi = nindex(rest ";")
+		when(semi && (!q1 || semi < q1)
+			return(nil)
+		)
+		unless(q1
+			return(nil)
+		)
+		rest = if(q1 >= strlen(rest) then "" else substring(rest q1 + 1 strlen(rest) - q1))
+		q2 = nindex(rest "\"")
+		unless(q2
+			return(nil)
+		)
+		cand = if(q2 <= 1 then "" else substring(rest 1 q2 - 1))
+		when(cand != ""
+			candLower = lowerCase(cand)
+			when(or(
+				rexMatchp("boomflow_bridge\\.il$" candLower)
+				rexMatchp("boomflow_bridge\\.ile$" candLower)
+				rexMatchp("boomflow_bridge\\.eil$" candLower)
+			)
+				return(cand)
+			)
+		)
+		rest = if(q2 >= strlen(rest) then "" else substring(rest q2 + 1 strlen(rest) - q2))
+	)
+	return(nil)
+)
+)
+procedure( boomflow_resolve_install_path(@optional loadedScriptPath)
+prog((installPath tt file port line cand resolved)
+	; 1) 优先从 load 时的当前脚本路径（get_filename(piport)）直接推导，不受空格/括号/多份 ilinit 影响
+	when(stringp(loadedScriptPath) && loadedScriptPath != ""
+		installPath = boomflow_install_path_from_script(loadedScriptPath)
+		when(installPath
+			return(installPath)
+		)
+	)
+	; 2) 兜底遍历 getSkillPath() 中所有 allegro.ilinit（避免第三方插件多 ilinit 时只读首份）
 	tt = setof(x0 getSkillPath() (isFile(strcat(x0 "/allegro.ilinit")) == t))
-	when(tt
-			file = strcat(axlOSSlash(car(tt)) "/allegro.ilinit")
+	foreach(dir tt
+		unless(installPath
+			file = strcat(axlOSSlash(dir) "/allegro.ilinit")
 			port = infile(file)
-			while(gets(n0 port)
-				when(rexMatchp("load.*boomflow_bridge.il\")+" n0)
-					InstallPath = axlOSSlash(cadr(parseString(n0 " ()\t\n\"")))
-					if(rexMatchp("/Cadence/allegro/boomflow_bridge.il$" InstallPath) then
-						InstallPath = buildString(reverse(cdddr(reverse(parseString(InstallPath "/\\")))) "/")
-					else
-						if(rexMatchp("/Cadence/boomflow_bridge.il$" InstallPath) then
-							InstallPath = buildString(reverse(cddr(reverse(parseString(InstallPath "/\\")))) "/")
-						else
-							InstallPath = car(axlDMFileParts(InstallPath))
-							InstallPath = buildString(reverse(cdr(reverse(parseString(InstallPath "/\\")))) "/")
+			when(port
+				while(gets(line port)
+					cand = boomflow_extract_load_path_from_line(line)
+					when(cand
+						resolved = boomflow_install_path_from_script(cand)
+						when(resolved
+							installPath = resolved
 						)
 					)
 				)
+				close(port)
 			)
-			close(port)
+		)
 	)
-	unless(InstallPath
-		InstallPath = getWorkingDir()
+	when(installPath && installPath != ""
+		return(installPath)
+	)
+	return(axlOSSlash(getWorkingDir()))
+)
+)
+procedure( boomflow_int(@optional loadedScriptPath)
+prog((InstallPath)
+	unless(boundp('boomflow_global)
+		defvar(boomflow_global ncons(nil))
+	)
+	when(stringp(loadedScriptPath) && loadedScriptPath != ""
+		boomflow_global->ScriptPath = boomflow_strip_quotes(loadedScriptPath)
+	)
+	InstallPath = boomflow_resolve_install_path(or(loadedScriptPath boomflow_global->ScriptPath))
+	unless(InstallPath && InstallPath != ""
+		InstallPath = axlOSSlash(getWorkingDir())
 	)
 	boomflow_global->InstallPath = InstallPath
 	boomflow_global->RuntimeLoaded = t
@@ -1104,4 +1232,19 @@ let((tt file port)
 		)
 	)
 )
-boomflow_int()
+let((bfLoadedPath bfRet bfSimplified)
+	bfLoadedPath = nil
+	when(boundp('piport) && piport
+		bfRet = errset(get_filename(piport))
+		when(bfRet && stringp(car(bfRet))
+			bfLoadedPath = boomflow_strip_quotes(car(bfRet))
+			when(bfLoadedPath != "" && boomflow_bridge_function_defined('simplifyFilename)
+				bfSimplified = errset(simplifyFilename(bfLoadedPath))
+				when(bfSimplified && stringp(car(bfSimplified)) && isFile(boomflow_strip_quotes(car(bfSimplified)))
+					bfLoadedPath = boomflow_strip_quotes(car(bfSimplified))
+				)
+			)
+		)
+	)
+	boomflow_int(bfLoadedPath)
+)
