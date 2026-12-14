@@ -2921,11 +2921,19 @@ pub fn build_fabrication_readme(
         payload.fab_preset.to_ascii_uppercase()
     ));
     out.push_str(&format!(
-        "Via Soldermask    : {}\r\n\r\n",
+        "Via Soldermask    : {}\r\n",
         if payload.include_via_soldermask {
             "Per Padstack Definition (Untented where defined)"
         } else {
             "All Vias Tented (Covered with Soldermask)"
+        }
+    ));
+    out.push_str(&format!(
+        "Silkscreen RefDes : {}\r\n\r\n",
+        if payload.include_ref_des_in_silk {
+            "Included (REF DES/SILKSCREEN_TOP & BOTTOM)"
+        } else {
+            "Excluded (Package & Board Silkscreen Only)"
         }
     ));
 
@@ -4005,5 +4013,14 @@ SUMMARY:
         assert!(txt.contains("TOP -> L2"));
         assert!(txt.contains("LASER"));
         assert!(txt.contains("Stacked Microvia Combinations Detected: 4"));
+        assert!(txt.contains("Silkscreen RefDes : Included (REF DES/SILKSCREEN_TOP & BOTTOM)"));
+
+        let mut payload_no_refdes = payload;
+        payload_no_refdes.include_ref_des_in_silk = false;
+        let txt_no_refdes =
+            build_fabrication_readme(&ctx, &payload_no_refdes, "MILLIMETERS", 4, 4, &[]);
+        assert!(
+            txt_no_refdes.contains("Silkscreen RefDes : Excluded (Package & Board Silkscreen Only)")
+        );
     }
 }

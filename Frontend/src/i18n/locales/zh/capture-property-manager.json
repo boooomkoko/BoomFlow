@@ -129,5 +129,5 @@
   "bomCopiedToast": "已复制 {{rows}} 行 BOM 到剪贴板，可直接粘贴到 Excel",
   "bomExportSuccess": "已导出 {{rows}} 行 BOM",
   "bomExportFailed": "导出 BOM 失败：{{message}}",
-  "bomOpenFile": "打开文件"
+  "bomOpenFolder": "打开目录"
 }

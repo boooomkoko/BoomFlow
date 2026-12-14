@@ -171,6 +171,20 @@ export function ExportConfigPanel({
     [camFilms, disabledSet]
   );
 
+  const handleToggleRefDesInSilk = (next: boolean) => {
+    const patch: Partial<QuickExportUiConfig> = {
+      includeRefDesInSilk: next,
+      activePreset: "custom"
+    };
+    if (config.filmMode === "rebuild" && config.steps.gerber && !config.steps.setGerber) {
+      patch.steps = {
+        ...config.steps,
+        setGerber: true
+      };
+    }
+    onPatchConfig(patch);
+  };
+
   const handleToggleFilm = (filmName: string, enabled: boolean) => {
     const next = new Set(config.disabledFilms);
     if (enabled) {
@@ -933,6 +947,14 @@ export function ExportConfigPanel({
               <span>{t("engineering.title")}</span>
             </div>
             <div className="flex items-center gap-1.5">
+              {!config.includeRefDesInSilk && config.filmMode !== "keep_existing" && (
+                <Badge
+                  variant="outline"
+                  className="h-4 border-amber-500/40 bg-amber-500/10 px-1.5 text-[10px] text-amber-700 dark:text-amber-300"
+                >
+                  {t("engineering.refDesOffBadge")}
+                </Badge>
+              )}
               <Badge variant="secondary" className="h-4 px-1.5 font-mono text-[10px]">
                 {config.outlineClass} ·{" "}
                 {config.gerberFormat === "auto"
@@ -1155,8 +1177,8 @@ export function ExportConfigPanel({
                 id="qe-silk-refdes"
                 label={t("engineering.includeRefDesInSilk")}
                 checked={config.includeRefDesInSilk}
-                disabled={disabled}
-                onChange={(v) => onPatchConfig({ includeRefDesInSilk: v })}
+                disabled={disabled || config.filmMode === "keep_existing"}
+                onChange={handleToggleRefDesInSilk}
               />
               <OptionSwitchRow
                 id="qe-via-mask"
@@ -1252,6 +1274,14 @@ export function ExportConfigPanel({
               <span>{t("films.title")}</span>
             </div>
             <div className="flex items-center gap-1.5">
+              {!config.includeRefDesInSilk && config.filmMode !== "keep_existing" && (
+                <Badge
+                  variant="outline"
+                  className="h-4 border-amber-500/40 bg-amber-500/10 px-1.5 text-[10px] text-amber-700 dark:text-amber-300"
+                >
+                  {t("engineering.refDesOffBadge")}
+                </Badge>
+              )}
               <Badge variant="secondary" className="h-4 px-1.5 font-mono text-[10px]">
                 {t("films.summary", { enabled: enabledCamCount, total: camFilms.length })}
               </Badge>

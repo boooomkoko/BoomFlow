@@ -201,6 +201,10 @@
   font-family: var(--font-sans);
 }
 
+[data-sonner-toaster].toaster [data-sonner-toast]:not([data-visible="false"]) {
+  pointer-events: auto;
+}
+
 [data-sonner-toast][data-styled="true"].cn-toast {
   font-family: var(--font-sans);
   border-radius: revert-layer;

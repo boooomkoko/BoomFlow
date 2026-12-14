@@ -157,12 +157,17 @@ pub async fn write_binary_file(path: String, bytes: Vec<u8>) -> CommandResult<()
 #[tauri::command]
 pub async fn open_local_path(payload: Value) -> CommandResult<()> {
     run_blocking_command(move || {
-        let target = string_field(&payload, "path", "");
+        let raw_target = string_field(&payload, "path", "");
+        let target = system::normalize_windows_path(&raw_target);
         if target.is_empty() || !Path::new(&target).exists() {
             return Err(CommandError::new(
                 "PATH_NOT_FOUND",
                 "Target file or directory does not exist.",
-                target,
+                if target.is_empty() {
+                    raw_target
+                } else {
+                    target
+                },
             ));
         }
         #[cfg(windows)]

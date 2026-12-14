@@ -129,5 +129,5 @@
   "bomCopiedToast": "Copied {{rows}} BOM row(s) to clipboard (Excel TSV)",
   "bomExportSuccess": "Exported {{rows}} BOM row(s)",
   "bomExportFailed": "BOM export failed: {{message}}",
-  "bomOpenFile": "Open File"
+  "bomOpenFolder": "Open Folder"
 }

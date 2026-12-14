@@ -607,7 +607,12 @@ export function CaptureBomExportDialog({
       persistPrefs({ outputDir: selected });
     }
 
-    const filePath = `${targetDir.replace(/[\\/]+$/, "")}/${fileName}`.replace(/\\/g, "/");
+    const cleanDir = targetDir.replace(/[\\/]+$/, "");
+    const openDir = (/^[A-Za-z]:$/.test(cleanDir) ? `${cleanDir}\\` : cleanDir).replace(
+      /\//g,
+      "\\"
+    );
+    const filePath = `${cleanDir}/${fileName}`.replace(/\\/g, "/");
 
     setExporting(true);
     try {
@@ -632,9 +637,11 @@ export function CaptureBomExportDialog({
       toast.success(t("bomExportSuccess", { rows: displayRows.length }), {
         description: filePath,
         action: {
-          label: t("bomOpenFile"),
+          label: t("bomOpenFolder"),
           onClick: () => {
-            void boomflowApi.openLocalPath({ path: filePath }).catch(() => {});
+            void boomflowApi.openLocalPath({ path: openDir }).catch((error) => {
+              toast.error(getErrorMessage(error));
+            });
           }
         }
       });

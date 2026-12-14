@@ -207,6 +207,7 @@
       "keep_existing": "保留板卡已有胶片（不删除）"
     },
     "includeRefDesInSilk": "丝印层包含元件位号 (REF DES/SILKSCREEN)",
+    "refDesOffBadge": "丝印不含位号",
     "includeViaSoldermask": "过孔阻焊遵循焊盘定义（关闭 = 强制全过孔盖油）",
     "includeOutlineInAllFilms": "各制造层均叠加板框与挖槽轮廓",
     "includeBoardPaste": "钢网层叠加 BOARD GEOMETRY/PASTEMASK",

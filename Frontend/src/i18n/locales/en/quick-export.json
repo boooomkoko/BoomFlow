@@ -207,6 +207,7 @@
       "keep_existing": "Keep existing board films (Non-destructive)"
     },
     "includeRefDesInSilk": "Include RefDes in Silkscreen (REF DES/SILKSCREEN)",
+    "refDesOffBadge": "No Silk RefDes",
     "includeViaSoldermask": "Follow padstack via soldermask (Off = Tent all vias)",
     "includeOutlineInAllFilms": "Include board outline & cutout on every CAM film",
     "includeBoardPaste": "Include BOARD GEOMETRY/PASTEMASK on paste films",
