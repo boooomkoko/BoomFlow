@@ -170,6 +170,7 @@ export interface ResourceUpdateStatus {
   autoDownload?: boolean;
   autoApplyOnNextStart?: boolean;
   devMode?: boolean;
+  portableMode?: boolean;
   usingPackagedResources?: boolean;
   canCheck?: boolean;
   canDownload?: boolean;

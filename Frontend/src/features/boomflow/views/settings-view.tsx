@@ -663,8 +663,14 @@ export function SettingsView() {
                   <FieldDescription>
                     {resolveResourceUpdatePhaseLabel(resourceUpdateStatus, t)}
                     {resourceUpdateStatus?.devMode ? ` · ${t("devBuild")}` : ""}
+                    {resourceUpdateStatus?.portableMode ? ` · ${t("portableBuild")}` : ""}
                     {resourceUpdateStatus?.message ? ` · ${resourceUpdateStatus.message}` : ""}
                   </FieldDescription>
+                  {resourceUpdateStatus?.portableMode ? (
+                    <FieldDescription className="text-xs">
+                      {t("portableUpdateHint")}
+                    </FieldDescription>
+                  ) : null}
                   {resourceUpdateStatus?.lastError ? (
                     <FieldDescription className="text-xs text-destructive">
                       {resourceUpdateStatus.lastError}
@@ -725,21 +731,40 @@ export function SettingsView() {
                   >
                     {t("checkForUpdates")}
                   </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => void downloadResourceUpdate()}
-                    disabled={resourceUpdateBusy || !bridgeAvailable || !resourceUpdateStatus?.canDownload}
-                  >
-                    {t("downloadUpdate")}
-                  </Button>
-                  <Button
-                    type="button"
-                    onClick={() => void applyResourceUpdate()}
-                    disabled={resourceUpdateBusy || !bridgeAvailable || !resourceUpdateStatus?.canApply}
-                  >
-                    {t("applyRestart")}
-                  </Button>
+                  {resourceUpdateStatus?.portableMode ? (
+                    resourceUpdateStatus.availableVersion && resourceUpdateStatus.releaseUrl ? (
+                      <Button
+                        type="button"
+                        onClick={() => {
+                          const url = resourceUpdateStatus.releaseUrl;
+                          if (!url) return;
+                          void boomflowApi.openExternalUrl(url).catch(() => {
+                            toast.error(t("openChangelogFailed"));
+                          });
+                        }}
+                      >
+                        {t("downloadPortablePackage")}
+                      </Button>
+                    ) : null
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void downloadResourceUpdate()}
+                        disabled={resourceUpdateBusy || !bridgeAvailable || !resourceUpdateStatus?.canDownload}
+                      >
+                        {t("downloadUpdate")}
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => void applyResourceUpdate()}
+                        disabled={resourceUpdateBusy || !bridgeAvailable || !resourceUpdateStatus?.canApply}
+                      >
+                        {t("applyRestart")}
+                      </Button>
+                    </>
+                  )}
                 </div>
               </FieldSet>
             </FieldGroup>
@@ -761,8 +786,13 @@ export function SettingsView() {
                   />
                   <div>
                     <div className="text-lg font-semibold">BoomFlow</div>
-                    <div className="text-muted-foreground text-sm">
-                      {t("version")} {resourceUpdateStatus?.currentVersion || "-"}
+                    <div className="flex items-center gap-1.5 text-muted-foreground text-sm">
+                      <span>{t("version")} {resourceUpdateStatus?.currentVersion || "-"}</span>
+                      {resourceUpdateStatus?.portableMode ? (
+                        <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
+                          {t("portableBuild")}
+                        </Badge>
+                      ) : null}
                     </div>
                   </div>
                 </div>

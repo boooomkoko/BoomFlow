@@ -6,14 +6,14 @@ use std::{
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::{
     bridge,
     error::{CommandError, CommandResult},
     lcsc,
     models::{AutoDetectPayload, CadenceInstallation, InstallResult, SettingsState},
-    settings, system,
+    portable, settings, system,
 };
 
 const INSTALLED_CADENCE_HOOKS_FILE: &str = "installed_cadence_hooks.json";
@@ -41,12 +41,24 @@ fn default_app_data_dir() -> Option<PathBuf> {
         .map(|base| PathBuf::from(base).join(BOOMFLOW_BUNDLE_ID))
 }
 
+fn resolve_cleanup_app_data_dir(install_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = install_dir {
+        if let Some(portable_data) = portable::portable_data_dir_for_root(dir) {
+            return Some(portable_data);
+        }
+    }
+    if let Some(portable_root) = portable::portable_root() {
+        return Some(portable_root.join(portable::PORTABLE_DATA_DIR_NAME));
+    }
+    default_app_data_dir()
+}
+
 fn record_installed_cadence_hooks(
     app: &AppHandle,
     ilinit_paths: &[String],
     capture_autoload_paths: &[String],
 ) {
-    let Ok(app_data_dir) = app.path().app_data_dir() else {
+    let Ok(app_data_dir) = portable::app_data_dir(app) else {
         return;
     };
     let manifest_path = app_data_dir.join(INSTALLED_CADENCE_HOOKS_FILE);
@@ -1053,7 +1065,11 @@ pub fn run_uninstall_cleanup(install_dir: Option<&Path>) -> UninstallCleanupSumm
     // 1) 若存在因异常退出遗留的 Allegro UI Guard 快照，先尝试恢复注册表与 ini/geo
     lcsc::allegro_builder::recover_pending_allegro_ui_state();
 
-    let app_data_dir = default_app_data_dir();
+    let fallback_install_dir = install_dir
+        .map(Path::to_path_buf)
+        .or_else(portable::portable_root);
+    let effective_install_dir = fallback_install_dir.as_deref();
+    let app_data_dir = resolve_cleanup_app_data_dir(effective_install_dir);
     let mut ilinit_candidates = Vec::new();
     let mut capture_autoload_files = Vec::new();
     let mut discovery_paths = Vec::new();
@@ -1130,7 +1146,7 @@ pub fn run_uninstall_cleanup(install_dir: Option<&Path>) -> UninstallCleanupSumm
         app_data_dir.as_deref(),
         &temp_dir,
         Some(public_bridge_dir.as_path()),
-        install_dir,
+        effective_install_dir,
     )
 }
 
@@ -1295,6 +1311,18 @@ mod tests {
         assert!(!public_dir.exists());
         assert!(!olblck.exists());
         assert!(!manifest.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cleanup_prefers_portable_data_dir_when_install_dir_has_portable_marker() {
+        let root = unique_temp_dir("portable-cleanup-dir");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(".portable"), "portable").unwrap();
+
+        let resolved = resolve_cleanup_app_data_dir(Some(&root));
+        assert_eq!(resolved, Some(root.join("data")));
 
         let _ = fs::remove_dir_all(&root);
     }

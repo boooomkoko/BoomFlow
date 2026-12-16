@@ -510,13 +510,7 @@ fn write_skill_for_allegro(path: &Path, text: &str, source_was_utf8: bool) -> Co
 }
 
 fn custom_skills_root(app: &AppHandle) -> CommandResult<PathBuf> {
-    let base = app.path().app_data_dir().map_err(|error| {
-        CommandError::new(
-            "APP_DATA_DIR_UNAVAILABLE",
-            "App data directory is unavailable.",
-            error.to_string(),
-        )
-    })?;
+    let base = crate::portable::app_data_dir(app)?;
     let dir = base.join("custom_skills");
     fs::create_dir_all(&dir).map_err(|error| {
         CommandError::new(

@@ -234,6 +234,9 @@ pub struct ResourceUpdateStatus {
     pub dev_mode: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub portable_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub using_packaged_resources: Option<bool>,
     pub can_check: bool,
     pub can_download: bool,

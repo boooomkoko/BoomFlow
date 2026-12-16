@@ -40,8 +40,9 @@ git push origin main v0.1.15
 ```
 
 工作流会自动上传：
-- `BoomFlow_<version>_x64-setup.exe`
+- `BoomFlow_<version>_x64-setup.exe`（Windows 安装版）
 - `BoomFlow_<version>_x64-setup.exe.sig`
+- `BoomFlow_<version>_x64-portable.zip`（Windows 免安装便携版，配置与 WebView2 数据存于同级 `data/` 目录；与安装版共用双源检查更新，但检测到新版后跳转 GitHub Releases 手动下载替换，自托管 OTA 服务端不托管便携版更新包，也不自动触发 NSIS 安装）
 - `latest.json`（Tauri v2 标准静态清单，客户端默认拉取此文件）
 
 ---
@@ -58,8 +59,9 @@ git push origin main v0.1.15
 
 在 `Frontend/` 下可使用：
 
-- `npm run build:desktop`：开源默认构建（明文 `Cadence/` + 原生 `boomflow_bridge_server.exe`，无需安装 Cadence）
-- `npm run build:desktop:signed`：开源明文构建 + 交互式版本同步与本地私钥签名（生成 `.sig`）
+- `npm run build:desktop`：开源默认构建（明文 `Cadence/` + 原生 `boomflow_bridge_server.exe`，同时产出 NSIS 安装包与免安装便携版 ZIP，无需安装 Cadence）
+- `npm run build:desktop:signed`：开源明文构建 + 交互式版本同步与本地私钥签名（同时产出带 `.sig` 签名的 NSIS 安装包与便携版 ZIP）
+- `npm run build:desktop:portable`：仅基于当前已编译产物重新打包便携版目录与 ZIP
 - `npm run publish:desktop-ota`：自动识别 `*-setup.exe + .sig` 并推送到私有 `Backend/` OTA 服务
 
 构建指向私有 OTA 服务的客户端时，只需在编译/运行时设置：

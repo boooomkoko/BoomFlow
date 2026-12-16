@@ -521,10 +521,22 @@ fn write_symbol_graphic(xml: &mut String, graphic: &SymbolGraphic, caps: &OlbXsd
     }
 }
 
-fn write_symbol_pin(xml: &mut String, pin: &SymbolPinIr, position: usize, caps: &OlbXsdCaps) {
+/// OrCAD Capture native pin lengths in 10-mil internal units:
+/// - Default `Line` (Long, `IsLong=1`): 30 (300 mil = 3 grid steps), matching native
+///   `MicroController.olb` / `Connector.olb` / `Amplifier.olb` / `Gate.olb` libraries.
+/// - Compact `Short` (`IsLong=0`): 10 (100 mil = 1 grid step), matching native `Discrete.olb`
+///   2-4 pin passives/discretes (`R`, `CAP`, `INDUCTOR`, `DIODE`, `MOSFET`).
+pub(crate) const ORCAD_LONG_PIN_LEN: i32 = 30;
+pub(crate) const ORCAD_SHORT_PIN_LEN: i32 = 10;
+
+pub(crate) fn pin_is_long(pin: &SymbolPinIr) -> i32 {
     let dx = (pin.hot_x - pin.start_x).abs();
     let dy = (pin.hot_y - pin.start_y).abs();
-    let is_long = if dx.max(dy) >= 25 { 1 } else { 0 };
+    if dx.max(dy) >= 25 { 1 } else { 0 }
+}
+
+fn write_symbol_pin(xml: &mut String, pin: &SymbolPinIr, position: usize, caps: &OlbXsdCaps) {
+    let is_long = pin_is_long(pin);
     let vis = if pin.visible { 1 } else { 0 };
     let clk = if pin.is_clock { 1 } else { 0 };
     let dot = if pin.is_inverted { 1 } else { 0 };
@@ -623,7 +635,7 @@ mod tests {
                         number: "1".to_string(),
                         name: "VDD".to_string(),
                         original_number: None,
-                        hot_x: -20,
+                        hot_x: -30,
                         hot_y: 10,
                         start_x: 0,
                         start_y: 10,

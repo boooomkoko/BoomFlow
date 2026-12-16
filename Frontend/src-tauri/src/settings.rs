@@ -3,23 +3,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::{
     error::{CommandError, CommandResult},
     models::{SettingsPatch, SettingsState},
+    portable,
 };
 
 const SETTINGS_FILE: &str = "settings.json";
 
 fn app_data_dir(app: &AppHandle) -> CommandResult<PathBuf> {
-    app.path().app_data_dir().map_err(|error| {
-        CommandError::new(
-            "APP_DATA_DIR_UNAVAILABLE",
-            "App data directory is unavailable.",
-            error.to_string(),
-        )
-    })
+    portable::app_data_dir(app)
 }
 
 pub fn settings_path(app: &AppHandle) -> CommandResult<PathBuf> {

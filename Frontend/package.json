@@ -2,7 +2,7 @@
   "name": "boomflow",
   "author": "BoomFlow Team",
   "private": true,
-  "version": "0.3.12",
+  "version": "0.3.13",
   "description": "BoomFlow desktop frontend on Tauri",
   "type": "module",
   "scripts": {
@@ -20,6 +20,7 @@
     "build:desktop:quick": "tauri build --debug --no-bundle",
     "build:desktop": "node scripts/build-desktop-opensource.cjs",
     "build:desktop:debug": "node scripts/build-desktop-opensource.cjs --debug",
+    "build:desktop:portable": "node scripts/build-portable-bundle.cjs",
     "build:desktop:signed": "node scripts/build-desktop-signed.cjs",
     "build:tauri": "node scripts/build-desktop-opensource.cjs",
     "publish:desktop-ota": "node scripts/publish-tauri-ota.cjs",

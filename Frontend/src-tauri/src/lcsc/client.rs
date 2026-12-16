@@ -9,7 +9,7 @@ use reqwest::blocking::Client;
 use reqwest::header::ACCEPT;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::error::{CommandError, CommandResult};
 
@@ -490,13 +490,7 @@ pub fn normalize_http_url(raw: &str) -> String {
 }
 
 pub fn component_cache_dir(app: &AppHandle, lcsc_code: &str) -> CommandResult<PathBuf> {
-    let base = app.path().app_data_dir().map_err(|e| {
-        CommandError::new(
-            "APP_DATA_DIR_UNAVAILABLE",
-            "App data directory is unavailable.",
-            e.to_string(),
-        )
-    })?;
+    let base = crate::portable::app_data_dir(app)?;
     Ok(base.join("lcsc-cache").join(lcsc_code))
 }
 

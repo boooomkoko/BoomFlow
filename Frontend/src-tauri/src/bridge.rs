@@ -128,6 +128,12 @@ fn strip_extended_path_prefix(path: &std::path::Path) -> std::path::PathBuf {
 }
 
 pub fn get_boomflow_root(app: &AppHandle) -> CommandResult<std::path::PathBuf> {
+    if let Some(portable_root) = crate::portable::portable_root() {
+        if portable_root.join("Cadence").is_dir() {
+            return Ok(portable_root);
+        }
+    }
+
     if cfg!(debug_assertions) {
         return Ok(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")

@@ -168,9 +168,30 @@ fn parse_symbol(result: &Value) -> CommandResult<SymbolIr> {
     }
 
     let total_units = units.len();
+    let symbol_uses_long_pins = total_units > 1
+        || units.iter().any(|u| {
+            u.pins.iter().any(|p| {
+                (p.hot_x - p.start_x)
+                    .abs()
+                    .max((p.hot_y - p.start_y).abs())
+                    >= super::olb_xml::ORCAD_LONG_PIN_LEN
+            })
+        });
     for (idx, unit) in units.iter_mut().enumerate() {
         unit.unit_index = idx;
         unit.unit_label = format_symbol_unit_label(idx, total_units);
+        if symbol_uses_long_pins {
+            for pin in &mut unit.pins {
+                let (hx, hy) = pin_hotspot(
+                    pin.start_x,
+                    pin.start_y,
+                    &pin.side,
+                    super::olb_xml::ORCAD_LONG_PIN_LEN,
+                );
+                pin.hot_x = hx;
+                pin.hot_y = hy;
+            }
+        }
     }
 
     Ok(SymbolIr {
@@ -193,6 +214,17 @@ struct RawSymbolPin {
     pin: SymbolPinIr,
     raw_bx: f64,
     raw_by: f64,
+    raw_len: f64,
+}
+
+fn pin_hotspot(start_x: i32, start_y: i32, side: &str, pin_len: i32) -> (i32, i32) {
+    match side {
+        "left" => (start_x - pin_len, start_y),
+        "right" => (start_x + pin_len, start_y),
+        "top" => (start_x, start_y - pin_len),
+        "bottom" => (start_x, start_y + pin_len),
+        _ => (start_x - pin_len, start_y),
+    }
 }
 
 enum RawSymbolGraphic {
@@ -610,6 +642,23 @@ fn parse_symbol_unit(data_str: &Value, unit_index: usize) -> Option<SymbolUnitIr
         return None;
     }
 
+    // OrCAD Capture default `Line` (Long, IsLong=1) pins are 30 (300 mil = 3 grid units),
+    // whereas compact 2-4 pin passives/discretes (R/C/L/D/Q/Y/F) with hidden pin names use
+    // `Short` (10 = 100 mil, IsLong=0), matching native Capture MicroController/Discrete libraries.
+    let use_long_pins = raw_pins.iter().any(|rp| rp.pin.name_visible)
+        || raw_pins.len() >= 5
+        || raw_pins.iter().any(|rp| rp.raw_len >= 18.0);
+    let uniform_pin_len = if use_long_pins {
+        super::olb_xml::ORCAD_LONG_PIN_LEN
+    } else {
+        super::olb_xml::ORCAD_SHORT_PIN_LEN
+    };
+    for rp in &mut raw_pins {
+        let (hx, hy) = pin_hotspot(rp.pin.start_x, rp.pin.start_y, &rp.pin.side, uniform_pin_len);
+        rp.pin.hot_x = hx;
+        rp.pin.hot_y = hy;
+    }
+
     // Keep body rectangle / outline edges strictly flush with pins that snapped to the 10-mil grid.
     align_symbol_graphics_to_snapped_pins(&mut raw_graphics, &raw_pins);
 
@@ -812,7 +861,7 @@ fn parse_symbol_pin(raw: &str, ox: f64, oy: f64) -> Option<RawSymbolPin> {
 
     let visible = p0[1] != "0";
     let elec_raw = p0[2].trim().parse::<i32>().unwrap_or(0);
-    let pin_number = p0[3].trim().to_string();
+    let spice_pin_number = p0[3].trim().to_string();
     let dot_x = p0[4].trim().parse::<f64>().ok()?;
     let dot_y = p0[5].trim().parse::<f64>().ok()?;
     let rot = p0[6].trim().parse::<f64>().unwrap_or(0.0);
@@ -824,6 +873,26 @@ fn parse_symbol_pin(raw: &str, ox: f64, oy: f64) -> Option<RawSymbolPin> {
         .and_then(|path_str| parse_pin_svg_endpoint(path_str, dot_x, dot_y))
         .unwrap_or_else(|| pin_endpoint_from_rotation(dot_x, dot_y, rot, 10.0));
 
+    // Section 4: pin number text & visibility: "1~504.5~259~0~1~end~~~#0000FF"
+    // In EasyEDA Standard Edition, `p0[3]` is `spicePinNumber`, while section 4 field 4 is
+    // the actual schematic/PCB pin number (which can differ when spicePinNumber repeats per side,
+    // e.g. C3013946 ESP32-S3-WROOM-1U-N16R8).
+    let (number_visible, section_pin_number) = sections
+        .get(4)
+        .map(|s| {
+            let parts: Vec<&str> = s.split('~').collect();
+            let vis = parts.first().copied().unwrap_or("1") != "0";
+            let num = parts.get(4).copied().unwrap_or("").trim().to_string();
+            (vis, num)
+        })
+        .unwrap_or((true, String::new()));
+
+    let pin_number = if !section_pin_number.is_empty() {
+        section_pin_number
+    } else {
+        spice_pin_number
+    };
+
     // Section 3: pin name: "1~508.7~264~0~GND~start~~~#000000"
     let (name_visible, pin_name) = sections
         .get(3)
@@ -834,13 +903,6 @@ fn parse_symbol_pin(raw: &str, ox: f64, oy: f64) -> Option<RawSymbolPin> {
             (vis, nm)
         })
         .unwrap_or((true, pin_number.clone()));
-
-    // Section 4: pin number visibility
-    let number_visible = sections
-        .get(4)
-        .and_then(|s| s.split('~').next())
-        .map(|v| v != "0")
-        .unwrap_or(true);
 
     // Section 5: dot (inverted), Section 6: clock
     let is_inverted = sections
@@ -879,21 +941,23 @@ fn parse_symbol_pin(raw: &str, ox: f64, oy: f64) -> Option<RawSymbolPin> {
     } else {
         (snap_round(raw_bx, 10), snap_axis(raw_by, dy))
     };
-    // OrCAD native pin lengths: IsLong=0 => 10 (100mil), IsLong=1 => 30 (300mil).
-    // Keep uniform pin lengths matching EasyEDA's actual pin length so pins on the same side align cleanly.
-    let pin_len = if raw_len >= 18.0 { 30 } else { 10 };
-
-    let (side, hot_x, hot_y) = if dx.abs() >= dy.abs() {
-        if dx <= 0.0 {
-            ("left".to_string(), start_x - pin_len, start_y)
-        } else {
-            ("right".to_string(), start_x + pin_len, start_y)
-        }
-    } else if dy <= 0.0 {
-        ("top".to_string(), start_x, start_y - pin_len)
+    // Initial pin length; `parse_symbol_unit` / `parse_symbol` normalize the whole symbol
+    // uniformly to OrCAD's native Long (`Line`, 30 = 300 mil) or compact `Short` (10 = 100 mil).
+    let pin_len = if raw_len >= 18.0 {
+        super::olb_xml::ORCAD_LONG_PIN_LEN
     } else {
-        ("bottom".to_string(), start_x, start_y + pin_len)
+        super::olb_xml::ORCAD_SHORT_PIN_LEN
     };
+
+    let side = if dx.abs() >= dy.abs() {
+        if dx <= 0.0 { "left" } else { "right" }
+    } else if dy <= 0.0 {
+        "top"
+    } else {
+        "bottom"
+    }
+    .to_string();
+    let (hot_x, hot_y) = pin_hotspot(start_x, start_y, &side, pin_len);
 
     let electrical_type = match elec_raw {
         1 => 0, // Input
@@ -926,6 +990,7 @@ fn parse_symbol_pin(raw: &str, ox: f64, oy: f64) -> Option<RawSymbolPin> {
         },
         raw_bx,
         raw_by,
+        raw_len,
     })
 }
 
@@ -2307,11 +2372,11 @@ mod tests {
             }
             other => panic!("expected Rect, got {other:?}"),
         }
-        // Left pins flush to x=0 with uniform short length 10
-        assert_eq!((unit.pins[0].start_x, unit.pins[0].hot_x), (0, -10));
-        assert_eq!((unit.pins[1].start_x, unit.pins[1].hot_x), (0, -10));
-        // Right pin flush to x=50 with uniform short length 10
-        assert_eq!((unit.pins[2].start_x, unit.pins[2].hot_x), (50, 60));
+        // Left pins flush to x=0 with OrCAD default Long (Line) length 30 (300 mil)
+        assert_eq!((unit.pins[0].start_x, unit.pins[0].hot_x), (0, -30));
+        assert_eq!((unit.pins[1].start_x, unit.pins[1].hot_x), (0, -30));
+        // Right pin flush to x=50 with OrCAD default Long (Line) length 30 (300 mil)
+        assert_eq!((unit.pins[2].start_x, unit.pins[2].hot_x), (50, 80));
 
         // Verify XML fillStyle="1" (None/Hollow in OrCAD olb.xsd)
         let dummy = LcscComponentIr {
@@ -2347,7 +2412,29 @@ mod tests {
         };
         let xml = olb_xml::generate_olb_xml("TEST", "", &[&dummy]);
         assert!(xml.contains(r#"<Rect><Defn fillStyle="1" hatchStyle="0" lineStyle="0" lineWidth="0" x1="0" x2="50" y1="0" y2="130"/></Rect>"#));
-        assert!(xml.contains(r#"<IsLong><Defn val="0"/></IsLong>"#));
+        assert!(xml.contains(r#"<IsLong><Defn val="1"/></IsLong>"#));
+    }
+
+    #[test]
+    fn prefers_section4_pcb_pin_number_over_spice_pin_number_and_uses_orcad_default_long_pins() {
+        // Real C3013946 (ESP32-S3-WROOM-1U-N16R8) pattern: p0[3] holds repeating spicePinNumber
+        // (12, 11, 12), while section 4 holds true PCB pin numbers (1, 2, 3).
+        let data_str = serde_json::json!({
+            "head": { "x": 400, "y": 300 },
+            "shape": [
+                "R~350~210~2~2~150~180~#880000~1~0~none~gge1~0~",
+                "P~show~4~12~340~230~180~gge2~0^^340~230^^M 340 230 h 10~#880000^^1~352~233~0~GND~start~~~#000000^^1~345~229~0~1~end~~~#0000FF^^0~^^0~",
+                "P~show~4~11~340~240~180~gge3~0^^340~240^^M 340 240 h 10~#880000^^1~352~243~0~3V3~start~~~#0000FF^^1~345~239~0~2~end~~~#0000FF^^0~^^0~",
+                "P~show~0~12~340~250~180~gge4~0^^340~250^^M 340 250 h 10~#880000^^1~352~253~0~EN~start~~~#0000FF^^1~345~249~0~3~end~~~#0000FF^^0~^^0~"
+            ]
+        });
+        let unit = parse_symbol_unit(&data_str, 0).expect("parse unit");
+        let nums: Vec<&str> = unit.pins.iter().map(|p| p.number.as_str()).collect();
+        assert_eq!(nums, vec!["1", "2", "3"]);
+        for p in &unit.pins {
+            assert_eq!((p.start_x, p.hot_x), (0, -30), "IC pin {} should use OrCAD default long pin (30)", p.name);
+            assert_eq!(olb_xml::pin_is_long(p), 1);
+        }
     }
 
     #[test]
@@ -2754,6 +2841,21 @@ mod tests {
                     );
                 }
 
+                // 1b. Symbols with visible pin names or >= 5 pins must use OrCAD's default Long (`Line`, 30) pins
+                if unit.pins.iter().any(|p| p.name_visible) || unit.pins.len() >= 5 {
+                    for pin in &unit.pins {
+                        let len = (pin.hot_x - pin.start_x)
+                            .abs()
+                            .max((pin.hot_y - pin.start_y).abs());
+                        assert_eq!(
+                            len, 30,
+                            "{code} pin {} should use OrCAD default long pin (30), got {len}",
+                            pin.number
+                        );
+                        assert_eq!(olb_xml::pin_is_long(pin), 1, "{code} pin {} IsLong must be 1", pin.number);
+                    }
+                }
+
                 // 2. Any Rect that encloses the symbol body must have zero detachment gap from side pins
                 let rects: Vec<(i32, i32, i32, i32)> = unit
                     .graphics
@@ -2807,6 +2909,14 @@ mod tests {
                         );
                     }
                 }
+            }
+            if code == "C3013946" {
+                // C3013946 has repeating spicePinNumber (1..12) in p0[3], while section 4 has true 1..41 PCB pins.
+                assert!(
+                    !ir.repairs.iter().any(|r| r.rule_code == "PIN_MISMATCH_CHECK"),
+                    "C3013946 should have zero pin mismatches after reading section 4 pin numbers: {:?}",
+                    ir.repairs
+                );
             }
             checked += 1;
         }

@@ -180,11 +180,11 @@ mod spb_e2e_tests {
         assert!(!left_pins.is_empty() && !right_pins.is_empty());
         for p in &left_pins {
             assert_eq!(p.start_x, 0, "left pin {} start_x", p.number);
-            assert_eq!(p.hot_x, -10, "left pin {} hot_x", p.number);
+            assert_eq!(p.hot_x, -30, "left pin {} hot_x", p.number);
         }
         for p in &right_pins {
             assert_eq!(p.start_x, 50, "right pin {} start_x", p.number);
-            assert_eq!(p.hot_x, 60, "right pin {} hot_x", p.number);
+            assert_eq!(p.hot_x, 80, "right pin {} hot_x", p.number);
         }
 
         // Verify Bug 2 & 3: OBJ parsing + STEP calibration (if cached OBJ exists)

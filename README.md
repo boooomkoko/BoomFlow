@@ -288,7 +288,7 @@ flowchart TB
 
 ## 快速上手
 
-1. **下载安装**：前往 [GitHub Releases](https://github.com/boooomkoko/BoomFlow/releases/latest) 下载最新的 `BoomFlow_x.x.x_x64-setup.exe` 并安装。
+1. **下载安装 / 免安装运行**：前往 [GitHub Releases](https://github.com/boooomkoko/BoomFlow/releases/latest) 下载最新的安装版 `BoomFlow_x.x.x_x64-setup.exe`，或下载免安装便携版 `BoomFlow_x.x.x_x64-portable.zip` 解压后直接双击 `BoomFlow.exe` 运行（便携版所有配置、缓存与界面偏好均保存在同级 `data/` 目录中，不写入系统 `AppData`）。
 2. **一键部署 Cadence 桥接**：打开 BoomFlow → 首次启动自动探测本机 Cadence SPB 路径（也可在 **设置页 → Cadence 连接设置** 手动切换多版本并一键部署），幂等写入 `allegro.ilinit` 与 `capAutoLoad/boomflow_autoload.tcl`。
 3. **重启 EDA 开始使用**：重新打开 OrCAD Capture / Allegro PCB Editor，底部状态栏显示「已连接」即可使用全部 21 项工具。
 
@@ -316,11 +316,11 @@ cd Frontend
 npm install
 npm run dev:desktop
 
-# 3. 构建开源 Windows NSIS 安装包（无需本机安装 Cadence）
+# 3. 同时构建 Windows NSIS 安装包 + 免安装便携版 ZIP（无需本机安装 Cadence）
 npm run build:desktop
 ```
 
-构建脚本会自动编译零依赖的 `Cadence/boomflow_bridge_server.exe`，打包明文 `Cadence/` 桥接脚本，并生成带签名的 Windows NSIS 安装包。
+构建脚本会自动编译零依赖的 `Cadence/boomflow_bridge_server.exe`，打包明文 `Cadence/` 桥接脚本，并**同时产出** Windows NSIS 安装包（`bundle/nsis/BoomFlow_<version>_x64-setup.exe`）与免安装便携版（`bundle/portable/BoomFlow_<version>_x64-portable.zip` 及同级解压目录）；如需跳过便携版打包，可附加 `-- --no-portable`。
 
 <details>
 <summary><strong>仓库结构</strong></summary>
@@ -338,7 +338,7 @@ BoomFlow/
 │  ├─ scripts/                   # 构建、本地签名、GitHub latest.json 生成与自托管 OTA 发布脚本
 │  └─ docs/                      # OTA 与 CI 文档
 ├─ Backend/                      # 可选私有自托管 OTA 服务端与内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.3.12）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
+├─ docs/                         # 发版日志（v0.2.0–v0.3.13）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
 └─ TODO.md                       # 近期计划、自定义 SKILL 托管路线图与版本演进记录
 ```
 
@@ -360,8 +360,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.12）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.13）</strong></summary>
 
+- [v0.3.13 完整更新日志](docs/releases/v0.3.13.md)（Windows 免安装便携版与安装版同步构建发布 / 独立 `data/` 便携数据与 WebView2 隔离 / 便携版双源查新 + GitHub 手动升级 / Capture 已打开 `.olb` 安全热同步 / ESP32-S3 真实引脚号优先与 OrCAD 300 mil 原生引脚长度规范）
 - [v0.3.12 完整更新日志](docs/releases/v0.3.12.md)（立创多 Part 连续放置 & SPB 16.6 防崩直写 & 已打开 `.olb` 防闪退 / RK3588 多 Part 预览优化 / Allegro 16.6 制板兼容 & 嘉立创 CPL 规范 / NSIS 安装卸载钩子 & 图标按需瘦身 / OTA 遥测看板重构）
 - [v0.3.11 完整更新日志](docs/releases/v0.3.11.md)（SPB 16.6 空格安装路径桥接解析修复 / 菜单重复加载与第三方 SKILL 兼容 / `tools\pcb\bin\allegro.exe` 探测补齐）
 - [v0.3.10 完整更新日志](docs/releases/v0.3.10.md)（Gerber V2 与大厂级制板工艺图套件 / 封装库工作台 / 交互位号图 iBOM / PCB 全层对比 / P0·P1 架构演进 / `ads_sdart` 根治）

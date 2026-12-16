@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "boomflow"
-version = "0.3.12"
+version = "0.3.13"
 dependencies = [
  "clipboard-win",
  "hex",

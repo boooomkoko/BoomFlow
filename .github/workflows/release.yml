@@ -79,7 +79,7 @@ jobs:
             "notes_file=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
 
-      - name: Build Windows installer & updater artifacts
+      - name: Build Windows installer, portable & updater artifacts
         working-directory: Frontend
         shell: pwsh
         env:
@@ -128,6 +128,7 @@ jobs:
             Frontend/src-tauri/target/release/bundle/nsis/*-setup.exe
             Frontend/src-tauri/target/release/bundle/nsis/*-setup.exe.sig
             Frontend/src-tauri/target/release/bundle/nsis/latest.json
+            Frontend/src-tauri/target/release/bundle/portable/*-portable.zip
           fail_on_unmatched_files: false
 
       - name: Sync Windows OTA release to primary server

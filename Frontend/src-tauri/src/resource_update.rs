@@ -10,7 +10,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_updater::{target as updater_target, Update, UpdaterExt};
 
 use crate::{
@@ -54,6 +54,7 @@ struct ResourceUpdateConfig {
     auto_check_on_start: bool,
     auto_download: bool,
     auto_apply_on_next_start: bool,
+    portable_mode: bool,
     pubkey: String,
 }
 
@@ -93,7 +94,12 @@ impl ResourceUpdateManager {
             ResourceUpdateFields {
                 phase: if config.enabled { "idle" } else { "disabled" },
                 message: if config.enabled {
-                    "App updater is ready.".to_string()
+                    if config.portable_mode {
+                        "Portable mode: checks for updates and guides manual portable download."
+                            .to_string()
+                    } else {
+                        "App updater is ready.".to_string()
+                    }
                 } else {
                     "App updater is disabled because the updater public key is not configured."
                         .to_string()
@@ -162,7 +168,10 @@ impl ResourceUpdateManager {
     pub async fn apply_update(&self, app: AppHandle) -> CommandResult<ResourceUpdateStatus> {
         let (update, file_path) = {
             let mut runtime = self.lock_runtime()?;
-            if !runtime.config.enabled || runtime.running_action.is_some() {
+            if !runtime.config.enabled
+                || runtime.config.portable_mode
+                || runtime.running_action.is_some()
+            {
                 return Ok(runtime.status.clone());
             }
             let Some(update) = runtime.downloaded_update.clone() else {
@@ -237,7 +246,10 @@ impl ResourceUpdateManager {
     ) -> CommandResult<ResourceUpdateStatus> {
         let status = {
             let mut runtime = self.lock_runtime()?;
-            if !runtime.config.enabled || runtime.running_action.is_some() {
+            if !runtime.config.enabled
+                || runtime.config.portable_mode
+                || runtime.running_action.is_some()
+            {
                 return Ok(runtime.status.clone());
             }
 
@@ -268,6 +280,9 @@ impl ResourceUpdateManager {
                     );
                 }
                 "download" => {
+                    if runtime.config.portable_mode {
+                        return Ok(runtime.status.clone());
+                    }
                     let Some(update) = runtime.available_update.clone() else {
                         return Ok(runtime.status.clone());
                     };
@@ -371,13 +386,57 @@ impl ResourceUpdateManager {
         let meta_path = meta_path_for(&file_path);
 
         if let Some((index, endpoint, update)) = matched {
+            let template = config.feed_url_templates[index].clone();
+
+            if config.portable_mode {
+                cleanup_pending_update_paths(&file_path);
+                let mut runtime = match self.lock_runtime() {
+                    Ok(runtime) => runtime,
+                    Err(_) => return,
+                };
+                runtime.config.feed_url_template = template;
+                runtime.config.manifest_url = endpoint;
+                runtime.active_endpoint_index = index;
+                runtime.available_update = Some(update.clone());
+                runtime.downloaded_update = None;
+                runtime.downloaded_file = None;
+                runtime.running_action = None;
+                let release_notes = normalize_release_notes(update.body.as_deref());
+                let release_url = Some(resolve_portable_github_release_url(&runtime.config, &update));
+                let release_date = extract_release_date(&update);
+                runtime.status = build_status_snapshot(
+                    &runtime.config,
+                    ResourceUpdateFields {
+                        phase: "available",
+                        message: format!(
+                            "Update {} is available. Download the latest portable package from GitHub Releases to upgrade.",
+                            update.version
+                        ),
+                        reason: "portable-manual-update".to_string(),
+                        available_version: Some(update.version.clone()),
+                        pending_version: None,
+                        release_notes,
+                        release_url,
+                        release_date,
+                        download_percent: None,
+                        transferred_bytes: None,
+                        total_bytes: None,
+                        last_checked_at: Some(now_ms()),
+                        last_applied_at: runtime.status.last_applied_at,
+                        last_error: None,
+                    },
+                );
+                drop(runtime);
+                self.emit_status(&app);
+                return;
+            }
+
             let cached_size = load_matching_cached_update_size(
                 &file_path,
                 &meta_path,
                 &update.version,
                 &update.signature,
             );
-            let template = config.feed_url_templates[index].clone();
 
             if let Some(cached_size) = cached_size {
                 let mut runtime = match self.lock_runtime() {
@@ -882,6 +941,7 @@ impl ResourceUpdateManager {
 
 impl ResourceUpdateConfig {
     fn new(app_version: &str) -> Self {
+        let portable_mode = crate::portable::is_portable_mode();
         let pubkey = resolve_updater_pubkey();
         let feed_url_templates = resolve_updater_feed_url_templates();
         let feed_url_template = feed_url_templates.first().cloned().unwrap_or_default();
@@ -912,8 +972,9 @@ impl ResourceUpdateConfig {
             current_release_url,
             current_release_date: None,
             auto_check_on_start: true,
-            auto_download: true,
+            auto_download: !portable_mode,
             auto_apply_on_next_start: false,
+            portable_mode,
             pubkey,
         }
     }
@@ -926,11 +987,14 @@ fn build_status_snapshot(
     let can_check =
         config.enabled && !matches!(fields.phase, "checking" | "downloading" | "applying");
     let can_download = config.enabled
+        && !config.portable_mode
         && fields.available_version.is_some()
         && fields.pending_version.is_none()
         && matches!(fields.phase, "available" | "error");
-    let can_apply =
-        config.enabled && fields.pending_version.is_some() && matches!(fields.phase, "downloaded");
+    let can_apply = config.enabled
+        && !config.portable_mode
+        && fields.pending_version.is_some()
+        && matches!(fields.phase, "downloaded");
     let release_url = fields.release_url.or_else(|| {
         let target_version = fields
             .pending_version
@@ -976,6 +1040,7 @@ fn build_status_snapshot(
         auto_download: Some(config.auto_download),
         auto_apply_on_next_start: Some(config.auto_apply_on_next_start),
         dev_mode: Some(cfg!(debug_assertions)),
+        portable_mode: Some(config.portable_mode),
         using_packaged_resources: Some(false),
         can_check,
         can_download,
@@ -984,6 +1049,7 @@ fn build_status_snapshot(
 }
 
 fn disabled_status(reason: &str, message: &str) -> ResourceUpdateStatus {
+    let portable_mode = crate::portable::is_portable_mode();
     let feed_url_templates = resolve_updater_feed_url_templates();
     let feed_url_template = feed_url_templates.first().cloned().unwrap_or_default();
     let app_version = env!("CARGO_PKG_VERSION");
@@ -1012,8 +1078,9 @@ fn disabled_status(reason: &str, message: &str) -> ResourceUpdateStatus {
         current_release_url,
         current_release_date: None,
         auto_check_on_start: true,
-        auto_download: true,
+        auto_download: !portable_mode,
         auto_apply_on_next_start: false,
+        portable_mode,
         pubkey: String::new(),
     };
 
@@ -1329,6 +1396,27 @@ fn build_github_release_url(github_repo: &str, version: Option<&str>) -> String 
     }
 }
 
+fn resolve_portable_github_release_url(config: &ResourceUpdateConfig, update: &Update) -> String {
+    resolve_portable_github_release_url_from_parts(
+        &config.github_repo,
+        &update.download_url,
+        &update.version,
+    )
+}
+
+fn resolve_portable_github_release_url_from_parts(
+    github_repo: &str,
+    download_url: &Url,
+    version: &str,
+) -> String {
+    if let Some((repo, tag)) = extract_github_release_from_download_url(download_url) {
+        return format!("https://github.com/{repo}/releases/tag/{tag}");
+    }
+    let repo = extract_github_repo_from_parsed_url(download_url)
+        .unwrap_or_else(|| github_repo.to_string());
+    build_github_release_url(&repo, Some(version))
+}
+
 fn resolve_update_release_url(config: &ResourceUpdateConfig, update: &Update) -> String {
     for key in ["release_url", "releaseUrl", "html_url"] {
         if let Some(url) = update
@@ -1450,9 +1538,7 @@ fn now_ms() -> u64 {
 }
 
 fn downloaded_temp_path(app: &AppHandle) -> PathBuf {
-    let dir = app
-        .path()
-        .app_data_dir()
+    let dir = crate::portable::app_data_dir(app)
         .unwrap_or_else(|_| env::temp_dir())
         .join("updater");
     let _ = fs::create_dir_all(&dir);
@@ -1761,5 +1847,87 @@ mod tests {
 
         cleanup_pending_update_paths(&file_path);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn portable_mode_disables_in_app_download_and_apply_while_keeping_checks() {
+        let config = ResourceUpdateConfig {
+            enabled: true,
+            feed_url_templates: vec![
+                "https://github.com/boooomkoko/BoomFlow/releases/latest/download/latest.json"
+                    .to_string(),
+            ],
+            feed_url_template:
+                "https://github.com/boooomkoko/BoomFlow/releases/latest/download/latest.json"
+                    .to_string(),
+            manifest_url:
+                "https://github.com/boooomkoko/BoomFlow/releases/latest/download/latest.json"
+                    .to_string(),
+            github_repo: "boooomkoko/BoomFlow".to_string(),
+            app_version: "0.3.12".to_string(),
+            current_release_notes: None,
+            current_release_url: None,
+            current_release_date: None,
+            auto_check_on_start: true,
+            auto_download: false,
+            auto_apply_on_next_start: false,
+            portable_mode: true,
+            pubkey: "dummy-pubkey".to_string(),
+        };
+        let snapshot = build_status_snapshot(
+            &config,
+            ResourceUpdateFields {
+                phase: "available",
+                message: "Update 0.3.13 is available.".to_string(),
+                reason: "portable-manual-update".to_string(),
+                available_version: Some("0.3.13".to_string()),
+                pending_version: None,
+                release_notes: Some("## New\n- Portable support".to_string()),
+                release_url: Some(
+                    "https://github.com/boooomkoko/BoomFlow/releases/tag/v0.3.13".to_string(),
+                ),
+                release_date: None,
+                download_percent: None,
+                transferred_bytes: None,
+                total_bytes: None,
+                last_checked_at: Some(12345),
+                last_applied_at: None,
+                last_error: None,
+            },
+        );
+        assert_eq!(snapshot.portable_mode, Some(true));
+        assert!(snapshot.can_check);
+        assert!(!snapshot.can_download);
+        assert!(!snapshot.can_apply);
+        assert_eq!(snapshot.auto_download, Some(false));
+    }
+
+    #[test]
+    fn portable_mode_always_links_downloads_to_github_releases_even_when_detected_via_ota_server() {
+        let self_hosted_dl = Url::parse(
+            "https://ota.flow.boooom.cn/downloads/stable/windows/x86_64/0.3.13/BoomFlow_0.3.13_x64-setup.exe",
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_portable_github_release_url_from_parts(
+                "boooomkoko/BoomFlow",
+                &self_hosted_dl,
+                "0.3.13"
+            ),
+            "https://github.com/boooomkoko/BoomFlow/releases/tag/v0.3.13"
+        );
+
+        let github_dl = Url::parse(
+            "https://github.com/boooomkoko/BoomFlow/releases/download/v0.3.13/BoomFlow_0.3.13_x64-setup.exe",
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_portable_github_release_url_from_parts(
+                "boooomkoko/BoomFlow",
+                &github_dl,
+                "0.3.13"
+            ),
+            "https://github.com/boooomkoko/BoomFlow/releases/tag/v0.3.13"
+        );
     }
 }

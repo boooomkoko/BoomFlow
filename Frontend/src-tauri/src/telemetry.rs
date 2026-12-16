@@ -3,7 +3,7 @@ use std::{env, fs, path::PathBuf, time::Duration};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tauri_plugin_updater::target as updater_target;
 use uuid::Uuid;
 
@@ -172,10 +172,9 @@ fn installation_id(app: &AppHandle) -> Result<String, String> {
 }
 
 fn telemetry_identity_path(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_data_dir()
+    crate::portable::app_data_dir(app)
         .map(|dir| dir.join(TELEMETRY_FILE))
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.detail)
 }
 
 fn is_disabled_override(value: &str) -> bool {

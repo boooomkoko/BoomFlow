@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import {
   AlertDialog,
@@ -12,6 +13,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Progress } from "@/components/ui/progress";
+import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { OtaChangelogCard } from "@/features/boomflow/components/ota-changelog-card";
 import type { ResourceUpdateStatus } from "@/features/boomflow/types";
 
@@ -41,16 +43,20 @@ export function OtaUpdateDialog({ status, onApplyUpdate }: OtaUpdateDialogProps)
   if (!status || !status.enabled) return null;
 
   const phase = status.phase;
-  const isDownloading = phase === "downloading";
-  const isDownloaded = phase === "downloaded";
+  const isPortable = Boolean(status.portableMode);
+  const isDownloading = !isPortable && phase === "downloading";
+  const isDownloaded = !isPortable && phase === "downloaded";
   const isAvailable = phase === "available";
+  const isPortableUpdateAvailable = isPortable && isAvailable;
 
   if (!isAvailable && !isDownloading && !isDownloaded) return null;
 
   const versionLabel = status.pendingVersion || status.availableVersion || "";
-  const dialogKey = isDownloaded
-    ? `downloaded:${versionLabel}`
-    : `progress:${versionLabel}`;
+  const dialogKey = isPortableUpdateAvailable
+    ? `portable-available:${versionLabel}`
+    : isDownloaded
+      ? `downloaded:${versionLabel}`
+      : `progress:${versionLabel}`;
   const open = dismissedKey !== dialogKey;
   const showProgress = isDownloading || isDownloaded;
   const progressPercent = isDownloaded ? 100 : Number(status.downloadPercent || 0);
@@ -61,6 +67,17 @@ export function OtaUpdateDialog({ status, onApplyUpdate }: OtaUpdateDialogProps)
 
   function handleApply() {
     onApplyUpdate();
+  }
+
+  async function handleOpenPortableDownload() {
+    const targetUrl = String(status?.releaseUrl || "").trim();
+    setDismissedKey(dialogKey);
+    if (!targetUrl) return;
+    try {
+      await boomflowApi.openExternalUrl(targetUrl);
+    } catch {
+      toast.error(t("openChangelogFailed"));
+    }
   }
 
   return (
@@ -75,11 +92,13 @@ export function OtaUpdateDialog({ status, onApplyUpdate }: OtaUpdateDialogProps)
                 : t("newVersionFound")}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {isDownloaded
-              ? t("updateReadyDesc", { version: versionLabel })
-              : isDownloading
-                ? t("downloadingDesc", { version: versionLabel })
-                : t("newVersionDesc", { version: versionLabel })}
+            {isPortableUpdateAvailable
+              ? t("portableNewVersionDesc", { version: versionLabel })
+              : isDownloaded
+                ? t("updateReadyDesc", { version: versionLabel })
+                : isDownloading
+                  ? t("downloadingDesc", { version: versionLabel })
+                  : t("newVersionDesc", { version: versionLabel })}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
@@ -104,7 +123,19 @@ export function OtaUpdateDialog({ status, onApplyUpdate }: OtaUpdateDialogProps)
         )}
 
         <AlertDialogFooter>
-          {!isDownloaded && (
+          {isPortableUpdateAvailable && (
+            <>
+              <AlertDialogCancel onClick={handleDismiss}>
+                {t("later")}
+              </AlertDialogCancel>
+              {status.releaseUrl ? (
+                <AlertDialogAction onClick={() => void handleOpenPortableDownload()}>
+                  {t("goToDownload")}
+                </AlertDialogAction>
+              ) : null}
+            </>
+          )}
+          {!isPortableUpdateAvailable && !isDownloaded && (
             <AlertDialogCancel onClick={handleDismiss} className="col-span-2">
               {t("continueInBackground")}
             </AlertDialogCancel>

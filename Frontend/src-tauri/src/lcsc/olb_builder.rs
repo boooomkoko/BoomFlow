@@ -630,33 +630,11 @@ fn is_tcl_safe_ascii_path(path: &Path) -> bool {
             .any(|b| matches!(b, b'"' | b'$' | b'[' | b']' | b';' | b'\r' | b'\n'))
 }
 
-fn olb_lock_file_path(target_olb: &Path) -> PathBuf {
-    target_olb.with_extension("OLBlck")
-}
-
-fn is_file_locked_by_another_process(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    match OpenOptions::new().read(true).write(true).open(path) {
-        Ok(_) => false,
-        Err(err) => err.raw_os_error() == Some(32) || err.raw_os_error() == Some(33),
-    }
-}
-
+// Note: OrCAD Capture isolates its working copy in `<stem>.OLBlck` even after a normal
+// `PlaceNew` call (without any GUI library window open), leaving `<stem>.olb` writable on disk.
+// Do NOT block on `.OLBlck` here; `library_place.tcl` safely syncs newly written packages into
+// Capture's already-open `DboLib` via `DboLib::CopyPackageAll` without calling `RemoveLib`.
 fn ensure_olb_writable(target_olb: &Path) -> CommandResult<()> {
-    // OrCAD Capture leaves the .olb file itself unlocked on Windows when opened in the GUI
-    // and instead holds an exclusive OS lock on the companion `<stem>.OLBlck` file.
-    // Overwriting an .olb externally while Capture holds it open corrupts Capture's OLE
-    // IStorage and causes Capture to crash.
-    let lock_path = olb_lock_file_path(target_olb);
-    if is_file_locked_by_another_process(&lock_path) {
-        return Err(CommandError::new(
-            "OLB_FILE_LOCKED",
-            "目标 .olb 原理图库正在 OrCAD Capture 中打开，请先在 Capture 中关闭该 .olb 窗口后再导出或放入，或更换库名称。",
-            format!("Active Capture lock file: {}", lock_path.display()),
-        ));
-    }
     match OpenOptions::new().read(true).write(true).open(target_olb) {
         Ok(_) => Ok(()),
         Err(err) => {
@@ -664,7 +642,7 @@ fn ensure_olb_writable(target_olb: &Path) -> CommandResult<()> {
             if is_locked {
                 Err(CommandError::new(
                     "OLB_FILE_LOCKED",
-                    "目标 .olb 文件正被 OrCAD Capture 占用，请先在 Capture 中关闭该库或更换库名称。",
+                    "目标 .olb 文件正被其他程序占用，请关闭占用进程或更换库名称。",
                     format!("{}: {}", target_olb.display(), err),
                 ))
             } else {
@@ -1296,9 +1274,7 @@ set pDefaultFont [DboTclHelper_sMakeLOGFONT "Arial" -9 4 0 0 400 0 0 0 0 7 0 1 1
             }
 
             for (pos, pin) in unit.pins.iter().enumerate() {
-                let dx = (pin.hot_x - pin.start_x).abs();
-                let dy = (pin.hot_y - pin.start_y).abs();
-                let is_long = if dx.max(dy) >= 25 { 1 } else { 0 };
+                let is_long = olb_xml::pin_is_long(pin);
                 let vis = if pin.visible { 1 } else { 0 };
                 let clk = if pin.is_clock { 1 } else { 0 };
                 let dot = if pin.is_inverted { 1 } else { 0 };
@@ -1415,7 +1391,7 @@ mod tests {
                         number: "1".to_string(),
                         name: "VDD".to_string(),
                         original_number: None,
-                        hot_x: -20,
+                        hot_x: -30,
                         hot_y: 10,
                         start_x: 0,
                         start_y: 10,
@@ -1552,7 +1528,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn detects_active_olblck_lock_while_ignoring_stale_unlocked_olblck() {
+    fn allows_olb_write_when_capture_holds_olblck_but_blocks_direct_olb_lock() {
         use std::os::windows::fs::OpenOptionsExt;
 
         let stamp = SystemTime::now()
@@ -1565,23 +1541,30 @@ mod tests {
         let olb = root.join("JLC-LIB-TEST.olb");
         let lck = root.join("JLC-LIB-TEST.OLBlck");
         fs::write(&olb, b"OLB_CONTENT").unwrap();
-        fs::write(&lck, b"STALE_LOCK").unwrap();
+        fs::write(&lck, b"CAPTURE_LOCK").unwrap();
 
-        // Stale unlocked .OLBlck must NOT falsely block writes
-        assert!(ensure_olb_writable(&olb).is_ok());
-
-        // Actively locked .OLBlck (matching Capture GUI holding the .olb open) MUST return OLB_FILE_LOCKED
-        let guard = OpenOptions::new()
+        // Capture's PlaceNew locks `<stem>.OLBlck` even when no GUI window is open;
+        // `.olb` writes must stay allowed so library_place.tcl can sync via CopyPackageAll.
+        let lck_guard = OpenOptions::new()
             .read(true)
             .write(true)
             .share_mode(0)
             .open(&lck)
             .expect("open exclusive lock on .OLBlck");
-        let err = ensure_olb_writable(&olb).expect_err("active .OLBlck lock must block overwrite");
+        assert!(ensure_olb_writable(&olb).is_ok());
+        drop(lck_guard);
+
+        // Direct exclusive OS lock on the `.olb` file itself still returns OLB_FILE_LOCKED.
+        let olb_guard = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&olb)
+            .expect("open exclusive lock on .olb");
+        let err = ensure_olb_writable(&olb).expect_err("direct .olb lock must block overwrite");
         assert_eq!(err.code, "OLB_FILE_LOCKED");
 
-        drop(guard);
-        assert!(ensure_olb_writable(&olb).is_ok());
+        drop(olb_guard);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1683,7 +1666,17 @@ mod tests {
                      set dev [$iter NextDevice $st]\n\
                  }}\n\
                  delete_DboPackageDevicesIter $iter\n\
-                 puts \"$tag:IS_HOMO=[$pkg IsHomogeneous $st]:DES=[join $desList ,]\"\n\
+                 set piter [$pkg NewPartsIter $st]\n\
+                 set part [$piter NextPart $st]\n\
+                 set pinIter [$part NewPinsIter $st]\n\
+                 set pin [$pinIter NextPin $st]\n\
+                 set hp [$pin GetHotSpot $st]\n\
+                 set sp [$pin GetStartPoint $st]\n\
+                 set pinLen [expr {{abs([DboTclHelper_sGetCPointX $hp] - [DboTclHelper_sGetCPointX $sp])}}]\n\
+                 set isLong [$pin GetIsLong $st]\n\
+                 delete_DboSymbolPinsIter $pinIter\n\
+                 delete_DboPackagePartsIter $piter\n\
+                 puts \"$tag:IS_HOMO=[$pkg IsHomogeneous $st]:DES=[join $desList ,]:PIN_LEN=$pinLen:IS_LONG=$isLong\"\n\
                  $s RemoveLib $lib\n\
              }}\n\
              DboTclHelper_sDeleteSession $s\n\
@@ -1700,8 +1693,8 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(stdout.contains("XML:IS_HOMO=0:DES=A,B"), "stdout={stdout}");
-        assert!(stdout.contains("DBO:IS_HOMO=0:DES=A,B"), "stdout={stdout}");
+        assert!(stdout.contains("XML:IS_HOMO=0:DES=A,B:PIN_LEN=30:IS_LONG=1"), "stdout={stdout}");
+        assert!(stdout.contains("DBO:IS_HOMO=0:DES=A,B:PIN_LEN=30:IS_LONG=1"), "stdout={stdout}");
 
         let dbo_pkgs = list_existing_olb_packages(&tc, &dbo_olb, &root.join("verify_dbo"))
             .expect("list dbo packages");

@@ -1,5 +1,10 @@
 const { spawn } = require("child_process");
 const { buildOpenSourceCadenceResources } = require("./build-opensource-cadence-resources.cjs");
+const {
+  buildPortableBundle,
+  parsePortableBuildOptions,
+  stripPortableScriptArgs
+} = require("./build-portable-bundle.cjs");
 
 function quoteForCmdExe(value) {
   const text = String(value);
@@ -57,11 +62,14 @@ function runNpx(projectRoot, args, env) {
 
 async function main() {
   const projectRoot = process.cwd();
+  const rawArgs = process.argv.slice(2);
+  const portableOptions = parsePortableBuildOptions(rawArgs);
+  const forwardArgs = stripPortableScriptArgs(rawArgs);
   const resources = await buildOpenSourceCadenceResources(projectRoot);
   const tauriArgs = [
     "tauri",
     "build",
-    ...withTauriConfig(process.argv.slice(2), resources.configPath)
+    ...withTauriConfig(forwardArgs, resources.configPath)
   ];
   const env = {
     ...process.env,
@@ -76,6 +84,13 @@ async function main() {
   }
 
   await runNpx(projectRoot, tauriArgs, env);
+
+  if (!portableOptions.skipPortable) {
+    await buildPortableBundle(projectRoot, {
+      stageRoot: resources.stageRoot,
+      tauriArgs: forwardArgs
+    });
+  }
 }
 
 main().catch((error) => {

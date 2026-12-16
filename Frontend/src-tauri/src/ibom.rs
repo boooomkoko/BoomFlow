@@ -11,7 +11,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 use crate::{
     bridge,
@@ -184,13 +184,7 @@ pub struct IbomPathPayload {
 // =============================================================================
 
 fn cache_root_dir(app: &AppHandle) -> CommandResult<PathBuf> {
-    let base = app.path().app_data_dir().map_err(|e| {
-        CommandError::new(
-            "APP_DATA_DIR_UNAVAILABLE",
-            "App data directory is unavailable.",
-            e.to_string(),
-        )
-    })?;
+    let base = crate::portable::app_data_dir(app)?;
     let dir = base.join("ibom_cache");
     fs::create_dir_all(&dir).map_err(|e| {
         CommandError::new(

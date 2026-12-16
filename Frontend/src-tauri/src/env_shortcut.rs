@@ -8,7 +8,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::{
     bridge,
@@ -875,7 +875,7 @@ fn read_env_document(path: &Path) -> CommandResult<(ParsedEnvDocument, bool)> {
 // =============================================================================
 
 fn backup_file_path_for(app: &AppHandle, env_path: &Path) -> Option<PathBuf> {
-    let base = app.path().app_data_dir().ok()?;
+    let base = crate::portable::app_data_dir(app).ok()?;
     let dir = base.join("env_backups");
     let normalized = system::normalize_windows_path(env_path.to_string_lossy());
     let mut safe_tag: String = normalized

@@ -5,8 +5,8 @@ BoomFlow Desktop 使用 Tauri v2 官方 updater 与签名 Windows NSIS 安装包
 ## 1. 默认方式：GitHub Actions 发布到 GitHub Releases 并自动同步主选 OTA 服务器
 
 - Workflow: `.github/workflows/release.yml`
-- Build command: `npm run build:desktop`（开源构建：打包明文 `Cadence/` + 零依赖原生 Go 桥接 `boomflow_bridge_server.exe`，无需安装 Cadence）
-- 客户端默认更新源顺序（仅官方仓库 `boooomkoko/BoomFlow`，Fork 默认仅使用自身 GitHub Releases）：
+- Build command: `npm run build:desktop`（开源构建：打包明文 `Cadence/` + 零依赖原生 Go 桥接 `boomflow_bridge_server.exe`，**同时产出** Windows NSIS 安装包与免安装便携版 `BoomFlow_<version>_x64-portable.zip`，无需安装 Cadence）
+- 客户端默认更新源顺序（仅官方仓库 `boooomkoko/BoomFlow`，Fork 默认仅使用自身 GitHub Releases；便携版使用相同的双源检查更新，但检测到新版后仅跳转 GitHub Releases 手动下载便携包，自托管 OTA 服务端不托管便携版包）：
   1. 主选：`https://ota.flow.boooom.cn/ota/stable/{{target}}/{{arch}}/{{current_version}}`（可通过 `BOOMFLOW_RESOURCE_OTA_BASE_URL` 覆盖，设为 `none` 可关闭）
   2. 备选：`https://github.com/boooomkoko/BoomFlow/releases/latest/download/latest.json`（可通过 `BOOMFLOW_RESOURCE_OTA_FALLBACK_FEED_URL` 覆盖，设为 `none` 可关闭）
 - Manifest generator: `node scripts/generate-github-latest-json.cjs`

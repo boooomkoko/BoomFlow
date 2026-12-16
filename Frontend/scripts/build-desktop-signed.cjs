@@ -12,6 +12,11 @@ const {
 const {
   buildOpenSourceCadenceResources
 } = require("./build-opensource-cadence-resources.cjs");
+const {
+  buildPortableBundle,
+  parsePortableBuildOptions,
+  stripPortableScriptArgs
+} = require("./build-portable-bundle.cjs");
 
 function resolvePrivateKey(projectRoot) {
   const existing = trim(process.env.TAURI_SIGNING_PRIVATE_KEY);
@@ -110,13 +115,16 @@ async function main() {
   }
 
   const privateKey = resolvePrivateKey(projectRoot);
+  const rawArgs = process.argv.slice(2);
+  const portableOptions = parsePortableBuildOptions(rawArgs);
+  const forwardArgs = stripPortableScriptArgs(rawArgs);
   const resources = await buildOpenSourceCadenceResources(projectRoot, {
     forceUpdaterArtifacts: true
   });
   const tauriArgs = [
     "tauri",
     "build",
-    ...withTauriConfig(process.argv.slice(2), resources.configPath)
+    ...withTauriConfig(forwardArgs, resources.configPath)
   ];
 
   const env = {
@@ -159,6 +167,13 @@ async function main() {
       resolve();
     });
   });
+
+  if (!portableOptions.skipPortable) {
+    await buildPortableBundle(projectRoot, {
+      stageRoot: resources.stageRoot,
+      tauriArgs: forwardArgs
+    });
+  }
 }
 
 main().catch((error) => {

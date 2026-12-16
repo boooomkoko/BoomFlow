@@ -14,7 +14,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::{
     bridge,
@@ -663,13 +663,7 @@ struct CachedFootprintMeta {
 }
 
 fn cache_root_dir(app: &AppHandle) -> CommandResult<PathBuf> {
-    let base = app.path().app_data_dir().map_err(|e| {
-        CommandError::new(
-            "APP_DATA_DIR_UNAVAILABLE",
-            "App data directory is unavailable.",
-            e.to_string(),
-        )
-    })?;
+    let base = crate::portable::app_data_dir(app)?;
     let dir = base.join("footprint_hub_cache");
     fs::create_dir_all(dir.join("details")).map_err(|e| {
         CommandError::new(

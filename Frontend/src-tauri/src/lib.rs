@@ -13,6 +13,7 @@ mod ibom;
 mod install;
 mod lcsc;
 mod models;
+mod portable;
 mod quick_export;
 mod resource_update;
 mod runtime;
@@ -75,6 +76,17 @@ pub fn run() {
                         .level(log::LevelFilter::Info)
                         .build(),
                 )?;
+            }
+            let webview_data_dir = portable::webview_data_dir();
+            for window_config in app.config().app.windows.iter() {
+                if app.get_webview_window(&window_config.label).is_none() {
+                    let mut builder =
+                        tauri::WebviewWindowBuilder::from_config(app.handle(), window_config)?;
+                    if let Some(ref data_dir) = webview_data_dir {
+                        builder = builder.data_directory(data_dir.clone());
+                    }
+                    let _ = builder.build()?;
+                }
             }
             app.state::<runtime::RuntimeRegistry>()
                 .setup_all(&app.handle());
