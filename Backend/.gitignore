@@ -1,1 +1,5 @@
 data/
+dist/
+ota-server
+ota-server.exe
+
