@@ -2685,13 +2685,15 @@ fn generate_smt_csv_files(
     let (cpl_jlc, bom_jlc, pnp_std, part_cnt, bom_rows) =
         build_smt_csv_contents(&comps, exclude_dnp, unit);
 
-    // UTF-8 BOM prefix so Chinese Excel opens cleanly without garbled headers
-    let bom_prefix = "\u{FEFF}";
+    // JLCPCB CPL CSV is pure ASCII ("Designator,Mid X,Mid Y,Layer,Rotation"):
+    // write clean UTF-8 WITHOUT BOM so strict fab CSV parsers always match "Designator".
     fs::write(
         smt_dir.join(format!("{pcbname}_CPL_JLCPCB.csv")),
-        format!("{bom_prefix}{cpl_jlc}"),
+        &cpl_jlc,
     )
     .map_err(|e| e.to_string())?;
+    // UTF-8 BOM prefix on BOM & PickAndPlace so Chinese Excel opens CJK values cleanly.
+    let bom_prefix = "\u{FEFF}";
     fs::write(
         smt_dir.join(format!("{pcbname}_BOM_JLCPCB.csv")),
         format!("{bom_prefix}{bom_jlc}"),
@@ -2748,18 +2750,20 @@ fn build_smt_csv_contents(
             "Top"
         };
         let rot = normalize_rotation(comp.rotation);
-        let cx = comp.body_center_x_mm * factor;
-        let cy = comp.body_center_y_mm * factor;
-        let ox = comp.x_mm * factor;
-        let oy = comp.y_mm * factor;
+        // JLCPCB CPL official spec (jlc-smt.com & jlcpcb.com):
+        // always pure numeric millimeters (no "mm"/"mil" suffix glued to values).
+        let jlc_x = clean_coord_zero(comp.body_center_x_mm);
+        let jlc_y = clean_coord_zero(comp.body_center_y_mm);
+        let cx = clean_coord_zero(comp.body_center_x_mm * factor);
+        let cy = clean_coord_zero(comp.body_center_y_mm * factor);
+        let ox = clean_coord_zero(comp.x_mm * factor);
+        let oy = clean_coord_zero(comp.y_mm * factor);
 
         cpl.push_str(&format!(
-            "{},{:.3}{},{:.3}{},{},{}\r\n",
+            "{},{:.3},{:.3},{},{}\r\n",
             csv_escape(&comp.refdes),
-            cx,
-            suffix,
-            cy,
-            suffix,
+            jlc_x,
+            jlc_y,
             layer,
             format_rot(rot)
         ));
@@ -2832,6 +2836,14 @@ fn csv_escape(s: &str) -> String {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_string()
+    }
+}
+
+fn clean_coord_zero(val: f64) -> f64 {
+    if !val.is_finite() || val.abs() < 5e-4 {
+        0.0
+    } else {
+        val
     }
 }
 
@@ -3730,13 +3742,39 @@ mod tests {
             },
         ];
 
-        let (cpl, bom, _pnp, cnt, groups) = build_smt_csv_contents(&comps, true, "mm");
+        let (cpl, bom, pnp, cnt, groups) = build_smt_csv_contents(&comps, true, "mm");
         assert_eq!(cnt, 2);
         assert_eq!(groups, 1);
-        assert!(cpl.contains("R2,5.000mm,8.000mm,Bottom,180"));
-        assert!(cpl.contains("R10,10.500mm,20.250mm,Top,270"));
+        assert!(cpl.starts_with("Designator,Mid X,Mid Y,Layer,Rotation\r\n"));
+        assert!(cpl.contains("R2,5.000,8.000,Bottom,180\r\n"));
+        assert!(cpl.contains("R10,10.500,20.250,Top,270\r\n"));
+        assert!(!cpl.contains("mm"));
         assert!(!cpl.contains("R99"));
+        assert!(pnp.contains("Mid X (mm),Mid Y (mm)"));
         assert!(bom.contains("\"10k,1%\",\"R2, R10\",R0603,2,RC0603FR-0710KL,YAGEO,C25804"));
+
+        // Even when user selects "mil" for PickAndPlace, JLCPCB CPL stays pure numeric mm.
+        let (cpl_mil, _bom2, pnp_mil, _, _) = build_smt_csv_contents(&comps, true, "mil");
+        assert!(cpl_mil.contains("R10,10.500,20.250,Top,270\r\n"));
+        assert!(!cpl_mil.contains("mil"));
+        assert!(pnp_mil.contains("Mid X (mil),Mid Y (mil)"));
+
+        // Verify generate_smt_csv_files writes _CPL_JLCPCB.csv without UTF-8 BOM.
+        let tmp = std::env::temp_dir().join(format!("bf_cpl_test_{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&tmp).unwrap();
+        let json_path = tmp.join("_boomflow_components.json");
+        fs::write(
+            &json_path,
+            r#"[{"refdes":"R1","value":"10k","footprint":"R0402","side":"TOP","xMm":-0.0001,"yMm":12.345,"bodyCenterXMm":-0.0001,"bodyCenterYMm":12.345,"rotation":0,"isThrough":false,"dnp":false,"mpn":"","manufacturer":"","lcscPart":""}]"#,
+        )
+        .unwrap();
+        generate_smt_csv_files(&json_path, &tmp, "Demo", true, "mil").unwrap();
+        let cpl_bytes = fs::read(tmp.join("Demo_CPL_JLCPCB.csv")).unwrap();
+        assert!(!cpl_bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "JLCPCB CPL must not have UTF-8 BOM");
+        let cpl_text = String::from_utf8(cpl_bytes).unwrap();
+        assert!(cpl_text.starts_with("Designator,Mid X,Mid Y,Layer,Rotation\r\n"));
+        assert!(cpl_text.contains("R1,0.000,12.345,Top,0\r\n"));
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

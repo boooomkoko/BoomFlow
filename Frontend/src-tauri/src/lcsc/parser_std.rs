@@ -167,10 +167,26 @@ fn parse_symbol(result: &Value) -> CommandResult<SymbolIr> {
         ));
     }
 
+    let total_units = units.len();
+    for (idx, unit) in units.iter_mut().enumerate() {
+        unit.unit_index = idx;
+        unit.unit_label = format_symbol_unit_label(idx, total_units);
+    }
+
     Ok(SymbolIr {
         is_heterogeneous: units.len() > 1,
         units,
     })
+}
+
+fn format_symbol_unit_label(unit_index: usize, total_units: usize) -> String {
+    if total_units <= 26 {
+        char::from_u32(('A' as u32) + (unit_index as u32))
+            .unwrap_or('A')
+            .to_string()
+    } else {
+        (unit_index + 1).to_string()
+    }
 }
 
 struct RawSymbolPin {

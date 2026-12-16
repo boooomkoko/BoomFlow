@@ -167,6 +167,11 @@ type TelemetryBucket struct {
 	Count int    `json:"count"`
 }
 
+type TelemetryDailyPoint struct {
+	Date     string `json:"date"`
+	NewCount int    `json:"newCount"`
+}
+
 type TelemetryClientSummary struct {
 	IDShort        string    `json:"idShort"`
 	MachineShort   string    `json:"machineShort,omitempty"`
@@ -179,6 +184,7 @@ type TelemetryClientSummary struct {
 	Arch           string    `json:"arch"`
 	OSName         string    `json:"osName"`
 	OSVersion      string    `json:"osVersion"`
+	OSShort        string    `json:"osShort"`
 	OSArch         string    `json:"osArch"`
 	Locale         string    `json:"locale"`
 	Timezone       string    `json:"timezone"`
@@ -198,6 +204,10 @@ type TelemetrySummary struct {
 	ActiveToday        int                      `json:"activeToday"`
 	Active7Days        int                      `json:"active7Days"`
 	Active30Days       int                      `json:"active30Days"`
+	NewToday           int                      `json:"newToday"`
+	New7Days           int                      `json:"new7Days"`
+	CadenceIdentified  int                      `json:"cadenceIdentified"`
+	CadenceMismatch    int                      `json:"cadenceMismatch"`
 	StartupCount       int64                    `json:"startupCount"`
 	LastStartupAt      *time.Time               `json:"lastStartupAt,omitempty"`
 	ByAppVersion       []TelemetryBucket        `json:"byAppVersion"`
@@ -205,13 +215,17 @@ type TelemetrySummary struct {
 	ByPlatform         []TelemetryBucket        `json:"byPlatform"`
 	ByArch             []TelemetryBucket        `json:"byArch"`
 	ByOS               []TelemetryBucket        `json:"byOs"`
+	ByOSFamily         []TelemetryBucket        `json:"byOsFamily"`
 	ByOSVersion        []TelemetryBucket        `json:"byOsVersion"`
 	ByOSArch           []TelemetryBucket        `json:"byOsArch"`
 	ByLocale           []TelemetryBucket        `json:"byLocale"`
 	ByTimezone         []TelemetryBucket        `json:"byTimezone"`
 	ByCadenceVersion   []TelemetryBucket        `json:"byCadenceVersion"`
+	ByCadenceSuite     []TelemetryBucket        `json:"byCadenceSuite"`
 	ByAllegroVersion   []TelemetryBucket        `json:"byAllegroVersion"`
 	ByCaptureVersion   []TelemetryBucket        `json:"byCaptureVersion"`
 	ByBuildMode        []TelemetryBucket        `json:"byBuildMode"`
+	ByLaunchTier       []TelemetryBucket        `json:"byLaunchTier"`
+	DailyNew           []TelemetryDailyPoint    `json:"dailyNew"`
 	RecentClients      []TelemetryClientSummary `json:"recentClients"`
 }

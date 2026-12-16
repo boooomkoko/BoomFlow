@@ -173,53 +173,38 @@ fn write_default_values(xml: &mut String, caps: &OlbXsdCaps) {
     let _ = writeln!(xml, "  </DefaultValues>");
 }
 
-fn write_package(xml: &mut String, comp: &LcscComponentIr, timestamp: u64, caps: &OlbXsdCaps) {
-    let is_homogeneous = if comp.symbol.units.len() <= 1 { 1 } else { 0 };
-    let pkg_name = xml_escape(&comp.symbol_name);
-    let fp_name = xml_escape(&comp.footprint_name);
-    let refdes = xml_escape(&comp.refdes_prefix);
-
-    let _ = writeln!(xml, "  <Package>");
-    let _ = write!(
-        xml,
-        r#"    <Defn alphabeticNumbering="2" isHomogeneous="{is_homogeneous}" name="{pkg_name}""#
-    );
-    if caps.has_package_pcb_footprint {
-        let _ = write!(xml, r#" pcbFootprint="{fp_name}""#);
+pub(crate) fn package_numbering_mode(unit_count: usize) -> i32 {
+    if unit_count <= 1 {
+        2 // Single-part (no suffix: U1, R1, C1)
+    } else if unit_count <= 26 {
+        1 // Multi-part alphabetic (A..Z: U1A, U1B, ...)
+    } else {
+        0 // Multi-part numeric (-1..-N: U1-1, U1-2, ...)
     }
-    if caps.has_package_pcb_lib {
-        let _ = write!(xml, r#" pcbLib="""#);
-    }
-    let _ = write!(xml, r#" refdesPrefix="{refdes}""#);
-    if caps.has_package_timestamp {
-        let _ = write!(xml, r#" timestamp="{timestamp}""#);
-    }
-    if caps.has_package_timezone {
-        let _ = write!(xml, r#" timezone="0""#);
-    }
-    let _ = writeln!(xml, "/>");
-
-    let unit_count = comp.symbol.units.len();
-    for unit in &comp.symbol.units {
-        let cell_name = if unit_count <= 1 {
-            comp.symbol_name.clone()
-        } else {
-            format!("{}_{}", comp.symbol_name, unit.unit_label)
-        };
-        write_lib_part(xml, comp, unit, &cell_name, caps);
-    }
-
-    let _ = writeln!(xml, "  </Package>");
 }
 
-fn write_lib_part(
-    xml: &mut String,
-    comp: &LcscComponentIr,
-    unit: &SymbolUnitIr,
-    cell_name: &str,
-    caps: &OlbXsdCaps,
-) {
-    let [bx1, by1, bx2, by2] = unit.bbox_mil10;
+pub(crate) fn unit_device_designator(unit_index: usize, unit_count: usize) -> String {
+    if unit_count <= 1 {
+        String::new()
+    } else if unit_count <= 26 {
+        char::from_u32(('A' as u32) + (unit_index as u32))
+            .unwrap_or('A')
+            .to_string()
+    } else {
+        format!("-{}", unit_index + 1)
+    }
+}
+
+pub(crate) fn unit_cell_name(symbol_name: &str, unit: &SymbolUnitIr, unit_count: usize) -> String {
+    if unit_count <= 1 {
+        symbol_name.to_string()
+    } else {
+        format!("{}_{}", symbol_name, unit.unit_label)
+    }
+}
+
+pub(crate) fn unit_display_prop_positions(unit: &SymbolUnitIr) -> (i32, i32, i32) {
+    let [bx1, by1, _bx2, by2] = unit.bbox_mil10;
     let min_pin_y = unit
         .pins
         .iter()
@@ -244,6 +229,54 @@ fn write_lib_part(
     } else {
         by2 + 15
     };
+    (bx1, ref_y, val_y)
+}
+
+fn write_package(xml: &mut String, comp: &LcscComponentIr, timestamp: u64, caps: &OlbXsdCaps) {
+    let unit_count = comp.symbol.units.len();
+    let is_homogeneous = if unit_count <= 1 { 1 } else { 0 };
+    let alphabetic_numbering = package_numbering_mode(unit_count);
+    let pkg_name = xml_escape(&comp.symbol_name);
+    let fp_name = xml_escape(&comp.footprint_name);
+    let refdes = xml_escape(&comp.refdes_prefix);
+
+    let _ = writeln!(xml, "  <Package>");
+    let _ = write!(
+        xml,
+        r#"    <Defn alphabeticNumbering="{alphabetic_numbering}" isHomogeneous="{is_homogeneous}" name="{pkg_name}""#
+    );
+    if caps.has_package_pcb_footprint {
+        let _ = write!(xml, r#" pcbFootprint="{fp_name}""#);
+    }
+    if caps.has_package_pcb_lib {
+        let _ = write!(xml, r#" pcbLib="""#);
+    }
+    let _ = write!(xml, r#" refdesPrefix="{refdes}""#);
+    if caps.has_package_timestamp {
+        let _ = write!(xml, r#" timestamp="{timestamp}""#);
+    }
+    if caps.has_package_timezone {
+        let _ = write!(xml, r#" timezone="0""#);
+    }
+    let _ = writeln!(xml, "/>");
+
+    for unit in &comp.symbol.units {
+        let cell_name = unit_cell_name(&comp.symbol_name, unit, unit_count);
+        write_lib_part(xml, comp, unit, &cell_name, caps);
+    }
+
+    let _ = writeln!(xml, "  </Package>");
+}
+
+fn write_lib_part(
+    xml: &mut String,
+    comp: &LcscComponentIr,
+    unit: &SymbolUnitIr,
+    cell_name: &str,
+    caps: &OlbXsdCaps,
+) {
+    let [bx1, by1, bx2, by2] = unit.bbox_mil10;
+    let (_, ref_y, val_y) = unit_display_prop_positions(unit);
 
     let _ = writeln!(xml, "    <LibPart>");
     if caps.has_libpart_cell_name {
@@ -716,5 +749,51 @@ mod tests {
         assert!(xml.contains(r#"locX="0" locY="130" name="Value""#));
         // Pin with number_visible=false emits IsNumberVisible val="0"
         assert!(xml.contains(r#"<IsNumberVisible><Defn val="0"/></IsNumberVisible>"#));
+    }
+
+    #[test]
+    fn uses_alphabetic_or_numeric_numbering_for_multi_part_packages() {
+        let single = sample_component();
+        let single_xml =
+            generate_olb_xml_with_caps("test.olb", "olb.xsd", &[&single], &OlbXsdCaps::default());
+        assert!(single_xml.contains(r#"alphabeticNumbering="2" isHomogeneous="1""#));
+
+        // 2-unit heterogeneous component (e.g. C23922 STM32F030C8T6) -> alphabeticNumbering="1"
+        let mut two_part = sample_component();
+        let mut unit_b = two_part.symbol.units[0].clone();
+        unit_b.unit_index = 1;
+        unit_b.unit_label = "B".to_string();
+        two_part.symbol.is_heterogeneous = true;
+        two_part.symbol.units.push(unit_b);
+        let two_xml = generate_olb_xml_with_caps(
+            "test.olb",
+            "olb.xsd",
+            &[&two_part],
+            &OlbXsdCaps::default(),
+        );
+        assert!(two_xml.contains(r#"alphabeticNumbering="1" isHomogeneous="0""#));
+        assert!(two_xml.contains(r#"CellName="ESP32-S3FN8_A""#));
+        assert!(two_xml.contains(r#"CellName="ESP32-S3FN8_B""#));
+
+        // >26-unit SoC -> numeric numbering ("0") so Capture uses -1..-28 instead of ASCII overflow
+        let mut huge_soc = sample_component();
+        let template = huge_soc.symbol.units[0].clone();
+        huge_soc.symbol.is_heterogeneous = true;
+        huge_soc.symbol.units = (0..28)
+            .map(|i| {
+                let mut u = template.clone();
+                u.unit_index = i;
+                u.unit_label = (i + 1).to_string();
+                u
+            })
+            .collect();
+        let huge_xml = generate_olb_xml_with_caps(
+            "test.olb",
+            "olb.xsd",
+            &[&huge_soc],
+            &OlbXsdCaps::default(),
+        );
+        assert!(huge_xml.contains(r#"alphabeticNumbering="0" isHomogeneous="0""#));
+        assert!(huge_xml.contains(r#"CellName="ESP32-S3FN8_28""#));
     }
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "BoomFlow",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "identifier": "com.boomflow.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -41,7 +41,12 @@
     "targets": "nsis",
     "windows": {
       "nsis": {
-        "installerIcon": "icons/icon.ico"
+        "installerIcon": "icons/icon.ico",
+        "languages": [
+          "English",
+          "SimpChinese"
+        ],
+        "installerHooks": "./windows/hooks.nsh"
       }
     },
     "createUpdaterArtifacts": true,

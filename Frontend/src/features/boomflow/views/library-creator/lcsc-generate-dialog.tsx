@@ -134,13 +134,17 @@ export function LcscGenerateDialog({
   const handlePlaceInCapture = useCallback(
     async (olbPath: string, symbolName: string, lcscCode: string) => {
       setPlacingCode(lcscCode);
-      toast.info(`已调起 OrCAD Capture 放置 ${symbolName}，请切换到原理图点击放置（Esc 取消）`);
+      toast.info(
+        `已调起 OrCAD Capture 放置 ${symbolName}，请切换到原理图点击放置（多 Part 器件将自动切换下一 Part，Esc 结束）`
+      );
       try {
         const res = await boomflowApi.lcscPlaceInCapture({ olbPath, symbolName });
         if (res.placed === false) {
           toast.info(`已取消放置：${symbolName}`);
         } else {
-          toast.success(`已成功放置到 OrCAD Capture：${symbolName}`);
+          toast.success(
+            `已进入 OrCAD Capture 交互放置：${symbolName}（点击放置后自动切换下一 Part，Esc 结束）`
+          );
         }
       } catch (err: unknown) {
         const meta = (err as { meta?: { message?: string; detail?: string } })?.meta;

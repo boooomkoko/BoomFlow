@@ -102,6 +102,7 @@ export function SearchFlow() {
   const [meshErrorByUuid, setMeshErrorByUuid] = useState<Record<string, string>>({});
 
   // Dialogs & Phase 3.1 quick place
+  const [symbolUnitIndex, setSymbolUnitIndex] = useState(0);
   const [expandedPreview, setExpandedPreview] = useState<
     "photo" | "model3d" | "symbol" | "footprint" | null
   >(null);
@@ -122,6 +123,7 @@ export function SearchFlow() {
       const code = lcscCode.trim().toUpperCase();
       if (!code) return;
       setActivePreviewCode(code);
+      setSymbolUnitIndex(0);
       setPreviewError(null);
 
       if (!forceRefresh && previewCache[code]) {
@@ -327,16 +329,23 @@ export function SearchFlow() {
           first.olbStatus === "failed" ||
           first.olbStatus === "fallback_edif"
         ) {
-          toast.error("未能生成可用 .olb 原理图库", {
-            id: toastId,
-            description:
-              res.warnings[0] || "请点击「生成封装库」检查本机 Cadence 路径配置。",
-          });
+          const warnMsg = res.warnings[0] || "";
+          const isLockedInCapture = warnMsg.includes("正在 OrCAD Capture 中打开");
+          toast.error(
+            isLockedInCapture
+              ? "目标 .olb 正在 Capture 中打开"
+              : "未能生成可用 .olb 原理图库",
+            {
+              id: toastId,
+              description:
+                warnMsg || "请点击「生成封装库」检查本机 Cadence 路径配置。",
+            }
+          );
           return;
         }
 
         toast.info(
-          `已调起 OrCAD Capture 放置 ${first.symbolName}，请切换到原理图点击放置（Esc 取消）`,
+          `已调起 OrCAD Capture 放置 ${first.symbolName}，请切换到原理图点击放置（多 Part 器件将自动切换下一 Part，Esc 结束）`,
           { id: toastId }
         );
         const placeRes = await boomflowApi.lcscPlaceInCapture({
@@ -346,7 +355,9 @@ export function SearchFlow() {
         if (placeRes.placed === false) {
           toast.info(`已取消放置：${first.symbolName}`);
         } else {
-          toast.success(`已成功放置到 OrCAD Capture：${first.symbolName}`);
+          toast.success(
+            `已进入 OrCAD Capture 交互放置：${first.symbolName}（点击放置后自动切换下一 Part，Esc 结束）`
+          );
         }
       } catch (err: unknown) {
         const meta = (err as { meta?: { message?: string; detail?: string } })?.meta;
@@ -1040,6 +1051,9 @@ export function SearchFlow() {
                           原理图{" "}
                           <span className="font-mono text-[10px] text-muted-foreground/80">
                             {totalSymbolPins}P
+                            {activePreviewIr.symbol.units.length > 1
+                              ? ` · ${activePreviewIr.symbol.units.length} Part`
+                              : ""}
                           </span>
                         </span>
                         <ExpandIconButton
@@ -1047,10 +1061,13 @@ export function SearchFlow() {
                           onClick={() => setExpandedPreview("symbol")}
                         />
                       </div>
-                      <div className="h-36 overflow-hidden">
+                      <div className="h-40 overflow-hidden">
                         <LcscSymbolPreviewSvg
                           symbol={activePreviewIr.symbol}
                           partName={activePreviewIr.symbolName}
+                          compact
+                          unitIndex={symbolUnitIndex}
+                          onUnitIndexChange={setSymbolUnitIndex}
                         />
                       </div>
                     </div>
@@ -1064,7 +1081,7 @@ export function SearchFlow() {
                           onClick={() => setExpandedPreview("footprint")}
                         />
                       </div>
-                      <div className="h-36 overflow-hidden">
+                      <div className="h-40 overflow-hidden">
                         <LcscFootprintPreviewSvg footprint={activePreviewIr.footprint} />
                       </div>
                     </div>
@@ -1204,6 +1221,8 @@ export function SearchFlow() {
                 <LcscSymbolPreviewSvg
                   symbol={activePreviewIr.symbol}
                   partName={activePreviewIr.symbolName}
+                  unitIndex={symbolUnitIndex}
+                  onUnitIndexChange={setSymbolUnitIndex}
                 />
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -1211,7 +1230,25 @@ export function SearchFlow() {
                 <MetricBox label="引脚总数" value={`${totalSymbolPins} Pin`} />
                 <MetricBox
                   label="单元数量"
-                  value={`${activePreviewIr.symbol.units.length} Part`}
+                  value={
+                    activePreviewIr.symbol.units.length > 1
+                      ? `${activePreviewIr.symbol.units.length} Part（当前 Part ${
+                          activePreviewIr.symbol.units[
+                            Math.min(
+                              symbolUnitIndex,
+                              activePreviewIr.symbol.units.length - 1
+                            )
+                          ]?.unitLabel ?? "A"
+                        } · ${
+                          activePreviewIr.symbol.units[
+                            Math.min(
+                              symbolUnitIndex,
+                              activePreviewIr.symbol.units.length - 1
+                            )
+                          ]?.pins.length ?? 0
+                        }P）`
+                      : "1 Part"
+                  }
                 />
               </div>
             </div>

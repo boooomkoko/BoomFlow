@@ -31,6 +31,14 @@ pub fn run_footprint_worker_relay(addr: &str, token: &str) {
     lcsc::allegro_builder::run_worker_relay(addr, token);
 }
 
+pub fn run_uninstall_cleanup(install_dir: Option<&str>) {
+    let dir = install_dir
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(std::path::Path::new);
+    let _ = install::run_uninstall_cleanup(dir);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let runtime_registry = runtime::RuntimeRegistry::new();

@@ -1388,7 +1388,11 @@ prog((st loadRet runRet fnSym okFlag errMsg activeId fid oldForm)
 
 	okFlag = t
 	errMsg = ""
-	loadRet = errset(load(hostedIlPath) t)
+	loadRet = if(getd('boomflow_load_skill_quiet) then
+		errset(boomflow_load_skill_quiet(hostedIlPath) t)
+	else
+		errset(load(hostedIlPath) t)
+	)
 	unless(loadRet
 		okFlag = nil
 		errMsg = sprintf(nil "Load failed: %L" errset.errset)

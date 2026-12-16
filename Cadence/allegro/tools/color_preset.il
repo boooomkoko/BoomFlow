@@ -652,8 +652,12 @@ prog((design designName entryItems subs path param swatchList etchOrdered tGloba
 	cIn2 = if(length(etchOrdered) >= 4 then car(errset(axlLayerGet(strcat("ETCH/" nth(3 etchOrdered)))->color nil)) else cBot)
 	cSilk = car(errset(axlLayerGet("REF DES/SILKSCREEN_TOP")->color nil))
 	cOut = or(
-		car(errset(axlLayerGet("BOARD GEOMETRY/DESIGN_OUTLINE")->color nil))
-		car(errset(axlLayerGet("BOARD GEOMETRY/OUTLINE")->color nil))
+		when(car(errset(axlIsLayer("BOARD GEOMETRY/DESIGN_OUTLINE") nil))
+			car(errset(axlLayerGet("BOARD GEOMETRY/DESIGN_OUTLINE")->color nil))
+		)
+		when(car(errset(axlIsLayer("BOARD GEOMETRY/OUTLINE") nil))
+			car(errset(axlLayerGet("BOARD GEOMETRY/OUTLINE")->color nil))
+		)
 	)
 	swatchList = list(
 		boomflow_cp_json_str(boomflow_cp_rgb_hex(cTop))

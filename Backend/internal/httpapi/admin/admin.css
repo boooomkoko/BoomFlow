@@ -1824,6 +1824,73 @@ a:focus-visible {
   opacity: 0.78;
 }
 
+.dist-bar-fill-muted {
+  background: var(--muted);
+  opacity: 0.45;
+}
+
+/* 14-day mini trend chart inside dist-card */
+.trend-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trend-bars {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  align-items: end;
+  gap: 5px;
+  height: 126px;
+  padding-top: 16px;
+}
+
+.trend-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  gap: 3px;
+  min-width: 0;
+}
+
+.trend-val {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+.trend-bar {
+  width: 100%;
+  max-width: 14px;
+  border-radius: 3px 3px 2px 2px;
+  background: var(--ink);
+  opacity: 0.78;
+  transition: opacity 0.15s ease;
+}
+
+.trend-bar-zero {
+  height: 3px !important;
+  background: var(--subtle);
+  opacity: 1;
+}
+
+.trend-col:hover .trend-bar {
+  opacity: 1;
+}
+
+.trend-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
 /* Table */
 .table-wrap {
   width: 100%;
@@ -1834,7 +1901,7 @@ a:focus-visible {
   width: 100%;
   border-collapse: collapse;
   font-size: 12.5px;
-  min-width: 780px;
+  min-width: 680px;
 }
 
 .data-table th, .data-table td {

@@ -519,6 +519,50 @@ func TestRecordStartupAggregatesTelemetry(t *testing.T) {
 	if len(summary.RecentClients[0].MachineShort) != 12 {
 		t.Fatalf("expected short machine hash, got %q", summary.RecentClients[0].MachineShort)
 	}
+	if summary.NewToday != 2 || summary.New7Days != 2 {
+		t.Fatalf("expected NewToday=2 New7Days=2, got %d / %d", summary.NewToday, summary.New7Days)
+	}
+	if summary.CadenceIdentified != 2 || summary.CadenceMismatch != 0 {
+		t.Fatalf("expected CadenceIdentified=2 CadenceMismatch=0, got %d / %d", summary.CadenceIdentified, summary.CadenceMismatch)
+	}
+	if len(summary.ByOSFamily) != 2 {
+		t.Fatalf("expected 2 OS family buckets, got %+v", summary.ByOSFamily)
+	}
+	if len(summary.ByCadenceSuite) != 2 {
+		t.Fatalf("expected 2 Cadence suite buckets, got %+v", summary.ByCadenceSuite)
+	}
+	if len(summary.ByLaunchTier) != 2 {
+		t.Fatalf("expected 2 launch tier buckets, got %+v", summary.ByLaunchTier)
+	}
+	if len(summary.DailyNew) != 14 || summary.DailyNew[13].NewCount != 2 {
+		t.Fatalf("expected 14-day dailyNew ending with 2, got %+v", summary.DailyNew)
+	}
+}
+
+func TestNormalizeTelemetryOSFamilyFixesWindows11AndMergesEditions(t *testing.T) {
+	cases := []struct {
+		osName string
+		osVer  string
+		want   string
+		short  string
+	}{
+		{"windows", "Windows 10 Pro 26H2 26300", "Windows 11 26H2", "Win11 26H2"},
+		{"windows", "Windows 10 Home China 26H2 26300", "Windows 11 26H2", "Win11 26H2"},
+		{"windows", "Windows 10 Home China 24H2 26100", "Windows 11 24H2", "Win11 24H2"},
+		{"windows", "Windows 10 Pro 23H2 22631", "Windows 11 23H2", "Win11 23H2"},
+		{"windows", "Windows 10 Pro for Workstations 22H2 19045", "Windows 10 22H2", "Win10 22H2"},
+		{"windows", "Windows 10 Pro 22621", "Windows 11 22H2", "Win11 22H2"},
+		{"windows", "Windows Server 2022 21H2 20348", "Windows Server 21H2", "WinServer 21H2"},
+		{"windows", "unknown", "Windows", "Windows"},
+	}
+	for _, tc := range cases {
+		if got := normalizeTelemetryOSFamily(tc.osName, tc.osVer); got != tc.want {
+			t.Fatalf("normalizeTelemetryOSFamily(%q, %q) = %q, want %q", tc.osName, tc.osVer, got, tc.want)
+		}
+		if got := formatTelemetryOSShort(tc.osName, tc.osVer); got != tc.short {
+			t.Fatalf("formatTelemetryOSShort(%q, %q) = %q, want %q", tc.osName, tc.osVer, got, tc.short)
+		}
+	}
 }
 
 func TestRecordStartupRejectsInvalidInstallationID(t *testing.T) {

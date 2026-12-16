@@ -241,7 +241,7 @@ pub fn run_generate_job(
                     );
                     let comp_olb = olb_out_dir.join(format!("{stem}.olb"));
                     let comp_olb_str = comp_olb.to_string_lossy().to_string();
-                    if skip_existing && comp_olb.is_file() {
+                    if skip_existing && comp_olb.is_file() && comp.symbol.units.len() <= 1 {
                         olb_status_by_code
                             .insert(comp.lcsc_code.clone(), "skipped_exists".to_string());
                         olb_path_by_code.insert(comp.lcsc_code.clone(), comp_olb_str.clone());
@@ -267,6 +267,11 @@ pub fn run_generate_job(
                             olb_path_by_code.insert(comp.lcsc_code.clone(), saved.clone());
                             olb_paths_out.push(saved);
                             global_warnings.extend(outcome.warnings);
+                        }
+                        Err(err) if err.code == "OLB_FILE_LOCKED" => {
+                            global_warnings.push(format!("{stem}.olb 写入被阻止：{}", err.message));
+                            olb_status_by_code
+                                .insert(comp.lcsc_code.clone(), "failed".to_string());
                         }
                         Err(err) => {
                             global_warnings.push(format!(
@@ -311,6 +316,13 @@ pub fn run_generate_job(
                         olb_path_out = Some(saved);
                         olb_status_by_code = outcome.per_component_status;
                         global_warnings.extend(outcome.warnings);
+                    }
+                    Err(err) if err.code == "OLB_FILE_LOCKED" => {
+                        global_warnings.push(err.message.clone());
+                        for comp in &components {
+                            olb_status_by_code
+                                .insert(comp.lcsc_code.clone(), "failed".to_string());
+                        }
                     }
                     Err(err) => {
                         global_warnings.push(format!(

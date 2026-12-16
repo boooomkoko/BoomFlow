@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,10 +23,12 @@ import (
 )
 
 var (
-	identifierPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	versionPattern     = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
-	sha256Pattern      = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
-	telemetryIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,128}$`)
+	identifierPattern       = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	versionPattern          = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
+	sha256Pattern           = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
+	telemetryIDPattern      = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,128}$`)
+	winFeatureUpdatePattern = regexp.MustCompile(`\b(2[0-9]H[12]|1[5-9]0[39]|2004)\b`)
+	winBuildNumberPattern   = regexp.MustCompile(`\b(\d{4,5})\b`)
 )
 
 type uploadsState struct {
@@ -814,14 +817,18 @@ func (s *Service) TelemetrySummary() TelemetrySummary {
 	byPlatform := make(map[string]int)
 	byArch := make(map[string]int)
 	byOS := make(map[string]int)
+	byOSFamily := make(map[string]int)
 	byOSVersion := make(map[string]int)
 	byOSArch := make(map[string]int)
 	byLocale := make(map[string]int)
 	byTimezone := make(map[string]int)
 	byCadenceVersion := make(map[string]int)
+	byCadenceSuite := make(map[string]int)
 	byAllegroVersion := make(map[string]int)
 	byCaptureVersion := make(map[string]int)
 	byBuildMode := make(map[string]int)
+	byLaunchTier := make(map[string]int)
+	dailyNewMap := make(map[string]int)
 	machineHashes := make(map[string]struct{})
 	clients := make([]*TelemetryClientRecord, 0, len(s.telemetryByID))
 	var startupCount int64
@@ -829,6 +836,10 @@ func (s *Service) TelemetrySummary() TelemetrySummary {
 	activeToday := 0
 	active7Days := 0
 	active30Days := 0
+	newToday := 0
+	new7Days := 0
+	cadenceIdentified := 0
+	cadenceMismatch := 0
 
 	for _, client := range s.telemetryByID {
 		clients = append(clients, cloneTelemetryClientRecord(client))
@@ -846,8 +857,26 @@ func (s *Service) TelemetrySummary() TelemetrySummary {
 		if !client.LastSeenAt.Before(thirtyDaysAgo) {
 			active30Days++
 		}
+		if !client.FirstSeenAt.IsZero() {
+			if !client.FirstSeenAt.Before(todayStart) {
+				newToday++
+			}
+			if !client.FirstSeenAt.Before(sevenDaysAgo) {
+				new7Days++
+			}
+			dayKey := client.FirstSeenAt.UTC().Format("2006-01-02")
+			dailyNewMap[dayKey]++
+		}
 		if client.MachineHash != "" {
 			machineHashes[client.MachineHash] = struct{}{}
+		}
+		if isKnownTelemetryValue(client.CadenceVersion) {
+			cadenceIdentified++
+		}
+		if isKnownTelemetryValue(client.AllegroVersion) &&
+			isKnownTelemetryValue(client.CaptureVersion) &&
+			!strings.EqualFold(strings.TrimSpace(client.AllegroVersion), strings.TrimSpace(client.CaptureVersion)) {
+			cadenceMismatch++
 		}
 
 		incrementBucket(byAppVersion, client.AppVersion)
@@ -855,14 +884,17 @@ func (s *Service) TelemetrySummary() TelemetrySummary {
 		incrementBucket(byPlatform, client.Platform)
 		incrementBucket(byArch, client.Arch)
 		incrementBucket(byOS, client.OSName)
+		incrementBucket(byOSFamily, normalizeTelemetryOSFamily(client.OSName, client.OSVersion))
 		incrementBucket(byOSVersion, client.OSVersion)
 		incrementBucket(byOSArch, client.OSArch)
 		incrementBucket(byLocale, client.Locale)
 		incrementBucket(byTimezone, client.Timezone)
 		incrementBucket(byCadenceVersion, client.CadenceVersion)
+		incrementBucket(byCadenceSuite, cadenceSuiteBucket(client))
 		incrementBucket(byAllegroVersion, client.AllegroVersion)
 		incrementBucket(byCaptureVersion, client.CaptureVersion)
 		incrementBucket(byBuildMode, client.BuildMode)
+		incrementBucket(byLaunchTier, launchTierBucket(client.LaunchCount))
 	}
 
 	sort.Slice(clients, func(i, j int) bool {
@@ -873,12 +905,22 @@ func (s *Service) TelemetrySummary() TelemetrySummary {
 	})
 
 	recentCount := len(clients)
-	if recentCount > 20 {
-		recentCount = 20
+	if recentCount > 50 {
+		recentCount = 50
 	}
 	recentClients := make([]TelemetryClientSummary, 0, recentCount)
 	for _, client := range clients[:recentCount] {
 		recentClients = append(recentClients, summarizeTelemetryClient(client))
+	}
+
+	dailyNew := make([]TelemetryDailyPoint, 0, 14)
+	for offset := 13; offset >= 0; offset-- {
+		day := todayStart.AddDate(0, 0, -offset)
+		key := day.Format("2006-01-02")
+		dailyNew = append(dailyNew, TelemetryDailyPoint{
+			Date:     key,
+			NewCount: dailyNewMap[key],
+		})
 	}
 
 	return TelemetrySummary{
@@ -887,6 +929,10 @@ func (s *Service) TelemetrySummary() TelemetrySummary {
 		ActiveToday:        activeToday,
 		Active7Days:        active7Days,
 		Active30Days:       active30Days,
+		NewToday:           newToday,
+		New7Days:           new7Days,
+		CadenceIdentified:  cadenceIdentified,
+		CadenceMismatch:    cadenceMismatch,
 		StartupCount:       startupCount,
 		LastStartupAt:      lastStartupAt,
 		ByAppVersion:       buildTelemetryBuckets(byAppVersion),
@@ -894,14 +940,18 @@ func (s *Service) TelemetrySummary() TelemetrySummary {
 		ByPlatform:         buildTelemetryBuckets(byPlatform),
 		ByArch:             buildTelemetryBuckets(byArch),
 		ByOS:               buildTelemetryBuckets(byOS),
+		ByOSFamily:         buildTelemetryBuckets(byOSFamily),
 		ByOSVersion:        buildTelemetryBuckets(byOSVersion),
 		ByOSArch:           buildTelemetryBuckets(byOSArch),
 		ByLocale:           buildTelemetryBuckets(byLocale),
 		ByTimezone:         buildTelemetryBuckets(byTimezone),
 		ByCadenceVersion:   buildTelemetryBuckets(byCadenceVersion),
+		ByCadenceSuite:     buildOrderedTelemetryBuckets(byCadenceSuite, []string{"Allegro + Capture", "仅 Allegro", "仅 Capture", "未识别"}),
 		ByAllegroVersion:   buildTelemetryBuckets(byAllegroVersion),
 		ByCaptureVersion:   buildTelemetryBuckets(byCaptureVersion),
 		ByBuildMode:        buildTelemetryBuckets(byBuildMode),
+		ByLaunchTier:       buildOrderedTelemetryBuckets(byLaunchTier, []string{"1 次（首次）", "2–5 次", "6–20 次", "20+ 次（高频）"}),
+		DailyNew:           dailyNew,
 		RecentClients:      recentClients,
 	}
 }
@@ -1401,6 +1451,159 @@ func incrementBucket(target map[string]int, value string) {
 	target[value]++
 }
 
+func isKnownTelemetryValue(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	return trimmed != "" && !strings.EqualFold(trimmed, "unknown")
+}
+
+func cadenceSuiteBucket(client *TelemetryClientRecord) string {
+	hasAllegro := client.AllegroPresent || isKnownTelemetryValue(client.AllegroVersion)
+	hasCapture := client.CapturePresent || isKnownTelemetryValue(client.CaptureVersion)
+	switch {
+	case hasAllegro && hasCapture:
+		return "Allegro + Capture"
+	case hasAllegro:
+		return "仅 Allegro"
+	case hasCapture:
+		return "仅 Capture"
+	default:
+		return "未识别"
+	}
+}
+
+func launchTierBucket(launchCount int64) string {
+	switch {
+	case launchCount <= 1:
+		return "1 次（首次）"
+	case launchCount <= 5:
+		return "2–5 次"
+	case launchCount <= 20:
+		return "6–20 次"
+	default:
+		return "20+ 次（高频）"
+	}
+}
+
+// normalizeTelemetryOSFamily collapses verbose Windows registry strings (which also
+// notoriously report "Windows 10" on Windows 11 builds >= 22000) into concise OS
+// family + feature release labels such as "Windows 11 24H2" or "Windows 10 22H2".
+func normalizeTelemetryOSFamily(osName, osVersion string) string {
+	rawVer := strings.TrimSpace(osVersion)
+	rawOS := strings.TrimSpace(osName)
+	lowerOS := strings.ToLower(rawOS)
+	lowerVer := strings.ToLower(rawVer)
+
+	isWindows := lowerOS == "windows" || strings.Contains(lowerVer, "windows")
+	if !isWindows {
+		if isKnownTelemetryValue(rawVer) {
+			return rawVer
+		}
+		if isKnownTelemetryValue(rawOS) {
+			return rawOS
+		}
+		return "unknown"
+	}
+	if !isKnownTelemetryValue(rawVer) {
+		return "Windows"
+	}
+
+	buildNum := 0
+	for _, match := range winBuildNumberPattern.FindAllStringSubmatch(rawVer, -1) {
+		if n, err := strconv.Atoi(match[1]); err == nil && n >= 7000 {
+			buildNum = n
+		}
+	}
+
+	family := "Windows"
+	switch {
+	case buildNum >= 22000:
+		family = "Windows 11"
+	case buildNum >= 10240:
+		family = "Windows 10"
+	case buildNum >= 9200:
+		family = "Windows 8.1"
+	case buildNum >= 7600:
+		family = "Windows 7"
+	case strings.Contains(lowerVer, "windows 11"):
+		family = "Windows 11"
+	case strings.Contains(lowerVer, "windows 10"):
+		family = "Windows 10"
+	case strings.Contains(lowerVer, "windows server"):
+		family = "Windows Server"
+	}
+	if strings.Contains(lowerVer, "windows server") {
+		family = "Windows Server"
+	}
+
+	release := ""
+	if m := winFeatureUpdatePattern.FindString(strings.ToUpper(rawVer)); m != "" {
+		release = m
+	} else if buildNum > 0 {
+		switch {
+		case buildNum >= 26300:
+			release = "26H2"
+		case buildNum >= 26200:
+			release = "25H2"
+		case buildNum >= 26100:
+			release = "24H2"
+		case buildNum >= 22631:
+			release = "23H2"
+		case buildNum >= 22621:
+			release = "22H2"
+		case buildNum >= 22000:
+			release = "21H2"
+		case buildNum >= 19045:
+			release = "22H2"
+		case buildNum >= 19044:
+			release = "21H2"
+		case buildNum >= 19043:
+			release = "21H1"
+		case buildNum >= 19042:
+			release = "20H2"
+		case buildNum >= 19041:
+			release = "2004"
+		}
+	}
+
+	if release != "" {
+		return family + " " + release
+	}
+	return family
+}
+
+func formatTelemetryOSShort(osName, osVersion string) string {
+	family := normalizeTelemetryOSFamily(osName, osVersion)
+	family = strings.Replace(family, "Windows 11", "Win11", 1)
+	family = strings.Replace(family, "Windows 10", "Win10", 1)
+	family = strings.Replace(family, "Windows Server", "WinServer", 1)
+	return family
+}
+
+func buildOrderedTelemetryBuckets(source map[string]int, order []string) []TelemetryBucket {
+	buckets := make([]TelemetryBucket, 0, len(source))
+	seen := make(map[string]struct{}, len(order))
+	for _, name := range order {
+		if count, ok := source[name]; ok && count > 0 {
+			buckets = append(buckets, TelemetryBucket{Name: name, Count: count})
+			seen[name] = struct{}{}
+		}
+	}
+	var extras []TelemetryBucket
+	for name, count := range source {
+		if _, ok := seen[name]; ok || count <= 0 {
+			continue
+		}
+		extras = append(extras, TelemetryBucket{Name: name, Count: count})
+	}
+	sort.Slice(extras, func(i, j int) bool {
+		if extras[i].Count == extras[j].Count {
+			return extras[i].Name < extras[j].Name
+		}
+		return extras[i].Count > extras[j].Count
+	})
+	return append(buckets, extras...)
+}
+
 func buildTelemetryBuckets(source map[string]int) []TelemetryBucket {
 	buckets := make([]TelemetryBucket, 0, len(source))
 	for name, count := range source {
@@ -1444,6 +1647,7 @@ func summarizeTelemetryClient(record *TelemetryClientRecord) TelemetryClientSumm
 		Arch:           record.Arch,
 		OSName:         record.OSName,
 		OSVersion:      record.OSVersion,
+		OSShort:        formatTelemetryOSShort(record.OSName, record.OSVersion),
 		OSArch:         record.OSArch,
 		Locale:         record.Locale,
 		Timezone:       record.Timezone,

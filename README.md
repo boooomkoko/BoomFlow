@@ -338,7 +338,7 @@ BoomFlow/
 │  ├─ scripts/                   # 构建、本地签名、GitHub latest.json 生成与自托管 OTA 发布脚本
 │  └─ docs/                      # OTA 与 CI 文档
 ├─ Backend/                      # 可选私有自托管 OTA 服务端与内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.3.10）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
+├─ docs/                         # 发版日志（v0.2.0–v0.3.12）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
 └─ TODO.md                       # 近期计划、自定义 SKILL 托管路线图与版本演进记录
 ```
 
@@ -360,8 +360,10 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.10）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.12）</strong></summary>
 
+- [v0.3.12 完整更新日志](docs/releases/v0.3.12.md)（立创多 Part 连续放置 & SPB 16.6 防崩直写 & 已打开 `.olb` 防闪退 / RK3588 多 Part 预览优化 / Allegro 16.6 制板兼容 & 嘉立创 CPL 规范 / NSIS 安装卸载钩子 & 图标按需瘦身 / OTA 遥测看板重构）
+- [v0.3.11 完整更新日志](docs/releases/v0.3.11.md)（SPB 16.6 空格安装路径桥接解析修复 / 菜单重复加载与第三方 SKILL 兼容 / `tools\pcb\bin\allegro.exe` 探测补齐）
 - [v0.3.10 完整更新日志](docs/releases/v0.3.10.md)（Gerber V2 与大厂级制板工艺图套件 / 封装库工作台 / 交互位号图 iBOM / PCB 全层对比 / P0·P1 架构演进 / `ads_sdart` 根治）
 - [v0.3.9 完整更新日志](docs/releases/v0.3.9.md)（国内主选 + GitHub 自动回退双源 OTA / 本地 SHA-256 缓存复用 / 自托管 OTA 控制台重构）
 - [v0.3.8 完整更新日志](docs/releases/v0.3.8.md)（立创按器件独立输出 `.olb` / 库名留空直出根目录 / 全局 22 处 shadcn `ScrollArea` 统一）

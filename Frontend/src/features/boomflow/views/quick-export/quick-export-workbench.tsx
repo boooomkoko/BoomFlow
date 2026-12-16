@@ -36,6 +36,7 @@ import { ExportProgressResults } from "./export-progress-results";
 import { PreflightCard } from "./preflight-card";
 import {
   buildRunPayload,
+  isLegacyAllegro16,
   loadQuickExportConfig,
   persistQuickExportConfig,
   SCENE_PRESETS,
@@ -190,7 +191,11 @@ export function QuickExportWorkbench() {
         // Auto-select detected outline subclass & sync Fab Drawing state when board already has BoomFlow Fab Drawing placed
         setConfig((prev) => {
           let next = prev;
-          if (
+          const legacy16NoDesignOutline =
+            isLegacyAllegro16(ctx.allegroVersion) && !ctx.outlineDetection.hasDesignOutline;
+          if (legacy16NoDesignOutline && prev.outlineClass === "DESIGN_OUTLINE") {
+            next = { ...next, outlineClass: "OUTLINE", outlineTouchedByUser: false };
+          } else if (
             !prev.outlineTouchedByUser &&
             ctx.outlineDetection.recommended &&
             prev.outlineClass !== ctx.outlineDetection.recommended

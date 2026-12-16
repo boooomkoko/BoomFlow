@@ -362,6 +362,11 @@ function mapCopperExt(index: number, total: number, preset: QuickExportFabPreset
   return `.G${index}L`;
 }
 
+export function isLegacyAllegro16(version?: string): boolean {
+  const parsed = Number.parseFloat((version ?? "").trim());
+  return Number.isFinite(parsed) && parsed > 0 && parsed < 17.2;
+}
+
 export function buildPlannedFilms(
   context: QuickExportContext | null,
   config: QuickExportUiConfig
@@ -381,8 +386,16 @@ export function buildPlannedFilms(
     });
   }
 
-  const bgOutline = `BOARD GEOMETRY/${config.outlineClass}`;
-  const optOutline = [bgOutline, "BOARD GEOMETRY/CUTOUT"];
+  const legacy16 = isLegacyAllegro16(context?.allegroVersion);
+  const resolvedOutline =
+    legacy16 &&
+    config.outlineClass === "DESIGN_OUTLINE" &&
+    !context?.outlineDetection.hasDesignOutline
+      ? "OUTLINE"
+      : config.outlineClass;
+  const includeCutoutLayer = !legacy16 || Boolean(context?.outlineDetection.hasCutout);
+  const bgOutline = `BOARD GEOMETRY/${resolvedOutline}`;
+  const optOutline = includeCutoutLayer ? [bgOutline, "BOARD GEOMETRY/CUTOUT"] : [bgOutline];
   const filmOutline = config.includeOutlineInAllFilms ? optOutline : [];
 
   const copperLayers =

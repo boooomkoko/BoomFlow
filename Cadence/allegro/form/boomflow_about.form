@@ -1,45 +1,110 @@
 FILE_TYPE=FORM_DEFN VERSION=2
 FORM AUTOGREYTEXT
 FIXED
-PORT 70 18
-HEADER "BoomFlow About"
+PORT 68 33
+HEADER "About BoomFlow"
 TILE
 
 TEXT "BoomFlow"
-TLOC 2 2
+TLOC 2 1
+OPTIONS bold
 ENDTEXT
 
-TEXT "Utility suite for Cadence Allegro / OrCAD Capture."
-TLOC 2 4
+TEXT "Desktop Workbench for Cadence Allegro & OrCAD Capture"
+TLOC 2 3
 ENDTEXT
 
-TEXT "Project intro:"
-TLOC 2 7
+GROUP "Overview"
+GLOC 2 5
+GSIZE 64 6
+ENDGROUP
+
+TEXT "Gerber & Fab Drawing, Footprint Hub, iBOM, PCB Diff,"
+TLOC 4 7
 ENDTEXT
 
-TEXT "PCB workflow helpers for padstacks, vias, shapes, logos, and exports."
+TEXT "LCSC Library, Pad/Via/Shape Tools & Capture BOM/Props."
 TLOC 4 9
 ENDTEXT
 
+GROUP "Bridge & Environment"
+GLOC 2 12
+GSIZE 64 8
+ENDGROUP
+
+TEXT "Bridge:"
+TLOC 4 14
+ENDTEXT
+
+TEXT
+FLOC 14 14
+INFO bridge_status 50
+ENDTEXT
+
+TEXT "Allegro:"
+TLOC 4 16
+ENDTEXT
+
+TEXT
+FLOC 14 16
+INFO allegro_info 50
+ENDTEXT
+
+TEXT "Command:"
+TLOC 4 18
+ENDTEXT
+
+TEXT "BoomFlow  (reload menu & reconnect bridge)"
+TLOC 14 18
+ENDTEXT
+
+GROUP "Project"
+GLOC 2 21
+GSIZE 64 8
+ENDGROUP
+
 TEXT "Website:"
-TLOC 2 12
+TLOC 4 23
 ENDTEXT
 
 TEXT "https://flow.boooom.cn"
-TLOC 12 12
+TLOC 14 23
 ENDTEXT
 
-TEXT "About:"
-TLOC 2 14
+TEXT "GitHub:"
+TLOC 4 25
 ENDTEXT
 
-TEXT "Click Tool About -> About to open this panel."
-TLOC 12 14
+TEXT "https://github.com/boooomkoko/BoomFlow"
+TLOC 14 25
 ENDTEXT
+
+TEXT "License:"
+TLOC 4 27
+ENDTEXT
+
+TEXT "MIT Open Source  |  SPB 16.6 - 24.1"
+TLOC 14 27
+ENDTEXT
+
+FIELD open_website
+FLOC 2 30
+MENUBUTTON "Website" 12 3
+ENDFIELD
+
+FIELD open_github
+FLOC 16 30
+MENUBUTTON "GitHub" 12 3
+ENDFIELD
+
+FIELD reconnect
+FLOC 30 30
+MENUBUTTON "Reconnect" 14 3
+ENDFIELD
 
 FIELD close
-FLOC 29 15
-MENUBUTTON "Close" 8 4
+FLOC 54 30
+MENUBUTTON "Close" 12 3
 ENDFIELD
 
 ENDTILE

@@ -358,6 +358,12 @@ pub async fn lcsc_place_in_capture(app: AppHandle, payload: Value) -> CommandRes
                     "OrCAD Capture 当前未打开原理图页面，请先打开目标原理图页面再放置。",
                     err.detail,
                 )
+            } else if combined.contains("OLB_OPEN_IN_CAPTURE") {
+                CommandError::new(
+                    "CAPTURE_OLB_OPEN",
+                    "目标 .olb 原理图库正在 OrCAD Capture 中打开且未包含该器件，请先在 Capture 中关闭该 .olb 窗口后重试。",
+                    err.detail,
+                )
             } else {
                 err
             }

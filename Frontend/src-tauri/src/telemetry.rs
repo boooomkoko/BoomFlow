@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 #[cfg(windows)]
 use winreg::{
-    enums::{HKEY_LOCAL_MACHINE, KEY_READ},
+    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ},
     RegKey,
 };
 
@@ -229,6 +229,20 @@ fn split_target(target: &str) -> (String, String) {
 }
 
 fn resolve_locale() -> String {
+    #[cfg(windows)]
+    {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Some(locale) = hkcu
+            .open_subkey_with_flags(r"Control Panel\International", KEY_READ)
+            .ok()
+            .and_then(|key| key.get_value::<String, _>("LocaleName").ok())
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+        {
+            return locale;
+        }
+    }
+
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .filter_map(|name| env::var(name).ok())
@@ -302,11 +316,25 @@ fn os_version() -> String {
         .unwrap_or_default()
         .trim()
         .to_string();
-    [product, display_version, build]
-        .into_iter()
-        .filter(|value| !value.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    format_windows_os_version(&product, &display_version, &build)
+}
+
+fn format_windows_os_version(product: &str, display_version: &str, build: &str) -> String {
+    let mut normalized_product = product.trim().to_string();
+    if let Ok(build_num) = build.trim().parse::<u32>() {
+        if build_num >= 22_000 && normalized_product.contains("Windows 10") {
+            normalized_product = normalized_product.replacen("Windows 10", "Windows 11", 1);
+        }
+    }
+    [
+        normalized_product,
+        display_version.trim().to_string(),
+        build.trim().to_string(),
+    ]
+    .into_iter()
+    .filter(|value| !value.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 #[cfg(not(windows))]
@@ -322,4 +350,32 @@ fn first_non_empty(values: &[&str]) -> String {
         .find(|value| !value.is_empty())
         .unwrap_or_default()
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrites_windows_10_product_name_to_windows_11_on_build_22000_plus() {
+        assert_eq!(
+            format_windows_os_version("Windows 10 Pro", "26H2", "26300"),
+            "Windows 11 Pro 26H2 26300"
+        );
+        assert_eq!(
+            format_windows_os_version("Windows 10 Home China", "24H2", "26100"),
+            "Windows 11 Home China 24H2 26100"
+        );
+        assert_eq!(
+            format_windows_os_version("Windows 10 Pro", "22H2", "19045"),
+            "Windows 10 Pro 22H2 19045"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolves_non_unknown_windows_locale() {
+        let loc = resolve_locale();
+        assert!(!loc.is_empty() && loc != "unknown", "locale={loc}");
+    }
 }

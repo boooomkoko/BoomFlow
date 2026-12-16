@@ -2258,45 +2258,133 @@
       .reduce((sum, row) => sum + Number(row.count || 0), 0);
   }
 
-  function renderDistCard(title, rows) {
+  function formatBucketLabel(raw) {
+    const val = String(raw || "").trim();
+    if (!val || val.toLowerCase() === "unknown") return "未识别";
+    return val;
+  }
+
+  function renderDistCard(title, rows, opts = {}) {
     const list = Array.isArray(rows) ? rows : [];
+    const limit = Number(opts.limit || 6);
     const total = list.reduce((sum, r) => sum + Number(r.count || 0), 0);
-    const max = list.reduce((m, r) => Math.max(m, Number(r.count || 0)), 0);
-    const inner = !list.length
+
+    const displayRows = list.slice(0, limit).map((row) => ({
+      name: formatBucketLabel(row.name),
+      rawName: String(row.name || ""),
+      count: Number(row.count || 0),
+      isMuted: !row.name || String(row.name).toLowerCase() === "unknown" || row.name === "未识别",
+    }));
+
+    if (list.length > limit) {
+      const rest = list.slice(limit);
+      const restCount = rest.reduce((sum, r) => sum + Number(r.count || 0), 0);
+      if (restCount > 0) {
+        displayRows.push({
+          name: `其他 (${rest.length} 项)`,
+          rawName: rest.map((r) => `${formatBucketLabel(r.name)}: ${r.count}`).join(" / "),
+          count: restCount,
+          isMuted: true,
+        });
+      }
+    }
+
+    const max = displayRows.reduce((m, r) => Math.max(m, r.count), 0);
+    const inner = !displayRows.length
       ? '<div class="muted text-xs">暂无数据</div>'
       : `<div class="dist-rows">` +
-        list
-          .slice(0, 6)
+        displayRows
           .map((row) => {
-            const count = Number(row.count || 0);
-            const pctWidth = max > 0 ? Math.max(4, Math.round((count / max) * 100)) : 0;
-            const share = total > 0 ? Math.round((count / total) * 100) : 0;
-            const name = row.name || "unknown";
+            const pctWidth = max > 0 ? Math.max(4, Math.round((row.count / max) * 100)) : 0;
+            const share = total > 0 ? Math.round((row.count / total) * 100) : 0;
             return (
               `<div class="dist-row">` +
               `<div class="dist-row-head">` +
-              `<span class="mono truncate" title="${esc(name)}">${esc(name)}</span>` +
-              `<span class="mono muted" style="flex-shrink:0">${fmtNumber(count)} <span style="opacity:.7">(${share}%)</span></span>` +
+              `<span class="mono truncate${row.isMuted ? " muted" : ""}" title="${esc(row.rawName || row.name)}">${esc(row.name)}</span>` +
+              `<span class="mono muted" style="flex-shrink:0">${fmtNumber(row.count)} <span style="opacity:.7">(${share}%)</span></span>` +
               `</div>` +
-              `<div class="dist-bar-track"><div class="dist-bar-fill" style="width:${pctWidth}%"></div></div>` +
+              `<div class="dist-bar-track"><div class="dist-bar-fill${row.isMuted ? " dist-bar-fill-muted" : ""}" style="width:${pctWidth}%"></div></div>` +
               `</div>`
             );
           })
           .join("") +
         `</div>`;
 
+    const meta = opts.meta || `${list.length} 项`;
     return (
       `<div class="dist-card">` +
-      `<div class="dist-title"><span>${esc(title)}</span><span class="mono muted text-xs">${list.length} 项</span></div>` +
+      `<div class="dist-title"><span>${esc(title)}</span><span class="mono muted text-xs">${esc(meta)}</span></div>` +
       inner +
       `</div>`
     );
   }
 
+  function renderDailyNewCard(points) {
+    const list = Array.isArray(points) ? points : [];
+    const total = list.reduce((sum, p) => sum + Number(p.newCount || 0), 0);
+    const max = list.reduce((m, p) => Math.max(m, Number(p.newCount || 0)), 0);
+
+    if (!list.length) {
+      return (
+        `<div class="dist-card">` +
+        `<div class="dist-title"><span>近 14 日新增</span><span class="mono muted text-xs">0</span></div>` +
+        `<div class="muted text-xs">暂无数据</div>` +
+        `</div>`
+      );
+    }
+
+    const fmtShortDate = (isoDay) => String(isoDay || "").slice(5);
+    const firstDate = fmtShortDate(list[0]?.date);
+    const midDate = fmtShortDate(list[Math.floor(list.length / 2)]?.date);
+    const lastDate = fmtShortDate(list[list.length - 1]?.date);
+
+    const cols = list
+      .map((p) => {
+        const count = Number(p.newCount || 0);
+        const hPct = count > 0 && max > 0 ? Math.max(8, Math.round((count / max) * 100)) : 0;
+        const tip = `${p.date}：新增 ${count}`;
+        return (
+          `<div class="trend-col" title="${esc(tip)}">` +
+          `<span class="trend-val mono">${count > 0 ? fmtNumber(count) : ""}</span>` +
+          `<div class="trend-bar${count === 0 ? " trend-bar-zero" : ""}" style="height:${hPct}%"></div>` +
+          `</div>`
+        );
+      })
+      .join("");
+
+    return (
+      `<div class="dist-card">` +
+      `<div class="dist-title"><span>近 14 日新增安装</span><span class="mono muted text-xs">共 ${fmtNumber(total)}</span></div>` +
+      `<div class="trend-chart">` +
+      `<div class="trend-bars">${cols}</div>` +
+      `<div class="trend-axis mono"><span>${esc(firstDate)}</span><span>${esc(midDate)}</span><span>${esc(lastDate)}</span></div>` +
+      `</div>` +
+      `</div>`
+    );
+  }
+
+  function formatClientCadence(row) {
+    const isKnown = (v) => {
+      const s = String(v || "").trim();
+      return s !== "" && s.toLowerCase() !== "unknown";
+    };
+    const cad = isKnown(row.cadenceVersion) ? row.cadenceVersion.trim() : "";
+    const alg = isKnown(row.allegroVersion) ? row.allegroVersion.trim() : "";
+    const cap = isKnown(row.captureVersion) ? row.captureVersion.trim() : "";
+    if (alg && cap && alg.toLowerCase() !== cap.toLowerCase()) {
+      return `<span>A:${esc(alg)} / C:${esc(cap)}</span>`;
+    }
+    const single = cad || alg || cap;
+    if (!single) {
+      return '<span class="muted">未识别</span>';
+    }
+    return `<span>${esc(single)}</span>`;
+  }
+
   function renderRuntimeBadge(label, present, running) {
     if (running) return `<span class="chip chip-ok">${esc(label)} 运行中</span>`;
     if (present) return `<span class="chip">${esc(label)}</span>`;
-    return `<span class="chip" style="opacity:.45">无 ${esc(label)}</span>`;
+    return `<span class="chip" style="opacity:.4">无 ${esc(label)}</span>`;
   }
 
   function renderTelemetry() {
@@ -2307,46 +2395,70 @@
       return;
     }
 
-    const cadenceKnown = countExcludeBucket(d.byCadenceVersion, "unknown");
+    const totalInstalls = Number(d.totalInstallations || 0);
+    const totalMachines = Number(d.totalMachines || 0);
+    const startupCount = Number(d.startupCount || 0);
+    const cadenceKnown =
+      typeof d.cadenceIdentified === "number"
+        ? d.cadenceIdentified
+        : countExcludeBucket(d.byCadenceVersion, "unknown");
+    const cadenceRate = totalInstalls > 0 ? Math.round((cadenceKnown / totalInstalls) * 100) : 0;
     const debugBuilds = countMatchBucket(d.byBuildMode, "debug");
+    const active30Rate = totalInstalls > 0 ? Math.round((Number(d.active30Days || 0) / totalInstalls) * 100) : 0;
+    const avgLaunches = totalInstalls > 0 ? (startupCount / totalInstalls).toFixed(1) : "0";
+    const newToday = Number(d.newToday || 0);
+    const new7Days = Number(d.new7Days || 0);
+
     const kpis = [
-      ["累计安装", fmtNumber(d.totalInstallations)],
-      ["独立设备", fmtNumber(d.totalMachines)],
-      ["今日活跃", fmtNumber(d.activeToday)],
-      ["7 日活跃", fmtNumber(d.active7Days)],
-      ["30 日活跃", fmtNumber(d.active30Days)],
-      ["累计启动", fmtNumber(d.startupCount)],
+      {
+        label: "独立设备",
+        val: fmtNumber(totalMachines || totalInstalls),
+        sub: totalMachines > 0 && totalMachines !== totalInstalls ? `累计安装 ${fmtNumber(totalInstalls)}` : "已按设备去重",
+      },
+      {
+        label: "今日活跃",
+        val: fmtNumber(d.activeToday),
+        sub: newToday > 0 ? `今日新增 +${fmtNumber(newToday)}` : "今日暂无新增",
+      },
+      {
+        label: "7 日活跃",
+        val: fmtNumber(d.active7Days),
+        sub: new7Days > 0 ? `7 日新增 +${fmtNumber(new7Days)}` : "近 7 日无新增",
+      },
+      {
+        label: "30 日活跃",
+        val: fmtNumber(d.active30Days),
+        sub: totalInstalls > 0 ? `占总安装 ${active30Rate}%` : "",
+      },
+      {
+        label: "累计启动",
+        val: fmtNumber(startupCount),
+        sub: totalInstalls > 0 ? `人均 ${avgLaunches} 次` : "",
+      },
+      {
+        label: "Cadence 识别率",
+        val: `${cadenceRate}%`,
+        sub: `${fmtNumber(cadenceKnown)} / ${fmtNumber(totalInstalls)}`,
+      },
     ];
 
-    const primaryBuckets = [
-      ["应用版本", d.byAppVersion],
-      ["Cadence 版本", d.byCadenceVersion],
-      ["Allegro 版本", d.byAllegroVersion],
-      ["Capture 版本", d.byCaptureVersion],
-      ["操作系统", d.byOs],
-      ["构建模式", d.byBuildMode],
-    ];
+    const renderKpiCards = () =>
+      `<div class="kpi-grid kpi-grid-6">${kpis
+        .map(
+          (k) =>
+            `<div class="kpi-card">` +
+            `<div class="kpi-label">${esc(k.label)}</div>` +
+            `<div class="kpi-value mono">${esc(k.val)}</div>` +
+            (k.sub ? `<div class="kpi-sub mono">${esc(k.sub)}</div>` : "") +
+            `</div>`
+        )
+        .join("")}</div>`;
 
-    const extraBuckets = [
-      ["更新通道", d.byChannel],
-      ["平台", d.byPlatform],
-      ["架构", d.byArch],
-      ["系统版本", d.byOsVersion],
-      ["系统架构", d.byOsArch],
-      ["语言", d.byLocale],
-      ["时区", d.byTimezone],
-    ];
-
-    const allZero = Number(d.totalInstallations || 0) === 0 && Number(d.startupCount || 0) === 0;
+    const allZero = totalInstalls === 0 && startupCount === 0;
     if (allZero) {
       root.innerHTML =
         `<div class="stack-md">` +
-        `<div class="kpi-grid kpi-grid-6">${kpis
-          .map(
-            ([label, val]) =>
-              `<div class="kpi-card"><div class="kpi-label">${esc(label)}</div><div class="kpi-value mono">${esc(val)}</div></div>`
-          )
-          .join("")}</div>` +
+        renderKpiCards() +
         `<div class="empty-state">` +
         `<div class="empty-icon"><svg class="ic"><use href="#ic-activity"/></svg></div>` +
         `<h3>尚未收到客户端启动上报</h3>` +
@@ -2356,29 +2468,62 @@
       return;
     }
 
-    const visibleBuckets = state.telemetryShowAllBuckets
-      ? primaryBuckets.concat(extraBuckets)
-      : primaryBuckets;
+    const osFamilyRows = Array.isArray(d.byOsFamily) && d.byOsFamily.length ? d.byOsFamily : d.byOsVersion;
+    const primaryCardsHtml = [
+      renderDistCard("应用版本", d.byAppVersion, { limit: 6 }),
+      renderDistCard("Cadence 版本", d.byCadenceVersion, { limit: 7 }),
+      renderDistCard("系统版本", osFamilyRows, { limit: 6 }),
+      renderDistCard("组件覆盖", d.byCadenceSuite, { limit: 6 }),
+      renderDistCard("启动频次", d.byLaunchTier, { limit: 6 }),
+      renderDailyNewCard(d.dailyNew),
+    ];
+
+    // Only surface secondary dimensions that actually carry non-constant, non-duplicate signal.
+    const extraBuckets = [];
+    if (Number(d.cadenceMismatch || 0) > 0) {
+      extraBuckets.push(["Allegro 版本", d.byAllegroVersion]);
+      extraBuckets.push(["Capture 版本", d.byCaptureVersion]);
+    }
+    if (
+      Array.isArray(d.byOsVersion) &&
+      d.byOsVersion.length > (osFamilyRows || []).length
+    ) {
+      extraBuckets.push(["系统细分（含版本/Build）", d.byOsVersion]);
+    }
+    if ((d.byChannel || []).length > 1) {
+      extraBuckets.push(["更新通道", d.byChannel]);
+    }
+    if ((d.byTimezone || []).length > 1) {
+      extraBuckets.push(["时区", d.byTimezone]);
+    }
+    const localeKnown = countExcludeBucket(d.byLocale, "unknown");
+    if (totalInstalls > 0 && localeKnown / totalInstalls >= 0.2 && (d.byLocale || []).length > 1) {
+      extraBuckets.push(["系统语言", d.byLocale]);
+    }
+    if (debugBuilds > 0) {
+      extraBuckets.push(["构建模式", d.byBuildMode]);
+    }
+
+    const extraCardsHtml = state.telemetryShowAllBuckets
+      ? extraBuckets.map(([t, rows]) => renderDistCard(t, rows, { limit: 6 }))
+      : [];
 
     const search = state.telemetrySearch.trim().toLowerCase();
+    const effectiveModeFilter = debugBuilds > 0 ? state.telemetryBuildMode : "all";
     const recent = (d.recentClients || []).filter((row) => {
       const mode = String(row.buildMode || "").toLowerCase();
-      if (state.telemetryBuildMode !== "all" && mode !== state.telemetryBuildMode) return false;
+      if (effectiveModeFilter !== "all" && mode !== effectiveModeFilter) return false;
       if (!search) return true;
       const hay = [
         row.idShort,
         row.machineShort,
         row.appVersion,
         row.channel,
-        row.platform,
-        row.arch,
-        row.osName,
+        row.osShort,
         row.osVersion,
         row.cadenceVersion,
         row.allegroVersion,
         row.captureVersion,
-        row.locale,
-        row.timezone,
       ]
         .join(" ")
         .toLowerCase();
@@ -2387,59 +2532,59 @@
 
     root.innerHTML =
       `<div class="stack-md">` +
-      `<div class="kpi-grid kpi-grid-6">${kpis
-        .map(
-          ([label, val]) =>
-            `<div class="kpi-card"><div class="kpi-label">${esc(label)}</div><div class="kpi-value mono">${esc(val)}</div></div>`
-        )
-        .join("")}</div>` +
+      renderKpiCards() +
       `<div class="toolbar">` +
       `<div class="btn-group" style="flex-wrap:wrap">` +
-      `<span class="chip">已识别 Cadence：<strong class="mono">${fmtNumber(cadenceKnown)}</strong></span>` +
-      `<span class="chip">Debug 构建：<strong class="mono">${fmtNumber(debugBuilds)}</strong></span>` +
       `<span class="muted text-xs">最近上报：${esc(fmtRelativeTime(d.lastStartupAt))}${d.lastStartupAt ? `（${esc(fmtDateTime(d.lastStartupAt))}）` : ""}</span>` +
+      (debugBuilds > 0 ? `<span class="chip">Debug 构建：<strong class="mono">${fmtNumber(debugBuilds)}</strong></span>` : "") +
+      (Number(d.cadenceMismatch || 0) > 0 ? `<span class="chip">混装 Cadence：<strong class="mono">${fmtNumber(d.cadenceMismatch)}</strong></span>` : "") +
       `</div>` +
-      `<button type="button" class="btn btn-outline btn-xs" id="toggleBucketsBtn">${state.telemetryShowAllBuckets ? "收起次要维度" : `展开全部 ${primaryBuckets.length + extraBuckets.length} 个维度`}</button>` +
+      (extraBuckets.length > 0
+        ? `<button type="button" class="btn btn-outline btn-xs" id="toggleBucketsBtn">${state.telemetryShowAllBuckets ? "收起更多维度" : `展开更多维度 (${extraBuckets.length})`}</button>`
+        : "") +
       `</div>` +
-      `<div class="dist-grid">${visibleBuckets.map(([t, rows]) => renderDistCard(t, rows)).join("")}</div>` +
+      `<div class="dist-grid">${primaryCardsHtml.concat(extraCardsHtml).join("")}</div>` +
       `<div class="panel">` +
       `<div class="panel-head">` +
-      `<div><h2>近期客户端 (${fmtNumber(recent.length)})</h2><p>按最近启动时间倒序展示</p></div>` +
+      `<div><h2>近期客户端 (${fmtNumber(recent.length)})</h2><p>按最近启动时间倒序展示（最多 50 条）</p></div>` +
       `<div class="btn-group" style="flex-wrap:wrap">` +
-      `<div class="search-box" style="min-width:190px;max-width:250px">` +
+      `<div class="search-box" style="min-width:200px;max-width:260px">` +
       `<svg class="ic search-ic"><use href="#ic-search"/></svg>` +
-      `<input id="telemetrySearchInput" type="search" class="input" value="${esc(state.telemetrySearch)}" placeholder="搜索 ID / 版本 / Cadence...">` +
+      `<input id="telemetrySearchInput" type="search" class="input" value="${esc(state.telemetrySearch)}" placeholder="搜索设备 / 版本 / 系统 / Cadence...">` +
       `</div>` +
-      `<div class="segmented segmented-xs" id="telemetryModeSeg">` +
-      `<button type="button" class="seg-btn${state.telemetryBuildMode === "all" ? " active" : ""}" data-mode="all">全部</button>` +
-      `<button type="button" class="seg-btn${state.telemetryBuildMode === "release" ? " active" : ""}" data-mode="release">release</button>` +
-      `<button type="button" class="seg-btn${state.telemetryBuildMode === "debug" ? " active" : ""}" data-mode="debug">debug</button>` +
-      `</div>` +
+      (debugBuilds > 0
+        ? `<div class="segmented segmented-xs" id="telemetryModeSeg">` +
+          `<button type="button" class="seg-btn${state.telemetryBuildMode === "all" ? " active" : ""}" data-mode="all">全部</button>` +
+          `<button type="button" class="seg-btn${state.telemetryBuildMode === "release" ? " active" : ""}" data-mode="release">release</button>` +
+          `<button type="button" class="seg-btn${state.telemetryBuildMode === "debug" ? " active" : ""}" data-mode="debug">debug</button>` +
+          `</div>`
+        : "") +
       `</div>` +
       `</div>` +
       `<div class="table-wrap">` +
       (recent.length
         ? `<table class="data-table"><thead><tr>` +
-          `<th>安装 ID</th><th>设备</th><th>最近活跃</th><th>启动次数</th><th>版本</th><th>环境</th><th>Cadence</th><th>组件状态</th><th>地区 / 模式</th>` +
+          `<th>设备</th><th>最近活跃</th><th>启动</th><th>版本</th><th>系统</th><th>Cadence</th><th>组件状态</th>` +
           `</tr></thead><tbody>` +
           recent
             .map((row) => {
-              const target = [row.osName, row.osVersion || row.osArch, row.channel].filter(Boolean).join(" · ");
-              const cadence = [row.cadenceVersion, row.allegroVersion && `A:${row.allegroVersion}`, row.captureVersion && `C:${row.captureVersion}`]
-                .filter(Boolean)
-                .join(" / ");
-              const locale = [row.locale, row.buildMode].filter(Boolean).join(" · ");
+              const deviceLabel = row.machineShort || row.idShort || "—";
+              const deviceTip = `安装 ID: ${row.idShort || "—"} | 首次安装: ${fmtDateTime(row.firstSeenAt)}`;
+              const osLabel = row.osShort || formatBucketLabel(row.osVersion || row.osName);
+              const verExtras = [];
+              if (row.buildMode === "debug") verExtras.push('<span class="chip" style="padding:0 5px;font-size:10px">debug</span>');
+              if (row.channel && row.channel !== "stable" && row.channel !== "unknown") {
+                verExtras.push(`<span class="chip" style="padding:0 5px;font-size:10px">${esc(row.channel)}</span>`);
+              }
               return (
                 `<tr>` +
-                `<td class="mono">${esc(row.idShort || "—")}</td>` +
-                `<td class="mono muted">${esc(row.machineShort || "—")}</td>` +
+                `<td class="mono" title="${esc(deviceTip)}">${esc(deviceLabel)}</td>` +
                 `<td title="${esc(fmtDateTime(row.lastSeenAt))}">${esc(fmtRelativeTime(row.lastSeenAt))}</td>` +
                 `<td class="mono">${fmtNumber(row.launchCount)}</td>` +
-                `<td class="mono">v${esc(row.appVersion || "—")}</td>` +
-                `<td>${esc(target || "—")}</td>` +
-                `<td class="mono">${esc(cadence || "—")}</td>` +
+                `<td class="mono">v${esc(row.appVersion || "—")}${verExtras.length ? " " + verExtras.join(" ") : ""}</td>` +
+                `<td title="${esc(row.osVersion || osLabel)}">${esc(osLabel)}</td>` +
+                `<td class="mono">${formatClientCadence(row)}</td>` +
                 `<td><div class="runtime-tags">${renderRuntimeBadge("Allegro", row.allegroPresent, row.allegroRunning)}${renderRuntimeBadge("Capture", row.capturePresent, row.captureRunning)}</div></td>` +
-                `<td class="muted">${esc(locale || "—")}</td>` +
                 `</tr>`
               );
             })

@@ -1,6 +1,12 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+} from "@/components/ui/select";
 import type { LcscSymbolIr, LcscSymbolUnitIr } from "@/features/boomflow/types";
 import { cn } from "@/lib/utils";
 import { useSvgPanZoom } from "./use-svg-pan-zoom";
@@ -9,16 +15,56 @@ interface LcscSymbolPreviewSvgProps {
   symbol: LcscSymbolIr;
   partName?: string;
   className?: string;
+  /** Compact mode for narrow quadrant cards (non-overlapping Prev / Select / Next bar). */
+  compact?: boolean;
+  /** Optional controlled active Part index (shared between card and expanded dialog). */
+  unitIndex?: number;
+  onUnitIndexChange?: (index: number) => void;
 }
 
 export function LcscSymbolPreviewSvg({
   symbol,
   partName,
   className,
+  compact = false,
+  unitIndex,
+  onUnitIndexChange,
 }: LcscSymbolPreviewSvgProps) {
-  const [unitIndex, setUnitIndex] = useState(0);
-  const safeIdx = Math.min(unitIndex, Math.max(0, symbol.units.length - 1));
+  const [internalUnitIndex, setInternalUnitIndex] = useState(0);
+  const pillRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+
+  useEffect(() => {
+    if (unitIndex === undefined) {
+      setInternalUnitIndex(0);
+    }
+  }, [symbol, unitIndex]);
+
+  const unitCount = symbol.units.length;
+  const rawIdx = unitIndex !== undefined ? unitIndex : internalUnitIndex;
+  const safeIdx = Math.max(0, Math.min(rawIdx, Math.max(0, unitCount - 1)));
   const unit: LcscSymbolUnitIr | undefined = symbol.units[safeIdx];
+
+  const selectUnit = useCallback(
+    (nextIdx: number) => {
+      const clamped = Math.max(0, Math.min(nextIdx, Math.max(0, unitCount - 1)));
+      if (onUnitIndexChange) {
+        onUnitIndexChange(clamped);
+      } else {
+        setInternalUnitIndex(clamped);
+      }
+    },
+    [onUnitIndexChange, unitCount]
+  );
+
+  useEffect(() => {
+    if (!compact && unitCount > 1) {
+      pillRefs.current[safeIdx]?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "nearest",
+      });
+    }
+  }, [compact, safeIdx, unitCount]);
 
   const { baseBox, fontSize, partLabelY } = useMemo(() => {
     if (!unit) {
@@ -76,7 +122,10 @@ export function LcscSymbolPreviewSvg({
     return { baseBox: { x: vbX, y: vbY, w: vbW, h: vbH }, fontSize: fs, partLabelY: labelY };
   }, [unit]);
 
-  const { bindSvg, viewBox, isTransformed, reset, handlers } = useSvgPanZoom(baseBox);
+  const { bindSvg, viewBox, isTransformed, reset, handlers } = useSvgPanZoom(
+    baseBox,
+    `${partName ?? ""}:${safeIdx}:${unit?.unitLabel ?? ""}`
+  );
 
   if (!unit) {
     return (
@@ -87,49 +136,200 @@ export function LcscSymbolPreviewSvg({
   }
 
   return (
-    <div className={cn("relative flex h-full w-full flex-col select-none", className)}>
-      {symbol.units.length > 1 && (
-        <div className="absolute left-1.5 top-1.5 z-10 flex gap-1">
-          {symbol.units.map((u, i) => (
+    <div className={cn("flex h-full w-full flex-col select-none", className)}>
+      {unitCount > 1 &&
+        (compact ? (
+          <div className="flex h-7 shrink-0 items-center gap-0.5 border-b bg-muted/30 px-1">
             <Button
-              key={u.unitIndex}
               type="button"
-              size="xs"
-              variant={i === safeIdx ? "default" : "secondary"}
-              onClick={() => setUnitIndex(i)}
-              className="h-5 px-1.5 text-[10px]"
+              variant="ghost"
+              size="icon-xs"
+              disabled={safeIdx <= 0}
+              onClick={() => selectUnit(safeIdx - 1)}
+              title="上一个 Part"
+              aria-label="上一个 Part"
+              className="size-5 shrink-0"
             >
-              Part {u.unitLabel}
+              <IconPlaceholder
+                lucide="ChevronLeftIcon"
+                hugeicons="ArrowLeft01Icon"
+                remixicon="RiArrowLeftSLine"
+                className="size-3.5"
+              />
             </Button>
-          ))}
-        </div>
-      )}
+            <Select
+              value={String(safeIdx)}
+              onValueChange={(v) => selectUnit(Number(v))}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="选择原理图 Part"
+                className="h-5 min-w-0 flex-1 gap-1 border-transparent bg-background/80 px-1.5 text-[10px] font-medium shadow-none hover:bg-background"
+              >
+                <span
+                  data-slot="select-value"
+                  className="flex min-w-0 flex-1 items-center justify-between gap-1 truncate"
+                >
+                  <span className="truncate">Part {unit.unitLabel}</span>
+                  <span className="shrink-0 font-mono text-[9px] text-muted-foreground">
+                    {safeIdx + 1}/{unitCount}
+                  </span>
+                </span>
+              </SelectTrigger>
+              <SelectContent position="popper" className="max-h-60 min-w-[140px]">
+                {symbol.units.map((u, i) => (
+                  <SelectItem key={u.unitIndex} value={String(i)} className="text-xs">
+                    <span className="flex w-full items-center justify-between gap-3">
+                      <span className="font-medium">Part {u.unitLabel}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        {u.pins.length}P
+                      </span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              disabled={safeIdx >= unitCount - 1}
+              onClick={() => selectUnit(safeIdx + 1)}
+              title="下一个 Part"
+              aria-label="下一个 Part"
+              className="size-5 shrink-0"
+            >
+              <IconPlaceholder
+                lucide="ChevronRightIcon"
+                hugeicons="ArrowRight01Icon"
+                remixicon="RiArrowRightSLine"
+                className="size-3.5"
+              />
+            </Button>
+          </div>
+        ) : (
+          <div className="flex shrink-0 items-center gap-1.5 border-b bg-muted/30 px-2 py-1.5">
+            <div className="flex shrink-0 items-center gap-0.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-xs"
+                disabled={safeIdx <= 0}
+                onClick={() => selectUnit(safeIdx - 1)}
+                title="上一个 Part"
+                aria-label="上一个 Part"
+                className="size-6"
+              >
+                <IconPlaceholder
+                  lucide="ChevronLeftIcon"
+                  hugeicons="ArrowLeft01Icon"
+                  remixicon="RiArrowLeftSLine"
+                  className="size-3.5"
+                />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-xs"
+                disabled={safeIdx >= unitCount - 1}
+                onClick={() => selectUnit(safeIdx + 1)}
+                title="下一个 Part"
+                aria-label="下一个 Part"
+                className="size-6"
+              >
+                <IconPlaceholder
+                  lucide="ChevronRightIcon"
+                  hugeicons="ArrowRight01Icon"
+                  remixicon="RiArrowRightSLine"
+                  className="size-3.5"
+                />
+              </Button>
+            </div>
 
-      {isTransformed && (
-        <Button
-          type="button"
-          variant="outline"
-          size="icon-xs"
-          onClick={reset}
-          title="重置视图"
-          className="absolute bottom-1.5 right-1.5 z-10 bg-background/85 text-muted-foreground backdrop-blur hover:bg-background hover:text-foreground"
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5">
+              {symbol.units.map((u, i) => (
+                <Button
+                  key={u.unitIndex}
+                  ref={(el) => {
+                    pillRefs.current[i] = el;
+                  }}
+                  type="button"
+                  size="xs"
+                  variant={i === safeIdx ? "default" : "secondary"}
+                  onClick={() => selectUnit(i)}
+                  title={`Part ${u.unitLabel} (${u.pins.length} Pin)`}
+                  className="h-6 shrink-0 px-2 text-[11px]"
+                >
+                  Part {u.unitLabel}
+                </Button>
+              ))}
+            </div>
+
+            {unitCount > 6 ? (
+              <Select
+                value={String(safeIdx)}
+                onValueChange={(v) => selectUnit(Number(v))}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label="快速跳转 Part"
+                  className="h-6 w-auto shrink-0 gap-1 px-2 font-mono text-[11px]"
+                >
+                  <span data-slot="select-value">
+                    {safeIdx + 1}/{unitCount} · {unit.pins.length}P
+                  </span>
+                </SelectTrigger>
+                <SelectContent
+                  position="popper"
+                  align="end"
+                  className="max-h-64 min-w-[150px]"
+                >
+                  {symbol.units.map((u, i) => (
+                    <SelectItem key={u.unitIndex} value={String(i)} className="text-xs">
+                      <span className="flex w-full items-center justify-between gap-3">
+                        <span className="font-medium">Part {u.unitLabel}</span>
+                        <span className="font-mono text-[10px] text-muted-foreground">
+                          {u.pins.length}P
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : (
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                {safeIdx + 1}/{unitCount} · {unit.pins.length}P
+              </span>
+            )}
+          </div>
+        ))}
+
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        {isTransformed && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-xs"
+            onClick={reset}
+            title="重置视图"
+            className="absolute bottom-1.5 right-1.5 z-10 bg-background/85 text-muted-foreground backdrop-blur hover:bg-background hover:text-foreground"
+          >
+            <IconPlaceholder
+              lucide="RotateCcw"
+              hugeicons="ArrowReloadHorizontalIcon"
+              remixicon="RiRefreshLine"
+              className="size-3.5"
+            />
+          </Button>
+        )}
+
+        <svg
+          ref={bindSvg}
+          viewBox={viewBox}
+          className="h-full w-full cursor-grab bg-white active:cursor-grabbing dark:bg-zinc-950"
+          xmlns="http://www.w3.org/2000/svg"
+          {...handlers}
         >
-          <IconPlaceholder
-            lucide="RotateCcw"
-            hugeicons="ArrowReloadHorizontalIcon"
-            remixicon="RiRefreshLine"
-            className="size-3.5"
-          />
-        </Button>
-      )}
-
-      <svg
-        ref={bindSvg}
-        viewBox={viewBox}
-        className="h-full w-full cursor-grab bg-white active:cursor-grabbing dark:bg-zinc-950"
-        xmlns="http://www.w3.org/2000/svg"
-        {...handlers}
-      >
         {/* Graphics */}
         {unit.graphics.map((g, idx) => {
           if (g.kind === "rect") {
@@ -331,10 +531,11 @@ export function LcscSymbolPreviewSvg({
             fontSize={fontSize * 1.1}
             fontWeight={600}
           >
-            {partName}
+            {unitCount > 1 ? `${partName} · Part ${unit.unitLabel}` : partName}
           </text>
         )}
       </svg>
+      </div>
     </div>
   );
 }

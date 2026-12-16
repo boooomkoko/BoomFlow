@@ -5,14 +5,70 @@ use std::{
 };
 
 use regex::Regex;
-use tauri::AppHandle;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
 
 use crate::{
     bridge,
     error::{CommandError, CommandResult},
-    models::{AutoDetectPayload, CadenceInstallation, InstallResult},
+    lcsc,
+    models::{AutoDetectPayload, CadenceInstallation, InstallResult, SettingsState},
     settings, system,
 };
+
+const INSTALLED_CADENCE_HOOKS_FILE: &str = "installed_cadence_hooks.json";
+const BOOMFLOW_BUNDLE_ID: &str = "com.boomflow.desktop";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstalledCadenceHooksManifest {
+    #[serde(default)]
+    ilinit_paths: Vec<String>,
+    #[serde(default)]
+    capture_autoload_paths: Vec<String>,
+}
+
+fn bridge_load_regex() -> Regex {
+    Regex::new(r"(?i)load\s*\([^)\r\n]*boomflow_bridge\.(?:il|ile|eil)[^)\r\n]*\)")
+        .expect("valid regex")
+}
+
+fn default_app_data_dir() -> Option<PathBuf> {
+    env::var("APPDATA")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(|base| PathBuf::from(base).join(BOOMFLOW_BUNDLE_ID))
+}
+
+fn record_installed_cadence_hooks(
+    app: &AppHandle,
+    ilinit_paths: &[String],
+    capture_autoload_paths: &[String],
+) {
+    let Ok(app_data_dir) = app.path().app_data_dir() else {
+        return;
+    };
+    let manifest_path = app_data_dir.join(INSTALLED_CADENCE_HOOKS_FILE);
+    let mut manifest = fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<InstalledCadenceHooksManifest>(&raw).ok())
+        .unwrap_or_default();
+
+    for path in ilinit_paths {
+        push_unique_path(&mut manifest.ilinit_paths, path.clone());
+    }
+    for path in capture_autoload_paths {
+        push_unique_path(&mut manifest.capture_autoload_paths, path.clone());
+    }
+
+    if let Some(parent) = manifest_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(payload) = serde_json::to_string_pretty(&manifest) {
+        let _ = fs::write(&manifest_path, payload);
+    }
+}
 
 fn normalize_path(input: impl Into<PathBuf>) -> String {
     let s = input.into().to_string_lossy().to_string();
@@ -818,6 +874,8 @@ pub fn run_install(app: &AppHandle) -> CommandResult<InstallResult> {
         "completed_with_warnings"
     };
 
+    record_installed_cadence_hooks(app, &ilinit_paths, &capture_autoload_paths);
+
     Ok(InstallResult {
         status: Some(status.to_string()),
         ilinit_path: ilinit_paths.first().cloned(),
@@ -827,6 +885,253 @@ pub fn run_install(app: &AppHandle) -> CommandResult<InstallResult> {
         cadence_versions,
         warnings,
     })
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct UninstallCleanupSummary {
+    pub cleaned_ilinit_files: usize,
+    pub removed_capture_autoload_files: usize,
+    pub removed_temp_entries: usize,
+}
+
+fn remove_boomflow_from_ilinit(ilinit_path: &Path) -> bool {
+    if !ilinit_path.is_file() {
+        return false;
+    }
+    let Ok(previous_text) = fs::read_to_string(ilinit_path) else {
+        return false;
+    };
+    let pattern = bridge_load_regex();
+    let source_text = previous_text.replace("\r\n", "\n");
+    let lines = source_text.lines().collect::<Vec<_>>();
+    if !lines.iter().any(|line| pattern.is_match(line)) {
+        return false;
+    }
+
+    let mut next_lines = lines
+        .into_iter()
+        .filter(|line| !pattern.is_match(line))
+        .map(|line| line.to_string())
+        .collect::<Vec<_>>();
+
+    while next_lines
+        .last()
+        .map(|line| line.trim().is_empty())
+        .unwrap_or(false)
+    {
+        next_lines.pop();
+    }
+
+    if next_lines.iter().all(|line| line.trim().is_empty()) {
+        fs::remove_file(ilinit_path).is_ok()
+    } else {
+        let line_ending = if previous_text.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let next_text = format!("{}{}", next_lines.join(line_ending), line_ending);
+        fs::write(ilinit_path, next_text).is_ok()
+    }
+}
+
+fn remove_capture_autoload_script(script_path: &Path) -> bool {
+    if !script_path.is_file() {
+        return false;
+    }
+    let is_expected_name = script_path
+        .file_name()
+        .map(|name| name.to_string_lossy().eq_ignore_ascii_case("boomflow_autoload.tcl"))
+        .unwrap_or(false);
+    if !is_expected_name {
+        return false;
+    }
+    let Ok(content) = fs::read_to_string(script_path) else {
+        return false;
+    };
+    let lower = content.to_lowercase();
+    if !lower.contains("boomflow") && !lower.contains("capture_bridge.tcl") {
+        return false;
+    }
+    fs::remove_file(script_path).is_ok()
+}
+
+fn cleanup_temp_artifacts(
+    temp_dir: &Path,
+    public_bridge_dir: Option<&Path>,
+    install_dir: Option<&Path>,
+) -> usize {
+    let mut removed = 0usize;
+
+    for name in [
+        "boomflow_bridge",
+        "boomflow_capture_bridge",
+        "boomflow_allegro_ui_guard_pending.json",
+    ] {
+        let path = temp_dir.join(name);
+        if path.is_dir() {
+            if fs::remove_dir_all(&path).is_ok() {
+                removed += 1;
+            }
+        } else if path.is_file() && fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+
+    if let Ok(entries) = fs::read_dir(temp_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if name.starts_with("boomflow_bfh_worker_") || name.starts_with("boomflow_lcsc_job_") {
+                let path = entry.path();
+                let ok = if path.is_dir() {
+                    fs::remove_dir_all(&path).is_ok()
+                } else {
+                    fs::remove_file(&path).is_ok()
+                };
+                if ok {
+                    removed += 1;
+                }
+            }
+        }
+    }
+
+    if let Some(public_dir) = public_bridge_dir {
+        if public_dir.is_dir() && fs::remove_dir_all(public_dir).is_ok() {
+            removed += 1;
+        }
+    }
+
+    if let Some(inst_dir) = install_dir {
+        let olblck = inst_dir
+            .join("Cadence")
+            .join("capture")
+            .join("OFF-PAGE.OLBlck");
+        if olblck.is_file() && fs::remove_file(&olblck).is_ok() {
+            removed += 1;
+        }
+    }
+
+    removed
+}
+
+fn run_uninstall_cleanup_with_candidates(
+    ilinit_candidates: &[String],
+    capture_autoload_files: &[String],
+    app_data_dir: Option<&Path>,
+    temp_dir: &Path,
+    public_bridge_dir: Option<&Path>,
+    install_dir: Option<&Path>,
+) -> UninstallCleanupSummary {
+    let mut summary = UninstallCleanupSummary::default();
+
+    for path in dedup_paths_preserve_order(ilinit_candidates.to_vec()) {
+        if remove_boomflow_from_ilinit(Path::new(&path)) {
+            summary.cleaned_ilinit_files += 1;
+        }
+    }
+
+    for path in dedup_paths_preserve_order(capture_autoload_files.to_vec()) {
+        if remove_capture_autoload_script(Path::new(&path)) {
+            summary.removed_capture_autoload_files += 1;
+        }
+    }
+
+    summary.removed_temp_entries = cleanup_temp_artifacts(temp_dir, public_bridge_dir, install_dir);
+
+    if let Some(data_dir) = app_data_dir {
+        let manifest_path = data_dir.join(INSTALLED_CADENCE_HOOKS_FILE);
+        let _ = fs::remove_file(manifest_path);
+    }
+
+    summary
+}
+
+/// 卸载清理入口：移除所有写入 Cadence 的启动钩子（allegro.ilinit 中的 BoomFlow 加载行、
+/// OrCAD Capture capAutoLoad 下的 boomflow_autoload.tcl），恢复残留 UI Guard 快照并清理临时文件。
+/// 不会触碰用户的 pcbenv/env 快捷键与封装库路径，也不会误删其他第三方 SKILL 配置。
+pub fn run_uninstall_cleanup(install_dir: Option<&Path>) -> UninstallCleanupSummary {
+    // 1) 若存在因异常退出遗留的 Allegro UI Guard 快照，先尝试恢复注册表与 ini/geo
+    lcsc::allegro_builder::recover_pending_allegro_ui_state();
+
+    let app_data_dir = default_app_data_dir();
+    let mut ilinit_candidates = Vec::new();
+    let mut capture_autoload_files = Vec::new();
+    let mut discovery_paths = Vec::new();
+
+    // 2) 读取安装期记录的精确钩子清单（覆盖所有自定义路径）
+    if let Some(ref data_dir) = app_data_dir {
+        let manifest_path = data_dir.join(INSTALLED_CADENCE_HOOKS_FILE);
+        if let Ok(raw) = fs::read_to_string(&manifest_path) {
+            if let Ok(manifest) = serde_json::from_str::<InstalledCadenceHooksManifest>(&raw) {
+                ilinit_candidates.extend(manifest.ilinit_paths);
+                capture_autoload_files.extend(manifest.capture_autoload_paths);
+            }
+        }
+
+        // 3) 读取 settings.json 中的用户自定义 Cadence 路径（兼容旧版未生成清单的情况）
+        let settings_path = data_dir.join("settings.json");
+        if let Ok(raw) = fs::read_to_string(&settings_path) {
+            if let Ok(saved) = serde_json::from_str::<SettingsState>(&raw) {
+                for p in [&saved.cadence_root, &saved.allegro_exe, &saved.capture_exe] {
+                    if !p.trim().is_empty() {
+                        discovery_paths.push(p.clone());
+                    }
+                }
+                ilinit_candidates.extend(collect_allegro_ilinit_candidates(&saved.allegro_exe));
+                for dir in collect_capture_autoload_candidates(&saved.capture_exe) {
+                    capture_autoload_files
+                        .push(normalize_path(PathBuf::from(dir).join("boomflow_autoload.tcl")));
+                }
+            }
+        }
+    }
+
+    // 4) 环境变量、常见路径与 Windows 注册表全版本 Cadence 扫描
+    for env_key in ["ALLEGRO_PCBENV", "HOME", "CDSROOT", "CDSHOME"] {
+        if let Ok(val) = env::var(env_key) {
+            if !val.trim().is_empty() {
+                add_pcbenv_ilinit_candidates(&val, &mut ilinit_candidates);
+                discovery_paths.push(val);
+            }
+        }
+    }
+    add_pcbenv_ilinit_candidates(&user_home_dir(), &mut ilinit_candidates);
+
+    for root in system::collect_common_cadence_roots() {
+        add_pcbenv_ilinit_candidates(&root, &mut ilinit_candidates);
+        add_ilinit_candidates_from_root(&root, &mut ilinit_candidates);
+        discovery_paths.push(root);
+    }
+    for root in system::query_cadence_install_roots() {
+        add_pcbenv_ilinit_candidates(&root, &mut ilinit_candidates);
+        add_ilinit_candidates_from_root(&root, &mut ilinit_candidates);
+        discovery_paths.push(root);
+    }
+
+    let installations = system::discover_cadence_installations_from_paths(&discovery_paths);
+    for installation in &installations {
+        ilinit_candidates.extend(collect_installation_allegro_ilinit_candidates(installation));
+        for dir in collect_installation_capture_autoload_candidates(installation) {
+            capture_autoload_files
+                .push(normalize_path(PathBuf::from(dir).join("boomflow_autoload.tcl")));
+        }
+    }
+    for dir in collect_capture_autoload_candidates("") {
+        capture_autoload_files
+            .push(normalize_path(PathBuf::from(dir).join("boomflow_autoload.tcl")));
+    }
+
+    let temp_dir = env::temp_dir();
+    let public_bridge_dir = PathBuf::from(r"C:\Users\Public\boomflow_bridge");
+
+    run_uninstall_cleanup_with_candidates(
+        &ilinit_candidates,
+        &capture_autoload_files,
+        app_data_dir.as_deref(),
+        &temp_dir,
+        Some(public_bridge_dir.as_path()),
+        install_dir,
+    )
 }
 
 #[cfg(test)]
@@ -880,5 +1185,117 @@ mod tests {
 
         assert!(ok, "{message}");
         assert!(message.contains("SPB_Data"));
+    }
+
+    #[test]
+    fn uninstall_cleanup_preserves_third_party_ilinit_and_cleans_all_boomflow_artifacts() {
+        let root = unique_temp_dir("uninstall-cleanup");
+        let app_data = root.join("appdata");
+        let temp_dir = root.join("temp");
+        let public_dir = root.join("public_bridge");
+        let install_dir = root.join("install");
+        let pcbenv_shared = root.join("pcbenv_shared");
+        let pcbenv_only = root.join("pcbenv_only");
+        let pcbenv_other = root.join("pcbenv_other");
+        let cap_autoload = root.join("capAutoLoad");
+
+        for dir in [
+            &app_data,
+            &temp_dir,
+            &public_dir,
+            &install_dir.join("Cadence").join("capture"),
+            &pcbenv_shared,
+            &pcbenv_only,
+            &pcbenv_other,
+            &cap_autoload,
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+
+        // 1) Shared allegro.ilinit with third-party SKILL + BoomFlow (CRLF)
+        let shared_ilinit = pcbenv_shared.join("allegro.ilinit");
+        fs::write(
+            &shared_ilinit,
+            "; company skill\r\nload(\"D:/Tools/third_party.il\")\r\nload(\"C:/Users/me/AppData/Local/BoomFlow/Cadence/allegro/boomflow_bridge.il\")\r\n",
+        )
+        .unwrap();
+
+        // 2) BoomFlow-only allegro.ilinit (should be deleted cleanly)
+        let only_ilinit = pcbenv_only.join("allegro.ilinit");
+        fs::write(
+            &only_ilinit,
+            "load(\"C:/Users/me/AppData/Local/BoomFlow/Cadence/allegro/boomflow_bridge.il\")\n",
+        )
+        .unwrap();
+
+        // 3) Unrelated allegro.ilinit (must remain untouched)
+        let other_ilinit = pcbenv_other.join("allegro.ilinit");
+        fs::write(&other_ilinit, "load(\"D:/Other/custom.il\")\n").unwrap();
+
+        // 4) Capture autoload script + unrelated tcl script
+        let bf_tcl = cap_autoload.join("boomflow_autoload.tcl");
+        fs::write(
+            &bf_tcl,
+            build_capture_autoload_script("C:/Users/me/AppData/Local/BoomFlow/Cadence/capture/capture_bridge.tcl"),
+        )
+        .unwrap();
+        let other_tcl = cap_autoload.join("other_plugin.tcl");
+        fs::write(&other_tcl, "puts \"keep me\"\n").unwrap();
+
+        // 5) Runtime temp dirs, lock file, manifest, and unrelated temp file
+        fs::create_dir_all(temp_dir.join("boomflow_bridge")).unwrap();
+        fs::create_dir_all(temp_dir.join("boomflow_capture_bridge")).unwrap();
+        fs::create_dir_all(temp_dir.join("boomflow_bfh_worker_abc")).unwrap();
+        fs::create_dir_all(temp_dir.join("boomflow_lcsc_job_123")).unwrap();
+        fs::write(temp_dir.join("unrelated.txt"), "keep").unwrap();
+        fs::write(public_dir.join("silk.bmp"), "tmp").unwrap();
+        let olblck = install_dir
+            .join("Cadence")
+            .join("capture")
+            .join("OFF-PAGE.OLBlck");
+        fs::write(&olblck, "lock").unwrap();
+        let manifest = app_data.join(INSTALLED_CADENCE_HOOKS_FILE);
+        fs::write(&manifest, "{}").unwrap();
+
+        let summary = run_uninstall_cleanup_with_candidates(
+            &[
+                normalize_path(&shared_ilinit),
+                normalize_path(&only_ilinit),
+                normalize_path(&other_ilinit),
+            ],
+            &[normalize_path(&bf_tcl), normalize_path(&other_tcl)],
+            Some(&app_data),
+            &temp_dir,
+            Some(&public_dir),
+            Some(&install_dir),
+        );
+
+        assert_eq!(summary.cleaned_ilinit_files, 2);
+        assert_eq!(summary.removed_capture_autoload_files, 1);
+        assert_eq!(summary.removed_temp_entries, 6);
+
+        // Third-party line and CRLF preserved
+        let shared_after = fs::read_to_string(&shared_ilinit).unwrap();
+        assert_eq!(
+            shared_after,
+            "; company skill\r\nload(\"D:/Tools/third_party.il\")\r\n"
+        );
+        assert!(!only_ilinit.exists());
+        assert_eq!(
+            fs::read_to_string(&other_ilinit).unwrap(),
+            "load(\"D:/Other/custom.il\")\n"
+        );
+        assert!(!bf_tcl.exists());
+        assert!(other_tcl.is_file());
+        assert!(!temp_dir.join("boomflow_bridge").exists());
+        assert!(!temp_dir.join("boomflow_capture_bridge").exists());
+        assert!(!temp_dir.join("boomflow_bfh_worker_abc").exists());
+        assert!(!temp_dir.join("boomflow_lcsc_job_123").exists());
+        assert!(temp_dir.join("unrelated.txt").is_file());
+        assert!(!public_dir.exists());
+        assert!(!olblck.exists());
+        assert!(!manifest.exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -12,9 +12,9 @@ interface ViewState {
   box: SvgViewBox;
 }
 
-export function useSvgPanZoom(baseBox: SvgViewBox) {
+export function useSvgPanZoom(baseBox: SvgViewBox, resetKey?: string | number) {
   const [svgElement, setSvgElement] = useState<SVGSVGElement | null>(null);
-  const baseKey = `${baseBox.x.toFixed(4)}:${baseBox.y.toFixed(4)}:${baseBox.w.toFixed(4)}:${baseBox.h.toFixed(4)}`;
+  const baseKey = `${resetKey ?? ""}|${baseBox.x.toFixed(4)}:${baseBox.y.toFixed(4)}:${baseBox.w.toFixed(4)}:${baseBox.h.toFixed(4)}`;
 
   const [state, setState] = useState<ViewState>(() => ({
     baseKey,

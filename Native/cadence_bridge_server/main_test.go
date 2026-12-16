@@ -503,3 +503,88 @@ func TestCaptureRouterEventsAndTimeoutUnblock(t *testing.T) {
 		t.Fatalf("router did not exit")
 	}
 }
+
+func TestAllegroServerChunkedLargeResponse(t *testing.T) {
+	stdinR, stdinW := io.Pipe()
+	stdoutR, stdoutW := io.Pipe()
+	var stderrBuf bytes.Buffer
+
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen probe: %v", err)
+	}
+	freePort := probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+
+	cfg := config{
+		mode:       "allegro",
+		instanceID: "inst-chunk-166",
+		designName: "test_166.brd",
+		portStart:  freePort,
+		portEnd:    freePort + 5,
+	}
+	srv := newAllegroServer(cfg, stdinR, stdoutW, &stderrBuf)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.run()
+	}()
+
+	outReader := bufio.NewReader(stdoutR)
+	port := waitReadyPort(t, outReader)
+
+	respCh := make(chan map[string]any, 1)
+	go func() {
+		respCh <- sendTCPRequest(t, port, map[string]any{
+			"id":      "req-chunk-1",
+			"command": "boomflow_QTE_GetContext()",
+			"timeout": 5000,
+		}, false)
+	}()
+
+	reqLine, err := outReader.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read REQUEST: %v", err)
+	}
+	if strings.TrimSpace(reqLine) != "REQUEST:req-chunk-1:boomflow_QTE_GetContext()" {
+		t.Fatalf("unexpected REQUEST: %q", reqLine)
+	}
+
+	// Simulate Allegro 16.6 boomflow_bridge_write_ipc splitting a >32KB UTF-8 response
+	// into 2048-byte chunks (deliberately splitting multi-byte Chinese characters across boundaries).
+	payload := `"` + strings.Repeat(`{\"designDir\":\"D:/项目板卡/测试_166\",\"film\":\"01_TOP\"},`, 600) + `"`
+	fullLine := []byte("RESPONSE:req-chunk-1:OK:" + payload + "\n")
+	if len(fullLine) <= 32*1024 {
+		t.Fatalf("expected >32KB payload, got %d bytes", len(fullLine))
+	}
+
+	const chunkSize = 2048
+	for off := 0; off < len(fullLine); off += chunkSize {
+		end := off + chunkSize
+		if end > len(fullLine) {
+			end = len(fullLine)
+		}
+		if _, err := stdinW.Write(fullLine[off:end]); err != nil {
+			t.Fatalf("write chunk at %d: %v", off, err)
+		}
+	}
+
+	cmdResp := <-respCh
+	if cmdResp["status"] != "OK" {
+		t.Fatalf("unexpected status: %v", cmdResp["status"])
+	}
+	if cmdResp["result"] != payload {
+		gotStr, _ := cmdResp["result"].(string)
+		t.Fatalf("chunked payload mismatch: got len %d, want len %d", len(gotStr), len(payload))
+	}
+
+	_ = stdinW.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("server returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("server did not exit on stdin EOF")
+	}
+}

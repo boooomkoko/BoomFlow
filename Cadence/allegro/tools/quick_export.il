@@ -332,6 +332,62 @@ let((seen out)
 )
 )
 
+/* Safe wrapper around axlDBGetShapes: avoids "No match for subclass name" warnings
+   on Allegro 16.6 where BOARD GEOMETRY/DESIGN_OUTLINE and CUTOUT do not exist. */
+procedure( boomflow_QTE_GetShapesSafe(layerStr)
+	if(boomflow_QTE_LayerExists(layerStr) then
+		car(errset(axlDBGetShapes(layerStr) nil))
+	else
+		nil
+	)
+)
+
+/* Resolve requested board outline subclass with automatic SPB 16.6 fallback. */
+procedure( boomflow_QTE_ResolveOutlineClass(outlineClass)
+let((oClass)
+	oClass = upperCase(if(stringp(outlineClass) && outlineClass != "" then outlineClass else "OUTLINE"))
+	unless(member(oClass '("OUTLINE" "DESIGN_OUTLINE"))
+		oClass = "OUTLINE"
+	)
+	when(oClass == "DESIGN_OUTLINE" && !boomflow_QTE_LayerExists("BOARD GEOMETRY/DESIGN_OUTLINE")
+		when(boomflow_QTE_LayerExists("BOARD GEOMETRY/OUTLINE")
+			oClass = "OUTLINE"
+		)
+	)
+	when(oClass == "OUTLINE" && !boomflow_QTE_LayerExists("BOARD GEOMETRY/OUTLINE")
+		when(boomflow_QTE_LayerExists("BOARD GEOMETRY/DESIGN_OUTLINE")
+			oClass = "DESIGN_OUTLINE"
+		)
+	)
+	oClass
+)
+)
+
+/* Safe conductor negative-plane check across SPB 16.6 .. 24.1:
+   Uses full "ETCH/<subName>" path & axlLayerGet->drcPhotoType first to avoid
+   both Allegro 16.6 "Applicable to conductors only" warnings and 17.2 CCR bugs. */
+procedure( boomflow_QTE_IsEtchNegative(sub)
+let((layerStr lyr photo res)
+	if(!stringp(sub) || sub == "" then
+		nil
+	else
+		layerStr = if(rexMatchp("^ETCH/" upperCase(sub)) then sub else strcat("ETCH/" sub))
+		if(!boomflow_QTE_LayerExists(layerStr) then
+			nil
+		else
+			lyr = car(errset(axlLayerGet(layerStr) nil))
+			photo = when(lyr car(errset(lyr->drcPhotoType nil)))
+			if(stringp(photo) && photo != "" then
+				(lowerCase(photo) == "negative")
+			else
+				res = errset(axlIsLayerNegative(layerStr) nil)
+				(res && car(res) == t)
+			)
+		)
+	)
+)
+)
+
 procedure( boomflow_QTE_SetArtworkDir(dir)
 	errset(axlUnsetVariable("ads_sdart") nil)
 	errset(axlSetVariable("ads_sdart" dir) t)
@@ -646,13 +702,15 @@ let((path port line devType fmt tokens)
 ; =============================================================================
 
 procedure( boomflow_QTE_CountSubclassObjs(layerStr)
-let((shapes cnt vis objs)
+let((shapes cnt vis savedEn savedOn objs)
 	cnt = 0
 	when(boomflow_QTE_LayerExists(layerStr)
-		shapes = car(errset(axlDBGetShapes(layerStr) nil))
+		shapes = boomflow_QTE_GetShapesSafe(layerStr)
 		cnt = length(or(shapes nil))
 		when(cnt == 0
 			vis = car(errset(axlVisibleGet() nil))
+			savedEn = car(errset(axlGetFindFilter(nil) nil))
+			savedOn = car(errset(axlGetFindFilter(t) nil))
 			errset(progn(
 				axlVisibleDesign(nil)
 				axlVisibleLayer(layerStr t)
@@ -666,31 +724,81 @@ let((shapes cnt vis objs)
 				errset(axlVisibleSet(vis) nil)
 				errset(axlVisibleUpdate(nil) nil)
 			)
+			when(listp(savedEn)
+				errset(
+					axlSetFindFilter(
+						?enabled cons("NOALL" savedEn)
+						?onButtons cons("NOALL" if(listp(savedOn) then savedOn else nil))
+					)
+					nil
+				)
+			)
 		)
 	)
 	cnt
 )
 )
 
-procedure( boomflow_QTE_GetBoardExtents(dsn outlineClass)
-let((shapes ext primary secondary)
+/* Compute extents of shapes OR line/arc segments on a subclass safely (supports 16.6 line-based outlines). */
+procedure( boomflow_QTE_GetLayerExtents(layerStr)
+let((shapes ext vis savedEn savedOn objs)
 	ext = nil
-	primary = strcat("BOARD GEOMETRY/" outlineClass)
-	secondary = if(outlineClass == "DESIGN_OUTLINE" then "BOARD GEOMETRY/OUTLINE" else "BOARD GEOMETRY/DESIGN_OUTLINE")
-	when(outlineClass == "DESIGN_OUTLINE" && dsn->designOutline
-		ext = car(errset(dsn->designOutline->bBox nil))
-	)
-	unless(ext
-		shapes = car(errset(axlDBGetShapes(primary) nil))
+	when(boomflow_QTE_LayerExists(layerStr)
+		shapes = boomflow_QTE_GetShapesSafe(layerStr)
 		when(shapes
 			ext = car(errset(axlDBGetExtents(shapes nil) nil))
 		)
+		unless(ext
+			vis = car(errset(axlVisibleGet() nil))
+			savedEn = car(errset(axlGetFindFilter(nil) nil))
+			savedOn = car(errset(axlGetFindFilter(t) nil))
+			errset(progn(
+				axlVisibleDesign(nil)
+				axlVisibleLayer(layerStr t)
+				axlClearSelSet()
+				axlSetFindFilter(?enabled '("NOALL" "LINES" "SHAPES" "FIGURES") ?onButtons '("ALLTYPES"))
+				objs = axlGetSelSet(axlAddSelectAll())
+				axlClearSelSet()
+				when(objs
+					ext = car(errset(axlDBGetExtents(objs nil) nil))
+				)
+			) nil)
+			when(vis
+				errset(axlVisibleSet(vis) nil)
+				errset(axlVisibleUpdate(nil) nil)
+			)
+			when(listp(savedEn)
+				errset(
+					axlSetFindFilter(
+						?enabled cons("NOALL" savedEn)
+						?onButtons cons("NOALL" if(listp(savedOn) then savedOn else nil))
+					)
+					nil
+				)
+			)
+		)
+	)
+	ext
+)
+)
+
+procedure( boomflow_QTE_GetBoardExtents(dsn outlineClass)
+let((dOut ext oClass primary secondary)
+	ext = nil
+	oClass = boomflow_QTE_ResolveOutlineClass(outlineClass)
+	primary = strcat("BOARD GEOMETRY/" oClass)
+	secondary = if(oClass == "DESIGN_OUTLINE" then "BOARD GEOMETRY/OUTLINE" else "BOARD GEOMETRY/DESIGN_OUTLINE")
+	when(oClass == "DESIGN_OUTLINE"
+		dOut = car(errset(dsn->designOutline nil))
+		when(dOut
+			ext = car(errset(dOut->bBox nil))
+		)
 	)
 	unless(ext
-		shapes = car(errset(axlDBGetShapes(secondary) nil))
-		when(shapes
-			ext = car(errset(axlDBGetExtents(shapes nil) nil))
-		)
+		ext = boomflow_QTE_GetLayerExtents(primary)
+	)
+	unless(ext
+		ext = boomflow_QTE_GetLayerExtents(secondary)
 	)
 	unless(ext
 		ext = car(errset(axlExtentDB() nil))
@@ -1035,10 +1143,10 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 		isDirty = if(car(errset(dsn->modified nil)) then t else nil)
 	)
 
-	; Outline detection
-	outlineShapes = car(errset(axlDBGetShapes("BOARD GEOMETRY/OUTLINE") nil))
-	designOutlineShapes = car(errset(axlDBGetShapes("BOARD GEOMETRY/DESIGN_OUTLINE") nil))
-	cutoutShapes = car(errset(axlDBGetShapes("BOARD GEOMETRY/CUTOUT") nil))
+	; Outline detection (SPB 16.6 lacks DESIGN_OUTLINE and CUTOUT subclasses)
+	outlineShapes = boomflow_QTE_GetShapesSafe("BOARD GEOMETRY/OUTLINE")
+	designOutlineShapes = boomflow_QTE_GetShapesSafe("BOARD GEOMETRY/DESIGN_OUTLINE")
+	cutoutShapes = boomflow_QTE_GetShapesSafe("BOARD GEOMETRY/CUTOUT")
 	outlineCnt = length(or(outlineShapes nil))
 	designOutlineCnt = length(or(designOutlineShapes nil))
 	when(designOutlineCnt == 0 && car(errset(dsn->designOutline nil))
@@ -1050,7 +1158,7 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 		designOutlineCnt = boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/DESIGN_OUTLINE")
 		outlineCnt = boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/OUTLINE")
 	)
-	recommended = if(designOutlineCnt > 0 then "DESIGN_OUTLINE" else "OUTLINE")
+	recommended = if(designOutlineCnt > 0 && boomflow_QTE_LayerExists("BOARD GEOMETRY/DESIGN_OUTLINE") then "DESIGN_OUTLINE" else "OUTLINE")
 
 	; Board extents in mm
 	extents = boomflow_QTE_GetBoardExtents(dsn recommended)
@@ -1081,7 +1189,7 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 			rNeg = nil
 			when(rKind == "CONDUCTOR" || rKind == "PLANE"
 				copperTypeMap[upperCase(rName)] = rKind
-				rNeg = (car(errset(axlIsLayerNegative(rName) nil)) == t)
+				rNeg = boomflow_QTE_IsEtchNegative(rName)
 			)
 			stackupParts = append1(stackupParts
 				strcat("{"
@@ -1105,7 +1213,7 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 	foreach(sub or(etchSubs nil)
 		unless(firstEtch firstEtch = upperCase(sub))
 		lastEtch = upperCase(sub)
-		rNeg = (car(errset(axlIsLayerNegative(sub) nil)) == t)
+		rNeg = boomflow_QTE_IsEtchNegative(sub)
 		rKind = or(copperTypeMap[upperCase(sub)] if(rNeg then "PLANE" else "CONDUCTOR"))
 		copperParts = append1(copperParts
 			strcat("{"
@@ -1228,7 +1336,7 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 	outOfDateCnt = 0
 	seenDynShapes = makeTable("qteDynShape" nil)
 	foreach(sub or(etchSubs nil)
-		bndShapes = or(car(errset(axlDBGetShapes(strcat("BOUNDARY/" sub)) nil)) nil)
+		bndShapes = or(boomflow_QTE_GetShapesSafe(strcat("BOUNDARY/" sub)) nil)
 		foreach(sh bndShapes
 			when(sh && !seenDynShapes[sh]
 				seenDynShapes[sh] = t
@@ -1237,7 +1345,7 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 				)
 			)
 		)
-		etchShapes = or(car(errset(axlDBGetShapes(strcat("ETCH/" sub)) nil)) nil)
+		etchShapes = or(boomflow_QTE_GetShapesSafe(strcat("ETCH/" sub)) nil)
 		foreach(sh etchShapes
 			when(sh && !seenDynShapes[sh]
 				seenDynShapes[sh] = t
@@ -1253,7 +1361,7 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 	if(rCountRes && numberp(car(rCountRes)) then
 		unroutedCnt = fix(car(rCountRes))
 	else
-		foreach(net allNets
+		foreach(net or(car(errset(dsn->nets nil)) nil)
 			when(net
 				rCountRes = errset(length(net->ratsnest) nil)
 				when(rCountRes && numberp(car(rCountRes))
@@ -1602,10 +1710,7 @@ let((out bfSub ly)
 /* Build full Drill + Fabrication Drawing layer list (outline + NCLEGEND-* + BoomFlow Fab layers). */
 procedure( boomflow_QTE_BuildFabFilmLayers(outlineClass)
 let((oClass ncLayers msc)
-	oClass = upperCase(if(stringp(outlineClass) && outlineClass != "" then outlineClass else "DESIGN_OUTLINE"))
-	unless(member(oClass '("OUTLINE" "DESIGN_OUTLINE"))
-		oClass = "OUTLINE"
-	)
+	oClass = boomflow_QTE_ResolveOutlineClass(if(stringp(outlineClass) && outlineClass != "" then outlineClass else "DESIGN_OUTLINE"))
 	ncLayers = '()
 	foreach(msc or(axlSubclasses("MANUFACTURING") nil)
 		when(rexMatchp("^NCLEGEND" msc)
@@ -1637,10 +1742,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 	)
 
 	workDir = boomflow_QTE_WorkDir()
-	oClass = upperCase(if(stringp(outlineClass) && outlineClass != "" then outlineClass else "OUTLINE"))
-	unless(member(oClass '("OUTLINE" "DESIGN_OUTLINE"))
-		oClass = "OUTLINE"
-	)
+	oClass = boomflow_QTE_ResolveOutlineClass(outlineClass)
 	lwMil = boomflow_QTE_ToFloat(lineWidthMil 6.0)
 	when(lwMil <= 0.0 lwMil = 6.0)
 	fMode = lowerCase(if(stringp(filmMode) then filmMode else "rebuild"))
@@ -1774,7 +1876,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 				filmName
 			)
 		)
-		artPlotMode = if(axlIsLayerNegative(sub) == t then 0 else 1)
+		artPlotMode = if(boomflow_QTE_IsEtchNegative(sub) then 0 else 1)
 		axlfcreate(filmName list(0 0 0 curUnwidth 0 artPlotMode 0 0 0 0 0 0 vecFlag) layers)
 		createdFilms = append1(createdFilms filmName)
 	)
@@ -2110,9 +2212,116 @@ let((dnpProp vUp)
 )
 )
 
-/* Helper: Dump all placed components with exact mm origin & body center to JSON. */
+/* Helper: Accumulate bounding box [minX minY maxX maxY] from a bBox ((x0 y0) (x1 y1)) or point (x y). */
+procedure( boomflow_QTE_AccumBBox(acc bBoxOrNil xyOrNil)
+let((x0 y0 x1 y1 cur)
+	cur = acc
+	if(listp(bBoxOrNil) && listp(car(bBoxOrNil)) && listp(cadr(bBoxOrNil)) then
+		x0 = float(caar(bBoxOrNil))
+		y0 = float(cadar(bBoxOrNil))
+		x1 = float(caadr(bBoxOrNil))
+		y1 = float(cadadr(bBoxOrNil))
+		if(cur then
+			list(min(nth(0 cur) x0) min(nth(1 cur) y0) max(nth(2 cur) x1) max(nth(3 cur) y1))
+		else
+			list(x0 y0 x1 y1)
+		)
+	else
+		if(listp(xyOrNil) && numberp(car(xyOrNil)) && numberp(cadr(xyOrNil)) then
+			x0 = float(car(xyOrNil))
+			y0 = float(cadr(xyOrNil))
+			if(cur then
+				list(min(nth(0 cur) x0) min(nth(1 cur) y0) max(nth(2 cur) x0) max(nth(3 cur) y0))
+			else
+				list(x0 y0 x0 y0)
+			)
+		else
+			cur
+		)
+	)
+)
+)
+
+/* Helper: Compute true SMT component body center in design units (matching Allegro plctxt -c).
+   NEVER uses sym->bBox directly because sym->bBox includes floating RefDes/Value/Device text
+   children, which shifts centroids by 0.5-50+ mm off the pads!
+   Priority:
+     1. PACKAGE GEOMETRY/BODY_CENTER (explicit pick-and-place centroid mark, non-text)
+     2. PACKAGE GEOMETRY/PLACE_BOUND_<side> (then other side, non-text) — matches plctxt -c
+     3. Combined sym->pins pad bounding box (accurate even when origin is on Pin 1 or PLACE_BOUND is missing)
+     4. PACKAGE GEOMETRY/ASSEMBLY_<side> (then other side, non-text shapes/lines)
+     5. sym->xy (symbol origin) */
+procedure( boomflow_QTE_GetSymbolBodyCenter(sym)
+let((isMir prefPb prefAsm bcAcc pbPrefAcc pbAnyAcc asmPrefAcc asmAnyAcc pinAcc
+     children ch lyr otype cbb cxy pins pin pbb pxy chosen xy)
+	isMir = (car(errset(sym->isMirrored nil)) == t)
+	prefPb = if(isMir then "PACKAGE GEOMETRY/PLACE_BOUND_BOTTOM" else "PACKAGE GEOMETRY/PLACE_BOUND_TOP")
+	prefAsm = if(isMir then "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM" else "PACKAGE GEOMETRY/ASSEMBLY_TOP")
+
+	bcAcc = nil
+	pbPrefAcc = nil
+	pbAnyAcc = nil
+	asmPrefAcc = nil
+	asmAnyAcc = nil
+	children = or(car(errset(sym->children nil)) nil)
+	foreach(ch children
+		when(ch
+			otype = lowerCase(sprintf(nil "%s" or(car(errset(ch->objType nil)) "")))
+			unless(otype == "text"
+				lyr = upperCase(sprintf(nil "%s" or(car(errset(ch->layer nil)) "")))
+				cbb = car(errset(ch->bBox nil))
+				cxy = car(errset(ch->xy nil))
+				cond(
+					(lyr == "PACKAGE GEOMETRY/BODY_CENTER"
+						bcAcc = boomflow_QTE_AccumBBox(bcAcc cbb cxy)
+					)
+					(lyr == prefPb
+						pbPrefAcc = boomflow_QTE_AccumBBox(pbPrefAcc cbb nil)
+					)
+					(rexMatchp("^PACKAGE GEOMETRY/PLACE_BOUND" lyr)
+						pbAnyAcc = boomflow_QTE_AccumBBox(pbAnyAcc cbb nil)
+					)
+					(lyr == prefAsm
+						asmPrefAcc = boomflow_QTE_AccumBBox(asmPrefAcc cbb nil)
+					)
+					(rexMatchp("^PACKAGE GEOMETRY/ASSEMBLY" lyr)
+						asmAnyAcc = boomflow_QTE_AccumBBox(asmAnyAcc cbb nil)
+					)
+				)
+			)
+		)
+	)
+
+	chosen = or(bcAcc pbPrefAcc pbAnyAcc)
+	unless(chosen
+		pinAcc = nil
+		pins = or(car(errset(sym->pins nil)) nil)
+		foreach(pin pins
+			when(pin
+				pbb = car(errset(pin->bBox nil))
+				pxy = car(errset(pin->xy nil))
+				pinAcc = boomflow_QTE_AccumBBox(pinAcc pbb pxy)
+			)
+		)
+		chosen = or(pinAcc asmPrefAcc asmAnyAcc)
+	)
+
+	if(chosen then
+		list(((nth(0 chosen) + nth(2 chosen)) / 2.0) ((nth(1 chosen) + nth(3 chosen)) / 2.0))
+	else
+		xy = car(errset(sym->xy nil))
+		if(listp(xy) && numberp(car(xy)) && numberp(cadr(xy)) then
+			list(float(car(xy)) float(cadr(xy)))
+		else
+			list(0.0 0.0)
+		)
+	)
+)
+)
+
+/* Helper: Dump all placed components with exact mm origin & true body center to JSON. */
 procedure( boomflow_QTE_DumpComponentsJson(jsonPath)
-let((dsn scale port comps firstItem cnt sym xy bb cx cy ox oy rot side valStr fpStr isTh isDnp mpn mfr lcsc)
+let((dsn scale port comps firstItem cnt sym xy ctr cx cy ox oy rot side valStr fpStr isTh isDnp mpn mfr lcsc)
 	dsn = car(errset(axlDBGetDesign() nil))
 	scale = boomflow_QTE_ToMmScale()
 	cnt = 0
@@ -2127,14 +2336,9 @@ let((dsn scale port comps firstItem cnt sym xy bb cx cy ox oy rot side valStr fp
 				xy = car(errset(sym->xy nil))
 				ox = if(listp(xy) then float(car(xy)) * scale else 0.0)
 				oy = if(listp(xy) then float(cadr(xy)) * scale else 0.0)
-				bb = car(errset(sym->bBox nil))
-				if(listp(bb) && listp(car(bb)) && listp(cadr(bb)) then
-					cx = ((float(caar(bb)) + float(caadr(bb))) / 2.0) * scale
-					cy = ((float(cadar(bb)) + float(cadadr(bb))) / 2.0) * scale
-				else
-					cx = ox
-					cy = oy
-				)
+				ctr = boomflow_QTE_GetSymbolBodyCenter(sym)
+				cx = float(car(ctr)) * scale
+				cy = float(cadr(ctr)) * scale
 				rot = boomflow_QTE_ToFloat(car(errset(sym->rotation nil)) 0.0)
 				side = if(car(errset(sym->isMirrored nil)) then "BOTTOM" else "TOP")
 				valStr = boomflow_QTE_CompProp(comp '(VALUE Value value PART_VALUE))
@@ -2390,7 +2594,7 @@ prog((dxfNorm workDir designPath logDir oClass incCut incPb createdShapes cnvPat
 	workDir = boomflow_QTE_StripTrailingSlash(boomflow_QTE_WorkDir())
 	designPath = boomflow_QTE_DesignPath()
 	logDir = strcat(workDir "/LogFile")
-	oClass = upperCase(if(stringp(outlineClass) && outlineClass != "" then outlineClass else "OUTLINE"))
+	oClass = boomflow_QTE_ResolveOutlineClass(outlineClass)
 	incCut = boomflow_QTE_ToBool(includeCutout)
 	incPb = boomflow_QTE_ToBool(includePlaceBound)
 
@@ -3324,7 +3528,7 @@ let((layer mmToDu lwThin lwBold tbHdr tbCell charStep rowH hdrH
 				rNeg = nil
 				if(rKind == "CONDUCTOR" || rKind == "PLANE" then
 					cuNum++
-					rNeg = (car(errset(axlIsLayerNegative(rName) nil)) == t)
+					rNeg = boomflow_QTE_IsEtchNegative(rName)
 					typeTag = if(rNeg then "PLANE(-)" else if(rKind == "PLANE" then "PLANE(+)" else "SIGNAL"))
 					rows = append1(rows list(
 						sprintf(nil "L%d" cuNum)
@@ -4256,10 +4460,7 @@ prog((dsn designPath designName unitsPair designUnits scale mmToDu oClass
 	scale = boomflow_QTE_ToMmScale()
 	mmToDu = 1.0 / scale
 
-	oClass = upperCase(if(stringp(outlineClass) && outlineClass != "" then outlineClass else "DESIGN_OUTLINE"))
-	unless(member(oClass '("OUTLINE" "DESIGN_OUTLINE"))
-		oClass = "OUTLINE"
-	)
+	oClass = boomflow_QTE_ResolveOutlineClass(if(stringp(outlineClass) && outlineClass != "" then outlineClass else "DESIGN_OUTLINE"))
 	extents = boomflow_QTE_GetBoardExtents(dsn oClass)
 	if(extents && listp(car(extents)) && listp(cadr(extents)) then
 		bx0 = float(caar(extents))
@@ -4626,6 +4827,7 @@ prog((designPath designDir pcbname outRoot scrPath port)
 	unless(member(outlineClass '("OUTLINE" "DESIGN_OUTLINE"))
 		return("QUICK_EXPORT_FAILED:Unsupported board outline class. Use OUTLINE or DESIGN_OUTLINE.")
 	)
+	outlineClass = boomflow_QTE_ResolveOutlineClass(outlineClass)
 	lineWidthMil = boomflow_QTE_ToFloat(lineWidthMil 6.0)
 	when(lineWidthMil <= 0.0 lineWidthMil = 6.0)
 	unless(doDrill || doSetGerber || doGerber || doAsm || doSmt || doPdf || doDxf || doIpc
@@ -4646,7 +4848,7 @@ prog((designPath designDir pcbname outRoot scrPath port)
 		boomflow_QTE_Step_AddDrill(4 4 nil scrPath strcat(scrPath ".done"))
 		port = outfile(strcat(scrPath ".batch"))
 		when(port
-			fprintf(port "# Allegro script\nversion 17.2\n")
+			fprintf(port "# Allegro script\nversion %s\n" sprintf(nil "%.1f" boomflow_QTE_ToFloat(car(errset(axlVersion('version) nil)) 17.2)))
 			fprintf(port "skill errset(boomflow_QTE_LegacySyncRun(\"%s\" \"%s\" \"%s\" %L %L %L %L %L %L %L %L) t)\n"
 				pcbname outRoot outlineClass lineWidthMil doSetGerber doGerber doAsm doSmt doPdf doDxf doIpc)
 			close(port)

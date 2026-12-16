@@ -44,6 +44,7 @@ import { cn } from "@/lib/utils";
 
 import {
   buildPlannedFilms,
+  isLegacyAllegro16,
   SCENE_PRESETS,
   type QuickExportScenePresetId,
   type QuickExportUiConfig
@@ -1006,7 +1007,13 @@ export function ExportConfigPanel({
                           ? ` (${t("engineering.outlineRecommended")})`
                           : ""}
                       </SelectItem>
-                      <SelectItem value="DESIGN_OUTLINE">
+                      <SelectItem
+                        value="DESIGN_OUTLINE"
+                        disabled={
+                          isLegacyAllegro16(context?.allegroVersion) &&
+                          !context?.outlineDetection.hasDesignOutline
+                        }
+                      >
                         DESIGN_OUTLINE
                         {context?.outlineDetection.recommended === "DESIGN_OUTLINE"
                           ? ` (${t("engineering.outlineRecommended")})`

@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
     fs::{self, OpenOptions},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -11,7 +12,10 @@ use std::os::windows::process::CommandExt;
 
 use crate::error::{CommandError, CommandResult};
 
-use super::{ir::LcscComponentIr, olb_xml};
+use super::{
+    ir::{LcscComponentIr, SymbolGraphic},
+    olb_xml,
+};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -284,13 +288,35 @@ pub fn build_or_append_olb(
     let mut seen_in_batch: BTreeSet<String> = BTreeSet::new();
     let overwrite = duplicate_policy.eq_ignore_ascii_case("overwrite");
 
+    // Auto-repair legacy multi-part packages in an existing .olb whose devices have empty
+    // designators (written before the alphabeticNumbering fix), even under "skip" policy.
+    let repairable_multipart_names: BTreeSet<String> = if is_existing_append && !overwrite {
+        let candidates: Vec<&str> = components
+            .iter()
+            .filter(|c| c.symbol.units.len() > 1 && existing_names.contains(&c.symbol_name.to_uppercase()))
+            .map(|c| c.symbol_name.as_str())
+            .collect();
+        if candidates.is_empty() {
+            BTreeSet::new()
+        } else {
+            find_broken_multipart_packages(toolchain, &working_olb, &candidates, work_dir)
+                .unwrap_or_default()
+        }
+    } else {
+        BTreeSet::new()
+    };
+
     for comp in components {
         let key = comp.symbol_name.to_uppercase();
         if seen_in_batch.contains(&key) {
             per_component_status.insert(comp.lcsc_code.clone(), "skipped_duplicate".to_string());
             continue;
         }
-        if is_existing_append && existing_names.contains(&key) && !overwrite {
+        if is_existing_append
+            && existing_names.contains(&key)
+            && !overwrite
+            && !repairable_multipart_names.contains(&key)
+        {
             per_component_status.insert(comp.lcsc_code.clone(), "skipped_exists".to_string());
             continue;
         }
@@ -388,21 +414,102 @@ pub fn build_or_append_olb(
     let stderr_text = String::from_utf8_lossy(&output.stderr);
     let has_xml_parse_error = stdout_text.contains("ERROR(SPSMI-")
         || stderr_text.contains("ERROR(SPSMI-")
-        || log_text.contains("ERROR(SPSMI-");
+        || log_text.contains("ERROR(SPSMI-")
+        || stdout_text.contains("ERROR(ORDBDLL-")
+        || stderr_text.contains("ERROR(ORDBDLL-")
+        || log_text.contains("ERROR(ORDBDLL-");
 
+    let mut used_dbo_fallback = false;
     if !output.status.success() || !working_olb.is_file() || has_xml_parse_error {
-        rollback_olb_backup(direct_backup_path.as_deref(), target_olb);
-        return Err(CommandError::new(
-            "OLB_XML2OLB_FAILED",
-            "Failed to compile OrCAD .olb library via XMATIC_XML2OLB.",
-            format!(
-                "exit={:?}; stdout={}; stderr={}; log={}",
-                output.status.code(),
-                stdout_text.trim(),
-                stderr_text.trim(),
-                log_text.trim()
-            ),
-        ));
+        let xml2olb_detail = format!(
+            "exit={:?}; stdout={}; stderr={}; log={}",
+            output.status.code(),
+            stdout_text.trim(),
+            stderr_text.trim(),
+            log_text.trim()
+        );
+
+        // Reset working_olb cleanly before retrying via direct DboTclWriteBasic API.
+        // This rescues SPB 16.6 crashes (e.g. 0xC0000005 / -1073741819 in XMATIC_XML2OLB)
+        // without degrading to EDIF.
+        if use_staging {
+            let _ = fs::remove_file(&working_olb);
+            if is_existing_append {
+                fs::copy(target_olb, &working_olb).map_err(|e| {
+                    CommandError::new(
+                        "OLB_STAGE_FAILED",
+                        "回退直写 .olb 前重置临时副本失败，已保持原库不变。",
+                        format!("{}: {}", target_olb.display(), e),
+                    )
+                })?;
+            }
+        } else if is_existing_append {
+            rollback_olb_backup(direct_backup_path.as_deref(), target_olb);
+        } else {
+            let _ = fs::remove_file(&working_olb);
+        }
+
+        match build_olb_via_dbo_tcl(
+            toolchain,
+            &working_olb,
+            &to_emit,
+            is_existing_append,
+            work_dir,
+        ) {
+            Ok(()) if working_olb.is_file() => {
+                // For fresh builds, verify via DboSession before committing (append builds verify below).
+                if !is_existing_append {
+                    match list_existing_olb_packages(toolchain, &working_olb, work_dir) {
+                        Ok(created_names) => {
+                            let missing: Vec<String> = to_emit
+                                .iter()
+                                .map(|c| c.symbol_name.to_uppercase())
+                                .filter(|n| !created_names.contains(n))
+                                .collect();
+                            if !missing.is_empty() {
+                                let _ = fs::remove_file(&working_olb);
+                                return Err(CommandError::new(
+                                    "OLB_XML2OLB_FAILED",
+                                    "Failed to compile OrCAD .olb library via XMATIC_XML2OLB.",
+                                    format!(
+                                        "{xml2olb_detail}; dbo_tcl_fallback_verify_missing={}",
+                                        missing.join(", ")
+                                    ),
+                                ));
+                            }
+                        }
+                        Err(verify_err) => {
+                            let _ = fs::remove_file(&working_olb);
+                            return Err(CommandError::new(
+                                "OLB_XML2OLB_FAILED",
+                                "Failed to compile OrCAD .olb library via XMATIC_XML2OLB.",
+                                format!(
+                                    "{xml2olb_detail}; dbo_tcl_fallback_verify_err={}",
+                                    verify_err.detail
+                                ),
+                            ));
+                        }
+                    }
+                }
+                used_dbo_fallback = true;
+            }
+            Ok(()) => {
+                rollback_olb_backup(direct_backup_path.as_deref(), target_olb);
+                return Err(CommandError::new(
+                    "OLB_XML2OLB_FAILED",
+                    "Failed to compile OrCAD .olb library via XMATIC_XML2OLB.",
+                    format!("{xml2olb_detail}; dbo_tcl_fallback=missing_output_olb"),
+                ));
+            }
+            Err(dbo_err) => {
+                rollback_olb_backup(direct_backup_path.as_deref(), target_olb);
+                return Err(CommandError::new(
+                    "OLB_XML2OLB_FAILED",
+                    "Failed to compile OrCAD .olb library via XMATIC_XML2OLB.",
+                    format!("{xml2olb_detail}; dbo_tcl_fallback={}", dbo_err.detail),
+                ));
+            }
+        }
     }
 
     // Post-append integrity check via DboSession: verify existing & newly appended packages are readable
@@ -451,6 +558,9 @@ pub fn build_or_append_olb(
 
     // Commit verified staged .olb back to target_olb
     if use_staging {
+        if target_olb.is_file() {
+            ensure_olb_writable(target_olb)?;
+        }
         let commit_backup = if is_existing_append {
             Some(create_olb_backups(target_olb, work_dir)?)
         } else {
@@ -466,7 +576,7 @@ pub fn build_or_append_olb(
         }
     }
 
-    if log_text.contains("ERROR") || log_text.contains("Error") {
+    if !used_dbo_fallback && (log_text.contains("ERROR") || log_text.contains("Error")) {
         warnings.push(format!(
             "XMATIC_XML2OLB 日志包含提示，请检查生成结果: {}",
             log_text.lines().take(5).collect::<Vec<_>>().join(" | ")
@@ -520,7 +630,33 @@ fn is_tcl_safe_ascii_path(path: &Path) -> bool {
             .any(|b| matches!(b, b'"' | b'$' | b'[' | b']' | b';' | b'\r' | b'\n'))
 }
 
+fn olb_lock_file_path(target_olb: &Path) -> PathBuf {
+    target_olb.with_extension("OLBlck")
+}
+
+fn is_file_locked_by_another_process(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    match OpenOptions::new().read(true).write(true).open(path) {
+        Ok(_) => false,
+        Err(err) => err.raw_os_error() == Some(32) || err.raw_os_error() == Some(33),
+    }
+}
+
 fn ensure_olb_writable(target_olb: &Path) -> CommandResult<()> {
+    // OrCAD Capture leaves the .olb file itself unlocked on Windows when opened in the GUI
+    // and instead holds an exclusive OS lock on the companion `<stem>.OLBlck` file.
+    // Overwriting an .olb externally while Capture holds it open corrupts Capture's OLE
+    // IStorage and causes Capture to crash.
+    let lock_path = olb_lock_file_path(target_olb);
+    if is_file_locked_by_another_process(&lock_path) {
+        return Err(CommandError::new(
+            "OLB_FILE_LOCKED",
+            "目标 .olb 原理图库正在 OrCAD Capture 中打开，请先在 Capture 中关闭该 .olb 窗口后再导出或放入，或更换库名称。",
+            format!("Active Capture lock file: {}", lock_path.display()),
+        ));
+    }
     match OpenOptions::new().read(true).write(true).open(target_olb) {
         Ok(_) => Ok(()),
         Err(err) => {
@@ -614,6 +750,102 @@ pub(crate) fn list_existing_olb_packages(
     Ok(names)
 }
 
+/// Checks whether any of the named multi-part packages in an existing `.olb` have
+/// missing/empty device designators (e.g. legacy exports created with `alphabeticNumbering="2"`),
+/// which breaks Capture's multi-part auto-advance placement.
+fn find_broken_multipart_packages(
+    toolchain: &CaptureTclToolchain,
+    target_olb: &Path,
+    candidate_names: &[&str],
+    work_dir: &Path,
+) -> CommandResult<BTreeSet<String>> {
+    if candidate_names.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    fs::create_dir_all(work_dir).map_err(|e| {
+        CommandError::new(
+            "OLB_INSPECT_SCRIPT_FAILED",
+            "Failed to create OLB inspection work directory.",
+            e.to_string(),
+        )
+    })?;
+
+    let mut script = String::new();
+    let _ = writeln!(
+        script,
+        "load \"{}\" DboTclWriteBasic",
+        escape_tcl_quoted(&to_tcl_path(&toolchain.db_dll))
+    );
+    let _ = writeln!(script, "set lSession [DboTclHelper_sCreateSession]");
+    let _ = writeln!(
+        script,
+        "set lLibName [DboTclHelper_sMakeCString \"{}\"]",
+        escape_tcl_quoted(&to_tcl_path(target_olb))
+    );
+    let _ = writeln!(script, "set lStatus [DboState]");
+    let _ = writeln!(script, "set lLib [$lSession GetLib $lLibName $lStatus]");
+    let _ = writeln!(
+        script,
+        "if {{$lLib eq \"NULL\" || $lLib eq \"\"}} {{ exit 2 }}"
+    );
+    for name in candidate_names {
+        let esc = escape_tcl_quoted(name);
+        let _ = writeln!(
+            script,
+            "set pPkg [$lLib GetPackage [DboTclHelper_sMakeCString \"{esc}\"] $lStatus]"
+        );
+        let _ = writeln!(script, "if {{$pPkg ne \"NULL\" && $pPkg ne \"\"}} {{");
+        let _ = writeln!(script, "    set iter [$pPkg NewDevicesIter $lStatus]");
+        let _ = writeln!(script, "    set dev [$iter NextDevice $lStatus]");
+        let _ = writeln!(script, "    set count 0; set emptyCount 0");
+        let _ = writeln!(script, "    while {{$dev ne \"NULL\" && $dev ne \"\"}} {{");
+        let _ = writeln!(script, "        incr count");
+        let _ = writeln!(script, "        set cs [DboTclHelper_sMakeCString]");
+        let _ = writeln!(script, "        $dev GetDesignator $cs");
+        let _ = writeln!(
+            script,
+            "        if {{[string trim [DboTclHelper_sGetConstCharPtr $cs]] eq \"\"}} {{ incr emptyCount }}"
+        );
+        let _ = writeln!(script, "        set dev [$iter NextDevice $lStatus]");
+        let _ = writeln!(script, "    }}");
+        let _ = writeln!(script, "    delete_DboPackageDevicesIter $iter");
+        let _ = writeln!(
+            script,
+            "    if {{$count > 1 && $emptyCount > 0}} {{ puts \"BROKEN:{esc}\" }}"
+        );
+        let _ = writeln!(script, "}}");
+    }
+    let _ = writeln!(script, "$lSession RemoveLib $lLib");
+    let _ = writeln!(script, "DboTclHelper_sDeleteSession $lSession");
+    let _ = writeln!(script, "exit 0");
+
+    let script_path = work_dir.join("check_multipart_olb.tcl");
+    fs::write(&script_path, script).map_err(|e| {
+        CommandError::new(
+            "OLB_INSPECT_SCRIPT_FAILED",
+            "Failed to write multi-part inspection script.",
+            e.to_string(),
+        )
+    })?;
+
+    let output = run_cadence_tclsh(toolchain, &script_path)?;
+    if !output.status.success() {
+        return Ok(BTreeSet::new());
+    }
+
+    let mut broken = BTreeSet::new();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        if let Some(pkg) = line.strip_prefix("BROKEN:") {
+            let trimmed = pkg.trim();
+            if !trimmed.is_empty() {
+                broken.insert(trimmed.to_uppercase());
+            }
+        }
+    }
+    Ok(broken)
+}
+
 fn run_cadence_tclsh(
     toolchain: &CaptureTclToolchain,
     script_path: &Path,
@@ -631,6 +863,511 @@ fn run_cadence_tclsh(
             format!("{}: {}", toolchain.tclsh_exe.display(), e),
         )
     })
+}
+
+fn build_olb_via_dbo_tcl(
+    toolchain: &CaptureTclToolchain,
+    working_olb: &Path,
+    components: &[&LcscComponentIr],
+    is_existing_append: bool,
+    work_dir: &Path,
+) -> CommandResult<()> {
+    fs::create_dir_all(work_dir).map_err(|e| {
+        CommandError::new(
+            "OLB_DBO_TCL_WRITE_FAILED",
+            "Failed to create direct DboTclWriteBasic work directory.",
+            e.to_string(),
+        )
+    })?;
+    let script = generate_dbo_tcl_script(
+        &toolchain.db_dll,
+        working_olb,
+        components,
+        is_existing_append,
+    );
+    let script_path = work_dir.join("build_olb_dbo.tcl");
+    fs::write(&script_path, script).map_err(|e| {
+        CommandError::new(
+            "OLB_DBO_TCL_WRITE_FAILED",
+            "Failed to write direct DboTclWriteBasic script.",
+            e.to_string(),
+        )
+    })?;
+
+    let output = run_cadence_tclsh(toolchain, &script_path)?;
+    let stdout_text = String::from_utf8_lossy(&output.stdout);
+    let stderr_text = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(CommandError::new(
+            "OLB_DBO_TCL_FAILED",
+            "Direct DboTclWriteBasic OLB build failed.",
+            format!(
+                "exit={:?}; stdout={}; stderr={}",
+                output.status.code(),
+                stdout_text.trim(),
+                stderr_text.trim()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Generates a pure Tcl 8.4-compatible `DboTclWriteBasic` script that writes OrCAD `.olb`
+/// packages directly without invoking `XMATIC_XML2OLB`. All strings are ASCII-escaped via
+/// `\uXXXX` so Chinese Windows codepages and Tcl 8.4 (SPB 16.6) never corrupt Unicode text.
+pub(crate) fn generate_dbo_tcl_script(
+    db_dll: &Path,
+    working_olb: &Path,
+    components: &[&LcscComponentIr],
+    is_existing_append: bool,
+) -> String {
+    let mut s = String::with_capacity(components.len() * 4096 + 2048);
+
+    let _ = writeln!(
+        s,
+        "set rc [catch {{load \"{}\" DboTclWriteBasic}} loadErr]",
+        escape_tcl_quoted(&to_tcl_path(db_dll))
+    );
+    let _ = writeln!(
+        s,
+        "if {{$rc != 0}} {{ puts stderr \"LOAD_ERR: $loadErr\"; exit 2 }}"
+    );
+    s.push_str(
+        r#"
+proc bf_check {st ctx} {
+    if {$st ne "" && $st ne "NULL"} {
+        set failed 0
+        catch {set failed [$st Failed]}
+        if {$failed == 1} {
+            set msg ""
+            catch {set msg [DboTclHelper_sGetConstCharPtr [$st AsString]]}
+            puts stderr "DBO_ERR($ctx): $msg"
+            exit 6
+        }
+    }
+}
+proc bf_add_display_prop {sym st name x y dispType font} {
+    set pName [DboTclHelper_sMakeCString $name]
+    set pLoc [DboTclHelper_sMakeCPoint $x $y]
+    set prop [$sym NewDisplayProp $st $pName $pLoc 0 $font 48]
+    bf_check $st "NewDisplayProp:$name"
+    catch {$prop SetHorizontalTextJustification 0}
+    catch {$prop SetFont $font}
+    catch {$prop SetColor 48}
+    catch {$prop SetDisplayType $dispType}
+}
+proc bf_add_user_prop {sym st name val} {
+    if {$val eq ""} { return }
+    set pName [DboTclHelper_sMakeCString $name]
+    set pVal [DboTclHelper_sMakeCString $val]
+    $sym NewUserProp $pName $pVal $st
+    bf_check $st "NewUserProp:$name"
+}
+proc bf_add_box {sym st x1 y1 x2 y2 fillStyle} {
+    set pUL [DboTclHelper_sMakeCPoint $x1 $y1]
+    set pLR [DboTclHelper_sMakeCPoint $x2 $y2]
+    $sym NewBox $st $pUL $pLR 0 0 $fillStyle 0
+    bf_check $st "NewBox"
+}
+proc bf_add_line {sym st x1 y1 x2 y2} {
+    set pS [DboTclHelper_sMakeCPoint $x1 $y1]
+    set pE [DboTclHelper_sMakeCPoint $x2 $y2]
+    $sym NewLine $st $pS $pE 0 0
+    bf_check $st "NewLine"
+}
+proc bf_add_ellipse {sym st x1 y1 x2 y2 fillStyle} {
+    set pBBox [DboTclHelper_sMakeCRect $x1 $y1 $x2 $y2]
+    $sym NewEllipse $st $pBBox 0 0 $fillStyle 0
+    bf_check $st "NewEllipse"
+}
+proc bf_add_arc {sym st x1 y1 x2 y2 sx sy ex ey} {
+    set pBBox [DboTclHelper_sMakeCRect $x1 $y1 $x2 $y2]
+    set pS [DboTclHelper_sMakeCPoint $sx $sy]
+    set pE [DboTclHelper_sMakeCPoint $ex $ey]
+    $sym NewArc $st $pBBox $pS $pE 0 0
+    bf_check $st "NewArc"
+}
+proc bf_add_text {sym st text x y x2 y1 font} {
+    set pTxt [DboTclHelper_sMakeCString $text]
+    set pBBox [DboTclHelper_sMakeCRect $x $y1 $x2 $y]
+    set pLoc [DboTclHelper_sMakeCPoint $x $y]
+    set ct [$sym NewCommentText $st $pTxt $pBBox $pLoc $font]
+    bf_check $st "NewCommentText"
+    catch {$ct SetHorizontalTextJustification 0}
+    catch {$ct SetFont $font}
+}
+proc bf_add_pin {sym st name elecType sx sy hx hy vis pos isLong isClk isDot numVis} {
+    set pName [DboTclHelper_sMakeCString $name]
+    set pStart [DboTclHelper_sMakeCPoint $sx $sy]
+    set pHot [DboTclHelper_sMakeCPoint $hx $hy]
+    set pin [$sym NewSymbolPinScalar $st $pName $elecType $pStart $pHot $vis $pos]
+    bf_check $st "NewSymbolPinScalar:$name"
+    set st2 [$pin SetIsLong $isLong]
+    bf_check $st2 "SetIsLong"
+    set st2 [$pin SetIsClock $isClk]
+    bf_check $st2 "SetIsClock"
+    set st2 [$pin SetIsDot $isDot]
+    bf_check $st2 "SetIsDot"
+    catch {$pin SetIsLeftPointing 0}
+    catch {$pin SetIsRightPointing 0}
+    catch {$pin SetIsNetStyle 0}
+    catch {$pin SetIsNoConnect 0}
+    catch {$pin SetIsGlobal 0}
+    catch {$pin SetIsNumberVisible $numVis}
+    set pOrdName [DboTclHelper_sMakeCString "Order"]
+    set pOrdVal [DboTclHelper_sMakeCString "$pos"]
+    catch {$pin NewUserProp $pOrdName $pOrdVal $st}
+}
+proc bf_add_pin_num {dev pinNum pos} {
+    set pNum [DboTclHelper_sMakeCString $pinNum]
+    set pPos [DboTclHelper_sMakeInt $pos]
+    set st [$dev NewPinNumber $pNum $pPos]
+    bf_check $st "NewPinNumber:$pinNum"
+}
+
+set mSession [DboTclHelper_sCreateSession]
+set mStatus [DboState]
+set probeSt [DboState]
+set pDefaultFont [DboTclHelper_sMakeLOGFONT "Arial" -9 4 0 0 400 0 0 0 0 7 0 1 16]
+"#,
+    );
+
+    let _ = writeln!(
+        s,
+        "set lLibPath [DboTclHelper_sMakeCString \"{}\"]",
+        escape_tcl_quoted(&to_tcl_path(working_olb))
+    );
+    if is_existing_append {
+        let _ = writeln!(s, "set mLib [$mSession GetLib $lLibPath $mStatus]");
+        let _ = writeln!(
+            s,
+            "if {{$mLib eq \"\" || $mLib eq \"NULL\"}} {{ puts stderr \"DBO_ERR(GetLib): failed to open existing library\"; exit 6 }}"
+        );
+    } else {
+        let _ = writeln!(s, "set mLib [$mSession CreateLib $lLibPath $mStatus]");
+        let _ = writeln!(s, "bf_check $mStatus \"CreateLib\"");
+        let _ = writeln!(
+            s,
+            "if {{$mLib eq \"\" || $mLib eq \"NULL\"}} {{ puts stderr \"DBO_ERR(CreateLib): null library handle\"; exit 6 }}"
+        );
+    }
+
+    for comp in components {
+        let unit_count = comp.symbol.units.len();
+        let pkg_name = escape_tcl_quoted(&comp.symbol_name);
+        let refdes = escape_tcl_quoted(&comp.refdes_prefix);
+        let footprint = escape_tcl_quoted(&comp.footprint_name);
+        let part_val = escape_tcl_quoted(&comp.mpn);
+
+        let _ = writeln!(
+            s,
+            "set lPackageName [DboTclHelper_sMakeCString \"{pkg_name}\"]"
+        );
+        let _ = writeln!(s, "set oldPkg [$mLib GetPackage $lPackageName $probeSt]");
+        let _ = writeln!(
+            s,
+            "if {{$oldPkg ne \"\" && $oldPkg ne \"NULL\"}} {{ catch {{$mLib DeletePackageAll $oldPkg}}; catch {{$mLib MarkModified}} }}"
+        );
+        let _ = writeln!(
+            s,
+            "set mPackage [$mLib NewPackage $lPackageName $mStatus]"
+        );
+        let _ = writeln!(s, "bf_check $mStatus \"NewPackage:{pkg_name}\"");
+        let _ = writeln!(
+            s,
+            "set lRefDesPrefix [DboTclHelper_sMakeCString \"{refdes}\"]"
+        );
+        let _ = writeln!(
+            s,
+            "set mStatus [$mPackage SetReferenceTemplate $lRefDesPrefix]"
+        );
+        let _ = writeln!(s, "bf_check $mStatus \"SetReferenceTemplate\"");
+        let _ = writeln!(s, "set lPCBLib [DboTclHelper_sMakeCString \"\"]");
+        let _ = writeln!(s, "set mStatus [$mPackage SetPCBLib $lPCBLib]");
+        let _ = writeln!(s, "bf_check $mStatus \"SetPCBLib\"");
+        let _ = writeln!(
+            s,
+            "set lPCBFootprint [DboTclHelper_sMakeCString \"{footprint}\"]"
+        );
+        let _ = writeln!(
+            s,
+            "set mStatus [$mPackage SetPCBFootprint $lPCBFootprint]"
+        );
+        let _ = writeln!(s, "bf_check $mStatus \"SetPCBFootprint\"");
+        let _ = writeln!(
+            s,
+            "set lPartVal [DboTclHelper_sMakeCString \"{part_val}\"]"
+        );
+
+        for (idx, unit) in comp.symbol.units.iter().enumerate() {
+            let cell_name = olb_xml::unit_cell_name(&comp.symbol_name, unit, unit_count);
+            let cell_name_esc = escape_tcl_quoted(&cell_name);
+            let part_name_esc = escape_tcl_quoted(&format!("{cell_name}.Normal"));
+            let [bx1, by1, bx2, by2] = unit.bbox_mil10;
+            let (rx1, rx2) = if bx1 <= bx2 { (bx1, bx2) } else { (bx2, bx1) };
+            let (ry1, ry2) = if by1 <= by2 { (by1, by2) } else { (by2, by1) };
+            let (prop_x, ref_y, val_y) = olb_xml::unit_display_prop_positions(unit);
+            let pin_names_vis =
+                if unit.pins.is_empty() || unit.pins.iter().any(|p| p.name_visible) {
+                    1
+                } else {
+                    0
+                };
+
+            let _ = writeln!(
+                s,
+                "set mCellName [DboTclHelper_sMakeCString \"{cell_name_esc}\"]"
+            );
+            let _ = writeln!(
+                s,
+                "set lPartName [DboTclHelper_sMakeCString \"{part_name_esc}\"]"
+            );
+            let _ = writeln!(s, "set oldCell [$mLib GetCell $mCellName $probeSt]");
+            let _ = writeln!(
+                s,
+                "if {{$oldCell ne \"\" && $oldCell ne \"NULL\"}} {{ catch {{$mLib DeleteCell $oldCell}} }}"
+            );
+            let _ = writeln!(s, "set oldPart [$mLib GetPart $lPartName $probeSt]");
+            let _ = writeln!(
+                s,
+                "if {{$oldPart ne \"\" && $oldPart ne \"NULL\"}} {{ catch {{$mLib DeletePart $oldPart}} }}"
+            );
+            let _ = writeln!(s, "set mCell [$mLib NewCell $mCellName $mStatus]");
+            let _ = writeln!(s, "bf_check $mStatus \"NewCell:{cell_name_esc}\"");
+            let _ = writeln!(s, "set mSymbol [$mLib NewPart $lPartName $mStatus]");
+            let _ = writeln!(s, "bf_check $mStatus \"NewPart:{part_name_esc}\"");
+            let _ = writeln!(s, "set lLibPart [DboSymbolToDboLibPart $mSymbol]");
+            let _ = writeln!(s, "set mStatus [$mCell AddPart $mSymbol]");
+            let _ = writeln!(s, "bf_check $mStatus \"AddPart\"");
+            let _ = writeln!(
+                s,
+                "set pRect [DboTclHelper_sMakeCRect {rx1} {ry1} {rx2} {ry2}]"
+            );
+            let _ = writeln!(s, "set mStatus [$mSymbol SetBoundingBox $pRect]");
+            let _ = writeln!(s, "bf_check $mStatus \"SetBoundingBox\"");
+            let _ = writeln!(s, "set mStatus [$mSymbol SetReference $lRefDesPrefix]");
+            let _ = writeln!(s, "bf_check $mStatus \"SetReference\"");
+            let _ = writeln!(s, "$lLibPart SetCellPtr $mCell");
+            let _ = writeln!(s, "$lLibPart SetPackagePtr $mPackage");
+
+            let _ = writeln!(
+                s,
+                "bf_add_display_prop $mSymbol $mStatus \"Part Reference\" {prop_x} {ref_y} 1 $pDefaultFont"
+            );
+            let _ = writeln!(
+                s,
+                "bf_add_display_prop $mSymbol $mStatus \"Value\" {prop_x} {val_y} 1 $pDefaultFont"
+            );
+
+            for (prop_name, prop_val) in [
+                ("LCSC", comp.lcsc_code.as_str()),
+                ("MPN", comp.mpn.as_str()),
+                ("Manufacturer", comp.manufacturer.as_str()),
+                ("PCB Footprint", comp.footprint_name.as_str()),
+                ("Datasheet", comp.datasheet_url.as_str()),
+                ("Description", comp.description.as_str()),
+                ("Source", "JLCEDA/EasyEDA"),
+            ] {
+                let trimmed = prop_val.trim();
+                if !trimmed.is_empty() {
+                    let _ = writeln!(
+                        s,
+                        "bf_add_user_prop $mSymbol $mStatus \"{}\" \"{}\"",
+                        escape_tcl_quoted(prop_name),
+                        escape_tcl_quoted(trimmed)
+                    );
+                }
+            }
+
+            let _ = writeln!(s, "set mStatus [$mSymbol SetColor 48]");
+            let _ = writeln!(s, "bf_check $mStatus \"SetColor\"");
+            let _ = writeln!(s, "set mStatus [$lLibPart SetPinNumbersAreVisible 1]");
+            let _ = writeln!(s, "bf_check $mStatus \"SetPinNumbersAreVisible\"");
+            let _ = writeln!(s, "set mStatus [$lLibPart SetPinNamesAreRotated 1]");
+            let _ = writeln!(s, "bf_check $mStatus \"SetPinNamesAreRotated\"");
+            let _ = writeln!(
+                s,
+                "set mStatus [$lLibPart SetPinNamesAreVisible {pin_names_vis}]"
+            );
+            let _ = writeln!(s, "bf_check $mStatus \"SetPinNamesAreVisible\"");
+            let _ = writeln!(s, "set mStatus [$lLibPart SetPartValue $lPartVal]");
+            let _ = writeln!(s, "bf_check $mStatus \"SetPartValue\"");
+            let _ = writeln!(s, "set mStatus [$lLibPart SetReference $lRefDesPrefix]");
+            let _ = writeln!(s, "bf_check $mStatus \"SetReference\"");
+
+            for graphic in &unit.graphics {
+                match graphic {
+                    SymbolGraphic::Rect {
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        filled: _,
+                    } => {
+                        let (gx1, gx2) = if x1 <= x2 { (*x1, *x2) } else { (*x2, *x1) };
+                        let (gy1, gy2) = if y1 <= y2 { (*y1, *y2) } else { (*y2, *y1) };
+                        // Always keep schematic body rectangles hollow (1 = None) to match olb_xml.rs
+                        let _ = writeln!(
+                            s,
+                            "bf_add_box $mSymbol $mStatus {gx1} {gy1} {gx2} {gy2} 1"
+                        );
+                    }
+                    SymbolGraphic::Line { x1, y1, x2, y2 } => {
+                        let _ = writeln!(
+                            s,
+                            "bf_add_line $mSymbol $mStatus {x1} {y1} {x2} {y2}"
+                        );
+                    }
+                    SymbolGraphic::Polyline { points } => {
+                        if points.len() >= 2 {
+                            let _ = writeln!(s, "set mPoly [$mSymbol NewPolyline $mStatus 0 0]");
+                            let _ = writeln!(s, "bf_check $mStatus \"NewPolyline\"");
+                            for p in points {
+                                let _ = writeln!(
+                                    s,
+                                    "set mStatus [$mPoly NewPoint [DboTclHelper_sMakeCPoint {} {}]]",
+                                    p[0], p[1]
+                                );
+                                let _ = writeln!(s, "bf_check $mStatus \"PolylinePoint\"");
+                            }
+                        }
+                    }
+                    SymbolGraphic::Polygon { points, filled } => {
+                        if points.len() >= 3 {
+                            let fill_style = if *filled { 0 } else { 1 };
+                            let _ = writeln!(
+                                s,
+                                "set mPoly [$mSymbol NewPolygon $mStatus 0 0 {fill_style} 0]"
+                            );
+                            let _ = writeln!(s, "bf_check $mStatus \"NewPolygon\"");
+                            for p in points {
+                                let _ = writeln!(
+                                    s,
+                                    "set mStatus [$mPoly NewPoint [DboTclHelper_sMakeCPoint {} {}]]",
+                                    p[0], p[1]
+                                );
+                                let _ = writeln!(s, "bf_check $mStatus \"PolygonPoint\"");
+                            }
+                        }
+                    }
+                    SymbolGraphic::Ellipse {
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        filled,
+                    } => {
+                        let (gx1, gx2) = if x1 <= x2 { (*x1, *x2) } else { (*x2, *x1) };
+                        let (gy1, gy2) = if y1 <= y2 { (*y1, *y2) } else { (*y2, *y1) };
+                        let fill_style = if *filled { 0 } else { 1 };
+                        let _ = writeln!(
+                            s,
+                            "bf_add_ellipse $mSymbol $mStatus {gx1} {gy1} {gx2} {gy2} {fill_style}"
+                        );
+                    }
+                    SymbolGraphic::Arc {
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        start_x,
+                        start_y,
+                        end_x,
+                        end_y,
+                    } => {
+                        let (gx1, gx2) = if x1 <= x2 { (*x1, *x2) } else { (*x2, *x1) };
+                        let (gy1, gy2) = if y1 <= y2 { (*y1, *y2) } else { (*y2, *y1) };
+                        let _ = writeln!(
+                            s,
+                            "bf_add_arc $mSymbol $mStatus {gx1} {gy1} {gx2} {gy2} {start_x} {start_y} {end_x} {end_y}"
+                        );
+                    }
+                    SymbolGraphic::Text { x, y, text } => {
+                        let w = (text.chars().count() as i32 * 6).max(20);
+                        let _ = writeln!(
+                            s,
+                            "bf_add_text $mSymbol $mStatus \"{}\" {x} {y} {} {} $pDefaultFont",
+                            escape_tcl_quoted(text),
+                            x + w,
+                            y - 10
+                        );
+                    }
+                }
+            }
+
+            for (pos, pin) in unit.pins.iter().enumerate() {
+                let dx = (pin.hot_x - pin.start_x).abs();
+                let dy = (pin.hot_y - pin.start_y).abs();
+                let is_long = if dx.max(dy) >= 25 { 1 } else { 0 };
+                let vis = if pin.visible { 1 } else { 0 };
+                let clk = if pin.is_clock { 1 } else { 0 };
+                let dot = if pin.is_inverted { 1 } else { 0 };
+                let num_vis = if pin.number_visible { 1 } else { 0 };
+                let _ = writeln!(
+                    s,
+                    "bf_add_pin $mSymbol $mStatus \"{}\" {} {} {} {} {} {vis} {pos} {is_long} {clk} {dot} {num_vis}",
+                    escape_tcl_quoted(&pin.name),
+                    pin.electrical_type,
+                    pin.start_x,
+                    pin.start_y,
+                    pin.hot_x,
+                    pin.hot_y
+                );
+            }
+
+            let _ = writeln!(s, "set mStatus [$mLib SavePart $lLibPart]");
+            let _ = writeln!(s, "bf_check $mStatus \"SavePart:{part_name_esc}\"");
+
+            let designator = olb_xml::unit_device_designator(idx, unit_count);
+            let _ = writeln!(
+                s,
+                "set lDesignator [DboTclHelper_sMakeCString \"{}\"]",
+                escape_tcl_quoted(&designator)
+            );
+            let _ = writeln!(
+                s,
+                "set mDevice [$mPackage NewDevice $lDesignator {idx} $mCell $mStatus]"
+            );
+            let _ = writeln!(s, "bf_check $mStatus \"NewDevice:{idx}\"");
+
+            for (pos, pin) in unit.pins.iter().enumerate() {
+                let _ = writeln!(
+                    s,
+                    "bf_add_pin_num $mDevice \"{}\" {pos}",
+                    escape_tcl_quoted(&pin.number)
+                );
+            }
+        }
+
+        let _ = writeln!(s, "set mStatus [$mLib SavePackageAll $mPackage]");
+        let _ = writeln!(s, "bf_check $mStatus \"SavePackageAll:{pkg_name}\"");
+    }
+
+    let _ = writeln!(s, "set mStatus [$mSession SaveLib $mLib]");
+    let _ = writeln!(s, "bf_check $mStatus \"SaveLib\"");
+    let _ = writeln!(s, "DboTclHelper_sDeleteSession $mSession");
+    let _ = writeln!(s, "exit 0");
+    s
+}
+
+fn escape_tcl_quoted(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '$' => out.push_str("\\$"),
+            '[' => out.push_str("\\["),
+            ']' => out.push_str("\\]"),
+            c if c.is_control() => out.push(' '),
+            c if (c as u32) <= 0x7E => out.push(c),
+            c if (c as u32) <= 0xFFFF => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            _ => out.push(' '),
+        }
+    }
+    out
 }
 
 fn to_tcl_path(path: &Path) -> String {
@@ -811,6 +1548,265 @@ mod tests {
         assert!(!is_tcl_safe_ascii_path(Path::new(r"D:\封装库\JLC.olb")));
         assert!(!is_tcl_safe_ascii_path(Path::new(r"C:\Temp\a[1]\test.olb")));
         assert!(!is_tcl_safe_ascii_path(Path::new(r"C:\Temp\$HOME\test.olb")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn detects_active_olblck_lock_while_ignoring_stale_unlocked_olblck() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("boomflow-olblck-test-{stamp}"));
+        fs::create_dir_all(&root).unwrap();
+
+        let olb = root.join("JLC-LIB-TEST.olb");
+        let lck = root.join("JLC-LIB-TEST.OLBlck");
+        fs::write(&olb, b"OLB_CONTENT").unwrap();
+        fs::write(&lck, b"STALE_LOCK").unwrap();
+
+        // Stale unlocked .OLBlck must NOT falsely block writes
+        assert!(ensure_olb_writable(&olb).is_ok());
+
+        // Actively locked .OLBlck (matching Capture GUI holding the .olb open) MUST return OLB_FILE_LOCKED
+        let guard = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&lck)
+            .expect("open exclusive lock on .OLBlck");
+        let err = ensure_olb_writable(&olb).expect_err("active .OLBlck lock must block overwrite");
+        assert_eq!(err.code, "OLB_FILE_LOCKED");
+
+        drop(guard);
+        assert!(ensure_olb_writable(&olb).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dbo_tcl_script_escapes_unicode_and_assigns_multi_part_designators() {
+        let mut comp = sample_symbol_component("C23922", "STM32F030C8T6");
+        comp.manufacturer = "ST(意法半导体)".to_string();
+        comp.description = "ARM \"Cortex\" $M0 [48MHz]".to_string();
+        let mut unit_b = comp.symbol.units[0].clone();
+        unit_b.unit_index = 1;
+        unit_b.unit_label = "B".to_string();
+        unit_b.pins[0].number = "24".to_string();
+        unit_b.pins[0].name = "VDD_2".to_string();
+        comp.symbol.is_heterogeneous = true;
+        comp.symbol.units.push(unit_b);
+
+        let script = generate_dbo_tcl_script(
+            Path::new(r"C:\Cadence\SPB_16.6\tools\capture\orDb_Dll_Tcl.dll"),
+            Path::new(r"C:\Temp\working.olb"),
+            &[&comp],
+            false,
+        );
+        assert!(script.is_ascii(), "Generated Tcl must be pure ASCII for Tcl 8.4");
+        assert!(script.contains(r#"ST(\u610f\u6cd5\u534a\u5bfc\u4f53)"#));
+        assert!(script.contains(r#"ARM \"Cortex\" \$M0 \[48MHz\]"#));
+        assert!(script.contains(r#"set mCellName [DboTclHelper_sMakeCString "STM32F030C8T6_A"]"#));
+        assert!(script.contains(r#"set mCellName [DboTclHelper_sMakeCString "STM32F030C8T6_B"]"#));
+        assert!(script.contains(r#"set lDesignator [DboTclHelper_sMakeCString "A"]"#));
+        assert!(script.contains(r#"set lDesignator [DboTclHelper_sMakeCString "B"]"#));
+        assert!(script.contains(r#"NewDevice $lDesignator 0 $mCell $mStatus"#));
+        assert!(script.contains(r#"NewDevice $lDesignator 1 $mCell $mStatus"#));
+    }
+
+    #[test]
+    #[ignore = "Requires local Cadence SPB 17.2"]
+    fn compiles_multipart_via_xml2olb_and_dbo_tcl_with_valid_device_designators_on_spb_172() {
+        let cadence_root = Path::new(r"D:\Cadence\SPB_17.2");
+        let tc = locate_capture_tcl_toolchain(cadence_root).expect("SPB 17.2 Tcl toolchain");
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("boomflow-olb-multipart-{stamp}"));
+        fs::create_dir_all(&root).unwrap();
+
+        let mut c23922 = sample_symbol_component("C23922", "STM32F030C8T6");
+        c23922.manufacturer = "ST(意法半导体)".to_string();
+        let mut unit_b = c23922.symbol.units[0].clone();
+        unit_b.unit_index = 1;
+        unit_b.unit_label = "B".to_string();
+        unit_b.pins[0].number = "24".to_string();
+        unit_b.pins[0].name = "VDD_PWR".to_string();
+        c23922.symbol.is_heterogeneous = true;
+        c23922.symbol.units.push(unit_b);
+
+        // 1) Normal XMATIC_XML2OLB path
+        let xml_olb = root.join("via_xml.olb");
+        build_or_append_olb(
+            &tc,
+            &xml_olb,
+            &[c23922.clone()],
+            false,
+            "overwrite",
+            &root.join("work_xml"),
+        )
+        .expect("XMATIC_XML2OLB multi-part build");
+
+        // 2) Direct DboTclWriteBasic fallback path (fresh + append overwrite)
+        let dbo_olb = root.join("via_dbo.olb");
+        build_olb_via_dbo_tcl(&tc, &dbo_olb, &[&c23922], false, &root.join("work_dbo_1"))
+            .expect("direct DboTclWriteBasic fresh build");
+        let single = sample_symbol_component("C8734", "STM32F103C8T6");
+        build_olb_via_dbo_tcl(
+            &tc,
+            &dbo_olb,
+            &[&c23922, &single],
+            true,
+            &root.join("work_dbo_2"),
+        )
+        .expect("direct DboTclWriteBasic append + overwrite");
+
+        // Inspect both .olb files via DboSession to verify package devices have A & B designators
+        let inspect_script = root.join("inspect_devices.tcl");
+        let inspect_body = format!(
+            "load \"{dll}\" DboTclWriteBasic\n\
+             set s [DboTclHelper_sCreateSession]\n\
+             set st [DboState]\n\
+             foreach tag {{XML DBO}} path {{\"{xml_p}\" \"{dbo_p}\"}} {{\n\
+                 set lib [$s GetLib [DboTclHelper_sMakeCString $path] $st]\n\
+                 set pkg [$lib GetPackage [DboTclHelper_sMakeCString \"STM32F030C8T6\"] $st]\n\
+                 set iter [$pkg NewDevicesIter $st]\n\
+                 set dev [$iter NextDevice $st]\n\
+                 set desList {{}}\n\
+                 while {{$dev ne \"NULL\" && $dev ne \"\"}} {{\n\
+                     set cs [DboTclHelper_sMakeCString]\n\
+                     $dev GetDesignator $cs\n\
+                     lappend desList [DboTclHelper_sGetConstCharPtr $cs]\n\
+                     set dev [$iter NextDevice $st]\n\
+                 }}\n\
+                 delete_DboPackageDevicesIter $iter\n\
+                 puts \"$tag:IS_HOMO=[$pkg IsHomogeneous $st]:DES=[join $desList ,]\"\n\
+                 $s RemoveLib $lib\n\
+             }}\n\
+             DboTclHelper_sDeleteSession $s\n\
+             exit 0\n",
+            dll = to_tcl_path(&tc.db_dll),
+            xml_p = to_tcl_path(&xml_olb),
+            dbo_p = to_tcl_path(&dbo_olb),
+        );
+        fs::write(&inspect_script, inspect_body).unwrap();
+        let out = run_cadence_tclsh(&tc, &inspect_script).expect("inspect devices");
+        assert!(
+            out.status.success(),
+            "inspect stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("XML:IS_HOMO=0:DES=A,B"), "stdout={stdout}");
+        assert!(stdout.contains("DBO:IS_HOMO=0:DES=A,B"), "stdout={stdout}");
+
+        let dbo_pkgs = list_existing_olb_packages(&tc, &dbo_olb, &root.join("verify_dbo"))
+            .expect("list dbo packages");
+        assert_eq!(
+            dbo_pkgs,
+            BTreeSet::from(["STM32F030C8T6".to_string(), "STM32F103C8T6".to_string()])
+        );
+
+        // 3) Verify >26-part SoC (28 parts -> -1..-28) and 8-part RK3588-scale SoC (A..H) via DboTclWriteBasic
+        let mut rk3588 = sample_symbol_component("C5156490", "RK3588");
+        let tpl = rk3588.symbol.units[0].clone();
+        rk3588.symbol.is_heterogeneous = true;
+        rk3588.symbol.units = (0..8)
+            .map(|i| {
+                let mut u = tpl.clone();
+                u.unit_index = i;
+                u.unit_label = char::from_u32(('A' as u32) + (i as u32)).unwrap().to_string();
+                u.pins[0].number = format!("A{}", i + 1);
+                u
+            })
+            .collect();
+        let mut fpga28 = sample_symbol_component("C999999", "HUGE_FPGA_28P");
+        fpga28.symbol.is_heterogeneous = true;
+        fpga28.symbol.units = (0..28)
+            .map(|i| {
+                let mut u = tpl.clone();
+                u.unit_index = i;
+                u.unit_label = (i + 1).to_string();
+                u.pins[0].number = format!("P{}", i + 1);
+                u
+            })
+            .collect();
+        let soc_olb = root.join("soc_via_dbo.olb");
+        build_olb_via_dbo_tcl(
+            &tc,
+            &soc_olb,
+            &[&rk3588, &fpga28],
+            false,
+            &root.join("work_soc_dbo"),
+        )
+        .expect("8-part and 28-part SoC via DboTclWriteBasic");
+
+        // 4) Verify legacy broken multi-part .olb (empty designators) is auto-repaired even under skip policy
+        let legacy_olb = root.join("legacy_broken.olb");
+        let mut broken_xml = olb_xml::generate_olb_xml(
+            &to_tcl_path(&legacy_olb),
+            &tc.xsd_path.as_ref().map(|p| to_tcl_path(p)).unwrap_or_default(),
+            &[&c23922],
+        );
+        broken_xml = broken_xml.replace(r#"alphabeticNumbering="1""#, r#"alphabeticNumbering="2""#);
+        let broken_xml_path = root.join("broken.xml");
+        fs::write(&broken_xml_path, broken_xml).unwrap();
+        let broken_tcl = root.join("build_broken.tcl");
+        fs::write(
+            &broken_tcl,
+            format!(
+                "load \"{}\" DboTclWriteBasic\nXMATIC_XML2OLB \"{}\" \"{}\" 0 \"{}\" \"\"\nexit 0\n",
+                to_tcl_path(&tc.db_dll),
+                to_tcl_path(&broken_xml_path),
+                to_tcl_path(&legacy_olb),
+                to_tcl_path(&root.join("broken.log"))
+            ),
+        )
+        .unwrap();
+        let b_out = run_cadence_tclsh(&tc, &broken_tcl).unwrap();
+        assert!(b_out.status.success());
+        let broken_detected = find_broken_multipart_packages(
+            &tc,
+            &legacy_olb,
+            &["STM32F030C8T6"],
+            &root.join("check_broken"),
+        )
+        .unwrap();
+        assert!(
+            broken_detected.contains("STM32F030C8T6"),
+            "should detect broken legacy multi-part: {:?}",
+            broken_detected
+        );
+        let repair_res = build_or_append_olb(
+            &tc,
+            &legacy_olb,
+            &[c23922],
+            true,
+            "skip",
+            &root.join("repair_work"),
+        )
+        .expect("auto-repair legacy broken multi-part under skip policy");
+        assert_eq!(
+            repair_res.per_component_status.get("C23922").map(String::as_str),
+            Some("appended")
+        );
+        let broken_after = find_broken_multipart_packages(
+            &tc,
+            &legacy_olb,
+            &["STM32F030C8T6"],
+            &root.join("check_repaired"),
+        )
+        .unwrap();
+        assert!(
+            broken_after.is_empty(),
+            "repaired multi-part should no longer have empty designators: {:?}",
+            broken_after
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

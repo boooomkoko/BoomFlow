@@ -72,14 +72,49 @@ let((ok name)
 )
 )
 
-procedure( boomflow_load_skill_file(filePath)
-let((ret)
+; 静默过滤 SKILL load() 重载时刷屏的 "function xxx redefined" 提示，
+; 同时保留其他正常输出与 errport 错误信息（不吞异常，保留调用方 errset.errset）。
+procedure( boomflow_load_skill_quiet(filePath)
+let((ret sink captured origPoport lines)
 	ret = nil
 	when(filePath && isFile(filePath)
-		ret = load(filePath)
+		if(boomflow_bridge_function_defined('outstring) && boomflow_bridge_function_defined('getOutstring) then
+			origPoport = if(boundp('poport) then poport else nil)
+			sink = car(errset(outstring() nil))
+			if(sink then
+				let(((poport sink))
+					ret = load(filePath)
+				)
+				captured = or(car(errset(getOutstring(sink) nil)) "")
+				errset(close(sink) nil)
+				when(stringp(captured) && captured != ""
+					lines = parseString(captured "\n")
+					foreach(ln lines
+						let((cleanLn)
+							cleanLn = car(parseString(ln "\r"))
+							when(cleanLn && cleanLn != "" && !rexMatchp("^function .+ redefined$" cleanLn)
+								if(origPoport then
+									fprintf(origPoport "%s\n" cleanLn)
+								else
+									printf("%s\n" cleanLn)
+								)
+							)
+						)
+					)
+				)
+			else
+				ret = load(filePath)
+			)
+		else
+			ret = load(filePath)
+		)
 	)
 	ret
 )
+)
+
+procedure( boomflow_load_skill_file(filePath)
+	boomflow_load_skill_quiet(filePath)
 )
 
 procedure( boomflow_file_signature(filePath)
@@ -95,7 +130,7 @@ let((mt sz)
 )
 
 procedure( boomflow_ensure_tool_loaded(filePath @optional guardSym)
-prog((sig tbl prev loaded)
+prog((sig sigKey tbl prev loaded)
 	unless(filePath && isFile(filePath)
 		return(nil)
 	)
@@ -106,14 +141,15 @@ prog((sig tbl prev loaded)
 		boomflow_global->ToolFileSigs = makeTable('boomflow_tool_sigs nil)
 	)
 	tbl = boomflow_global->ToolFileSigs
+	sigKey = lowerCase(axlOSSlash(filePath))
 	sig = boomflow_file_signature(filePath)
-	prev = tbl[filePath]
+	prev = tbl[sigKey]
 	when(sig && prev && equal(sig prev) && (guardSym == nil || boomflow_bridge_function_defined(guardSym))
 		return(t)
 	)
-	loaded = load(filePath)
+	loaded = boomflow_load_skill_quiet(filePath)
 	when(loaded && sig
-		tbl[filePath] = sig
+		tbl[sigKey] = sig
 		when(prev && !equal(sig prev)
 			boomflow_log_info(">>BoomFlow hot-reloaded tool: %s\n" filePath)
 		)
@@ -122,10 +158,52 @@ prog((sig tbl prev loaded)
 )
 )
 
+procedure( boomflow_about_open_url(url)
+let((ok)
+	ok = nil
+	when(stringp(url) && url != ""
+		when(boomflow_bridge_function_defined('axlHttp)
+			ok = car(errset(axlHttp(url) nil))
+		)
+		unless(ok
+			errset(shell(sprintf(nil "start \"\" \"%s\"" url)) nil)
+		)
+	)
+	t
+)
+)
+
+procedure( boomflow_about_refresh(form)
+let((statusText verText alive)
+	when(form && boomflow_bridge_function_defined('axlIsFormType) && axlIsFormType(form)
+		alive = and(
+			boundp('boomflow_global)
+			boomflow_bridge_function_defined('boomflow_bridge_is_tcp_server_alive)
+			boomflow_bridge_is_tcp_server_alive()
+			boomflow_global->BridgeTcpPort
+		)
+		statusText = if(alive then
+			sprintf(nil "Connected (127.0.0.1:%L)" boomflow_global->BridgeTcpPort)
+		else
+			"Offline (click Reconnect or run: BoomFlow)"
+		)
+		verText = or(
+			(boomflow_bridge_function_defined('axlVersion) && car(errset(axlVersion('fullVersion) nil)))
+			(boomflow_bridge_function_defined('axlVersion) && car(errset(axlVersion('tVersion) nil)))
+			"Cadence Allegro"
+		)
+		errset(axlFormSetField(form "bridge_status" statusText) nil)
+		errset(axlFormSetField(form "allegro_info" verText) nil)
+	)
+	t
+)
+)
+
 procedure( boomflow_about_show()
 let((form)
 	form = boomflow_about_createform()
 	when(form
+		boomflow_about_refresh(form)
 		axlFormDisplay(form)
 	)
 )
@@ -148,93 +226,112 @@ let((file form)
 )
 
 procedure( boomflow_about_CB(form)
-	when(form->curField == "close"
-		axlFormClose(form)
+	case(form->curField
+		("open_website"
+			boomflow_about_open_url("https://flow.boooom.cn")
+		)
+		("open_github"
+			boomflow_about_open_url("https://github.com/boooomkoko/BoomFlow")
+		)
+		("reconnect"
+			errset(axlFormSetField(form "bridge_status" "Reconnecting...") nil)
+			when(boomflow_bridge_function_defined('boomflow_bridge_restart)
+				errset(boomflow_bridge_restart() nil)
+			)
+		)
+		("close"
+			axlFormClose(form)
+		)
 	)
 )
 
-procedure( boomflow_menu_load(@optional window timerId elapsedTime)
-prog((port menuexit menuList file line offset attempts)
-	unless(boundp('boomflow_global)
-		defvar(boomflow_global ncons(nil))
+procedure( boomflow_menu_disabled_p()
+	or(
+		(boundp('boomflow_disable_menu) && boomflow_disable_menu)
+		(boomflow_bridge_function_defined('axlGetVariable) && car(errset(axlGetVariable("boomflow_no_menu") nil)))
 	)
-	when(timerId
-		boomflow_global->MenuTimerId = nil
-	)
-	unless(boomflow_bridge_function_defined('axlUIMenuDump) && boomflow_bridge_function_defined('axlUIMenuFind) && boomflow_bridge_function_defined('axlUIMenuInsert)
+)
+
+procedure( boomflow_menu_insert()
+prog((menuId menuList)
+	when(boomflow_menu_disabled_p()
 		return(nil)
 	)
-	file = axlTempFile()
-	errset(axlUIMenuDump(file))
-	port = if(file && isFile(file) then infile(file) else nil)
-	menuexit = nil
-	when(port
-		while(gets(line port)
-			when(rexMatchp("boomflow_about_show" line) || rexMatchp("\\[Tool About\\]" line)
-				menuexit = t
-			)
-		)
-		close(port)
+	unless(boomflow_bridge_function_defined('axlUIMenuFind) && boomflow_bridge_function_defined('axlUIMenuInsert)
+		return(nil)
 	)
-	when(file && isFile(file)
-		deleteFile(file)
-	)
-	when(menuexit
-		when(boomflow_global->MenuTimerId && boomflow_bridge_function_defined('axlUIWTimerRemove)
-			errset(axlUIWTimerRemove(boomflow_global->MenuTimerId) t)
-			boomflow_global->MenuTimerId = nil
-		)
-		boomflow_global->MenuLoadAttempts = 0
+	; 内存中按命令串去重，避免 axlUIMenuDump/Load 临时文件 I/O 与整栏重载冲突
+	when(car(errset(axlUIMenuFind(nil "skill boomflow_about_show") nil))
 		return(t)
+	)
+	; 统一使用 Cadence 官方 -1 锚点（插入到 Help 菜单前），SPB 16.6 - 24.1 通用
+	menuId = car(errset(axlUIMenuFind(nil -1) nil))
+	when(menuId == nil
+		return(nil)
 	)
 	menuList = '(
 		(popup "&BoomFlow")
-			("[Working Directory]" "filemgr")
-			("[Clean Directory]" "skill boomflow_Clean")
+			("Working Directory" "filemgr")
 			(separator)
-			("[Tool About]" "skill boomflow_about_show")
+			("About BoomFlow" "skill boomflow_about_show")
 		(end)
 	)
-	offset = if(axlVersion('version) < 17 then 100 else -1)
-	if(axlUIMenuFind(nil offset) then
-		axlUIMenuInsert(nil menuList)
-	else
-		when(offset != -1 && axlUIMenuFind(nil -1)
-			axlUIMenuInsert(nil menuList)
-		)
+	return(car(errset(axlUIMenuInsert(menuId menuList) nil)))
+)
+)
+
+; Cadence axlTriggerSet('menu ...) 回调要求严格接收单个参数 t_menufile
+procedure( boomflow_menu_trigger(t_menufile)
+	errset(boomflow_menu_insert() nil)
+	t
+)
+
+procedure( boomflow_menu_register()
+prog(()
+	unless(boundp('boomflow_global)
+		defvar(boomflow_global ncons(nil))
 	)
-	; Allegro 启动阶段打开设计时可能重置菜单栏，最多有限次复检，避免死循环与第三方插件菜单冲突
-	attempts = if(timerId then or(boomflow_global->MenuLoadAttempts 0) + 1 else 0)
-	boomflow_global->MenuLoadAttempts = attempts
-	when(attempts < 6 && boomflow_bridge_function_defined('axlUIWTimerAdd)
-		unless(boomflow_global->MenuTimerId
-			boomflow_global->MenuTimerId = axlUIWTimerAdd(nil 5000 t 'boomflow_menu_load)
+	; 兼容热重载旧版本：清理可能残留的菜单复检定时器
+	when(boomflow_global->MenuTimerId && boomflow_bridge_function_defined('axlUIWTimerRemove)
+		errset(axlUIWTimerRemove(boomflow_global->MenuTimerId) nil)
+		boomflow_global->MenuTimerId = nil
+	)
+	if(boomflow_menu_disabled_p() then
+		when(boomflow_bridge_function_defined('axlTriggerClear)
+			errset(axlTriggerClear('menu 'boomflow_menu_trigger) nil)
 		)
+		boomflow_global->MenuTriggerRegistered = nil
+		return(nil)
+	)
+	when(boomflow_bridge_function_defined('axlTriggerSet)
+		errset(axlTriggerSet('menu 'boomflow_menu_trigger) nil)
+		boomflow_global->MenuTriggerRegistered = t
 	)
 	return(t)
 )
 )
-procedure( boomflow_Clean()
-	shell("
-		del /f /s /q  *.log
-		del /f /s /q  *.dbk
-		del /f /s /q  *.opj
-		del /f /s /q  *.jrl
-		del /f /s /q  *.cnv
-		del /f /s /q  *.sav
-		del /f /s /q  *.ldf
-		del /f /s /q  *.csv
-		del /f /s /q  *.scr
-		del /f /s /q  *.xml
-		del /f /s /q  *.dml
-		del /f /s /q  *.dml,1
-		del /f /s /q  *.XRF
-		del /f /s /q  *.bdf
-		del /f /s /q  *.tag
-		del /f /s /q  *.form
-		rd /s /q Indesign
-		rd /s /q signoise.run
-	")
+
+procedure( boomflow_menu_load(@optional forceImmediate)
+prog((designActive menuReady)
+	boomflow_menu_register()
+	when(boomflow_menu_disabled_p()
+		return(nil)
+	)
+	; 启动期（allegro.ilinit）仅注册官方 'menu 触发器，等 Allegro 菜单构建完成后自动挂载；
+	; 已打开会话中手动热重载或执行 BoomFlow 命令时，立即补插一次。
+	designActive = and(
+		boomflow_bridge_function_defined('axlCurrentDesign)
+		stringp(car(errset(axlCurrentDesign() nil)))
+	)
+	menuReady = and(
+		boomflow_bridge_function_defined('axlUIMenuFind)
+		car(errset(axlUIMenuFind(nil -1) nil)) != nil
+	)
+	when(forceImmediate || !boomflow_bridge_function_defined('axlTriggerSet) || (designActive && menuReady)
+		return(boomflow_menu_insert())
+	)
+	return(t)
+)
 )
 procedure( boomflow_bridge_get_tempdir()
 let((tt)
@@ -375,11 +472,50 @@ let((msg)
 unless(boundp('boomflow_bridge_max_queue)
 	boomflow_bridge_max_queue = 64
 )
+unless(boundp('boomflow_bridge_ipc_chunk_bytes)
+	boomflow_bridge_ipc_chunk_bytes = 2048
+)
 unless(boundp('boomflow_bridge_deferred_init_ms)
 	boomflow_bridge_deferred_init_ms = 500
 )
 unless(boundp('boomflow_bridge_ready_timeout_ms)
 	boomflow_bridge_ready_timeout_ms = 12000
+)
+
+; Allegro 16.6 的 _ipcComSendData 单次发送硬限制 4KB，统一按 <=2KB 分片写入 stdin，
+; 接收端按换行符组装完整行（兼容 Go 原生桥接与 Node 兜底脚本，无需更改协议）。
+; 返回值：t=全部发送成功；'partial=已发出部分分片后失败；nil=首片即失败（未写入任何字节）。
+procedure( boomflow_bridge_write_ipc(cid data)
+prog((len maxChunk pos rem step chunk ret)
+	unless(cid && stringp(data)
+		return(nil)
+	)
+	len = strlen(data)
+	when(len == 0
+		return(t)
+	)
+	maxChunk = if(boundp('boomflow_bridge_ipc_chunk_bytes) && fixp(boomflow_bridge_ipc_chunk_bytes) && boomflow_bridge_ipc_chunk_bytes > 64 then
+		boomflow_bridge_ipc_chunk_bytes
+	else
+		2048
+	)
+	if(len <= maxChunk then
+		ret = errset(ipcWriteProcess(cid data) t)
+		return(if(ret && car(ret) then t else nil))
+	)
+	pos = 1
+	while(pos <= len
+		rem = len - pos + 1
+		step = if(rem > maxChunk then maxChunk else rem)
+		chunk = substring(data pos step)
+		ret = errset(ipcWriteProcess(cid chunk) t)
+		unless(ret && car(ret)
+			return(if(pos > 1 then 'partial else nil))
+		)
+		pos = pos + step
+	)
+	return(t)
+)
 )
 
 procedure( boomflow_bridge_clear_ready_timer()
@@ -454,7 +590,7 @@ prog((q len cid)
 	when(len >= boomflow_bridge_max_queue
 		cid = boomflow_global->BridgeTcpServerCid
 		when(cid
-			errset(ipcWriteProcess(cid sprintf(nil "RESPONSE:%s:ERROR:QUEUE_FULL\n" reqId)) t)
+			boomflow_bridge_write_ipc(cid sprintf(nil "RESPONSE:%s:ERROR:QUEUE_FULL\n" reqId))
 		)
 		boomflow_log_critical(">>BoomFlow TCP bridge: queue full (%d), rejected request %s\n" len reqId)
 		return(nil)
@@ -493,7 +629,7 @@ let((cid sanitized)
 		cid = boomflow_global->BridgeTcpServerCid
 		when(cid && stringp(topic) && topic != ""
 			sanitized = buildString(parseString(or(jsonPayload "{}") "\r\n") " ")
-			errset(ipcWriteProcess(cid sprintf(nil "EVENT:%s:%s\n" topic sanitized)) t)
+			boomflow_bridge_write_ipc(cid strcat("EVENT:" topic ":" sanitized "\n"))
 		)
 	)
 )
@@ -556,8 +692,8 @@ prog((item reqId cmdExpr ret status cid response)
 			boomflow_log_critical(">>BoomFlow TCP bridge: whitelist check error, allowing command: %s\n" cmdExpr)
 		)
 		when(ret
-			response = sprintf(nil "RESPONSE:%s:%s\n" reqId status)
-			errset(ipcWriteProcess(cid response) t)
+			response = strcat("RESPONSE:" reqId ":" status "\n")
+			boomflow_bridge_write_ipc(cid response)
 			boomflow_global->BridgeCurrentRequestId = nil
 			boomflow_global->BridgeCurrentCommand = nil
 			return(t)
@@ -570,15 +706,17 @@ prog((item reqId cmdExpr ret status cid response)
 	when(equal(status "OK")
 		status = sprintf(nil "OK:%L" car(ret))
 	)
-	; 通过 stdin 发送响应给 TCP Server
+	; 通过 stdin 发送响应给 TCP Server（自动分片以兼容 Allegro 16.6 4KB IPC 限制）
 	; 格式: RESPONSE:requestId:status:result
-	response = sprintf(nil "RESPONSE:%s:%s\n" reqId status)
-	ret = errset(ipcWriteProcess(cid response) t)
-	unless(ret
-		boomflow_log_critical(">>BoomFlow TCP bridge: failed to send response for request %s\n" reqId)
-	)
-	when(ret
+	response = strcat("RESPONSE:" reqId ":" status "\n")
+	ret = boomflow_bridge_write_ipc(cid response)
+	if(ret == t then
 		boomflow_log_info(">>BoomFlow TCP bridge: sent response for request %s\n" reqId)
+	else
+		boomflow_log_critical(">>BoomFlow TCP bridge: failed to send response for request %s (%d bytes)\n" reqId strlen(response))
+		when(ret == nil
+			boomflow_bridge_write_ipc(cid strcat("RESPONSE:" reqId ":ERROR:RESPONSE_SEND_FAILED\n"))
+		)
 	)
 	boomflow_global->BridgeCurrentRequestId = nil
 	boomflow_global->BridgeCurrentCommand = nil
@@ -625,7 +763,7 @@ let((name cid prev)
 			prev = boomflow_global->BridgeLastNotifiedDesign
 			when(name && name != "" && name != "unnamed.brd" && !equal(name prev)
 				boomflow_global->BridgeLastNotifiedDesign = name
-				errset(ipcWriteProcess(cid sprintf(nil "NOTIFY:designName:%s\n" name)) t)
+				boomflow_bridge_write_ipc(cid strcat("NOTIFY:designName:" name "\n"))
 			)
 		)
 	)
@@ -666,6 +804,9 @@ let((port tokens requestId command prevFailures)
 						boomflow_log_info(">>BoomFlow TCP bridge ready on port: %d\n" port)
 					)
 					boomflow_bridge_push_design_name()
+					when(boundp('boomflow_about_form) && boomflow_bridge_function_defined('axlIsFormType) && axlIsFormType(eval('boomflow_about_form))
+						errset(boomflow_about_refresh(eval('boomflow_about_form)) nil)
+					)
 					when(boomflow_bridge_function_defined('axlUIWTimerAdd)
 						unless(boomflow_global->BridgeDesignTimerId
 							boomflow_global->BridgeDesignTimerId = axlUIWTimerAdd(nil 3000 nil 'boomflow_bridge_push_design_name)
@@ -1046,7 +1187,7 @@ prog(()
 )
 )
 procedure( boomflow_cmd_entry()
-	boomflow_menu_load()
+	boomflow_menu_load(t)
 	when(boundp('boomflow_global)
 		unless(boomflow_bridge_is_tcp_server_alive() && boomflow_global->BridgeTcpPort
 			boomflow_log_critical(">>BoomFlow TCP bridge is offline; restarting...\n")
