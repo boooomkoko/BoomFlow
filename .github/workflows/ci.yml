@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check-windows:
     runs-on: windows-latest
@@ -24,15 +28,21 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust build
+      - name: Cache Rust build (shared release cache on main)
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "Frontend/src-tauri -> target"
+          shared-key: ${{ github.ref == 'refs/heads/main' && 'boomflow-win-release' || 'boomflow-win-check' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
 
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+          cache: true
+          cache-dependency-path: |
+            Backend/go.sum
+            Native/cadence_bridge_server/go.mod
 
       - name: Test native Cadence bridge server
         working-directory: Native/cadence_bridge_server
@@ -46,14 +56,24 @@ jobs:
         working-directory: Frontend
         run: npm ci
 
-      - name: Build frontend web bundle
+      # On main pushes / manual runs, warm the exact Tauri release dependency cache so
+      # subsequent v* tag releases restore all ~400 precompiled crates from refs/heads/main.
+      - name: Build Tauri release binary & warm release cache (main)
+        if: github.ref == 'refs/heads/main'
+        working-directory: Frontend
+        run: npm run build:desktop -- --no-bundle
+
+      - name: Build frontend web bundle (PR)
+        if: github.ref != 'refs/heads/main'
         working-directory: Frontend
         run: npm run build
 
-      - name: Stage open-source Cadence resources & native bridge
+      - name: Stage open-source Cadence resources & native bridge (PR)
+        if: github.ref != 'refs/heads/main'
         working-directory: Frontend
         run: node scripts/build-opensource-cadence-resources.cjs
 
-      - name: Check Tauri Rust backend
+      - name: Check Tauri Rust backend (PR)
+        if: github.ref != 'refs/heads/main'
         working-directory: Frontend
         run: npm run check:desktop
