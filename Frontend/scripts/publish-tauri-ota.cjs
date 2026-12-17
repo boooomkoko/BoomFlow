@@ -374,8 +374,7 @@ async function publishViaDogeCloudCDN(context, updaterArtifacts, filesToUpload, 
       filePath,
       objectKey,
       contentType,
-      concurrency: 4,
-      timeoutMs: Math.max(90000, context.chunkTimeoutMs)
+      timeoutMs: Math.max(180000, context.chunkTimeoutMs)
     });
     externalArtifacts.push({
       filename: fileName,

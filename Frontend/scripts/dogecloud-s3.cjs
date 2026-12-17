@@ -1,9 +1,13 @@
 const crypto = require("crypto");
 const fs = require("fs");
+const http = require("http");
+const https = require("https");
 
 const DOGECLOUD_API_ORIGIN = "https://api.dogecloud.com";
 const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-const MIN_MULTIPART_SIZE = 5 * 1024 * 1024; // S3/COS minimum non-final part size is 5 MiB
+const MIN_S3_MULTIPART_SIZE = 5 * 1024 * 1024; // Standard AWS S3 minimum non-final part size is 5 MiB
+const MIN_COS_MULTIPART_SIZE = 1 * 1024 * 1024; // Tencent COS supports 1 MiB minimum non-final part size
+const WRITE_CHUNK_SIZE = 32 * 1024;
 
 function trim(value) {
   return String(value || "").trim();
@@ -80,6 +84,159 @@ function resolveRegionFromEndpoint(endpointUrl, explicitRegion) {
     // Fallback below
   }
   return "automatic";
+}
+
+function isTencentCosEndpoint(endpointUrl) {
+  try {
+    const raw = /^https?:\/\//i.test(endpointUrl) ? endpointUrl : `https://${endpointUrl}`;
+    const hostname = new URL(raw).hostname.toLowerCase();
+    return hostname.endsWith(".myqcloud.com");
+  } catch {
+    return false;
+  }
+}
+
+function sendHttpBufferRequest({
+  url,
+  method = "PUT",
+  headers = {},
+  body = Buffer.alloc(0),
+  agent,
+  timeoutMs = 180000,
+  stallTimeoutMs = 60000,
+  progressLabel = ""
+}) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const transport = parsed.protocol === "http:" ? http : https;
+    const payload = Buffer.isBuffer(body) ? body : Buffer.from(body || "");
+    const reqHeaders = {
+      ...headers,
+      "Content-Length": String(payload.length)
+    };
+
+    const startedAt = Date.now();
+    let settled = false;
+    let bytesWritten = 0;
+    let finishedWriting = false;
+    let overallTimer = null;
+    let stallTimer = null;
+    let progressTimer = null;
+    let req = null;
+
+    function cleanupTimers() {
+      if (overallTimer) clearTimeout(overallTimer);
+      if (stallTimer) clearTimeout(stallTimer);
+      if (progressTimer) clearInterval(progressTimer);
+      overallTimer = null;
+      stallTimer = null;
+      progressTimer = null;
+    }
+
+    function fail(err) {
+      if (settled) return;
+      settled = true;
+      cleanupTimers();
+      if (req && !req.destroyed) {
+        req.destroy();
+      }
+      reject(err);
+    }
+
+    function resetStallTimer() {
+      if (stallTimer) clearTimeout(stallTimer);
+      if (settled || finishedWriting) return;
+      stallTimer = setTimeout(() => {
+        const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+        fail(
+          new Error(
+            `Upload stalled (${progressLabel || method} written=${Math.round(bytesWritten / 1024)}/${Math.round(payload.length / 1024)} KB after ${elapsed}s)`
+          )
+        );
+      }, stallTimeoutMs);
+    }
+
+    overallTimer = setTimeout(() => {
+      const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+      const state = finishedWriting ? "awaiting-response" : "uploading";
+      fail(
+        new Error(
+          `Request timed out after ${elapsed}s (${state}, written=${Math.round(bytesWritten / 1024)}/${Math.round(payload.length / 1024)} KB)`
+        )
+      );
+    }, timeoutMs);
+
+    if (progressLabel && payload.length >= 256 * 1024) {
+      progressTimer = setInterval(() => {
+        if (settled) return;
+        const elapsedSec = Math.max(0.1, (Date.now() - startedAt) / 1000);
+        const sentKB = Math.round(bytesWritten / 1024);
+        const totalKB = Math.round(payload.length / 1024);
+        const kbps = Math.round(sentKB / elapsedSec);
+        const phase = finishedWriting ? "flushing/waiting COS ack" : "sending";
+        process.stdout.write(
+          `[doge-s3-progress] ${progressLabel}: ${sentKB}/${totalKB} KB (${phase}, ${elapsedSec.toFixed(0)}s, ~${kbps} KB/s)\n`
+        );
+      }, 20000);
+    }
+
+    req = transport.request(
+      parsed,
+      {
+        method,
+        headers: reqHeaders,
+        agent
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("error", (err) => fail(err));
+        res.on("end", () => {
+          if (settled) return;
+          settled = true;
+          cleanupTimers();
+          resolve({
+            status: res.statusCode || 0,
+            headers: res.headers || {},
+            body: Buffer.concat(chunks).toString("utf8")
+          });
+        });
+      }
+    );
+
+    req.on("error", (err) => fail(err));
+
+    let offset = 0;
+    function pump() {
+      if (settled) return;
+      while (offset < payload.length) {
+        const end = Math.min(offset + WRITE_CHUNK_SIZE, payload.length);
+        const chunk = payload.subarray(offset, end);
+        offset = end;
+        bytesWritten = offset;
+        const ok = req.write(chunk);
+        resetStallTimer();
+        if (!ok) {
+          req.once("drain", pump);
+          return;
+        }
+      }
+      finishedWriting = true;
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+      req.end();
+    }
+
+    if (payload.length === 0) {
+      finishedWriting = true;
+      req.end();
+    } else {
+      resetStallTimer();
+      pump();
+    }
+  });
 }
 
 function buildS3TargetUrl(s3Endpoint, s3Bucket, objectKey, queryParams) {
@@ -296,59 +453,69 @@ async function s3PutSingle({
   buffer,
   contentType = "application/octet-stream",
   cacheControl = "public, max-age=31536000, immutable",
-  timeoutMs = 120000,
+  timeoutMs = 180000,
   maxAttempts = 4
 }) {
   const payloadHash = sha256Hex(buffer);
+  const agent = new https.Agent({ keepAlive: false, maxSockets: 4 });
   let lastError = null;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const startedAt = Date.now();
-    try {
-      const signed = signS3Request({
-        method: "PUT",
-        s3Endpoint,
-        s3Bucket,
-        objectKey,
-        credentials,
-        region: s3Region,
-        payloadHash,
-        extraHeaders: {
-          "Content-Type": contentType,
-          "Cache-Control": cacheControl
+  try {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const startedAt = Date.now();
+      try {
+        const signed = signS3Request({
+          method: "PUT",
+          s3Endpoint,
+          s3Bucket,
+          objectKey,
+          credentials,
+          region: s3Region,
+          payloadHash,
+          extraHeaders: {
+            "Content-Type": contentType,
+            "Cache-Control": cacheControl
+          }
+        });
+        const response = await sendHttpBufferRequest({
+          url: signed.url,
+          method: "PUT",
+          headers: signed.headers,
+          body: buffer,
+          agent: signed.url.startsWith("https://") ? agent : undefined,
+          timeoutMs,
+          stallTimeoutMs: Math.min(60000, timeoutMs),
+          progressLabel: objectKey
+        });
+        if (response.status < 200 || response.status >= 300) {
+          const err = new Error(
+            `S3 PUT failed (${objectKey}): HTTP ${response.status} ${response.body.slice(0, 300)}`
+          );
+          if (response.status >= 500 || response.status === 408 || response.status === 429) {
+            throw err;
+          }
+          throw Object.assign(err, { fatal: true });
         }
-      });
-      const response = await fetch(signed.url, {
-        method: "PUT",
-        headers: signed.headers,
-        body: buffer,
-        signal: AbortSignal.timeout(timeoutMs)
-      });
-      if (!response.ok) {
-        const bodyText = await response.text().catch(() => "");
-        const err = new Error(`S3 PUT failed (${objectKey}): HTTP ${response.status} ${bodyText.slice(0, 300)}`);
-        if (response.status >= 500 || response.status === 408 || response.status === 429) {
-          throw err;
+        const elapsedSec = Math.max(0.01, (Date.now() - startedAt) / 1000);
+        return {
+          etag: String(response.headers.etag || ""),
+          elapsedSec
+        };
+      } catch (error) {
+        lastError = error;
+        if (error?.fatal || attempt >= maxAttempts) {
+          throw error;
         }
-        throw Object.assign(err, { fatal: true });
+        const delayMs = attempt * 2000;
+        process.stdout.write(
+          `[doge-s3-retry] PUT ${objectKey} attempt ${attempt}/${maxAttempts} failed: ${error.message}; retrying in ${delayMs / 1000}s\n`
+        );
+        await sleep(delayMs);
       }
-      const elapsedSec = Math.max(0.01, (Date.now() - startedAt) / 1000);
-      return {
-        etag: response.headers.get("etag") || "",
-        elapsedSec
-      };
-    } catch (error) {
-      lastError = error;
-      if (error?.fatal || attempt >= maxAttempts) {
-        throw error;
-      }
-      const delayMs = attempt * 2000;
-      process.stdout.write(
-        `[doge-s3-retry] PUT ${objectKey} attempt ${attempt}/${maxAttempts} failed: ${error.message}; retrying in ${delayMs / 1000}s\n`
-      );
-      await sleep(delayMs);
     }
+    throw lastError;
+  } finally {
+    agent.destroy();
   }
-  throw lastError;
 }
 
 async function s3UploadMultipart({
@@ -361,12 +528,19 @@ async function s3UploadMultipart({
   fileSize,
   contentType = "application/octet-stream",
   cacheControl = "public, max-age=31536000, immutable",
-  partSize = MIN_MULTIPART_SIZE,
-  concurrency = 4,
-  timeoutMs = 120000
+  partSize,
+  concurrency,
+  timeoutMs = 180000
 }) {
-  const effectivePartSize = Math.max(MIN_MULTIPART_SIZE, partSize);
+  const isCos = isTencentCosEndpoint(s3Endpoint);
+  const minPartSize = isCos ? MIN_COS_MULTIPART_SIZE : MIN_S3_MULTIPART_SIZE;
+  const effectivePartSize = Math.max(minPartSize, partSize || minPartSize);
+  const effectiveConcurrency = concurrency || (isCos ? 8 : 4);
   const startedAll = Date.now();
+  const useHttps = !/^http:\/\//i.test(s3Endpoint);
+  const agent = useHttps
+    ? new https.Agent({ keepAlive: false, maxSockets: Math.max(16, effectiveConcurrency * 2) })
+    : new http.Agent({ keepAlive: false, maxSockets: Math.max(16, effectiveConcurrency * 2) });
 
   // 1. InitiateMultipartUpload
   const initSigned = signS3Request({
@@ -383,19 +557,32 @@ async function s3UploadMultipart({
       "Cache-Control": cacheControl
     }
   });
-  const initResp = await fetch(initSigned.url, {
-    method: "POST",
-    headers: initSigned.headers,
-    signal: AbortSignal.timeout(30000)
-  });
-  const initXml = await initResp.text();
-  if (!initResp.ok) {
-    const err = new Error(`S3 CreateMultipartUpload failed: HTTP ${initResp.status} ${initXml.slice(0, 300)}`);
+  let initResp;
+  try {
+    initResp = await sendHttpBufferRequest({
+      url: initSigned.url,
+      method: "POST",
+      headers: initSigned.headers,
+      body: Buffer.alloc(0),
+      agent,
+      timeoutMs: 30000
+    });
+  } catch (err) {
+    agent.destroy();
+    throw err;
+  }
+  const initXml = initResp.body;
+  if (initResp.status < 200 || initResp.status >= 300) {
+    agent.destroy();
+    const err = new Error(
+      `S3 CreateMultipartUpload failed: HTTP ${initResp.status} ${initXml.slice(0, 300)}`
+    );
     err.status = initResp.status;
     throw err;
   }
   const uploadId = extractXmlTag(initXml, "UploadId");
   if (!uploadId) {
+    agent.destroy();
     throw new Error(`S3 CreateMultipartUpload missing UploadId: ${initXml.slice(0, 300)}`);
   }
 
@@ -404,6 +591,12 @@ async function s3UploadMultipart({
     const length = Math.min(effectivePartSize, fileSize - offset);
     parts.push({ partNumber, offset, length });
   }
+
+  const workerCount = Math.min(Math.max(1, effectiveConcurrency), parts.length);
+  process.stdout.write(
+    `[doge-s3] multipart start: ${parts.length} parts x ${(effectivePartSize / (1024 * 1024)).toFixed(2)} MB ` +
+      `(concurrency=${workerCount}, timeout=${Math.round(timeoutMs / 1000)}s)\n`
+  );
 
   const uploadedParts = new Array(parts.length);
   const fileHandle = await fs.promises.open(filePath, "r");
@@ -437,17 +630,20 @@ async function s3UploadMultipart({
             region: s3Region,
             payloadHash
           });
-          const resp = await fetch(signed.url, {
+          const resp = await sendHttpBufferRequest({
+            url: signed.url,
             method: "PUT",
             headers: signed.headers,
             body: slice,
-            signal: AbortSignal.timeout(timeoutMs)
+            agent,
+            timeoutMs,
+            stallTimeoutMs: Math.min(60000, timeoutMs),
+            progressLabel: `part ${part.partNumber}/${parts.length}`
           });
-          if (!resp.ok) {
-            const errBody = await resp.text().catch(() => "");
-            throw new Error(`HTTP ${resp.status} ${errBody.slice(0, 200)}`);
+          if (resp.status < 200 || resp.status >= 300) {
+            throw new Error(`HTTP ${resp.status} ${resp.body.slice(0, 200)}`);
           }
-          partEtag = resp.headers.get("etag") || "";
+          partEtag = String(resp.headers.etag || "");
           if (!partEtag) {
             throw new Error("Missing ETag header in UploadPart response");
           }
@@ -463,7 +659,7 @@ async function s3UploadMultipart({
           if (attempt < 4) {
             const delayMs = attempt * 2000;
             process.stdout.write(
-              `[doge-s3-retry] part ${part.partNumber} attempt ${attempt}/4 failed: ${error.message}; retrying in ${delayMs / 1000}s\n`
+              `[doge-s3-retry] part ${part.partNumber}/${parts.length} attempt ${attempt}/4 failed: ${error.message}; retrying in ${delayMs / 1000}s\n`
             );
             await sleep(delayMs);
           }
@@ -477,7 +673,6 @@ async function s3UploadMultipart({
   }
 
   try {
-    const workerCount = Math.min(Math.max(1, concurrency), parts.length);
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
     const completeXml =
@@ -503,16 +698,17 @@ async function s3UploadMultipart({
         "Content-Type": "application/xml"
       }
     });
-    const completeResp = await fetch(completeSigned.url, {
+    const completeResp = await sendHttpBufferRequest({
+      url: completeSigned.url,
       method: "POST",
       headers: completeSigned.headers,
       body: completeBuf,
-      signal: AbortSignal.timeout(45000)
+      agent,
+      timeoutMs: 45000
     });
-    const completeText = await completeResp.text();
-    if (!completeResp.ok) {
+    if (completeResp.status < 200 || completeResp.status >= 300) {
       throw new Error(
-        `S3 CompleteMultipartUpload failed: HTTP ${completeResp.status} ${completeText.slice(0, 300)}`
+        `S3 CompleteMultipartUpload failed: HTTP ${completeResp.status} ${completeResp.body.slice(0, 300)}`
       );
     }
     const elapsedSec = Math.max(0.01, (Date.now() - startedAll) / 1000);
@@ -530,10 +726,13 @@ async function s3UploadMultipart({
         region: s3Region,
         payloadHash: EMPTY_SHA256
       });
-      await fetch(abortSigned.url, {
+      await sendHttpBufferRequest({
+        url: abortSigned.url,
         method: "DELETE",
         headers: abortSigned.headers,
-        signal: AbortSignal.timeout(15000)
+        body: Buffer.alloc(0),
+        agent,
+        timeoutMs: 15000
       });
     } catch {
       // Ignore abort errors
@@ -541,6 +740,7 @@ async function s3UploadMultipart({
     throw error;
   } finally {
     await fileHandle.close();
+    agent.destroy();
   }
 }
 
@@ -550,14 +750,17 @@ async function uploadFileToDogeCloudS3({
   objectKey,
   contentType = "application/octet-stream",
   cacheControl = "public, max-age=31536000, immutable",
-  concurrency = 4,
-  timeoutMs = 120000
+  partSize,
+  concurrency,
+  timeoutMs = 180000
 }) {
   const stat = fs.statSync(filePath);
   const sizeMB = (stat.size / (1024 * 1024)).toFixed(2);
+  const isCos = isTencentCosEndpoint(tmpToken.s3Endpoint);
+  const threshold = isCos ? MIN_COS_MULTIPART_SIZE : MIN_S3_MULTIPART_SIZE;
   process.stdout.write(`[doge-s3] uploading ${objectKey} (${sizeMB} MB) -> ${tmpToken.s3Bucket}\n`);
 
-  if (stat.size <= MIN_MULTIPART_SIZE) {
+  if (stat.size <= threshold) {
     const buffer = fs.readFileSync(filePath);
     const res = await s3PutSingle({
       s3Endpoint: tmpToken.s3Endpoint,
@@ -588,7 +791,8 @@ async function uploadFileToDogeCloudS3({
       fileSize: stat.size,
       contentType,
       cacheControl,
-      concurrency,
+      partSize: partSize || threshold,
+      concurrency: concurrency || (isCos ? 8 : 4),
       timeoutMs
     });
     const kbps = Math.round(stat.size / 1024 / res.elapsedSec);
@@ -625,6 +829,7 @@ module.exports = {
   encodeRfc3986,
   encodeObjectKeyPath,
   resolveRegionFromEndpoint,
+  isTencentCosEndpoint,
   signS3Request,
   fetchDogeCloudTmpToken,
   uploadFileToDogeCloudS3
