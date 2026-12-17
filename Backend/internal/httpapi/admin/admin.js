@@ -37,6 +37,17 @@
     info: null,
     releases: [],
     totalArtifactBytes: 0,
+    localArtifactBytes: 0,
+    cdnArtifactBytes: 0,
+    cdnReleaseCount: 0,
+    cdnDomains: [],
+    cdnCheck: {
+      loading: false,
+      checkedAt: null,
+      total: 0,
+      healthy: 0,
+      byKey: {},
+    },
     telemetry: null,
     lastSyncedAt: null,
     refreshing: false,
@@ -724,8 +735,22 @@
       state.info = info;
       state.releases = Array.isArray(relData?.releases) ? relData.releases : [];
       state.totalArtifactBytes = Number(relData?.totalArtifactBytes ?? info?.totalArtifactBytes ?? 0);
+      state.localArtifactBytes = Number(relData?.localArtifactBytes ?? info?.localArtifactBytes ?? 0);
+      state.cdnArtifactBytes = Number(relData?.cdnArtifactBytes ?? info?.cdnArtifactBytes ?? 0);
+      state.cdnReleaseCount = Number(relData?.cdnReleaseCount ?? info?.cdnReleaseCount ?? 0);
+      state.cdnDomains = Array.isArray(relData?.cdnDomains)
+        ? relData.cdnDomains
+        : Array.isArray(info?.cdnDomains)
+          ? info.cdnDomains
+          : [];
       state.telemetry = telData || null;
       state.lastSyncedAt = new Date().toISOString();
+
+      // Drop stale CDN check results for removed channels
+      const validKeys = new Set(state.releases.map((r) => releaseKey(r)));
+      for (const k of Object.keys(state.cdnCheck.byKey)) {
+        if (!validKeys.has(k)) delete state.cdnCheck.byKey[k];
+      }
 
       if (!state.probeInitialized && state.releases.length > 0) {
         const preferred = state.releases.find((r) => (r.kind || "app") === "app") || state.releases[0];
@@ -745,6 +770,9 @@
       renderAll();
       if (!silent) {
         addLog(`已同步数据：${state.releases.length} 个通道，占用 ${fmtBytes(state.totalArtifactBytes)}`, "success");
+      }
+      if (state.releases.some((r) => r.externalCdn)) {
+        checkCdnStatus({ silent: true, tokenOverride });
       }
     } catch (err) {
       if (!silent) {
@@ -812,6 +840,87 @@
     $("sidebarBackdrop").classList.add("hidden");
   }
 
+  function extractHost(rawUrl) {
+    const val = String(rawUrl || "").trim();
+    if (!val) return "";
+    try {
+      return new URL(val).host;
+    } catch {
+      return val.replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+    }
+  }
+
+  async function checkCdnStatus({ release = null, silent = false, tokenOverride } = {}) {
+    if (state.cdnCheck.loading) return;
+    state.cdnCheck.loading = true;
+    const toolbarBtn = $("checkCdnToolbarBtn");
+    const inspectorBtn = $("checkCdnInspectorBtn");
+    if (toolbarBtn) toolbarBtn.disabled = true;
+    if (inspectorBtn) inspectorBtn.disabled = true;
+    renderOverviewKpis();
+    renderInspectorInfo();
+
+    try {
+      let endpoint = "/api/admin/cdn/check";
+      if (release) {
+        const params = new URLSearchParams({
+          channel: release.channel,
+          platform: release.platform,
+          arch: release.arch,
+        });
+        endpoint = `${endpoint}?${params.toString()}`;
+      }
+      const reqOpts = tokenOverride !== undefined ? { token: tokenOverride, skipAuthReset: true } : {};
+      const data = await api(endpoint, reqOpts);
+      const checkedItems = Array.isArray(data?.items) ? data.items : [];
+      if (!release) {
+        state.cdnCheck.byKey = {};
+      }
+      for (const item of checkedItems) {
+        state.cdnCheck.byKey[releaseKey(item)] = item;
+      }
+      const allEntries = Object.values(state.cdnCheck.byKey);
+      state.cdnCheck.checkedAt = data?.checkedAt || new Date().toISOString();
+      state.cdnCheck.total = allEntries.length;
+      state.cdnCheck.healthy = allEntries.filter((x) => x.ok).length;
+
+      if (!silent) {
+        if (checkedItems.length === 0) {
+          toast("当前没有配置外部 CDN 分发的通道", "info");
+        } else if (checkedItems.every((x) => x.ok)) {
+          const sample = checkedItems[0];
+          const host = extractHost(sample.downloadBaseUrl);
+          toast(
+            checkedItems.length === 1
+              ? `CDN 正常（${host} · HTTP ${sample.statusCode} · ${sample.latencyMs} ms）`
+              : `CDN 全部正常（${checkedItems.length}/${checkedItems.length} · 平均 ${Math.round(checkedItems.reduce((s, i) => s + (i.latencyMs || 0), 0) / checkedItems.length)} ms）`,
+            "success"
+          );
+          addLog(
+            `CDN 连通性检测通过：${checkedItems.length}/${checkedItems.length} 正常（${host} · ${sample.latencyMs} ms）`,
+            "success"
+          );
+        } else {
+          const bad = checkedItems.find((x) => !x.ok);
+          toast(`CDN 检测异常：${releaseKey(bad)}（${bad?.error || "不可达"}）`, "error");
+          addLog(`CDN 检测异常：${releaseKey(bad)} -> ${bad?.error || "不可达"}`, "error");
+        }
+      }
+    } catch (err) {
+      if (!silent) {
+        toast(`CDN 检测失败：${err.message}`, "error");
+        addLog(`CDN 检测失败：${err.message}`, "error");
+      }
+    } finally {
+      state.cdnCheck.loading = false;
+      if (toolbarBtn) toolbarBtn.disabled = false;
+      if (inspectorBtn) inspectorBtn.disabled = false;
+      renderOverviewKpis();
+      renderReleases();
+      renderInspectorInfo();
+    }
+  }
+
   /* ── Releases View ── */
   function renderOverviewKpis() {
     const appRel =
@@ -819,14 +928,62 @@
       state.releases.find((r) => r.kind === "app");
     const appCount = state.releases.filter((r) => r.kind === "app").length;
     const resCount = state.releases.length - appCount;
+    const cdnCount = state.releases.filter((r) => r.externalCdn).length;
     const activeToday = state.telemetry?.activeToday || 0;
     const totalInstalls = state.telemetry?.totalInstallations || 0;
+    const cdnHosts = (state.cdnDomains || []).map(extractHost).filter(Boolean);
+
+    const toolbarBtn = $("checkCdnToolbarBtn");
+    if (toolbarBtn) {
+      toolbarBtn.classList.toggle("hidden", cdnCount === 0);
+    }
+
+    let storageKpi;
+    if (cdnCount > 0 || cdnHosts.length > 0) {
+      const checkedEntries = state.releases
+        .filter((r) => r.externalCdn)
+        .map((r) => state.cdnCheck.byKey[releaseKey(r)])
+        .filter(Boolean);
+      const healthyCount = checkedEntries.filter((x) => x.ok).length;
+      const avgLatency =
+        checkedEntries.length > 0
+          ? Math.round(checkedEntries.reduce((sum, x) => sum + Number(x.latencyMs || 0), 0) / checkedEntries.length)
+          : null;
+      let dotClass = "";
+      let valueText = `已接入 (${cdnCount}/${state.releases.length})`;
+      if (state.cdnCheck.loading) {
+        valueText = "CDN 检测中...";
+      } else if (checkedEntries.length > 0) {
+        if (healthyCount === checkedEntries.length) {
+          dotClass = "ok";
+          valueText = avgLatency !== null ? `在线 · ${avgLatency} ms` : `正常 (${healthyCount}/${checkedEntries.length})`;
+        } else {
+          dotClass = "err";
+          valueText = `异常 (${healthyCount}/${checkedEntries.length})`;
+        }
+      }
+      const hostSummary = cdnHosts.join(", ") || "外部 CDN";
+      storageKpi = {
+        label: "CDN 分发加速",
+        value: valueText,
+        dotClass,
+        sub: `${hostSummary} · 托管 ${fmtBytes(state.cdnArtifactBytes)}（本机 ${fmtBytes(state.localArtifactBytes)}）`,
+        mono: true,
+      };
+    } else {
+      storageKpi = {
+        label: "产物占用空间",
+        value: fmtBytes(state.totalArtifactBytes),
+        sub: state.info?.chunkSize ? `本机源站 · 分片 ${fmtBytes(state.info.chunkSize)}` : "磁盘线上目录合计",
+        mono: true,
+      };
+    }
 
     $("overviewKpis").innerHTML = [
       {
         label: "线上通道",
         value: fmtNumber(state.releases.length),
-        sub: `桌面端 ${appCount} · 资源包 ${resCount}`,
+        sub: cdnCount > 0 ? `桌面端 ${appCount} · 资源包 ${resCount} · CDN ${cdnCount}` : `桌面端 ${appCount} · 资源包 ${resCount}`,
       },
       {
         label: "最新桌面端",
@@ -834,12 +991,7 @@
         sub: appRel ? `${releaseKey(appRel)} · ${fmtRelativeTime(appRel.publishedAt)}` : "点击右上角发布首个版本",
         mono: true,
       },
-      {
-        label: "产物占用空间",
-        value: fmtBytes(state.totalArtifactBytes),
-        sub: state.info?.chunkSize ? `分片大小 ${fmtBytes(state.info.chunkSize)}` : "磁盘线上目录合计",
-        mono: true,
-      },
+      storageKpi,
       {
         label: "今日活跃 / 累计安装",
         value: totalInstalls > 0 ? `${fmtNumber(activeToday)} / ${fmtNumber(totalInstalls)}` : "0",
@@ -851,7 +1003,11 @@
         (kpi) =>
           `<div class="kpi-card">` +
           `<div class="kpi-label">${esc(kpi.label)}</div>` +
-          `<div class="kpi-value${kpi.mono ? " mono" : ""}" title="${esc(kpi.value)}">${esc(kpi.value)}</div>` +
+          `<div class="kpi-value${kpi.mono ? " mono" : ""}" title="${esc(kpi.value)}">` +
+          (kpi.dotClass
+            ? `<span class="kpi-value-status"><span class="status-dot ${esc(kpi.dotClass)}"></span><span class="truncate">${esc(kpi.value)}</span></span>`
+            : esc(kpi.value)) +
+          `</div>` +
           `<div class="kpi-sub" title="${esc(kpi.sub)}">${esc(kpi.sub)}</div>` +
           `</div>`
       )
@@ -910,6 +1066,30 @@
             downloadUrl: `${baseOrigin()}/ota/${r.channel}/${r.platform}/${r.arch}/${encodeURIComponent(name)}`,
           }));
     const dataAttrs = `data-ch="${esc(r.channel)}" data-pl="${esc(r.platform)}" data-ar="${esc(r.arch)}"`;
+    const isExternalCdn = Boolean(r.externalCdn);
+    const cdnHost = extractHost(r.effectiveDownloadBaseUrl || r.downloadBaseUrl);
+    const cdnProbe = state.cdnCheck.byKey[key] || null;
+    const cdnStatusChip = isExternalCdn
+      ? cdnProbe
+        ? cdnProbe.ok
+          ? `<span class="chip chip-ok mono" title="${esc(`HTTP ${cdnProbe.statusCode} · ${cdnProbe.latencyMs} ms${cdnProbe.cacheStatus ? ` · ${cdnProbe.cacheStatus}` : ""}${cdnProbe.server ? ` · ${cdnProbe.server}` : ""}`)}">CDN 正常 · ${esc(String(cdnProbe.latencyMs))} ms</span>`
+          : `<span class="chip chip-err mono" title="${esc(cdnProbe.error || "CDN 不可达")}">CDN 异常 · ${esc(cdnProbe.error || "不可达")}</span>`
+        : state.cdnCheck.loading
+          ? `<span class="chip mono">CDN 检测中...</span>`
+          : ""
+      : "";
+    const storageChip = isExternalCdn
+      ? `<span class="chip chip-cdn mono" title="外部 CDN 分发域名：${esc(r.effectiveDownloadBaseUrl || r.downloadBaseUrl || "")}"><svg class="ic" style="width:11px;height:11px"><use href="#ic-zap"/></svg>CDN · ${esc(cdnHost || "外部加速")}</span>`
+      : `<span class="chip">本机源站</span>`;
+    const cdnBarHtml =
+      isExternalCdn && r.downloadUrl
+        ? `<div class="endpoint-bar">` +
+          `<span class="endpoint-tag endpoint-tag-cdn mono">CDN</span>` +
+          `<code class="endpoint-url mono truncate" title="${esc(r.downloadUrl)}">${esc(r.downloadUrl)}</code>` +
+          `<button type="button" class="btn btn-ghost btn-xs" data-action="check-cdn" ${dataAttrs} title="检测 CDN 产物是否可访问且大小一致"><svg class="ic"><use href="#ic-zap"/></svg><span>检测</span></button>` +
+          `<button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-value="${esc(r.downloadUrl)}" data-label="已复制 CDN 下载地址"><svg class="ic"><use href="#ic-copy"/></svg><span>复制</span></button>` +
+          `</div>`
+        : "";
 
     const filesHtml = details
       .map((file) => {
@@ -951,11 +1131,13 @@
       `<span class="release-target mono">${esc(key)}</span>` +
       `<span class="chip ${isApp ? "chip-ok" : ""}">${isApp ? "Desktop App" : "Resource"}</span>` +
       (isApp && r.updaterSignature ? `<span class="chip"><svg class="ic" style="width:11px;height:11px"><use href="#ic-shield"/></svg>minisign</span>` : "") +
+      storageChip +
+      cdnStatusChip +
       `</div>` +
       `<div class="release-meta-line">` +
       `<span title="${esc(fmtDateTime(r.publishedAt))}">发布于 ${esc(fmtRelativeTime(r.publishedAt))}（${esc(fmtDateTime(r.publishedAt))}）</span>` +
       `<span>·</span>` +
-      `<span class="mono">${details.length} 个文件 · ${esc(fmtBytes(r.totalSize || 0))}</span>` +
+      `<span class="mono">${details.length} 个文件 · ${esc(fmtBytes(r.totalSize || 0))}${isExternalCdn && (r.localFileCount || 0) === 0 ? "（零本机磁盘占用）" : ""}</span>` +
       `</div>` +
       `</div>` +
       `<div class="btn-group">` +
@@ -967,10 +1149,13 @@
       `</div>` +
       `</div>` +
       `<div class="release-body">` +
+      `<div class="endpoint-stack">` +
       `<div class="endpoint-bar">` +
       `<span class="endpoint-tag mono">${isApp ? "FEED" : "YML"}</span>` +
       `<code class="endpoint-url mono truncate" title="${esc(endpoint)}">${esc(endpoint)}</code>` +
       `<button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-value="${esc(endpoint)}" data-label="已复制接口地址"><svg class="ic"><use href="#ic-copy"/></svg><span>复制</span></button>` +
+      `</div>` +
+      cdnBarHtml +
       `</div>` +
       `<div class="release-split">` +
       `<div class="sub-box">` +
@@ -2224,16 +2409,42 @@
 
   function renderInspectorInfo() {
     const info = state.info;
+    const cdnDomains = Array.isArray(info?.cdnDomains) ? info.cdnDomains : state.cdnDomains || [];
+    const cdnReleaseCount = Number(info?.cdnReleaseCount ?? state.cdnReleaseCount ?? 0);
+    const totalReleases = Number(info?.releaseCount ?? state.releases.length ?? 0);
+    const cdnStatusSummary =
+      cdnReleaseCount > 0 || cdnDomains.length > 0
+        ? `已启用 · ${cdnReleaseCount}/${totalReleases} 通道走外部 CDN（${cdnDomains.map(extractHost).join(", ")}）`
+        : "未启用（全部走本机源站直出）";
+    const checkedEntries = Object.values(state.cdnCheck.byKey || {});
+    let cdnCheckSummary = cdnReleaseCount > 0 ? "尚未检测（点击右上角「检测 CDN」）" : "—";
+    if (state.cdnCheck.loading) {
+      cdnCheckSummary = "检测中...";
+    } else if (checkedEntries.length > 0) {
+      const okCount = checkedEntries.filter((x) => x.ok).length;
+      const avgMs = Math.round(
+        checkedEntries.reduce((sum, x) => sum + Number(x.latencyMs || 0), 0) / checkedEntries.length
+      );
+      const cacheHint = checkedEntries.map((x) => x.cacheStatus).find(Boolean);
+      cdnCheckSummary =
+        okCount === checkedEntries.length
+          ? `正常（${okCount}/${checkedEntries.length} · ${avgMs} ms${cacheHint ? ` · ${cacheHint}` : ""}）`
+          : `异常（${okCount}/${checkedEntries.length} 正常）`;
+    }
+    const localBytes = Number(info?.localArtifactBytes ?? state.localArtifactBytes ?? 0);
+    const cdnBytes = Number(info?.cdnArtifactBytes ?? state.cdnArtifactBytes ?? 0);
     const rows = [
       ["公网访问域名", info?.publicBaseUrl || "—"],
-      ["产物下载域名", info?.downloadBaseUrl || "—"],
+      ["默认下载域名", info?.downloadBaseUrl || "—"],
+      ["CDN 分发状态", cdnStatusSummary],
+      ["CDN 连通性", cdnCheckSummary],
       ["GitHub 默认仓库", info?.githubRepo || "—"],
       ["GitHub Token", info?.githubTokenConfigured ? "已配置" : "未配置（匿名限额）"],
       ["当前页面来源", window.location.origin],
       ["上传分片大小", info ? fmtBytes(info.chunkSize) : "—"],
       ["单文件大小上限", info ? fmtBytes(info.maxUploadSize) : "—"],
       ["线上通道数量", info ? `${info.releaseCount} 个` : "—"],
-      ["产物总占用", info ? fmtBytes(info.totalArtifactBytes) : "—"],
+      ["产物总占用", info ? `${fmtBytes(info.totalArtifactBytes)}（CDN ${fmtBytes(cdnBytes)} / 本机 ${fmtBytes(localBytes)}）` : "—"],
       ["未完成上传会话", info ? `${info.pendingUploadCount} 个` : "—"],
       ["服务端时间", info ? fmtDateTime(info.serverTime) : "—"],
     ];
@@ -2701,6 +2912,8 @@
         prefillPublishFromRelease(rel);
       } else if (action === "probe-release") {
         prefillProbe(rel, true);
+      } else if (action === "check-cdn") {
+        checkCdnStatus({ release: rel, silent: false });
       } else if (action === "bump-res-ver") {
         const card = actionBtn.closest(".release-card");
         const input = card?.querySelector('[data-role="res-ver-input"]');
@@ -2772,6 +2985,7 @@
     });
 
     // Releases filter
+    $("checkCdnToolbarBtn").addEventListener("click", () => checkCdnStatus({ silent: false }));
     $("releaseSearch").addEventListener("input", (e) => {
       state.releaseSearch = e.target.value;
       renderReleases();
@@ -2884,6 +3098,7 @@
     $("copyProbeCurlBtn").addEventListener("click", () => {
       copyText(`curl -i "${baseOrigin()}${buildProbePath()}"`, "已复制 curl 命令");
     });
+    $("checkCdnInspectorBtn").addEventListener("click", () => checkCdnStatus({ silent: false }));
     $("pingHealthBtn").addEventListener("click", () => checkHealth(true));
 
     // Telemetry delegated controls

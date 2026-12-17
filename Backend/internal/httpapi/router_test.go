@@ -545,6 +545,108 @@ func TestExternalCDNPublishAndArtifactRedirect(t *testing.T) {
 	}
 }
 
+func TestAdminCDNStatusAndProbe(t *testing.T) {
+	cdnServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			t.Fatalf("expected HEAD probe, got %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/ota/stable/windows/x86_64/BoomFlow_0.3.14_x64-setup.exe":
+			w.Header().Set("Content-Length", "8589312")
+			w.Header().Set("X-Cache-Lookup", "Cache Hit")
+			w.Header().Set("Server", "tencent-cos")
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer cdnServer.Close()
+
+	otaService, err := ota.NewService(ota.ServiceConfig{
+		DataDir:       filepath.Join(t.TempDir(), "ota"),
+		PublicBaseURL: "https://ota.flow.boooom.cn",
+		ChunkSize:     4 * 1024 * 1024,
+		MaxUploadSize: 2 * 1024 * 1024 * 1024,
+	})
+	if err != nil {
+		t.Fatalf("NewService failed: %v", err)
+	}
+	server, router := newServerWithRouter(config.Config{
+		HTTPAddr:      ":8080",
+		PublicBaseURL: "https://ota.flow.boooom.cn",
+		DataDir:       filepath.Join(t.TempDir(), "unused"),
+		AdminToken:    "test-token",
+		ChunkSize:     4 * 1024 * 1024,
+		MaxUploadSize: 2 * 1024 * 1024 * 1024,
+	}, otaService)
+	server.cdnClient = cdnServer.Client()
+
+	publishPayload := `{"channel":"stable","platform":"windows","arch":"x86_64","version":"0.3.14","notes":"CDN","downloadBaseUrl":"` + cdnServer.URL + `","updaterArtifact":"BoomFlow_0.3.14_x64-setup.exe","updaterSignature":"sig","externalArtifacts":[{"filename":"BoomFlow_0.3.14_x64-setup.exe","size":8589312},{"filename":"BoomFlow_0.3.14_x64-setup.exe.sig","size":512}]}`
+	pubReq := httptest.NewRequest(http.MethodPost, "/api/admin/releases/publish", bytes.NewBufferString(publishPayload))
+	pubReq.Header.Set("Authorization", "Bearer test-token")
+	pubReq.Header.Set("Content-Type", "application/json")
+	pubRec := httptest.NewRecorder()
+	router.ServeHTTP(pubRec, pubReq)
+	if pubRec.Code != http.StatusOK {
+		t.Fatalf("publish failed: %d %s", pubRec.Code, pubRec.Body.String())
+	}
+
+	// 1. /api/admin/info includes CDN counts, domains, and split byte totals
+	infoReq := httptest.NewRequest(http.MethodGet, "/api/admin/info", nil)
+	infoReq.Header.Set("Authorization", "Bearer test-token")
+	infoRec := httptest.NewRecorder()
+	router.ServeHTTP(infoRec, infoReq)
+	if infoRec.Code != http.StatusOK {
+		t.Fatalf("info failed: %d %s", infoRec.Code, infoRec.Body.String())
+	}
+	var infoResp struct {
+		CDNReleaseCount    int      `json:"cdnReleaseCount"`
+		CDNDomains         []string `json:"cdnDomains"`
+		CDNArtifactBytes   int64    `json:"cdnArtifactBytes"`
+		LocalArtifactBytes int64    `json:"localArtifactBytes"`
+	}
+	if err := json.Unmarshal(infoRec.Body.Bytes(), &infoResp); err != nil {
+		t.Fatalf("decode info: %v", err)
+	}
+	if infoResp.CDNReleaseCount != 1 || len(infoResp.CDNDomains) != 1 || infoResp.CDNDomains[0] != cdnServer.URL {
+		t.Fatalf("unexpected CDN info: %+v", infoResp)
+	}
+	if infoResp.CDNArtifactBytes != 8589824 || infoResp.LocalArtifactBytes != 0 {
+		t.Fatalf("unexpected split bytes: %+v", infoResp)
+	}
+
+	// 2. /api/admin/cdn/check requires auth
+	unauthRec := httptest.NewRecorder()
+	router.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodGet, "/api/admin/cdn/check", nil))
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", unauthRec.Code)
+	}
+
+	// 3. /api/admin/cdn/check probes the CDN artifact and validates size + headers
+	chkReq := httptest.NewRequest(http.MethodGet, "/api/admin/cdn/check", nil)
+	chkReq.Header.Set("Authorization", "Bearer test-token")
+	chkRec := httptest.NewRecorder()
+	router.ServeHTTP(chkRec, chkReq)
+	if chkRec.Code != http.StatusOK {
+		t.Fatalf("cdn check failed: %d %s", chkRec.Code, chkRec.Body.String())
+	}
+	var chkResp struct {
+		Total   int                 `json:"total"`
+		Healthy int                 `json:"healthy"`
+		Items   []adminCDNCheckItem `json:"items"`
+	}
+	if err := json.Unmarshal(chkRec.Body.Bytes(), &chkResp); err != nil {
+		t.Fatalf("decode cdn check: %v", err)
+	}
+	if chkResp.Total != 1 || chkResp.Healthy != 1 || len(chkResp.Items) != 1 {
+		t.Fatalf("unexpected cdn check summary: %+v", chkResp)
+	}
+	item := chkResp.Items[0]
+	if !item.OK || item.StatusCode != 200 || !item.SizeMatch || item.CacheStatus != "Cache Hit" || item.Server != "tencent-cos" {
+		t.Fatalf("unexpected cdn check item: %+v", item)
+	}
+}
+
 func upload(t *testing.T, service *ota.Service, version, filename string, content []byte) string {
 	t.Helper()
 	return uploadWithTarget(t, service, "stable", "win32", "x64", version, filename, content)

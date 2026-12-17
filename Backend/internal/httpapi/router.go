@@ -30,6 +30,7 @@ type Server struct {
 	ghSync        githubSyncManager
 	githubAPIBase string
 	githubWebBase string
+	cdnClient     *http.Client
 }
 
 func NewRouter(cfg config.Config, otaService *ota.Service) http.Handler {
@@ -59,6 +60,7 @@ func newServerWithRouter(cfg config.Config, otaService *ota.Service) (*Server, h
 	router.Route("/api/admin", func(router chi.Router) {
 		router.Use(server.adminAuthMiddleware)
 		router.Get("/info", server.handleAdminInfo)
+		router.Get("/cdn/check", server.handleAdminCDNCheck)
 		router.Post("/uploads/init", server.handleInitUpload)
 		router.Put("/uploads/{uploadId}", server.handleUploadChunk)
 		router.Post("/uploads/{uploadId}/complete", server.handleCompleteUpload)

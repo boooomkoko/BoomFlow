@@ -210,10 +210,16 @@
               <svg class="ic search-ic"><use href="#ic-search"/></svg>
               <input id="releaseSearch" type="search" class="input" placeholder="筛选通道、平台、版本或文件名...">
             </div>
-            <div class="segmented" id="releaseKindFilter" role="tablist" aria-label="按类型筛选">
-              <button type="button" class="seg-btn active" data-kind="all">全部</button>
-              <button type="button" class="seg-btn" data-kind="app">桌面端</button>
-              <button type="button" class="seg-btn" data-kind="resource">资源包</button>
+            <div class="btn-group">
+              <button type="button" class="btn btn-outline btn-sm hidden" id="checkCdnToolbarBtn" title="检测各外部 CDN 产物连通性与大小一致性">
+                <svg class="ic" id="checkCdnToolbarIcon"><use href="#ic-zap"/></svg>
+                <span>检测 CDN</span>
+              </button>
+              <div class="segmented" id="releaseKindFilter" role="tablist" aria-label="按类型筛选">
+                <button type="button" class="seg-btn active" data-kind="all">全部</button>
+                <button type="button" class="seg-btn" data-kind="app">桌面端</button>
+                <button type="button" class="seg-btn" data-kind="resource">资源包</button>
+              </div>
             </div>
           </div>
 
@@ -457,7 +463,10 @@
                   <h2>服务端运行配置</h2>
                   <p>来自环境变量与磁盘当前状态</p>
                 </div>
-                <button type="button" class="btn btn-outline btn-xs" id="pingHealthBtn">测试 /healthz</button>
+                <div class="btn-group">
+                  <button type="button" class="btn btn-outline btn-xs" id="checkCdnInspectorBtn">检测 CDN</button>
+                  <button type="button" class="btn btn-outline btn-xs" id="pingHealthBtn">测试 /healthz</button>
+                </div>
               </div>
               <div class="panel-body">
                 <dl class="kv-list" id="serverInfoList"></dl>
