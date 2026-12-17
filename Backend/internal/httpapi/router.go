@@ -207,6 +207,9 @@ func (s *Server) handlePublishRelease(writer http.ResponseWriter, request *http.
 		"publishedAt": release.PublishedAt,
 		"files":       release.Files,
 	}
+	if release.DownloadBaseURL != "" {
+		response["downloadBaseUrl"] = release.DownloadBaseURL
+	}
 	if release.Kind == ota.ReleaseKindApp {
 		response["feedUrlTemplate"] = fmt.Sprintf(
 			"%s/ota/%s/%s/%s/{currentVersion}",
@@ -344,7 +347,13 @@ func (s *Server) handlePublicArtifact(writer http.ResponseWriter, request *http.
 	arch := chi.URLParam(request, "arch")
 
 	if _, err := s.ota.ResolveArtifactPath(channel, platform, arch, artifact); err == nil {
-		s.servePublicArtifact(writer, request, artifact)
+		if redirectURL, ok := s.ota.ResolveExternalArtifactURL(channel, platform, arch, artifact); ok {
+		writer.Header().Set("Cache-Control", "public, max-age=300")
+		http.Redirect(writer, request, redirectURL, http.StatusFound)
+		return
+	}
+
+	s.servePublicArtifact(writer, request, artifact)
 		return
 	} else if apiError, ok := err.(*ota.Error); ok && apiError.Code != ota.ErrCodeNotFound {
 		writeServiceError(writer, err)
@@ -363,6 +372,12 @@ func (s *Server) handlePublicArtifact(writer http.ResponseWriter, request *http.
 			return
 		}
 		writeJSON(writer, http.StatusOK, updateResponse)
+		return
+	}
+
+	if redirectURL, ok := s.ota.ResolveExternalArtifactURL(channel, platform, arch, artifact); ok {
+		writer.Header().Set("Cache-Control", "public, max-age=300")
+		http.Redirect(writer, request, redirectURL, http.StatusFound)
 		return
 	}
 

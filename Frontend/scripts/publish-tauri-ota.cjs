@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { trim, assertDesktopVersionsAligned } = require("./desktop-version.cjs");
+const { fetchDogeCloudTmpToken, uploadFileToDogeCloudS3 } = require("./dogecloud-s3.cjs");
 
 function parseArgs(argv) {
   const args = {};
@@ -308,6 +309,134 @@ async function uploadOneFile(context, filename) {
   return uploadID;
 }
 
+async function verifyCdnArtifactReachable(url, expectedSize) {
+  let lastStatus = 0;
+  let lastErr = "";
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    try {
+      const resp = await fetch(url, {
+        method: "HEAD",
+        signal: AbortSignal.timeout(20000)
+      });
+      lastStatus = resp.status;
+      if (resp.ok) {
+        const lenHeader = Number(resp.headers.get("content-length"));
+        if (Number.isFinite(lenHeader) && lenHeader > 0 && lenHeader !== expectedSize) {
+          throw new Error(
+            `CDN Content-Length mismatch for ${url}: expected=${expectedSize}, actual=${lenHeader}`
+          );
+        }
+        process.stdout.write(
+          `[doge-cdn-ok] Verified ${url} (HTTP ${resp.status}, ${formatMB(expectedSize)} MB)\n`
+        );
+        return;
+      }
+      lastErr = `HTTP ${resp.status}`;
+    } catch (error) {
+      lastErr = formatError(error);
+    }
+    if (attempt < 4) {
+      await sleep(attempt * 1500);
+    }
+  }
+  throw new Error(
+    `Uploaded artifact is not reachable via CDN URL ${url} after retries (last=${lastErr || lastStatus}). ` +
+      "Check DogeCloud bucket binding, CDN HTTPS, and CNAME settings."
+  );
+}
+
+async function publishViaDogeCloudCDN(context, updaterArtifacts, filesToUpload, notes) {
+  process.stdout.write(
+    `[doge-cdn] Using DogeCloud bucket "${context.dogeBucket}" + CDN ${context.downloadBaseUrl}\n`
+  );
+  const tmpToken = await fetchDogeCloudTmpToken({
+    accessKey: context.dogeAccessKey,
+    secretKey: context.dogeSecretKey,
+    bucketName: context.dogeBucket,
+    scopePrefix: "*"
+  });
+  process.stdout.write(
+    `[doge-cdn] Acquired temp S3 credentials (s3Bucket=${tmpToken.s3Bucket}, endpoint=${tmpToken.s3Endpoint})\n`
+  );
+
+  const externalArtifacts = [];
+  for (const fileName of filesToUpload) {
+    const filePath = path.join(context.artifactDir, fileName);
+    const stat = fs.statSync(filePath);
+    const fileSHA = await fileSHA256Hex(filePath);
+    const objectKey = `ota/${context.channel}/${context.platform}/${context.arch}/${fileName}`;
+    const contentType = fileName.toLowerCase().endsWith(".sig")
+      ? "text/plain; charset=utf-8"
+      : "application/octet-stream";
+
+    await uploadFileToDogeCloudS3({
+      tmpToken,
+      filePath,
+      objectKey,
+      contentType,
+      concurrency: 4,
+      timeoutMs: Math.max(90000, context.chunkTimeoutMs)
+    });
+    externalArtifacts.push({
+      filename: fileName,
+      size: stat.size,
+      sha256: fileSHA
+    });
+  }
+
+  const installerPath = path.join(context.artifactDir, updaterArtifacts.artifactName);
+  const installerSize = fs.statSync(installerPath).size;
+  const cdnInstallerUrl = `${context.downloadBaseUrl}/ota/${context.channel}/${context.platform}/${context.arch}/${encodeURIComponent(updaterArtifacts.artifactName)}`;
+  await verifyCdnArtifactReachable(cdnInstallerUrl, installerSize);
+
+  const sigPath = path.join(context.artifactDir, updaterArtifacts.signatureName);
+  const updaterSignature = fs.readFileSync(sigPath, "utf8").trim();
+  if (!updaterSignature) {
+    throw new Error(`Signature file is empty: ${sigPath}`);
+  }
+
+  const publishResult = await requestJSON(
+    `${context.serverUrl}/api/admin/releases/publish`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${context.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        channel: context.channel,
+        platform: context.platform,
+        arch: context.arch,
+        version: context.version,
+        notes,
+        downloadBaseUrl: context.downloadBaseUrl,
+        updaterArtifact: updaterArtifacts.artifactName,
+        updaterSignature,
+        externalArtifacts
+      })
+    },
+    30000
+  );
+
+  if (!publishResult.response.ok) {
+    const errMsg = JSON.stringify(publishResult.payload);
+    const isLegacyServer =
+      publishResult.response.status === 400 &&
+      /uploadIds is required/i.test(errMsg);
+    if (isLegacyServer) {
+      process.stdout.write(
+        `[doge-cdn] WARNING: OTA server at ${context.serverUrl} does not yet support externalArtifacts (please update Backend binary). Falling back to legacy chunked upload...\n`
+      );
+      return null;
+    }
+    throw new Error(
+      `External CDN publish failed: ${publishResult.response.status} ${errMsg}`
+    );
+  }
+
+  return publishResult.payload;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   assertDesktopVersionsAligned(process.cwd());
@@ -354,6 +483,16 @@ async function main() {
   const chunkTimeoutMs = Number(
     args.timeoutMs || process.env.BOOMFLOW_TAURI_OTA_TIMEOUT_MS || 45000
   );
+  const dogeAccessKey = trim(args.dogeAccessKey || process.env.DOGECLOUD_ACCESS_KEY);
+  const dogeSecretKey = trim(args.dogeSecretKey || process.env.DOGECLOUD_SECRET_KEY);
+  const dogeBucket = trim(
+    args.dogeBucket || process.env.BOOMFLOW_DOGECLOUD_BUCKET || process.env.DOGECLOUD_BUCKET
+  );
+  const downloadBaseUrl = trimSlashes(
+    args.downloadBaseUrl ||
+      process.env.BOOMFLOW_OTA_DOWNLOAD_BASE_URL ||
+      process.env.DOGECLOUD_CDN_BASE_URL
+  );
 
   if (!serverUrl) {
     throw new Error("Missing OTA server URL. Use --server or BOOMFLOW_OTA_SERVER_URL.");
@@ -394,8 +533,25 @@ async function main() {
     arch,
     version,
     chunkSize,
-    chunkTimeoutMs: Number.isFinite(chunkTimeoutMs) && chunkTimeoutMs > 0 ? chunkTimeoutMs : 45000
+    chunkTimeoutMs: Number.isFinite(chunkTimeoutMs) && chunkTimeoutMs > 0 ? chunkTimeoutMs : 45000,
+    dogeAccessKey,
+    dogeSecretKey,
+    dogeBucket,
+    downloadBaseUrl
   };
+
+  if (dogeAccessKey && dogeSecretKey && dogeBucket && downloadBaseUrl) {
+    const cdnPayload = await publishViaDogeCloudCDN(
+      context,
+      updaterArtifacts,
+      filesToUpload,
+      notes
+    );
+    if (cdnPayload) {
+      process.stdout.write(`Publish success (DogeCloud CDN): ${JSON.stringify(cdnPayload)}\n`);
+      return;
+    }
+  }
 
   const uploadIDs = [];
   for (const fileName of filesToUpload) {

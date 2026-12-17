@@ -243,6 +243,50 @@ func TestPublishReleaseAcceptsSignedUpdaterArtifacts(t *testing.T) {
 	}
 }
 
+func TestPublishExternalCDNReleaseAndUpdaterURL(t *testing.T) {
+	service := newTestService(t)
+	release, err := service.PublishRelease(PublishReleaseRequest{
+		Channel:          "stable",
+		Platform:         "windows",
+		Arch:             "x86_64",
+		Version:          "0.3.14",
+		Notes:            "External CDN release",
+		DownloadBaseURL:  "https://cdn.flow.boooom.cn",
+		UpdaterArtifact:  "BoomFlow_0.3.14_x64-setup.exe",
+		UpdaterSignature: "dW50cnVzdGVkIGNvbW1lbnQ6IGJvb21mbG93",
+		ExternalArtifacts: []ExternalArtifact{
+			{Filename: "BoomFlow_0.3.14_x64-setup.exe", Size: 8589312, SHA256: "abc123"},
+			{Filename: "BoomFlow_0.3.14_x64-setup.exe.sig", Size: 512, SHA256: "def456"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("PublishRelease(external) failed: %v", err)
+	}
+	if release.Kind != ReleaseKindApp {
+		t.Fatalf("expected app kind, got %s", release.Kind)
+	}
+	if release.DownloadBaseURL != "https://cdn.flow.boooom.cn" {
+		t.Fatalf("unexpected downloadBaseUrl: %q", release.DownloadBaseURL)
+	}
+	if release.FileSizes["BoomFlow_0.3.14_x64-setup.exe"] != 8589312 {
+		t.Fatalf("unexpected file size map: %+v", release.FileSizes)
+	}
+
+	update, handled, err := service.TauriUpdaterRelease("stable", "windows", "x86_64", "0.3.13")
+	if err != nil || !handled || update == nil {
+		t.Fatalf("TauriUpdaterRelease failed: update=%+v handled=%v err=%v", update, handled, err)
+	}
+	expectedURL := "https://cdn.flow.boooom.cn/ota/stable/windows/x86_64/BoomFlow_0.3.14_x64-setup.exe"
+	if update.URL != expectedURL {
+		t.Fatalf("expected updater URL %q, got %q", expectedURL, update.URL)
+	}
+
+	redirectURL, ok := service.ResolveExternalArtifactURL("stable", "windows", "x86_64", "BoomFlow_0.3.14_x64-setup.exe")
+	if !ok || redirectURL != expectedURL {
+		t.Fatalf("expected redirect URL %q, got %q (ok=%v)", expectedURL, redirectURL, ok)
+	}
+}
+
 func publishReleaseFixture(t *testing.T, service *Service, version, appContent string) *ReleaseRecord {
 	t.Helper()
 	latestYML := []byte("version: " + version + "\npath: app.exe\nfiles:\n  - url: app.exe\n  - url: app.exe.blockmap\n")

@@ -324,12 +324,19 @@ func (s *Service) PublishRelease(request PublishReleaseRequest) (*ReleaseRecord,
 	if request.Version == "" || !versionPattern.MatchString(request.Version) {
 		return nil, NewError(ErrCodeValidation, "Invalid version", request.Version)
 	}
-	if len(request.UploadIDs) == 0 {
-		return nil, NewError(ErrCodeValidation, "uploadIds is required", "")
+	if len(request.UploadIDs) == 0 && len(request.ExternalArtifacts) == 0 {
+		return nil, NewError(ErrCodeValidation, "uploadIds or externalArtifacts is required", "")
+	}
+	if len(request.UploadIDs) > 0 && len(request.ExternalArtifacts) > 0 {
+		return nil, NewError(ErrCodeValidation, "Provide either uploadIds or externalArtifacts, not both", "")
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if len(request.ExternalArtifacts) > 0 {
+		return s.publishExternalReleaseLocked(request)
+	}
 
 	uploadRecords := make([]*UploadRecord, 0, len(request.UploadIDs))
 	filesByName := make(map[string]*UploadRecord, len(request.UploadIDs))
@@ -519,7 +526,10 @@ func (s *Service) TauriUpdaterRelease(channel, platform, arch, currentVersion st
 		return nil, false, NewError(ErrCodeInternal, "Updater release is missing artifact metadata", release.Version)
 	}
 
-	baseURL := strings.TrimRight(s.downloadBaseURL(), "/")
+	baseURL := strings.TrimRight(strings.TrimSpace(release.DownloadBaseURL), "/")
+	if baseURL == "" {
+		baseURL = strings.TrimRight(s.downloadBaseURL(), "/")
+	}
 	response := &TauriUpdateResponse{
 		Version:   release.Version,
 		URL:       artifactDownloadURL(baseURL, release.Channel, release.Platform, release.Arch, release.UpdaterArtifact),
@@ -528,6 +538,136 @@ func (s *Service) TauriUpdaterRelease(channel, platform, arch, currentVersion st
 		PubDate:   release.PublishedAt.UTC().Format(time.RFC3339),
 	}
 	return response, true, nil
+}
+
+func (s *Service) ResolveExternalArtifactURL(channel, platform, arch, artifact string) (string, bool) {
+	channel = normalizeIdentifier(channel)
+	platform = normalizeIdentifier(platform)
+	arch = normalizeIdentifier(arch)
+	artifact = sanitizeFilename(artifact)
+	if channel == "" || platform == "" || arch == "" || artifact == "" {
+		return "", false
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	release, ok := s.releasesByKey[s.releaseKey(channel, platform, arch)]
+	if !ok {
+		return "", false
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(release.DownloadBaseURL), "/")
+	if baseURL == "" {
+		return "", false
+	}
+	for _, name := range release.Files {
+		if strings.EqualFold(name, artifact) {
+			return artifactDownloadURL(baseURL, release.Channel, release.Platform, release.Arch, name), true
+		}
+	}
+	return "", false
+}
+
+func (s *Service) publishExternalReleaseLocked(request PublishReleaseRequest) (*ReleaseRecord, error) {
+	downloadBase := strings.TrimRight(strings.TrimSpace(request.DownloadBaseURL), "/")
+	if downloadBase == "" {
+		downloadBase = strings.TrimRight(strings.TrimSpace(s.config.DownloadBaseURL), "/")
+	}
+	parsedURL, parseErr := url.Parse(downloadBase)
+	if parseErr != nil || parsedURL == nil || parsedURL.Host == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
+		return nil, NewError(ErrCodeValidation, "Valid downloadBaseUrl (http/https) is required for externalArtifacts", downloadBase)
+	}
+
+	signature := strings.TrimSpace(request.UpdaterSignature)
+	if signature == "" {
+		return nil, NewError(ErrCodeValidation, "updaterSignature is required for externalArtifacts", "")
+	}
+
+	seen := make(map[string]struct{}, len(request.ExternalArtifacts))
+	files := make([]string, 0, len(request.ExternalArtifacts))
+	fileSizes := make(map[string]int64, len(request.ExternalArtifacts))
+	nonSigCandidates := make([]string, 0, len(request.ExternalArtifacts))
+
+	for _, item := range request.ExternalArtifacts {
+		name := sanitizeFilename(item.Filename)
+		if name == "" || name != strings.TrimSpace(item.Filename) {
+			return nil, NewError(ErrCodeValidation, "Invalid external artifact filename", item.Filename)
+		}
+		if item.Size < 0 {
+			return nil, NewError(ErrCodeValidation, "Invalid external artifact size", name)
+		}
+		lower := strings.ToLower(name)
+		if _, dup := seen[lower]; dup {
+			return nil, NewError(ErrCodeValidation, "Duplicate filename in externalArtifacts", name)
+		}
+		seen[lower] = struct{}{}
+		files = append(files, name)
+		if item.Size > 0 {
+			fileSizes[name] = item.Size
+		}
+		if !strings.HasSuffix(lower, ".sig") {
+			nonSigCandidates = append(nonSigCandidates, name)
+		}
+	}
+
+	updaterArtifact := sanitizeFilename(request.UpdaterArtifact)
+	if updaterArtifact != "" {
+		if _, exists := seen[strings.ToLower(updaterArtifact)]; !exists {
+			return nil, NewError(ErrCodeValidation, "updaterArtifact must appear in externalArtifacts", updaterArtifact)
+		}
+	} else {
+		if len(nonSigCandidates) == 0 {
+			return nil, NewError(ErrCodeValidation, "Missing non-signature installer artifact in externalArtifacts", "")
+		}
+		sort.Slice(nonSigCandidates, func(i, j int) bool {
+			lp := updaterArtifactPriority(nonSigCandidates[i])
+			rp := updaterArtifactPriority(nonSigCandidates[j])
+			if lp != rp {
+				return lp < rp
+			}
+			return strings.ToLower(nonSigCandidates[i]) < strings.ToLower(nonSigCandidates[j])
+		})
+		updaterArtifact = nonSigCandidates[0]
+	}
+
+	sort.Strings(files)
+	if len(fileSizes) == 0 {
+		fileSizes = nil
+	}
+
+	releaseKey := s.releaseKey(request.Channel, request.Platform, request.Arch)
+	previousRelease := s.releasesByKey[releaseKey]
+	release := &ReleaseRecord{
+		Kind:             ReleaseKindApp,
+		Channel:          request.Channel,
+		Platform:         request.Platform,
+		Arch:             request.Arch,
+		Version:          request.Version,
+		Files:            files,
+		FileSizes:        fileSizes,
+		DownloadBaseURL:  downloadBase,
+		Notes:            strings.TrimSpace(request.Notes),
+		UpdaterArtifact:  updaterArtifact,
+		UpdaterSignature: signature,
+		PublishedAt:      time.Now().UTC(),
+	}
+	s.releasesByKey[releaseKey] = release
+	if err := s.persistReleasesLocked(); err != nil {
+		if previousRelease != nil {
+			s.releasesByKey[releaseKey] = previousRelease
+		} else {
+			delete(s.releasesByKey, releaseKey)
+		}
+		return nil, err
+	}
+
+	// Clean up any stale local live artifacts for this target since binaries now live on external CDN.
+	targetDir := filepath.Join(s.liveRoot(), request.Channel, request.Platform, request.Arch)
+	if pathExists(targetDir) {
+		_ = os.RemoveAll(targetDir)
+	}
+
+	return cloneReleaseRecord(release), nil
 }
 
 func (s *Service) ListReleases() []*ReleaseRecord {
@@ -1395,6 +1535,12 @@ func cloneReleaseRecord(record *ReleaseRecord) *ReleaseRecord {
 		copy.Kind = ReleaseKindResource
 	}
 	copy.Files = append([]string(nil), record.Files...)
+	if len(record.FileSizes) > 0 {
+		copy.FileSizes = make(map[string]int64, len(record.FileSizes))
+		for k, v := range record.FileSizes {
+			copy.FileSizes[k] = v
+		}
+	}
 	return &copy
 }
 

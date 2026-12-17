@@ -475,6 +475,76 @@ func TestAdminInfoAndUpdateReleaseNotes(t *testing.T) {
 	}
 }
 
+func TestExternalCDNPublishAndArtifactRedirect(t *testing.T) {
+	otaService, err := ota.NewService(ota.ServiceConfig{
+		DataDir:       filepath.Join(t.TempDir(), "ota"),
+		PublicBaseURL: "https://ota.flow.boooom.cn",
+		ChunkSize:     4 * 1024 * 1024,
+		MaxUploadSize: 2 * 1024 * 1024 * 1024,
+	})
+	if err != nil {
+		t.Fatalf("NewService failed: %v", err)
+	}
+	router := NewRouter(config.Config{
+		HTTPAddr:      ":8080",
+		PublicBaseURL: "https://ota.flow.boooom.cn",
+		DataDir:       filepath.Join(t.TempDir(), "unused"),
+		AdminToken:    "test-token",
+		ChunkSize:     4 * 1024 * 1024,
+		MaxUploadSize: 2 * 1024 * 1024 * 1024,
+	}, otaService)
+
+	publishBody := bytes.NewBufferString(`{
+		"channel": "stable",
+		"platform": "windows",
+		"arch": "x86_64",
+		"version": "0.3.14",
+		"notes": "DogeCloud CDN release",
+		"downloadBaseUrl": "https://cdn.flow.boooom.cn",
+		"updaterArtifact": "BoomFlow_0.3.14_x64-setup.exe",
+		"updaterSignature": "sig-payload",
+		"externalArtifacts": [
+			{"filename": "BoomFlow_0.3.14_x64-setup.exe", "size": 8589312},
+			{"filename": "BoomFlow_0.3.14_x64-setup.exe.sig", "size": 512}
+		]
+	}`)
+	pubReq := httptest.NewRequest(http.MethodPost, "/api/admin/releases/publish", publishBody)
+	pubReq.Header.Set("Authorization", "Bearer test-token")
+	pubReq.Header.Set("Content-Type", "application/json")
+	pubRec := httptest.NewRecorder()
+	router.ServeHTTP(pubRec, pubReq)
+	if pubRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for external publish, got %d: %s", pubRec.Code, pubRec.Body.String())
+	}
+
+	// Updater JSON points straight to DogeCloud CDN
+	checkReq := httptest.NewRequest(http.MethodGet, "/ota/stable/windows/x86_64/0.3.13", nil)
+	checkRec := httptest.NewRecorder()
+	router.ServeHTTP(checkRec, checkReq)
+	if checkRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from updater route, got %d: %s", checkRec.Code, checkRec.Body.String())
+	}
+	var update ota.TauriUpdateResponse
+	if err := json.Unmarshal(checkRec.Body.Bytes(), &update); err != nil {
+		t.Fatalf("decode updater response: %v", err)
+	}
+	expectedURL := "https://cdn.flow.boooom.cn/ota/stable/windows/x86_64/BoomFlow_0.3.14_x64-setup.exe"
+	if update.URL != expectedURL {
+		t.Fatalf("expected CDN URL %q, got %q", expectedURL, update.URL)
+	}
+
+	// Direct artifact hit on ota-server redirects 302 to CDN
+	dlReq := httptest.NewRequest(http.MethodGet, "/ota/stable/windows/x86_64/BoomFlow_0.3.14_x64-setup.exe", nil)
+	dlRec := httptest.NewRecorder()
+	router.ServeHTTP(dlRec, dlReq)
+	if dlRec.Code != http.StatusFound {
+		t.Fatalf("expected 302 redirect for external artifact, got %d", dlRec.Code)
+	}
+	if loc := dlRec.Header().Get("Location"); loc != expectedURL {
+		t.Fatalf("expected redirect Location %q, got %q", expectedURL, loc)
+	}
+}
+
 func upload(t *testing.T, service *ota.Service, version, filename string, content []byte) string {
 	t.Helper()
 	return uploadWithTarget(t, service, "stable", "win32", "x64", version, filename, content)

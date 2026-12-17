@@ -66,6 +66,10 @@ func (s *Server) buildAdminReleaseItems() ([]adminReleaseItem, int64) {
 	var grandTotal int64
 
 	for _, release := range releases {
+		releaseDownloadBase := strings.TrimRight(strings.TrimSpace(release.DownloadBaseURL), "/")
+		if releaseDownloadBase == "" {
+			releaseDownloadBase = downloadBase
+		}
 		details := make([]adminArtifactDetail, 0, len(release.Files))
 		var releaseTotal int64
 		for _, name := range release.Files {
@@ -75,13 +79,18 @@ func (s *Server) buildAdminReleaseItems() ([]adminReleaseItem, int64) {
 					size = stat.Size()
 				}
 			}
+			if size == 0 && release.FileSizes != nil {
+				if recordedSize, ok := release.FileSizes[name]; ok && recordedSize > 0 {
+					size = recordedSize
+				}
+			}
 			releaseTotal += size
 			details = append(details, adminArtifactDetail{
 				Name: name,
 				Size: size,
 				DownloadURL: fmt.Sprintf(
 					"%s/ota/%s/%s/%s/%s",
-					downloadBase,
+					releaseDownloadBase,
 					release.Channel,
 					release.Platform,
 					release.Arch,
@@ -107,7 +116,7 @@ func (s *Server) buildAdminReleaseItems() ([]adminReleaseItem, int64) {
 			if release.UpdaterArtifact != "" {
 				item.DownloadURL = fmt.Sprintf(
 					"%s/ota/%s/%s/%s/%s",
-					downloadBase,
+					releaseDownloadBase,
 					release.Channel,
 					release.Platform,
 					release.Arch,

@@ -50,26 +50,38 @@ type CompleteUploadResponse struct {
 	Complete bool   `json:"complete"`
 }
 
+type ExternalArtifact struct {
+	Filename string `json:"filename"`
+	Size     int64  `json:"size,omitempty"`
+	SHA256   string `json:"sha256,omitempty"`
+}
+
 type PublishReleaseRequest struct {
-	Channel   string   `json:"channel"`
-	Platform  string   `json:"platform"`
-	Arch      string   `json:"arch"`
-	Version   string   `json:"version"`
-	Notes     string   `json:"notes,omitempty"`
-	UploadIDs []string `json:"uploadIds"`
+	Channel           string             `json:"channel"`
+	Platform          string             `json:"platform"`
+	Arch              string             `json:"arch"`
+	Version           string             `json:"version"`
+	Notes             string             `json:"notes,omitempty"`
+	UploadIDs         []string           `json:"uploadIds,omitempty"`
+	ExternalArtifacts []ExternalArtifact `json:"externalArtifacts,omitempty"`
+	DownloadBaseURL   string             `json:"downloadBaseUrl,omitempty"`
+	UpdaterArtifact   string             `json:"updaterArtifact,omitempty"`
+	UpdaterSignature  string             `json:"updaterSignature,omitempty"`
 }
 
 type ReleaseRecord struct {
-	Kind             string    `json:"kind"`
-	Channel          string    `json:"channel"`
-	Platform         string    `json:"platform"`
-	Arch             string    `json:"arch"`
-	Version          string    `json:"version"`
-	Files            []string  `json:"files"`
-	Notes            string    `json:"notes,omitempty"`
-	UpdaterArtifact  string    `json:"updaterArtifact,omitempty"`
-	UpdaterSignature string    `json:"updaterSignature,omitempty"`
-	PublishedAt      time.Time `json:"publishedAt"`
+	Kind             string           `json:"kind"`
+	Channel          string           `json:"channel"`
+	Platform         string           `json:"platform"`
+	Arch             string           `json:"arch"`
+	Version          string           `json:"version"`
+	Files            []string         `json:"files"`
+	FileSizes        map[string]int64 `json:"fileSizes,omitempty"`
+	DownloadBaseURL  string           `json:"downloadBaseUrl,omitempty"`
+	Notes            string           `json:"notes,omitempty"`
+	UpdaterArtifact  string           `json:"updaterArtifact,omitempty"`
+	UpdaterSignature string           `json:"updaterSignature,omitempty"`
+	PublishedAt      time.Time        `json:"publishedAt"`
 }
 
 type UploadRecord struct {
