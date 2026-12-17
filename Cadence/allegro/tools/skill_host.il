@@ -6,7 +6,7 @@
  * snapshots as JSON files for the BoomFlow desktop UI renderer.
  */
 
-boomflow_vf_host_version = 4
+boomflow_vf_host_version = 7
 
 procedure( boomflow_vf_ensure_state()
 	unless(boundp('boomflow_vf_state) && listp(boomflow_vf_state)
@@ -18,6 +18,10 @@ procedure( boomflow_vf_ensure_state()
 		boomflow_vf_state->notices = nil
 		boomflow_vf_state->currentSourceDir = nil
 		boomflow_vf_state->lastError = nil
+		boomflow_vf_state->depRewrites = makeTable('bfVfDepRewrites nil)
+	)
+	unless(boomflow_vf_state->depRewrites
+		boomflow_vf_state->depRewrites = makeTable('bfVfDepRewrites nil)
 	)
 	boomflow_vf_state
 )
@@ -263,10 +267,35 @@ let((raw key)
 )
 )
 
+procedure( boomflow_vf_normalize_field_value(form key value)
+let((ftype s)
+	ftype = if(form->bf_fieldTypes then form->bf_fieldTypes[key] else nil)
+	if(ftype == "CHECKLIST" then
+		cond(
+			(value == nil nil)
+			(value == t t)
+			(numberp(value) if(value == 0 then nil else t))
+			(stringp(value)
+				s = lowerCase(boomflow_vf_to_str(value))
+				if(s == "" || s == "0" || s == "nil" || s == "false" || s == "off" || s == "no" then
+					nil
+				else
+					t
+				)
+			)
+			(t t)
+		)
+	else
+		value
+	)
+)
+)
+
 procedure( boomflow_vf_set_field_internal(form field value)
-let((key)
+let((key normVal)
 	key = boomflow_vf_register_field_name(form field)
-	form->bf_fields[key] = list('bfv value)
+	normVal = boomflow_vf_normalize_field_value(form key value)
+	form->bf_fields[key] = list('bfv normVal)
 	t
 )
 )
@@ -357,19 +386,187 @@ procedure( bf_vf_call_unknown(origSym @rest args)
 ; Proxied Allegro SKILL APIs (targeted by BoomFlow load-time rewriter)
 ; =============================================================================
 
-procedure( bf_vf_axlCmdRegister(cmdName func @rest args)
-let((st cmdStr fnStr)
+procedure( boomflow_vf_clear_deps()
+let((st)
 	st = boomflow_vf_ensure_state()
-	cmdStr = boomflow_vf_to_str(cmdName)
-	fnStr = boomflow_vf_to_str(func)
-	st->registeredCmds = cons(list(cmdStr fnStr) st->registeredCmds)
-	errset(apply('axlCmdRegister cons(cmdName cons(func args))) t)
+	st->depRewrites = makeTable('bfVfDepRewrites nil)
 	t
 )
 )
 
+procedure( boomflow_vf_register_dep(keyStr rewrittenPath)
+let((st)
+	st = boomflow_vf_ensure_state()
+	when(stringp(keyStr) && keyStr != "" && stringp(rewrittenPath) && rewrittenPath != ""
+		st->depRewrites[lowerCase(axlOSSlash(keyStr))] = rewrittenPath
+	)
+	t
+)
+)
+
+procedure( boomflow_vf_resolve_dep_rewrite(filePath)
+prog((st norm base hit)
+	unless(stringp(filePath) && filePath != ""
+		return(nil)
+	)
+	st = boomflow_vf_ensure_state()
+	unless(st->depRewrites
+		return(nil)
+	)
+	norm = lowerCase(axlOSSlash(filePath))
+	hit = st->depRewrites[norm]
+	when(stringp(hit) && isFile(hit)
+		return(hit)
+	)
+	let((parts)
+		parts = parseString(norm "/")
+		when(parts
+			base = car(last(parts))
+			hit = st->depRewrites[base]
+			when(stringp(hit) && isFile(hit)
+				return(hit)
+			)
+		)
+	)
+	return(nil)
+)
+)
+
+procedure( bf_vf_load(filePath @optional password @rest rest)
+let((rewritten)
+	if(password != nil then
+		apply('load cons(filePath cons(password rest)))
+	else
+		rewritten = boomflow_vf_resolve_dep_rewrite(filePath)
+		if(rewritten then
+			if(getd('boomflow_load_skill_quiet) then
+				boomflow_load_skill_quiet(rewritten)
+			else
+				load(rewritten)
+			)
+		else
+			load(filePath)
+		)
+	)
+)
+)
+
+procedure( bf_vf_loadi(filePath @optional password @rest rest)
+let((rewritten)
+	if(password != nil then
+		apply('loadi cons(filePath cons(password rest)))
+	else
+		rewritten = boomflow_vf_resolve_dep_rewrite(filePath)
+		if(rewritten then
+			loadi(rewritten)
+		else
+			loadi(filePath)
+		)
+	)
+)
+)
+
+procedure( boomflow_vf_extract_cmd_type(args)
+prog((cur k ks v)
+	cur = args
+	while(listp(cur) && cdr(cur)
+		k = car(cur)
+		v = cadr(cur)
+		ks = lowerCase(boomflow_vf_to_str(k))
+		when(ks == "?cmdtype" || ks == "cmdtype"
+			return(lowerCase(boomflow_vf_to_str(v)))
+		)
+		cur = cdr(cur)
+	)
+	return("general")
+)
+)
+
+procedure( boomflow_vf_record_cmd(cmdStr fnStr cmdTypeStr)
+let((st cNorm fNorm tNorm updated nextList)
+	st = boomflow_vf_ensure_state()
+	cNorm = boomflow_vf_to_str(cmdStr)
+	fNorm = boomflow_vf_to_str(fnStr)
+	tNorm = if(stringp(cmdTypeStr) && cmdTypeStr != "" then lowerCase(cmdTypeStr) else "general")
+	when(cNorm != ""
+		updated = nil
+		nextList = nil
+		foreach(item st->registeredCmds
+			if(lowerCase(car(item)) == lowerCase(cNorm) then
+				updated = t
+				nextList = cons(list(
+					car(item)
+					if(fNorm != "" then fNorm else cadr(item))
+					if(tNorm != "general" then tNorm else or(caddr(item) "general"))
+				) nextList)
+			else
+				nextList = cons(item nextList)
+			)
+		)
+		if(updated then
+			st->registeredCmds = reverse(nextList)
+		else
+			st->registeredCmds = cons(list(cNorm fNorm tNorm) st->registeredCmds)
+		)
+	)
+	t
+)
+)
+
+procedure( boomflow_vf_call_real_cmd_register(cmdName func args)
+let((origFn)
+	origFn = if(boundp('boomflow_vf_orig_cmd_reg) && boomflow_vf_orig_cmd_reg then
+		boomflow_vf_orig_cmd_reg
+	else
+		getd('axlCmdRegister)
+	)
+	if(origFn then
+		errset(apply(origFn cons(cmdName cons(func args))) t)
+	else
+		errset(apply('axlCmdRegister cons(cmdName cons(func args))) t)
+	)
+)
+)
+
+procedure( boomflow_vf_hooked_cmd_register(cmdName func @rest args)
+let((cmdStr fnStr cmdType)
+	cmdStr = boomflow_vf_to_str(cmdName)
+	fnStr = boomflow_vf_to_str(func)
+	cmdType = boomflow_vf_extract_cmd_type(args)
+	boomflow_vf_record_cmd(cmdStr fnStr cmdType)
+	boomflow_vf_call_real_cmd_register(cmdName func args)
+	t
+)
+)
+
+procedure( bf_vf_axlCmdRegister(cmdName func @rest args)
+let((cmdStr fnStr cmdType)
+	cmdStr = boomflow_vf_to_str(cmdName)
+	fnStr = boomflow_vf_to_str(func)
+	cmdType = boomflow_vf_extract_cmd_type(args)
+	boomflow_vf_record_cmd(cmdStr fnStr cmdType)
+	boomflow_vf_call_real_cmd_register(cmdName func args)
+	t
+)
+)
+
+procedure( boomflow_vf_strip_quotes(s)
+let((len)
+	if(stringp(s) then
+		len = strlen(s)
+		if(len >= 2 && substring(s 1 1) == "\"" && substring(s len 1) == "\"" then
+			substring(s 2 len - 2)
+		else
+			s
+		)
+	else
+		boomflow_vf_to_str(s)
+	)
+)
+)
+
 procedure( boomflow_vf_parse_field_types(form formText)
-let((lines curField trimmed tokens kw)
+let((lines curField trimmed tokens kw rawFieldName)
 	when(stringp(formText) && formText != ""
 		lines = parseString(formText "\r\n")
 		curField = nil
@@ -380,7 +577,8 @@ let((lines curField trimmed tokens kw)
 				kw = upperCase(car(tokens))
 				cond(
 					(kw == "FIELD" && length(tokens) >= 2
-						curField = lowerCase(cadr(tokens))
+						rawFieldName = boomflow_vf_strip_quotes(cadr(tokens))
+						curField = boomflow_vf_register_field_name(form rawFieldName)
 					)
 					(kw == "ENDFIELD"
 						curField = nil
@@ -478,11 +676,70 @@ procedure( bf_vf_axlFormDisplay(form @rest rest)
 	)
 )
 
+procedure( boomflow_vf_release_form_sym(form)
+let((sym targetSym)
+	when(boomflow_vf_is_vform(form)
+		sym = form->bf_sym
+		targetSym = nil
+		cond(
+			(symbolp(sym) targetSym = sym)
+			(and(listp(sym) symbolp(car(sym))) targetSym = car(sym))
+		)
+		when(targetSym && boundp(targetSym) && eval(targetSym) == form
+			errset(set(targetSym nil) t)
+		)
+	)
+	t
+)
+)
+
+procedure( boomflow_vf_purge_forms(st)
+let((fid oldForm)
+	foreach(fid st->formOrder
+		oldForm = st->forms[fid]
+		when(boomflow_vf_is_vform(oldForm)
+			unless(oldForm->bf_closed
+				oldForm->bf_closed = t
+				oldForm->bf_displayed = nil
+				boomflow_vf_emit_form_event("closed" oldForm)
+			)
+			boomflow_vf_release_form_sym(oldForm)
+		)
+	)
+	st->forms = makeTable('bfVfForms nil)
+	st->formOrder = nil
+	t
+)
+)
+
+procedure( boomflow_vf_prune_closed_forms(st)
+let((fid form kept)
+	kept = nil
+	foreach(fid st->formOrder
+		form = st->forms[fid]
+		if(boomflow_vf_is_vform(form) && !form->bf_closed then
+			kept = cons(fid kept)
+		else
+			when(boomflow_vf_is_vform(form)
+				boomflow_vf_release_form_sym(form)
+			)
+			remove(fid st->forms)
+		)
+	)
+	st->formOrder = reverse(kept)
+	unless(st->formOrder
+		st->forms = makeTable('bfVfForms nil)
+	)
+	t
+)
+)
+
 procedure( bf_vf_axlFormClose(form @rest rest)
 	if(boomflow_vf_is_vform(form) then
 		form->bf_closed = t
 		form->bf_displayed = nil
 		boomflow_vf_emit_form_event("closed" form)
+		boomflow_vf_release_form_sym(form)
 		t
 	else
 		apply('axlFormClose cons(form rest))
@@ -1039,6 +1296,41 @@ procedure( bf_vf_axlFormRefresh(form @rest rest)
 	)
 )
 
+procedure( bf_vf_axlUIWPrint(win msg @rest args)
+let((formatted)
+	formatted = boomflow_vf_to_str(msg)
+	when(args
+		let((ret)
+			ret = errset(apply('sprintf cons(nil cons(formatted args))) t)
+			when(ret && stringp(car(ret))
+				formatted = car(ret)
+			)
+		)
+	)
+	if(boomflow_vf_is_vform(win) then
+		win->bf_msg = formatted
+		boomflow_vf_record_notice("info" formatted)
+		printf(">>BoomFlow SKILL Host [%s]: %s\n" win->bf_id formatted)
+		t
+	else
+		boomflow_vf_record_notice("info" formatted)
+		if(args then
+			apply('axlUIWPrint cons(win cons(msg args)))
+		else
+			axlUIWPrint(win msg)
+		)
+	)
+)
+)
+
+procedure( bf_vf_axlUIWClose(win @rest rest)
+	if(boomflow_vf_is_vform(win) then
+		bf_vf_axlFormClose(win)
+	else
+		apply('axlUIWClose cons(win rest))
+	)
+)
+
 ; =============================================================================
 ; Snapshot Export & Host Lifecycle Entrypoints (called via BoomFlow TCP bridge)
 ; =============================================================================
@@ -1220,7 +1512,7 @@ let((first pairs k v rawName)
 )
 )
 
-procedure( boomflow_vf_export_snapshot(outJsonPath activeFormId okFlag errorMsg)
+procedure( boomflow_vf_export_snapshot(outJsonPath activeFormId okFlag errorMsg @optional passwordStatus launchMode launchedCommand)
 prog((st port first idx fid form textPath)
 	st = boomflow_vf_ensure_state()
 	port = outfile(outJsonPath "w")
@@ -1233,6 +1525,24 @@ prog((st port first idx fid form textPath)
 	fprintf(port ",\"error\":")
 	if(errorMsg && errorMsg != "" then
 		boomflow_vf_write_json_string(port errorMsg)
+	else
+		fprintf(port "null")
+	)
+	fprintf(port ",\"passwordStatus\":")
+	if(passwordStatus && passwordStatus != "" then
+		boomflow_vf_write_json_string(port passwordStatus)
+	else
+		fprintf(port "null")
+	)
+	fprintf(port ",\"launchMode\":")
+	if(launchMode && launchMode != "" then
+		boomflow_vf_write_json_string(port launchMode)
+	else
+		fprintf(port "null")
+	)
+	fprintf(port ",\"launchedCommand\":")
+	if(launchedCommand && launchedCommand != "" then
+		boomflow_vf_write_json_string(port launchedCommand)
 	else
 		fprintf(port "null")
 	)
@@ -1253,6 +1563,8 @@ prog((st port first idx fid form textPath)
 		boomflow_vf_write_json_string(port car(item))
 		fprintf(port ",\"function\":")
 		boomflow_vf_write_json_string(port cadr(item))
+		fprintf(port ",\"cmdType\":")
+		boomflow_vf_write_json_string(port or(caddr(item) "general"))
 		fprintf(port "}")
 	)
 	fprintf(port "]")
@@ -1357,25 +1669,112 @@ let((found fid form)
 )
 )
 
-procedure( boomflow_vf_launch(hostedIlPath sourceDir entryFunc outJsonPath)
-prog((st loadRet runRet fnSym okFlag errMsg activeId fid oldForm)
+procedure( boomflow_vf_classify_password_error(errStr)
+let((low)
+	low = lowerCase(boomflow_vf_to_str(errStr))
+	cond(
+		(rexMatchp("password required" low) "required")
+		(rexMatchp("wrong password" low) "wrong")
+		(rexMatchp("invalid password" low) "wrong")
+		(rexMatchp("bad password" low) "wrong")
+		(t nil)
+	)
+)
+)
+
+procedure( boomflow_vf_load_file(filePath loadKind password)
+	cond(
+		(loadKind == "context"
+			errset(loadContext(filePath) t)
+		)
+		(stringp(password) && password != ""
+			errset(load(filePath password) t)
+		)
+		(loadKind == "encrypted"
+			errset(load(filePath) t)
+		)
+		(getd('boomflow_load_skill_quiet)
+			errset(boomflow_load_skill_quiet(filePath) t)
+		)
+		(t
+			errset(load(filePath) t)
+		)
+	)
+)
+
+procedure( boomflow_vf_find_cmd(cmds needle byField)
+prog((low item cand)
+	unless(stringp(needle) && needle != ""
+		return(nil)
+	)
+	low = lowerCase(needle)
+	foreach(item cmds
+		cand = if(byField == 'cmd then car(item) else cadr(item))
+		when(stringp(cand) && lowerCase(cand) == low
+			return(item)
+		)
+	)
+	return(nil)
+)
+)
+
+procedure( boomflow_vf_find_allegro_cmd(needle)
+prog((allCmds low item)
+	unless(stringp(needle) && needle != "" && isCallable('axlCmdList)
+		return(nil)
+	)
+	allCmds = errset(axlCmdList() t)
+	allCmds = if(allCmds then car(allCmds) else nil)
+	low = lowerCase(needle)
+	foreach(item allCmds
+		when(listp(item) && stringp(car(item)) && lowerCase(car(item)) == low
+			return(list(car(item) or(cadr(item) "") "general"))
+		)
+	)
+	return(nil)
+)
+)
+
+procedure( boomflow_vf_post_native_cmd(cmdName fnName)
+	cond(
+		(stringp(cmdName) && cmdName != ""
+			if(isCallable('axlShellPost) then
+				errset(axlShellPost(cmdName) t)
+			else
+				errset(axlShell(cmdName) t)
+			)
+		)
+		(stringp(fnName) && fnName != ""
+			if(isCallable('axlShellPost) then
+				errset(axlShellPost(sprintf(nil "skill (%s)" fnName)) t)
+			else
+				errset(funcall(stringToSymbol(fnName)) t)
+			)
+		)
+		(t nil)
+	)
+)
+
+procedure( boomflow_vf_launch(filePath sourceDir loadKind password requestedCmd requestedEntry fallbackEntry execMode outJsonPath)
+prog((st loadRet loadErr runRet fnSym okFlag errMsg activeId fid oldForm
+      cmdBefore cmdAfter hookedCmdReg cmds openedDuringLoad
+      chosen targetCmd targetFn targetCmdType useNative
+      launchMode launchedCommand pwdStatus errStr)
 	st = boomflow_vf_ensure_state()
 	st->currentSourceDir = sourceDir
 	st->registeredCmds = nil
 	st->notices = nil
 	st->lastError = nil
 
-	; Close stale virtual forms from previous launches so each script opens cleanly
-	foreach(fid st->formOrder
-		oldForm = st->forms[fid]
-		when(boomflow_vf_is_vform(oldForm)
-			oldForm->bf_closed = t
-			oldForm->bf_displayed = nil
-		)
+	; Close & purge all stale virtual forms from previous launches so each script starts clean
+	boomflow_vf_purge_forms(st)
+	when(st->lastLaunchMode == "native_allegro" && isCallable('axlCancelEnterFun)
+		errset(axlCancelEnterFun() t)
 	)
-	st->formOrder = nil
+	st->lastLaunchMode = nil
+	st->lastNativeCmd = nil
 
-	; Ensure sourceDir is searchable for helper .il files
+	; Ensure sourceDir is searchable for helper .il / .form files
 	when(sourceDir && stringp(sourceDir) && sourceDir != ""
 		let((sp normDir)
 			normDir = axlOSSlash(sourceDir)
@@ -1386,35 +1785,189 @@ prog((st loadRet runRet fnSym okFlag errMsg activeId fid oldForm)
 		)
 	)
 
-	okFlag = t
-	errMsg = ""
-	loadRet = if(getd('boomflow_load_skill_quiet) then
-		errset(boomflow_load_skill_quiet(hostedIlPath) t)
-	else
-		errset(load(hostedIlPath) t)
-	)
-	unless(loadRet
-		okFlag = nil
-		errMsg = sprintf(nil "Load failed: %L" errset.errset)
-		return(boomflow_vf_export_snapshot(outJsonPath nil okFlag errMsg))
+	; Snapshot Allegro command table before load
+	cmdBefore = if(isCallable('axlCmdList) then car(errset(axlCmdList() t)) else nil)
+
+	; Temporarily hook axlCmdRegister (not write-protected in Allegro) so even
+	; encrypted .il / .ile files reveal their registered commands and ?cmdType
+	hookedCmdReg = nil
+	when(isCallable('axlCmdRegister) && isCallable('putd) && isCallable('getFnWriteProtect)
+		unless(getFnWriteProtect('axlCmdRegister)
+			let((curFn hookFn)
+				curFn = getd('axlCmdRegister)
+				hookFn = getd('boomflow_vf_hooked_cmd_register)
+				when(curFn && hookFn && curFn != hookFn
+					boomflow_vf_orig_cmd_reg = curFn
+					when(errset(putd('axlCmdRegister hookFn) t)
+						hookedCmdReg = t
+					)
+				)
+			)
+		)
 	)
 
-	when(stringp(entryFunc) && entryFunc != "" && entryFunc != "__top_level__"
-		fnSym = stringToSymbol(entryFunc)
-		if(getd(fnSym) then
+	okFlag = t
+	errMsg = ""
+	loadRet = boomflow_vf_load_file(filePath loadKind password)
+	loadErr = if(loadRet then nil else errset.errset)
+
+	; Always restore native axlCmdRegister immediately after load
+	when(hookedCmdReg && boundp('boomflow_vf_orig_cmd_reg) && boomflow_vf_orig_cmd_reg
+		errset(putd('axlCmdRegister boomflow_vf_orig_cmd_reg) t)
+	)
+
+	unless(loadRet
+		okFlag = nil
+		errStr = sprintf(nil "%L" loadErr)
+		pwdStatus = boomflow_vf_classify_password_error(errStr)
+		if(pwdStatus then
+			return(boomflow_vf_export_snapshot(outJsonPath nil nil errStr pwdStatus "password_required" ""))
+		else
+			errMsg = sprintf(nil "Load failed: %s" errStr)
+			return(boomflow_vf_export_snapshot(outJsonPath nil nil errMsg nil "error" ""))
+		)
+	)
+
+	; Capture any commands newly added to Allegro's command table (covers .cxt & edge cases)
+	when(isCallable('axlCmdList)
+		cmdAfter = car(errset(axlCmdList() t))
+		when(listp(cmdAfter)
+			foreach(entry cmdAfter
+				when(listp(entry) && stringp(car(entry)) && !member(entry cmdBefore)
+					boomflow_vf_record_cmd(car(entry) or(cadr(entry) "") "general")
+				)
+			)
+		)
+	)
+
+	cmds = reverse(st->registeredCmds)
+	openedDuringLoad = boomflow_vf_latest_open_form_id(st)
+
+	; 1. If load() itself already opened a virtual form and no explicit command was requested, done!
+	when(openedDuringLoad &&
+		 (!stringp(requestedCmd) || requestedCmd == "") &&
+		 (!stringp(requestedEntry) || requestedEntry == "" || requestedEntry == "__auto__" || requestedEntry == "__top_level__")
+		return(boomflow_vf_export_snapshot(outJsonPath openedDuringLoad t "" nil "virtual_form" ""))
+	)
+
+	; 2. Explicit top-level-only mode
+	when(requestedEntry == "__top_level__"
+		launchMode = if(openedDuringLoad then "virtual_form" else "executed")
+		return(boomflow_vf_export_snapshot(outJsonPath openedDuringLoad t "" nil launchMode ""))
+	)
+
+	; 3. Resolve which command/function to run (Virtual Allegro auto-resolution)
+	chosen = nil
+	targetCmd = ""
+	targetFn = ""
+	targetCmdType = "general"
+
+	cond(
+		; Explicit command clicked by user (e.g. from multi-command bar)
+		(stringp(requestedCmd) && requestedCmd != ""
+			chosen = or(boomflow_vf_find_cmd(cmds requestedCmd 'cmd)
+						boomflow_vf_find_allegro_cmd(requestedCmd)
+						list(requestedCmd or(requestedEntry "") "general"))
+		)
+		; Explicit entry function chosen
+		(stringp(requestedEntry) && requestedEntry != "" && requestedEntry != "__auto__"
+			chosen = or(boomflow_vf_find_cmd(cmds requestedEntry 'fn)
+						boomflow_vf_find_cmd(cmds requestedEntry 'cmd)
+						list("" requestedEntry "general"))
+		)
+		; Auto mode: exactly 1 command registered -> run it immediately!
+		(length(cmds) == 1
+			chosen = car(cmds)
+		)
+		; Auto mode: multiple commands registered
+		(length(cmds) > 1
+			; For plain-text virtual-form scripts where static analyzer found a clear primary UI command, auto-open it!
+			if(execMode != "native" && loadKind == "plain" && stringp(fallbackEntry) && fallbackEntry != "" && fallbackEntry != "__top_level__" then
+				chosen = or(boomflow_vf_find_cmd(cmds fallbackEntry 'fn)
+							boomflow_vf_find_cmd(cmds fallbackEntry 'cmd))
+				unless(chosen
+					return(boomflow_vf_export_snapshot(outJsonPath nil t "" nil "choose_command" ""))
+				)
+			else
+				return(boomflow_vf_export_snapshot(outJsonPath nil t "" nil "choose_command" ""))
+			)
+		)
+		; Auto mode: no axlCmdRegister commands -> try fallback command or zero-arg entry if defined
+		(t
+			when(stringp(fallbackEntry) && fallbackEntry != "" && fallbackEntry != "__top_level__"
+				chosen = boomflow_vf_find_allegro_cmd(fallbackEntry)
+				unless(chosen
+					fnSym = stringToSymbol(fallbackEntry)
+					when(getd(fnSym)
+						chosen = list("" fallbackEntry "general")
+					)
+				)
+			)
+		)
+	)
+
+	unless(chosen
+		launchMode = if(loadKind != "plain" then "native_allegro" else "executed")
+		return(boomflow_vf_export_snapshot(outJsonPath openedDuringLoad t "" nil launchMode ""))
+	)
+
+	targetCmd = or(car(chosen) "")
+	targetFn = or(cadr(chosen) "")
+	targetCmdType = or(caddr(chosen) "general")
+	launchedCommand = if(targetCmd != "" then targetCmd else targetFn)
+
+	; Use native Allegro command queue (axlShellPost) for:
+	;   - encrypted / .cxt scripts
+	;   - explicit native mode
+	;   - ?cmdType "interactive" commands (axlSelect / axlEnterPoint / right-click menus)
+	useNative = (execMode == "native") || (loadKind != "plain") || (lowerCase(targetCmdType) == "interactive")
+
+	if(useNative then
+		runRet = boomflow_vf_post_native_cmd(targetCmd targetFn)
+		if(runRet then
+			st->lastLaunchMode = "native_allegro"
+			st->lastNativeCmd = launchedCommand
+			boomflow_vf_record_notice("info" sprintf(nil "Dispatched '%s' to Allegro native command loop." launchedCommand))
+			return(boomflow_vf_export_snapshot(outJsonPath nil t "" nil "native_allegro" launchedCommand))
+		else
+			okFlag = nil
+			errMsg = sprintf(nil "Failed to invoke '%s' in Allegro: %L" launchedCommand errset.errset)
+			return(boomflow_vf_export_snapshot(outJsonPath nil nil errMsg nil "error" launchedCommand))
+		)
+	else
+		fnSym = if(targetFn != "" then stringToSymbol(targetFn) else nil)
+		if(fnSym && getd(fnSym) then
 			runRet = errset(funcall(fnSym) t)
 			unless(runRet
 				okFlag = nil
-				errMsg = sprintf(nil "Entry '%s' failed: %L" entryFunc errset.errset)
+				errMsg = sprintf(nil "Entry '%s' failed: %L" launchedCommand errset.errset)
 			)
 		else
-			okFlag = nil
-			errMsg = sprintf(nil "Entry function '%s' is not defined after loading script." entryFunc)
+			if(targetCmd != "" then
+				runRet = boomflow_vf_post_native_cmd(targetCmd "")
+				if(runRet then
+					st->lastLaunchMode = "native_allegro"
+					st->lastNativeCmd = targetCmd
+					return(boomflow_vf_export_snapshot(outJsonPath nil t "" nil "native_allegro" targetCmd))
+				else
+					okFlag = nil
+					errMsg = sprintf(nil "Command '%s' failed to start in Allegro." targetCmd)
+				)
+			else
+				okFlag = nil
+				errMsg = sprintf(nil "Entry function '%s' is not defined after loading script." targetFn)
+			)
 		)
 	)
 
 	activeId = boomflow_vf_latest_open_form_id(st)
-	return(boomflow_vf_export_snapshot(outJsonPath activeId okFlag errMsg))
+	launchMode = cond(
+		(!okFlag "error")
+		(activeId "virtual_form")
+		(t "executed")
+	)
+	st->lastLaunchMode = launchMode
+	return(boomflow_vf_export_snapshot(outJsonPath activeId okFlag errMsg nil launchMode launchedCommand))
 )
 )
 
@@ -1448,32 +2001,53 @@ prog((st form cbRes okFlag errMsg nextActiveId)
 	when(form->doneState == 3 && !form->bf_closed
 		form->bf_closed = t
 		form->bf_displayed = nil
+		boomflow_vf_emit_form_event("closed" form)
+		boomflow_vf_release_form_sym(form)
 	)
 
 	nextActiveId = formId
 	when(form->bf_closed
 		let((other)
 			other = boomflow_vf_latest_open_form_id(st)
-			when(other
+			if(other then
 				nextActiveId = other
+			else
+				nextActiveId = nil
 			)
 		)
 	)
-	return(boomflow_vf_export_snapshot(outJsonPath nextActiveId okFlag errMsg))
+	let((snapPath)
+		snapPath = boomflow_vf_export_snapshot(outJsonPath nextActiveId okFlag errMsg)
+		when(form->bf_closed
+			boomflow_vf_prune_closed_forms(st)
+		)
+		return(snapPath)
+	)
+)
+)
+
+procedure( boomflow_vf_cleanup_session(@optional outJsonPath)
+let((st)
+	st = boomflow_vf_ensure_state()
+	boomflow_vf_purge_forms(st)
+	when(st->lastLaunchMode == "native_allegro" && isCallable('axlCancelEnterFun)
+		errset(axlCancelEnterFun() t)
+	)
+	st->registeredCmds = nil
+	st->notices = nil
+	st->lastError = nil
+	st->currentSourceDir = nil
+	st->depRewrites = makeTable('bfVfDepRewrites nil)
+	st->lastLaunchMode = nil
+	st->lastNativeCmd = nil
+	if(stringp(outJsonPath) && outJsonPath != "" then
+		boomflow_vf_export_snapshot(outJsonPath nil t "")
+	else
+		t
+	)
 )
 )
 
 procedure( boomflow_vf_close_all(outJsonPath)
-let((st fid form)
-	st = boomflow_vf_ensure_state()
-	foreach(fid st->formOrder
-		form = st->forms[fid]
-		when(boomflow_vf_is_vform(form)
-			form->bf_closed = t
-			form->bf_displayed = nil
-		)
-	)
-	st->formOrder = nil
-	boomflow_vf_export_snapshot(outJsonPath nil t "")
-)
+	boomflow_vf_cleanup_session(outJsonPath)
 )

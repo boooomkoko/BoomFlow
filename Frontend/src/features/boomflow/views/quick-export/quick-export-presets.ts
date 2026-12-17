@@ -429,7 +429,7 @@ export function buildPlannedFilms(
     layers: [...optOutline]
   });
 
-  const fabActive = config.fabDrawing.enabled || Boolean(context?.subclasses.hasFabDrawing);
+  const fabActive = config.fabDrawing.enabled;
   const fabDrillLayers: string[] = fabActive
     ? [
         ...(config.fabDrawing.includeCrossSectionChart

@@ -2,6 +2,10 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+    },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -20,9 +24,39 @@ use crate::{
 
 const REGISTRY_FILE: &str = "registry.json";
 const SKILL_HOST_TOOL_NAME: &str = "skill_host";
-const SKILL_HOST_REQUIRED_VERSION: i32 = 4;
-const SKILL_ANALYZER_VERSION: u32 = 2;
+const SKILL_HOST_REQUIRED_VERSION: i32 = 7;
+const SKILL_ANALYZER_VERSION: u32 = 4;
 const SKILL_HOST_TIMEOUT_MS: u64 = 45_000;
+const SKILL_CLEANUP_TIMEOUT_MS: u64 = 5_000;
+
+static SESSION_PASSWORDS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+static SKILL_LIFECYCLE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static ACTIVE_SKILL_SESSION: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static SHUTDOWN_CLEANUP_REGISTERED: AtomicBool = AtomicBool::new(false);
+
+fn session_passwords() -> &'static Mutex<HashMap<String, String>> {
+    SESSION_PASSWORDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn skill_lifecycle_lock() -> &'static Mutex<()> {
+    SKILL_LIFECYCLE_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn active_skill_session() -> &'static Mutex<Option<String>> {
+    ACTIVE_SKILL_SESSION.get_or_init(|| Mutex::new(None))
+}
+
+fn default_cmd_type() -> String {
+    "general".to_string()
+}
+
+fn default_file_kind() -> String {
+    "plain".to_string()
+}
+
+fn default_preferred_exec_mode() -> String {
+    "auto".to_string()
+}
 
 /// Allegro SKILL built-ins intercepted and rewritten to BoomFlow virtual form proxies.
 /// Any other `axlForm*` call not listed here is automatically routed through
@@ -72,6 +106,8 @@ const REWRITABLE_SKILL_FUNCTIONS: &[&str] = &[
     "axlFormSetActiveField",
     "axlFormInvalidate",
     "axlFormRefresh",
+    "axlUIWPrint",
+    "axlUIWClose",
 ];
 
 // =============================================================================
@@ -83,6 +119,8 @@ const REWRITABLE_SKILL_FUNCTIONS: &[&str] = &[
 pub struct SkillCommandEntry {
     pub command: String,
     pub function: String,
+    #[serde(default = "default_cmd_type")]
+    pub cmd_type: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +134,14 @@ pub struct CustomSkillEntry {
     pub source_dir: String,
     pub stored_path: String,
     pub rewritten_path: String,
+    #[serde(default = "default_file_kind")]
+    pub file_kind: String,
+    #[serde(default)]
+    pub is_interactive: bool,
+    #[serde(default)]
+    pub has_saved_password: bool,
+    #[serde(default = "default_preferred_exec_mode")]
+    pub preferred_exec_mode: String,
     pub detected_commands: Vec<SkillCommandEntry>,
     pub detected_procedures: Vec<String>,
     #[serde(default)]
@@ -125,6 +171,7 @@ pub struct CustomSkillImportPayload {
     pub file_path: Option<String>,
     pub file_name: Option<String>,
     pub content: Option<String>,
+    pub content_base64: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
 }
@@ -142,6 +189,8 @@ pub struct CustomSkillUpdateMetaPayload {
     pub name: Option<String>,
     pub description: Option<String>,
     pub entry_function: Option<String>,
+    pub preferred_exec_mode: Option<String>,
+    pub clear_saved_password: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,6 +198,10 @@ pub struct CustomSkillUpdateMetaPayload {
 pub struct CustomSkillLaunchPayload {
     pub skill_id: String,
     pub entry_function: Option<String>,
+    pub command: Option<String>,
+    pub password: Option<String>,
+    pub remember_password: Option<bool>,
+    pub exec_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -171,10 +224,17 @@ pub struct CustomSkillCloseFormPayload {
     pub list_selections: Option<HashMap<String, Vec<String>>>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomSkillCleanupPayload {
+    pub skill_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomSkillSourceView {
     pub skill_id: String,
+    pub file_kind: String,
     pub original_source: String,
     pub rewritten_source: String,
     pub rewritten_call_count: usize,
@@ -293,6 +353,9 @@ pub struct SkillHostNotice {
 pub struct SkillHostResponse {
     pub ok: bool,
     pub error: Option<String>,
+    pub password_status: Option<String>,
+    pub launch_mode: Option<String>,
+    pub launched_command: Option<String>,
     pub elapsed_ms: u64,
     pub active_form_id: Option<String>,
     pub forms: Vec<VirtualFormInstance>,
@@ -338,6 +401,12 @@ struct RawSnapshotForm {
 struct RawHostSnapshot {
     ok: bool,
     error: Option<String>,
+    #[serde(default)]
+    password_status: Option<String>,
+    #[serde(default)]
+    launch_mode: Option<String>,
+    #[serde(default)]
+    launched_command: Option<String>,
     active_form_id: Option<String>,
     #[serde(default)]
     registered_commands: Vec<SkillCommandEntry>,
@@ -460,6 +529,221 @@ fn encode_ansi_acp(text: &str) -> Option<Vec<u8>> {
     Some(text.as_bytes().to_vec())
 }
 
+fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, String> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.len() % 4 != 0 {
+        return Err("Invalid base64 payload length.".to_string());
+    }
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks_exact(4) {
+        let a = val(chunk[0]).ok_or_else(|| "Invalid base64 character.".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "Invalid base64 character.".to_string())?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2]).ok_or_else(|| "Invalid base64 character.".to_string())?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3]).ok_or_else(|| "Invalid base64 character.".to_string())?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub fn detect_skill_file_kind(bytes: &[u8], file_name: &str) -> &'static str {
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "cxt" {
+        return "context";
+    }
+    if matches!(ext.as_str(), "ile" | "eil") {
+        return "encrypted";
+    }
+    // Cadence encrypt() outputs binary ciphertext starting with 0x02 (STX)
+    if bytes.first() == Some(&0x02) {
+        return "encrypted";
+    }
+    let sample = &bytes[..bytes.len().min(512)];
+    if sample.contains(&0x00) {
+        return "encrypted";
+    }
+    let ctrl_count = sample
+        .iter()
+        .filter(|&&b| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C))
+        .count();
+    if ctrl_count >= 4 {
+        return "encrypted";
+    }
+    "plain"
+}
+
+#[cfg(windows)]
+mod win_dpapi {
+    use std::ptr;
+
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            p_data_in: *const DataBlob,
+            sz_data_descr: *const u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut std::ffi::c_void,
+            p_prompt_struct: *mut std::ffi::c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+
+        fn CryptUnprotectData(
+            p_data_in: *const DataBlob,
+            ppsz_data_descr: *mut *mut u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut std::ffi::c_void,
+            p_prompt_struct: *mut std::ffi::c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(h_mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+
+    pub fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+        let mut input = plain.to_vec();
+        let in_blob = DataBlob {
+            cb_data: u32::try_from(input.len()).ok()?,
+            pb_data: input.as_mut_ptr(),
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptProtectData(
+                &in_blob,
+                ptr::null(),
+                ptr::null(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pb_data.is_null() {
+            return None;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+        let result = slice.to_vec();
+        unsafe {
+            LocalFree(out_blob.pb_data.cast());
+        }
+        Some(result)
+    }
+
+    pub fn unprotect(cipher: &[u8]) -> Option<Vec<u8>> {
+        let mut input = cipher.to_vec();
+        let in_blob = DataBlob {
+            cb_data: u32::try_from(input.len()).ok()?,
+            pb_data: input.as_mut_ptr(),
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptUnprotectData(
+                &in_blob,
+                ptr::null_mut(),
+                ptr::null(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pb_data.is_null() {
+            return None;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+        let result = slice.to_vec();
+        unsafe {
+            LocalFree(out_blob.pb_data.cast());
+        }
+        Some(result)
+    }
+}
+
+fn secret_password_path(skill_dir: &Path) -> PathBuf {
+    skill_dir.join("secret.dpapi")
+}
+
+fn save_persisted_password(skill_dir: &Path, password: &str) -> bool {
+    #[cfg(windows)]
+    {
+        if let Some(protected) = win_dpapi::protect(password.as_bytes()) {
+            return fs::write(secret_password_path(skill_dir), protected).is_ok();
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (skill_dir, password);
+        false
+    }
+}
+
+fn load_persisted_password(skill_dir: &Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let path = secret_password_path(skill_dir);
+        let bytes = fs::read(&path).ok()?;
+        let plain = win_dpapi::unprotect(&bytes)?;
+        String::from_utf8(plain).ok().filter(|s| !s.is_empty())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = skill_dir;
+        None
+    }
+}
+
+fn clear_persisted_password(skill_dir: &Path) {
+    let path = secret_password_path(skill_dir);
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn has_persisted_password(skill_dir: &Path) -> bool {
+    secret_password_path(skill_dir).is_file()
+}
+
 fn decode_text_bytes(raw: &[u8]) -> (String, bool) {
     let bytes = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
     if let Ok(utf8) = std::str::from_utf8(bytes) {
@@ -479,17 +763,6 @@ fn read_text_auto_encoding(path: &Path) -> CommandResult<String> {
         )
     })?;
     Ok(decode_text_bytes(&bytes).0)
-}
-
-fn read_text_with_encoding_flag(path: &Path) -> CommandResult<(String, bool)> {
-    let bytes = fs::read(path).map_err(|error| {
-        CommandError::new(
-            "FILE_READ_FAILED",
-            "Failed to read file.",
-            format!("{}: {}", path.display(), error),
-        )
-    })?;
-    Ok(decode_text_bytes(&bytes))
 }
 
 fn write_skill_for_allegro(path: &Path, text: &str, source_was_utf8: bool) -> CommandResult<()> {
@@ -580,6 +853,7 @@ pub struct SkillAnalysisResult {
     pub rewritten_source: String,
     pub rewritten_call_count: usize,
     pub has_form_calls: bool,
+    pub is_interactive: bool,
     pub detected_commands: Vec<SkillCommandEntry>,
     pub detected_procedures: Vec<String>,
     pub callable_procedures: Vec<String>,
@@ -598,6 +872,7 @@ fn is_skill_ident_char(ch: char) -> bool {
 /// Lexer-aware SKILL rewriter: replaces calls to intercepted `axlForm*` and
 /// `axlCmdRegister` with `bf_vf_*` proxies while keeping strings, comments,
 /// quoted symbols, and property accesses (`->`) untouched.
+#[cfg(test)]
 pub fn rewrite_and_analyze_skill(source: &str) -> SkillAnalysisResult {
     rewrite_and_analyze_skill_with_hint(source, "")
 }
@@ -707,9 +982,22 @@ pub fn rewrite_and_analyze_skill_with_hint(source: &str, file_name_hint: &str) -
                     out.push_str("bf_vf_");
                     out.push_str(&ident);
                     rewritten_call_count += 1;
-                } else if ident.starts_with("axlForm") && ident.len() > 7 {
-                    // Catch-all compatibility shim for any other Allegro axlForm* function
-                    has_form_calls = true;
+                } else if (ident == "load" || ident == "loadi")
+                    && (is_c_call
+                        || (is_lisp_call
+                            && next_sig != Some(')')
+                            && prev_two_chars != (Some('('), Some('('))))
+                {
+                    // Proxy plain-text sibling load()/loadi() calls so helper .il forms are hosted too
+                    out.push_str("bf_vf_");
+                    out.push_str(&ident);
+                } else if (ident.starts_with("axlForm") && ident.len() > 7)
+                    || (ident.starts_with("axlUIW") && ident.len() > 6)
+                {
+                    // Catch-all compatibility shim for any other Allegro axlForm* / axlUIW* function
+                    if ident.starts_with("axlForm") {
+                        has_form_calls = true;
+                    }
                     rewritten_call_count += 1;
                     if is_c_call {
                         // Rewrite `axlFormFoo(a b)` -> `bf_vf_call_unknown('axlFormFoo a b)`
@@ -776,17 +1064,31 @@ pub fn rewrite_and_analyze_skill_with_hint(source: &str, file_name_hint: &str) -
         &proc_infos,
     );
     let risk_warnings = extract_risk_warnings(&code_only);
+    let is_interactive = !has_form_calls
+        && (detected_commands
+            .iter()
+            .any(|c| c.cmd_type.eq_ignore_ascii_case("interactive"))
+            || has_interactive_allegro_calls(&code_only));
 
     SkillAnalysisResult {
         rewritten_source: out,
         rewritten_call_count,
         has_form_calls,
+        is_interactive,
         detected_commands,
         detected_procedures,
         callable_procedures,
         recommended_entry,
         risk_warnings,
     }
+}
+
+fn has_interactive_allegro_calls(code: &str) -> bool {
+    let re = Regex::new(
+        r"\b(?:axlSelect|axlSingleSelectPoint|axlSingleSelectBox|axlEnterPoint|axlEnterBox|axlEnterEvent|axlUIPrompt|axlUIYesNo|axlUIYesNoCancel|axlUIConfirm|axlUIMultipleChoice|axlUIPopupSet|axlUIGetFile)\b",
+    )
+    .expect("valid interactive regex");
+    re.is_match(code)
 }
 
 #[derive(Debug, Clone)]
@@ -873,16 +1175,36 @@ fn extract_registered_commands(code: &str) -> Vec<SkillCommandEntry> {
         r#"(?s)(?:\(\s*axlCmdRegister\s+|axlCmdRegister\s*\(\s*)"([^"]+)"\s+(?:['`"]|\(\s*quote\s+)?([A-Za-z_][A-Za-z0-9_?\-]*)(?:["\s\)]|$)"#,
     )
     .expect("valid axlCmdRegister regex");
+    let re_cmd_type =
+        Regex::new(r#"(?i)\?cmdType\s+"([^"]+)""#).expect("valid cmdType regex");
 
     for caps in re.captures_iter(code) {
+        let whole = match caps.get(0) {
+            Some(m) => m,
+            None => continue,
+        };
         let cmd = caps.get(1).map(|m| m.as_str()).unwrap_or("").trim();
         let func = caps.get(2).map(|m| m.as_str()).unwrap_or("").trim();
         if !cmd.is_empty() && !func.is_empty() {
+            let open_pos = code[whole.start()..whole.end()]
+                .find('(')
+                .map(|rel| whole.start() + rel)
+                .unwrap_or(whole.start());
+            let expr_end = find_matching_paren_end(code, open_pos);
+            let expr_slice = &code[whole.start()..expr_end];
+            let cmd_type = re_cmd_type
+                .captures(expr_slice)
+                .and_then(|c| c.get(1))
+                .map(|m| m.as_str().trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(default_cmd_type);
+
             let key = format!("{}::{}", cmd.to_lowercase(), func.to_lowercase());
             if seen.insert(key) {
                 results.push(SkillCommandEntry {
                     command: cmd.to_string(),
                     function: func.to_string(),
+                    cmd_type,
                 });
             }
         }
@@ -1419,7 +1741,11 @@ pub fn parse_allegro_form(raw_text: &str) -> VirtualFormSchema {
                         item.kind = "checkbox".to_string();
                         item.raw_type = "CHECKLIST".to_string();
                     }
-                    item.width = (item.label.chars().count() as i32 + 5).max(12);
+                    item.width = if item.label.trim().is_empty() {
+                        3
+                    } else {
+                        (item.label.chars().count() as i32 + 5).max(8)
+                    };
                     item.height = 2;
                 }
                 "ENUMSET" => {
@@ -1704,6 +2030,239 @@ pub fn parse_allegro_form(raw_text: &str) -> VirtualFormSchema {
     }
 }
 
+#[derive(Debug, Clone)]
+enum FprintfArg {
+    Literal(String),
+    Dynamic,
+}
+
+fn unescape_skill_string_literal(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => {}
+                Some('t') => out.push(' '),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some(other) => out.push(other),
+                None => {}
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Strip trailing SKILL line comments (`;...`) outside double-quoted string literals.
+fn strip_skill_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut in_str = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+            i += 1;
+            continue;
+        }
+        if b == b';' {
+            return &line[..i];
+        }
+        i += 1;
+    }
+    line
+}
+
+/// Tokenizes top-level SKILL arguments after `fprintf(port ` or `(fprintf port `.
+fn parse_fprintf_call_on_line(line: &str) -> Option<(String, Vec<FprintfArg>)> {
+    let clean = strip_skill_line_comment(line).trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let lower = clean.to_ascii_lowercase();
+    let fp_idx = lower.find("fprintf")?;
+    let after_fp = &clean[fp_idx + "fprintf".len()..];
+    let after_trimmed = after_fp.trim_start();
+
+    // Locate the argument slice inside `fprintf(...)` or `(fprintf ...)`
+    let args_slice = if let Some(rest) = after_trimmed.strip_prefix('(') {
+        rest.trim_end().trim_end_matches(')').trim()
+    } else if clean[..fp_idx].trim_end().ends_with('(') {
+        after_trimmed.trim_end().trim_end_matches(')').trim()
+    } else {
+        return None;
+    };
+
+    // Tokenize arguments: [port, fmt_string, arg1, arg2, ...]
+    let chars: Vec<char> = args_slice.chars().collect();
+    let len = chars.len();
+    let mut i = 0usize;
+    let mut raw_tokens: Vec<(bool, String)> = Vec::new(); // (is_string, text)
+
+    while i < len {
+        while i < len && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= len {
+            break;
+        }
+        if chars[i] == '"' {
+            i += 1;
+            let mut buf = String::new();
+            while i < len {
+                let c = chars[i];
+                i += 1;
+                if c == '\\' && i < len {
+                    buf.push('\\');
+                    buf.push(chars[i]);
+                    i += 1;
+                    continue;
+                }
+                if c == '"' {
+                    break;
+                }
+                buf.push(c);
+            }
+            raw_tokens.push((true, unescape_skill_string_literal(&buf)));
+        } else if chars[i] == '(' {
+            // Skip balanced parenthesized expression (dynamic arg or port expr)
+            let start = i;
+            let mut depth = 0i32;
+            let mut in_s = false;
+            while i < len {
+                let c = chars[i];
+                if in_s {
+                    if c == '\\' && i + 1 < len {
+                        i += 2;
+                        continue;
+                    }
+                    if c == '"' {
+                        in_s = false;
+                    }
+                    i += 1;
+                    continue;
+                }
+                match c {
+                    '"' => in_s = true,
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth <= 0 {
+                            i += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            let expr: String = chars[start..i].iter().collect();
+            raw_tokens.push((false, expr));
+        } else {
+            let start = i;
+            while i < len && !chars[i].is_whitespace() && chars[i] != ')' && chars[i] != '(' {
+                i += 1;
+            }
+            let tok: String = chars[start..i].iter().collect();
+            if !tok.is_empty() {
+                raw_tokens.push((false, tok));
+            }
+            if i < len && chars[i] == ')' {
+                break;
+            }
+        }
+    }
+
+    // Need at least [port, format_string]
+    if raw_tokens.len() < 2 || !raw_tokens[1].0 {
+        return None;
+    }
+    let fmt = raw_tokens[1].1.clone();
+    let mut args = Vec::new();
+    for (is_str, text) in raw_tokens.into_iter().skip(2) {
+        if is_str {
+            args.push(FprintfArg::Literal(text));
+        } else if text.parse::<f64>().is_ok() {
+            args.push(FprintfArg::Literal(text));
+        } else {
+            args.push(FprintfArg::Dynamic);
+        }
+    }
+    Some((fmt, args))
+}
+
+fn expand_fprintf_format(fmt: &str, args: &[FprintfArg]) -> (String, bool) {
+    let chars: Vec<char> = fmt.chars().collect();
+    let len = chars.len();
+    let mut i = 0usize;
+    let mut arg_idx = 0usize;
+    let mut out = String::with_capacity(fmt.len() + 16);
+    let mut had_unresolved = false;
+
+    while i < len {
+        if chars[i] == '%' && i + 1 < len {
+            if chars[i + 1] == '%' {
+                out.push('%');
+                i += 2;
+                continue;
+            }
+            // Scan printf conversion specifier: %[flags][width][.prec][len]<spec>
+            let mut j = i + 1;
+            while j < len && matches!(chars[j], '-' | '+' | ' ' | '#' | '0') {
+                j += 1;
+            }
+            while j < len && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j < len && chars[j] == '.' {
+                j += 1;
+                while j < len && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+            }
+            while j < len && matches!(chars[j], 'h' | 'l' | 'L') {
+                j += 1;
+            }
+            if j < len
+                && matches!(
+                    chars[j],
+                    's' | 'S' | 'd' | 'D' | 'i' | 'u' | 'x' | 'X' | 'o' | 'f' | 'F' | 'g' | 'G' | 'e' | 'E' | 'c' | 'L'
+                )
+            {
+                match args.get(arg_idx) {
+                    Some(FprintfArg::Literal(val)) => out.push_str(val),
+                    _ => {
+                        had_unresolved = true;
+                        let spec: String = chars[i..=j].iter().collect();
+                        out.push_str(&spec);
+                    }
+                }
+                arg_idx += 1;
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    (out, had_unresolved)
+}
+
 /// Best-effort static `.form` extraction for offline UI preview (when Allegro is not connected).
 fn try_extract_static_form_text(skill_source: &str, source_dir: &str) -> Option<String> {
     // 1. Look for referenced `.form` filenames in the source directory
@@ -1726,6 +2285,7 @@ fn try_extract_static_form_text(skill_source: &str, source_dir: &str) -> Option<
     // 2. Try extracting inline `fprintf(port "...")` lines between FILE_TYPE=FORM_DEFN and ENDFORM
     let mut lines = Vec::new();
     let mut capturing = false;
+    let mut unresolved_count = 0usize;
     let re_quoted = Regex::new(r#""((?:\\.|[^"\\])*)""#).ok()?;
     for line in skill_source.lines() {
         let trimmed = line.trim();
@@ -1736,17 +2296,19 @@ fn try_extract_static_form_text(skill_source: &str, source_dir: &str) -> Option<
             capturing = true;
         }
         if capturing {
-            // Collect quoted string literals on this line
-            for caps in re_quoted.captures_iter(line) {
-                if let Some(m) = caps.get(1) {
-                    let unescaped = m
-                        .as_str()
-                        .replace("\\n", "\n")
-                        .replace("\\r", "")
-                        .replace("\\t", " ")
-                        .replace("\\\"", "\"")
-                        .replace("\\\\", "\\");
-                    lines.push(unescaped);
+            if let Some((fmt, args)) = parse_fprintf_call_on_line(line) {
+                let (expanded, had_unresolved) = expand_fprintf_format(&fmt, &args);
+                if had_unresolved {
+                    unresolved_count += 1;
+                }
+                lines.push(expanded);
+            } else {
+                // Non-fprintf line: collect quoted literals on the comment-stripped line
+                let clean = strip_skill_line_comment(line);
+                for caps in re_quoted.captures_iter(clean) {
+                    if let Some(m) = caps.get(1) {
+                        lines.push(unescape_skill_string_literal(m.as_str()));
+                    }
                 }
             }
             if line.contains("ENDFORM") {
@@ -1755,10 +2317,21 @@ fn try_extract_static_form_text(skill_source: &str, source_dir: &str) -> Option<
         }
     }
     if lines.is_empty() {
-        None
-    } else {
-        Some(lines.join("\n"))
+        return None;
     }
+
+    let assembled = lines.join("\n");
+    // Never render a broken static preview full of unexpanded `%s` / `%d` placeholders
+    if unresolved_count > 0 {
+        let re_broken_directive = Regex::new(
+            r"(?im)^\s*(?:HEADER|FIELD|FLOC|FSIZE|PORT|MENUBUTTON|CHECKLIST|TEXT|GROUP|TAB)\b.*%[sdif]",
+        )
+        .ok()?;
+        if re_broken_directive.is_match(&assembled) {
+            return None;
+        }
+    }
+    Some(assembled)
 }
 
 // =============================================================================
@@ -2347,6 +2920,9 @@ fn parse_host_snapshot(snapshot_path: &Path, elapsed_ms: u64) -> CommandResult<S
     Ok(SkillHostResponse {
         ok: snapshot.ok,
         error: snapshot.error,
+        password_status: snapshot.password_status,
+        launch_mode: snapshot.launch_mode,
+        launched_command: snapshot.launched_command,
         elapsed_ms,
         active_form_id: snapshot.active_form_id,
         forms,
@@ -2368,18 +2944,155 @@ fn execute_skill_host_expression(
     let load_lit = bridge::to_skill_path_literal(&host_path.to_string_lossy());
     // Auto hot-reload skill_host.il if running Allegro session has an older host version
     let wrapped = format!(
-        "progn(unless(and(boundp('boomflow_vf_host_version) boomflow_vf_host_version == {SKILL_HOST_REQUIRED_VERSION} getd('boomflow_vf_launch) getd('bf_vf_call_unknown)) boomflow_load_skill_file({load_lit})) {expression})"
+        "progn(unless(and(boundp('boomflow_vf_host_version) boomflow_vf_host_version == {SKILL_HOST_REQUIRED_VERSION} getd('boomflow_vf_launch) getd('bf_vf_call_unknown) getd('bf_vf_load) getd('bf_vf_axlUIWPrint) getd('boomflow_vf_cleanup_session)) boomflow_load_skill_file({load_lit})) {expression})"
     );
     bridge::allegro_expression(app, &wrapped, SKILL_HOST_TIMEOUT_MS)
 }
 
-fn save_imported_skill(
+fn sweep_runtime_temp_files(app: &AppHandle) {
+    let Ok(dir) = runtime_io_dir(app) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+fn cleanup_allegro_session_best_effort(app: &AppHandle, expected_skill_id: Option<&str>) {
+    let _guard = skill_lifecycle_lock().lock();
+    let should_run_allegro = {
+        let Ok(mut active) = active_skill_session().lock() else {
+            return;
+        };
+        match (expected_skill_id, active.as_deref()) {
+            (Some(exp), Some(cur)) if cur != exp => {
+                // A newer custom SKILL has already taken ownership of Allegro; skip stale cleanup!
+                return;
+            }
+            (Some(_), None) => {
+                // Already cleaned up
+                false
+            }
+            _ => {
+                *active = None;
+                true
+            }
+        }
+    };
+
+    if should_run_allegro {
+        let current_settings = settings::read_settings(app);
+        if bridge::get_bridge_status(&current_settings).bridge_ready {
+            let cleanup_expr = "when(getd('boomflow_vf_cleanup_session) boomflow_vf_cleanup_session())";
+            let _ = bridge::allegro_expression(app, cleanup_expr, SKILL_CLEANUP_TIMEOUT_MS);
+        }
+        let _ = app.emit("custom-skill:scope-disposed", serde_json::json!({ "all": true }));
+    }
+
+    sweep_runtime_temp_files(app);
+}
+
+/// Scans a plain-text script for sibling `load("...")` / `loadi("...")` references
+/// inside `source_dir`, rewrites plain-text sibling `.il` files into `skill_dir/deps`,
+/// and returns `(lookup_key, rewritten_path)` pairs for `boomflow_vf_register_dep`.
+fn prepare_sibling_dep_rewrites(
+    skill_dir: &Path,
+    source_dir: &str,
+    raw_source: &str,
+) -> Vec<(String, String)> {
+    let source_dir_trimmed = source_dir.trim();
+    if source_dir_trimmed.is_empty() {
+        return Vec::new();
+    }
+    let base_dir = Path::new(source_dir_trimmed);
+    if !base_dir.is_dir() {
+        return Vec::new();
+    }
+    let Ok(re_load) = Regex::new(r#"(?i)\b(?:load|loadi)\s*\(\s*"([^"\r\n]+)"|\(\s*(?:load|loadi)\s+"([^"\r\n]+)""#) else {
+        return Vec::new();
+    };
+    let deps_dir = skill_dir.join("deps");
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut pairs: Vec<(String, String)> = Vec::new();
+
+    for caps in re_load.captures_iter(raw_source) {
+        if visited.len() >= 16 {
+            break;
+        }
+        let raw_ref = caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .map(|m| m.as_str().trim())
+            .unwrap_or("");
+        if raw_ref.is_empty() {
+            continue;
+        }
+        let candidate = {
+            let p = PathBuf::from(raw_ref);
+            if p.is_absolute() && p.is_file() {
+                p
+            } else {
+                let rel = base_dir.join(raw_ref);
+                if rel.is_file() {
+                    rel
+                } else {
+                    let with_ext = base_dir.join(format!("{raw_ref}.il"));
+                    if with_ext.is_file() {
+                        with_ext
+                    } else {
+                        continue;
+                    }
+                }
+            }
+        };
+        let canon_key = candidate.to_string_lossy().replace('\\', "/").to_lowercase();
+        if !visited.insert(canon_key) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&candidate) else {
+            continue;
+        };
+        let fname = candidate
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("dep.il");
+        if detect_skill_file_kind(&bytes, fname) != "plain" {
+            continue;
+        }
+        let (text, was_utf8) = decode_text_bytes(&bytes);
+        let analysis = rewrite_and_analyze_skill_with_hint(&text, fname);
+        if analysis.rewritten_call_count == 0 {
+            continue;
+        }
+        if fs::create_dir_all(&deps_dir).is_err() {
+            continue;
+        }
+        let safe_stem: String = fname
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .collect();
+        let dep_out = deps_dir.join(format!("dep_{}_{safe_stem}.il", visited.len()));
+        if write_skill_for_allegro(&dep_out, &analysis.rewritten_source, was_utf8).is_ok() {
+            let out_str = dep_out.to_string_lossy().to_string();
+            pairs.push((raw_ref.to_string(), out_str.clone()));
+            pairs.push((candidate.to_string_lossy().to_string(), out_str));
+        }
+    }
+    pairs
+}
+
+fn save_imported_skill_bytes(
     app: &AppHandle,
     original_file_name: String,
     original_path: String,
     source_dir: String,
-    raw_source: String,
-    source_was_utf8: bool,
+    raw_bytes: Vec<u8>,
     custom_name: Option<String>,
     custom_desc: Option<String>,
     is_demo: bool,
@@ -2394,12 +3107,33 @@ fn save_imported_skill(
         )
     })?;
 
-    let analysis = rewrite_and_analyze_skill_with_hint(&raw_source, &original_file_name);
-    let stored_path = skill_dir.join("original.il");
-    let rewritten_path = skill_dir.join("hosted.il");
+    let file_kind = detect_skill_file_kind(&raw_bytes, &original_file_name).to_string();
+    let stored_name = if file_kind == "context" {
+        "original.cxt"
+    } else {
+        "original.il"
+    };
+    let stored_path = skill_dir.join(stored_name);
 
-    write_skill_for_allegro(&stored_path, &raw_source, source_was_utf8)?;
-    write_skill_for_allegro(&rewritten_path, &analysis.rewritten_source, source_was_utf8)?;
+    // Always store raw original bytes verbatim — never corrupt encrypted binary or GBK bytes!
+    fs::write(&stored_path, &raw_bytes).map_err(|error| {
+        CommandError::new(
+            "CUSTOM_SKILL_WRITE_FAILED",
+            "Failed to write original SKILL file.",
+            format!("{}: {}", stored_path.display(), error),
+        )
+    })?;
+
+    let (rewritten_path, analysis_opt) = if file_kind == "plain" {
+        let (raw_source, source_was_utf8) = decode_text_bytes(&raw_bytes);
+        let analysis = rewrite_and_analyze_skill_with_hint(&raw_source, &original_file_name);
+        let rw_path = skill_dir.join("hosted.il");
+        write_skill_for_allegro(&rw_path, &analysis.rewritten_source, source_was_utf8)?;
+        (rw_path, Some(analysis))
+    } else {
+        // Encrypted .il/.ile/.eil and compiled .cxt run directly from untouched original bytes
+        (stored_path.clone(), None)
+    };
 
     let stem = Path::new(&original_file_name)
         .file_stem()
@@ -2421,7 +3155,39 @@ fn save_imported_skill(
             }
         });
 
-    let entry_function = analysis.recommended_entry;
+    let (
+        detected_commands,
+        detected_procedures,
+        callable_procedures,
+        entry_function,
+        has_form_calls,
+        is_interactive,
+        rewritten_call_count,
+        risk_warnings,
+    ) = if let Some(analysis) = analysis_opt {
+        (
+            analysis.detected_commands,
+            analysis.detected_procedures,
+            analysis.callable_procedures,
+            analysis.recommended_entry,
+            analysis.has_form_calls,
+            analysis.is_interactive,
+            analysis.rewritten_call_count,
+            analysis.risk_warnings,
+        )
+    } else {
+        (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            "__auto__".to_string(),
+            false,
+            false,
+            0,
+            Vec::new(),
+        )
+    };
+
     let now = now_unix_ms();
 
     let entry = CustomSkillEntry {
@@ -2433,15 +3199,19 @@ fn save_imported_skill(
         source_dir,
         stored_path: stored_path.to_string_lossy().to_string(),
         rewritten_path: rewritten_path.to_string_lossy().to_string(),
-        detected_commands: analysis.detected_commands,
-        detected_procedures: analysis.detected_procedures,
-        callable_procedures: analysis.callable_procedures,
+        file_kind,
+        is_interactive,
+        has_saved_password: false,
+        preferred_exec_mode: default_preferred_exec_mode(),
+        detected_commands,
+        detected_procedures,
+        callable_procedures,
         entry_function,
         entry_user_selected: false,
         analyzer_version: SKILL_ANALYZER_VERSION,
-        has_form_calls: analysis.has_form_calls,
-        rewritten_call_count: analysis.rewritten_call_count,
-        risk_warnings: analysis.risk_warnings,
+        has_form_calls,
+        rewritten_call_count,
+        risk_warnings,
         is_demo,
         created_at: now,
         updated_at: now,
@@ -2453,37 +3223,107 @@ fn save_imported_skill(
     Ok(entry)
 }
 
+/// Self-heal & re-analyze a single entry (e.g. heals encrypted `.il` files that were
+/// previously corrupted by v2's text re-encoding if `original_path` still exists on disk).
+fn reanalyze_entry_in_place(entry: &mut CustomSkillEntry) -> bool {
+    let stored = PathBuf::from(&entry.stored_path);
+    let skill_dir = stored.parent().map(Path::to_path_buf);
+
+    // Sync saved password flag from disk
+    if let Some(dir) = &skill_dir {
+        entry.has_saved_password = has_persisted_password(dir);
+    }
+
+    // If original_path still exists on disk and turns out to be encrypted/context,
+    // restore exact untouched binary bytes into stored_path automatically.
+    let orig_disk = Path::new(&entry.original_path);
+    if !entry.original_path.trim().is_empty() && orig_disk.is_file() {
+        if let Ok(orig_bytes) = fs::read(orig_disk) {
+            let disk_kind = detect_skill_file_kind(&orig_bytes, &entry.original_file_name);
+            if disk_kind != "plain" {
+                let _ = fs::write(&stored, &orig_bytes);
+                entry.file_kind = disk_kind.to_string();
+                entry.rewritten_path = entry.stored_path.clone();
+                entry.has_form_calls = false;
+                entry.is_interactive = false;
+                entry.rewritten_call_count = 0;
+                if !entry.entry_user_selected {
+                    entry.entry_function = "__auto__".to_string();
+                }
+                entry.analyzer_version = SKILL_ANALYZER_VERSION;
+                entry.updated_at = now_unix_ms();
+                return true;
+            }
+        }
+    }
+
+    if !stored.is_file() {
+        entry.analyzer_version = SKILL_ANALYZER_VERSION;
+        return true;
+    }
+
+    let Ok(stored_bytes) = fs::read(&stored) else {
+        entry.analyzer_version = SKILL_ANALYZER_VERSION;
+        return true;
+    };
+    let kind = detect_skill_file_kind(&stored_bytes, &entry.original_file_name);
+    entry.file_kind = kind.to_string();
+
+    if kind != "plain" {
+        entry.rewritten_path = entry.stored_path.clone();
+        entry.has_form_calls = false;
+        entry.is_interactive = false;
+        entry.rewritten_call_count = 0;
+        if !entry.entry_user_selected {
+            entry.entry_function = "__auto__".to_string();
+        }
+        entry.analyzer_version = SKILL_ANALYZER_VERSION;
+        entry.updated_at = now_unix_ms();
+        return true;
+    }
+
+    let (raw, was_utf8) = decode_text_bytes(&stored_bytes);
+    let analysis = rewrite_and_analyze_skill_with_hint(&raw, &entry.original_file_name);
+    let rw_path = if entry.rewritten_path == entry.stored_path {
+        skill_dir
+            .map(|d| d.join("hosted.il"))
+            .unwrap_or_else(|| PathBuf::from(&entry.rewritten_path))
+    } else {
+        PathBuf::from(&entry.rewritten_path)
+    };
+    let _ = write_skill_for_allegro(&rw_path, &analysis.rewritten_source, was_utf8);
+    entry.rewritten_path = rw_path.to_string_lossy().to_string();
+    entry.detected_commands = analysis.detected_commands;
+    entry.detected_procedures = analysis.detected_procedures;
+    entry.callable_procedures = analysis.callable_procedures;
+    entry.has_form_calls = analysis.has_form_calls;
+    entry.is_interactive = analysis.is_interactive;
+    entry.rewritten_call_count = analysis.rewritten_call_count;
+    entry.risk_warnings = analysis.risk_warnings;
+    if !entry.entry_user_selected {
+        entry.entry_function = analysis.recommended_entry;
+    }
+    entry.analyzer_version = SKILL_ANALYZER_VERSION;
+    entry.updated_at = now_unix_ms();
+    true
+}
+
 /// Automatically re-analyze already-imported skills when analyzer_version advances
-/// so previously mis-detected entry points (e.g. backquote `` `fn `` commands) are fixed seamlessly.
+/// so previously mis-detected entry points or encrypted .il files are healed seamlessly.
 fn refresh_outdated_entries(app: &AppHandle, registry: &mut CustomSkillRegistry) -> bool {
     let mut dirty = false;
     for entry in &mut registry.skills {
         if entry.analyzer_version >= SKILL_ANALYZER_VERSION {
-            continue;
-        }
-        if !Path::new(&entry.stored_path).is_file() {
-            entry.analyzer_version = SKILL_ANALYZER_VERSION;
-            dirty = true;
-            continue;
-        }
-        if let Ok((raw, was_utf8)) = read_text_with_encoding_flag(Path::new(&entry.stored_path)) {
-            let analysis = rewrite_and_analyze_skill_with_hint(&raw, &entry.original_file_name);
-            let _ = write_skill_for_allegro(
-                Path::new(&entry.rewritten_path),
-                &analysis.rewritten_source,
-                was_utf8,
-            );
-            entry.detected_commands = analysis.detected_commands;
-            entry.detected_procedures = analysis.detected_procedures;
-            entry.callable_procedures = analysis.callable_procedures;
-            entry.has_form_calls = analysis.has_form_calls;
-            entry.rewritten_call_count = analysis.rewritten_call_count;
-            entry.risk_warnings = analysis.risk_warnings;
-            if !entry.entry_user_selected {
-                entry.entry_function = analysis.recommended_entry;
+            if let Some(dir) = Path::new(&entry.stored_path).parent() {
+                let persisted = has_persisted_password(dir);
+                if entry.has_saved_password != persisted {
+                    entry.has_saved_password = persisted;
+                    dirty = true;
+                }
             }
-            entry.analyzer_version = SKILL_ANALYZER_VERSION;
-            entry.updated_at = now_unix_ms();
+            continue;
+        }
+        if reanalyze_entry_in_place(entry) {
             dirty = true;
         }
     }
@@ -2509,7 +3349,7 @@ pub fn custom_skill_import(
     app: AppHandle,
     payload: CustomSkillImportPayload,
 ) -> CommandResult<CustomSkillEntry> {
-    let (raw_source, source_was_utf8, file_name, original_path, source_dir) = if let Some(path_str) = payload
+    let (raw_bytes, file_name, original_path, source_dir) = if let Some(path_str) = payload
         .file_path
         .as_deref()
         .map(str::trim)
@@ -2519,23 +3359,17 @@ pub fn custom_skill_import(
         if !path.is_file() {
             return Err(CommandError::new(
                 "CUSTOM_SKILL_FILE_NOT_FOUND",
-                "Selected .il file does not exist.",
+                "Selected SKILL file does not exist.",
                 path_str.to_string(),
             ));
         }
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-        if matches!(ext.as_str(), "ile" | "eil" | "cxt") {
-            return Err(CommandError::new(
-                "CUSTOM_SKILL_ENCRYPTED_UNSUPPORTED",
-                "Encrypted SKILL files (.ile/.eil/.cxt) are not supported yet. Please upload a plain-text .il file.",
-                path_str.to_string(),
-            ));
-        }
-        let (content, was_utf8) = read_text_with_encoding_flag(&path)?;
+        let bytes = fs::read(&path).map_err(|error| {
+            CommandError::new(
+                "FILE_READ_FAILED",
+                "Failed to read SKILL file.",
+                format!("{}: {}", path.display(), error),
+            )
+        })?;
         let fname = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -2545,29 +3379,47 @@ pub fn custom_skill_import(
             .parent()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
-        (content, was_utf8, fname, path_str.to_string(), dir)
+        (bytes, fname, path_str.to_string(), dir)
+    } else if let Some(b64) = payload
+        .content_base64
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let bytes = decode_base64_bytes(b64).map_err(|detail| {
+            CommandError::new(
+                "CUSTOM_SKILL_DECODE_FAILED",
+                "Failed to decode uploaded SKILL file.",
+                detail,
+            )
+        })?;
+        let fname = payload
+            .file_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "uploaded_skill.il".to_string());
+        (bytes, fname, String::new(), String::new())
     } else if let Some(content) = payload.content.filter(|s| !s.trim().is_empty()) {
         let fname = payload
             .file_name
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "pasted_skill.il".to_string());
-        (content, true, fname, String::new(), String::new())
+        (content.into_bytes(), fname, String::new(), String::new())
     } else {
         return Err(CommandError::new(
             "CUSTOM_SKILL_INPUT_REQUIRED",
-            "Provide either a local .il file path or SKILL source content.",
+            "Provide either a local SKILL file path or file content.",
             String::new(),
         ));
     };
 
-    save_imported_skill(
+    save_imported_skill_bytes(
         &app,
         file_name,
         original_path,
         source_dir,
-        raw_source,
-        source_was_utf8,
+        raw_bytes,
         payload.name,
         payload.description,
         false,
@@ -2585,13 +3437,12 @@ pub fn custom_skill_import_demo(app: AppHandle) -> CommandResult<CustomSkillEntr
         return Ok(entry);
     }
 
-    save_imported_skill(
+    save_imported_skill_bytes(
         &app,
         DEMO_SKILL_FILE_NAME.to_string(),
         String::new(),
         String::new(),
-        DEMO_SKILL_SOURCE.to_string(),
-        true,
+        DEMO_SKILL_SOURCE.as_bytes().to_vec(),
         Some("Board Inspector & Quick Grid (Demo)".to_string()),
         Some("Built-in demo SKILL showcasing live Allegro board read, dynamic checkbox/popup/list callbacks, and grid control.".to_string()),
         true,
@@ -2600,6 +3451,9 @@ pub fn custom_skill_import_demo(app: AppHandle) -> CommandResult<CustomSkillEntr
 
 #[tauri::command]
 pub fn custom_skill_delete(app: AppHandle, payload: CustomSkillIdPayload) -> CommandResult<()> {
+    if let Ok(mut guard) = session_passwords().lock() {
+        guard.remove(&payload.skill_id);
+    }
     let mut registry = read_registry(&app);
     let before = registry.skills.len();
     registry.skills.retain(|item| item.id != payload.skill_id);
@@ -2638,8 +3492,29 @@ pub fn custom_skill_update_meta(
         item.description = desc.trim().to_string();
     }
     if let Some(entry) = payload.entry_function.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        item.entry_function = entry;
-        item.entry_user_selected = true;
+        if entry == "__auto__" {
+            item.entry_user_selected = false;
+            let _ = reanalyze_entry_in_place(item);
+        } else {
+            item.entry_function = entry;
+            item.entry_user_selected = true;
+        }
+    }
+    if let Some(mode) = payload
+        .preferred_exec_mode
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "auto" | "native"))
+    {
+        item.preferred_exec_mode = mode;
+    }
+    if payload.clear_saved_password == Some(true) {
+        if let Ok(mut guard) = session_passwords().lock() {
+            guard.remove(&item.id);
+        }
+        if let Some(dir) = Path::new(&item.stored_path).parent() {
+            clear_persisted_password(dir);
+        }
+        item.has_saved_password = false;
     }
     item.updated_at = now_unix_ms();
 
@@ -2653,7 +3528,8 @@ pub fn custom_skill_read_source(
     app: AppHandle,
     payload: CustomSkillIdPayload,
 ) -> CommandResult<CustomSkillSourceView> {
-    let registry = read_registry(&app);
+    let mut registry = read_registry(&app);
+    refresh_outdated_entries(&app, &mut registry);
     let entry = registry
         .skills
         .into_iter()
@@ -2666,11 +3542,26 @@ pub fn custom_skill_read_source(
             )
         })?;
 
+    if entry.file_kind != "plain" {
+        let placeholder = format!(
+            "; Encrypted/compiled SKILL file ({}) — loaded directly by Allegro without source rewriting.\n",
+            entry.original_file_name
+        );
+        return Ok(CustomSkillSourceView {
+            skill_id: entry.id,
+            file_kind: entry.file_kind,
+            original_source: placeholder.clone(),
+            rewritten_source: placeholder,
+            rewritten_call_count: 0,
+        });
+    }
+
     let original_source = read_text_auto_encoding(Path::new(&entry.stored_path))?;
     let rewritten_source = read_text_auto_encoding(Path::new(&entry.rewritten_path))?;
 
     Ok(CustomSkillSourceView {
         skill_id: entry.id,
+        file_kind: entry.file_kind,
         original_source,
         rewritten_source,
         rewritten_call_count: entry.rewritten_call_count,
@@ -2682,7 +3573,8 @@ pub fn custom_skill_preview_static_form(
     app: AppHandle,
     payload: CustomSkillIdPayload,
 ) -> CommandResult<Option<VirtualFormSchema>> {
-    let registry = read_registry(&app);
+    let mut registry = read_registry(&app);
+    refresh_outdated_entries(&app, &mut registry);
     let entry = registry
         .skills
         .into_iter()
@@ -2694,6 +3586,10 @@ pub fn custom_skill_preview_static_form(
                 payload.skill_id.clone(),
             )
         })?;
+
+    if entry.file_kind != "plain" {
+        return Ok(None);
+    }
 
     let source = read_text_auto_encoding(Path::new(&entry.stored_path))?;
     let form_text = try_extract_static_form_text(&source, &entry.source_dir);
@@ -2706,6 +3602,7 @@ pub async fn custom_skill_launch(
     payload: CustomSkillLaunchPayload,
 ) -> CommandResult<SkillHostResponse> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _lifecycle_guard = skill_lifecycle_lock().lock();
         let started = Instant::now();
         let mut registry = read_registry(&app);
         refresh_outdated_entries(&app, &mut registry);
@@ -2721,40 +3618,152 @@ pub async fn custom_skill_launch(
                 )
             })?;
 
-        let entry_func = payload
+        // Claim active session ownership immediately so any late cleanup from a previous skill becomes a no-op
+        if let Ok(mut active) = active_skill_session().lock() {
+            *active = Some(entry.id.clone());
+        }
+
+        let skill_dir = Path::new(&entry.stored_path)
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(&entry.stored_path));
+
+        // Re-detect file kind & re-rewrite plain-text scripts on launch so rewriter updates apply automatically
+        let mut dep_rewrites: Vec<(String, String)> = Vec::new();
+        if Path::new(&entry.stored_path).is_file() {
+            if let Ok(bytes) = fs::read(&entry.stored_path) {
+                let kind = detect_skill_file_kind(&bytes, &entry.original_file_name);
+                entry.file_kind = kind.to_string();
+                if kind == "plain" {
+                    let (raw, was_utf8) = decode_text_bytes(&bytes);
+                    let analysis = rewrite_and_analyze_skill_with_hint(&raw, &entry.original_file_name);
+                    let rw_path = if entry.rewritten_path == entry.stored_path {
+                        skill_dir.join("hosted.il")
+                    } else {
+                        PathBuf::from(&entry.rewritten_path)
+                    };
+                    let _ = write_skill_for_allegro(&rw_path, &analysis.rewritten_source, was_utf8);
+                    entry.rewritten_path = rw_path.to_string_lossy().to_string();
+                    entry.rewritten_call_count = analysis.rewritten_call_count;
+                    entry.has_form_calls = analysis.has_form_calls;
+                    entry.is_interactive = analysis.is_interactive;
+                    dep_rewrites = prepare_sibling_dep_rewrites(&skill_dir, &entry.source_dir, &raw);
+                } else {
+                    entry.rewritten_path = entry.stored_path.clone();
+                }
+            }
+        }
+
+        // Resolve password: explicit input -> session cache -> DPAPI saved secret
+        let explicit_password = payload
+            .password
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let mut used_saved_password = false;
+        let effective_password = if let Some(pwd) = explicit_password.clone() {
+            pwd
+        } else if let Some(cached) = session_passwords()
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&entry.id).cloned())
+        {
+            cached
+        } else if let Some(persisted) = load_persisted_password(&skill_dir) {
+            used_saved_password = true;
+            persisted
+        } else {
+            String::new()
+        };
+
+        let explicit_exec_mode = payload
+            .exec_mode
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| matches!(s.as_str(), "auto" | "native"));
+        let exec_mode = if let Some(m) = explicit_exec_mode {
+            m
+        } else if entry.preferred_exec_mode == "native"
+            || entry.file_kind != "plain"
+            || (entry.is_interactive && !entry.has_form_calls)
+        {
+            "native".to_string()
+        } else {
+            "auto".to_string()
+        };
+
+        let file_to_load = if exec_mode == "native" || entry.file_kind != "plain" {
+            entry.stored_path.clone()
+        } else {
+            entry.rewritten_path.clone()
+        };
+
+        let requested_cmd = payload
+            .command
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let requested_entry = if let Some(ef) = payload
             .entry_function
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or(&entry.entry_function)
-            .to_string();
+        {
+            ef.to_string()
+        } else if entry.entry_user_selected {
+            entry.entry_function.clone()
+        } else {
+            String::new()
+        };
 
-        // Always re-run rewriter from original.il so improvements to rewriter apply automatically
-        if Path::new(&entry.stored_path).is_file() {
-            if let Ok((raw, was_utf8)) = read_text_with_encoding_flag(Path::new(&entry.stored_path)) {
-                let analysis = rewrite_and_analyze_skill(&raw);
-                let _ = write_skill_for_allegro(
-                    Path::new(&entry.rewritten_path),
-                    &analysis.rewritten_source,
-                    was_utf8,
-                );
-                entry.rewritten_call_count = analysis.rewritten_call_count;
-            }
-        }
+        // Fallback entry: for plain-text form scripts, pass scored primary entry;
+        // for .cxt / encrypted scripts already discovered with 1 command, pass that command for clean reloads.
+        let fallback_entry = if entry.file_kind == "plain" && entry.has_form_calls {
+            entry.entry_function.clone()
+        } else if entry.file_kind != "plain" && entry.detected_commands.len() == 1 {
+            entry.detected_commands[0].command.clone()
+        } else if entry.file_kind == "plain"
+            && entry.detected_commands.is_empty()
+            && entry.entry_function != "__top_level__"
+            && entry.entry_function != "__auto__"
+        {
+            entry.entry_function.clone()
+        } else {
+            String::new()
+        };
 
-        let hosted_path = entry.rewritten_path.clone();
         let source_dir = entry.source_dir.clone();
+        let load_kind = entry.file_kind.clone();
 
         let runtime_dir = runtime_io_dir(&app)?;
         let snapshot_path = runtime_dir.join(format!("snap_launch_{}.json", Uuid::new_v4()));
 
-        let expr = format!(
-            "boomflow_vf_launch({} {} {} {})",
-            bridge::to_skill_path_literal(&hosted_path),
+        let mut dep_setup = String::from("boomflow_vf_clear_deps()");
+        if exec_mode != "native" && load_kind == "plain" && !dep_rewrites.is_empty() {
+            for (k, v) in &dep_rewrites {
+                dep_setup.push(' ');
+                dep_setup.push_str(&format!(
+                    "boomflow_vf_register_dep({} {})",
+                    bridge::to_skill_path_literal(k),
+                    bridge::to_skill_path_literal(v),
+                ));
+            }
+        }
+
+        let launch_call = format!(
+            "boomflow_vf_launch({} {} {} {} {} {} {} {} {})",
+            bridge::to_skill_path_literal(&file_to_load),
             bridge::to_skill_path_literal(&source_dir),
-            bridge::to_skill_literal(&entry_func),
+            bridge::to_skill_literal(&load_kind),
+            bridge::to_skill_literal(&effective_password),
+            bridge::to_skill_literal(&requested_cmd),
+            bridge::to_skill_literal(&requested_entry),
+            bridge::to_skill_literal(&fallback_entry),
+            bridge::to_skill_literal(&exec_mode),
             bridge::to_skill_path_literal(&snapshot_path.to_string_lossy()),
         );
+        let expr = format!("progn({dep_setup} {launch_call})");
 
         let result = execute_skill_host_expression(&app, &expr)?;
 
@@ -2772,35 +3781,72 @@ pub async fn custom_skill_launch(
         }
 
         let host_resp = parse_host_snapshot(&snapshot_path, started.elapsed().as_millis() as u64)?;
+        let mut registry_dirty = false;
 
-        // Merge dynamically discovered axlCmdRegister entries back into registry
-        if !host_resp.registered_commands.is_empty() {
-            let mut changed = false;
-            for cmd in &host_resp.registered_commands {
-                if !entry.detected_commands.iter().any(|c| {
-                    c.command.eq_ignore_ascii_case(&cmd.command)
-                        && c.function.eq_ignore_ascii_case(&cmd.function)
-                }) {
-                    entry.detected_commands.push(cmd.clone());
-                    changed = true;
+        // Handle password persistence / invalidation
+        if host_resp.password_status.as_deref() == Some("wrong") {
+            if let Ok(mut guard) = session_passwords().lock() {
+                guard.remove(&entry.id);
+            }
+            if used_saved_password {
+                clear_persisted_password(&skill_dir);
+                if entry.has_saved_password {
+                    entry.has_saved_password = false;
+                    registry_dirty = true;
                 }
             }
-            if changed {
-                entry.updated_at = now_unix_ms();
-                let _ = write_registry(&app, &registry);
+        } else if host_resp.ok && !effective_password.is_empty() {
+            if let Ok(mut guard) = session_passwords().lock() {
+                guard.insert(entry.id.clone(), effective_password.clone());
+            }
+            if payload.remember_password == Some(true) {
+                if save_persisted_password(&skill_dir, &effective_password) && !entry.has_saved_password {
+                    entry.has_saved_password = true;
+                    registry_dirty = true;
+                }
+            } else if payload.remember_password == Some(false) {
+                clear_persisted_password(&skill_dir);
+                if entry.has_saved_password {
+                    entry.has_saved_password = false;
+                    registry_dirty = true;
+                }
             }
         }
 
-        if let Some(form_id) = host_resp.active_form_id.clone() {
-            let scope_id = format!("allegro:custom-skill:{form_id}");
+        // Merge dynamically discovered axlCmdRegister / axlCmdList entries back into registry
+        if !host_resp.registered_commands.is_empty() {
+            for cmd in &host_resp.registered_commands {
+                if let Some(existing) = entry
+                    .detected_commands
+                    .iter_mut()
+                    .find(|c| c.command.eq_ignore_ascii_case(&cmd.command))
+                {
+                    if existing.function.is_empty() && !cmd.function.is_empty() {
+                        existing.function = cmd.function.clone();
+                        registry_dirty = true;
+                    }
+                    if existing.cmd_type == "general" && cmd.cmd_type != "general" {
+                        existing.cmd_type = cmd.cmd_type.clone();
+                        registry_dirty = true;
+                    }
+                } else {
+                    entry.detected_commands.push(cmd.clone());
+                    registry_dirty = true;
+                }
+            }
+        }
+
+        if registry_dirty {
+            entry.updated_at = now_unix_ms();
+            let _ = write_registry(&app, &registry);
+        }
+
+        if !SHUTDOWN_CLEANUP_REGISTERED.swap(true, Ordering::SeqCst) {
             let app_handle = app.clone();
             app.state::<SessionScopeManager>().register_cleanup(
-                scope_id,
+                "allegro:custom-skill:session",
                 Box::new(move || {
-                    let _ = app_handle.emit(
-                        "custom-skill:scope-disposed",
-                        serde_json::json!({ "formId": form_id }),
-                    );
+                    cleanup_allegro_session_best_effort(&app_handle, None);
                 }),
             );
         }
@@ -2872,7 +3918,14 @@ pub async fn custom_skill_dispatch_event(
             ));
         }
 
-        parse_host_snapshot(&snapshot_path, started.elapsed().as_millis() as u64)
+        let host_resp = parse_host_snapshot(&snapshot_path, started.elapsed().as_millis() as u64)?;
+        if !host_resp.forms.iter().any(|f| f.displayed && !f.closed) {
+            if let Ok(mut active) = active_skill_session().lock() {
+                *active = None;
+            }
+            sweep_runtime_temp_files(&app);
+        }
+        Ok(host_resp)
     })
     .await
     .map_err(|error| {
@@ -2889,7 +3942,6 @@ pub async fn custom_skill_close_form(
     app: AppHandle,
     payload: CustomSkillCloseFormPayload,
 ) -> CommandResult<SkillHostResponse> {
-    let scope_id = format!("allegro:custom-skill:{}", payload.form_id);
     let result = custom_skill_dispatch_event(
         app.clone(),
         CustomSkillDispatchPayload {
@@ -2903,8 +3955,38 @@ pub async fn custom_skill_close_form(
         },
     )
     .await;
-    let _ = app.state::<SessionScopeManager>().dispose_scope(&scope_id);
+    if let Ok(resp) = &result {
+        if !resp.forms.iter().any(|f| f.displayed && !f.closed) {
+            if let Ok(mut active) = active_skill_session().lock() {
+                *active = None;
+            }
+            sweep_runtime_temp_files(&app);
+        }
+    }
     result
+}
+
+#[tauri::command]
+pub async fn custom_skill_cleanup_session(
+    app: AppHandle,
+    payload: Option<CustomSkillCleanupPayload>,
+) -> CommandResult<()> {
+    let expected_skill_id = payload
+        .and_then(|p| p.skill_id)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    tauri::async_runtime::spawn_blocking(move || {
+        cleanup_allegro_session_best_effort(&app, expected_skill_id.as_deref());
+    })
+    .await
+    .map_err(|error| {
+        CommandError::new(
+            "CUSTOM_SKILL_CLEANUP_JOIN_FAILED",
+            "Failed to join custom SKILL cleanup task.",
+            error.to_string(),
+        )
+    })?;
+    Ok(())
 }
 
 // =============================================================================
@@ -3136,5 +4218,118 @@ defun(g_Action (gridsform)
         assert_eq!(parsed.forms.len(), 1);
         assert!(parsed.forms[0].list_selections["layer_list"].is_none());
         assert!(parsed.forms[0].lists["empty_list"].is_none());
+    }
+
+    #[test]
+    fn detects_encrypted_context_and_plain_skill_files() {
+        assert_eq!(detect_skill_file_kind(b"\x02MUU\x03binary", "via_shape.il"), "encrypted");
+        assert_eq!(detect_skill_file_kind(b"anything", "tool.ile"), "encrypted");
+        assert_eq!(detect_skill_file_kind(b"anything", "tool.cxt"), "context");
+        assert_eq!(
+            detect_skill_file_kind(b"axlCmdRegister(\"demo\" 'demo_fn)\n", "demo.il"),
+            "plain"
+        );
+        let decoded = decode_base64_bytes("Ak1VVQM=").expect("valid base64");
+        assert_eq!(decoded, vec![0x02, b'M', b'U', b'U', 0x03]);
+    }
+
+    #[test]
+    fn rewriter_proxies_load_calls_and_extracts_interactive_cmd_type() {
+        let src = r#"
+axlCmdRegister("CS_DistributeCline" 'CS_DistributeCline ?cmdType "interactive")
+procedure( CS_DistributeCline()
+  let((load)
+    load("helper.il")
+    (loadi "other.il")
+    axlSelect(?prompt "Pick")
+  )
+)
+"#;
+        let res = rewrite_and_analyze_skill(src);
+        assert!(res.is_interactive);
+        assert!(!res.has_form_calls);
+        assert_eq!(res.detected_commands.len(), 1);
+        assert_eq!(res.detected_commands[0].cmd_type, "interactive");
+        assert!(res.rewritten_source.contains("let((load)"));
+        assert!(res.rewritten_source.contains("bf_vf_load(\"helper.il\")"));
+        assert!(res.rewritten_source.contains("(bf_vf_loadi \"other.il\")"));
+    }
+
+    #[test]
+    fn rewriter_intercepts_axl_uiw_print_and_close_safely() {
+        let src = r#"
+procedure( qte_test()
+  f = axlFormCreate((gensym) "qte.form" nil 'qte_cb t)
+  axlFormDisplay(f)
+  axlUIWPrint(f "Status bar note")
+  axlUIWPrint(nil "Command window note")
+  axlUIWHide(f)
+  axlUIWClose(f)
+)
+"#;
+        let res = rewrite_and_analyze_skill(src);
+        assert!(res.has_form_calls);
+        assert!(res.rewritten_source.contains("bf_vf_axlUIWPrint(f \"Status bar note\")"));
+        assert!(res.rewritten_source.contains("bf_vf_axlUIWPrint(nil \"Command window note\")"));
+        assert!(res.rewritten_source.contains("bf_vf_call_unknown('axlUIWHide f)"));
+        assert!(res.rewritten_source.contains("bf_vf_axlUIWClose(f)"));
+
+        // Non-form script calling axlUIWPrint(nil ...) must NOT be misclassified as has_form_calls
+        let non_form = "procedure( hello() axlUIWPrint(nil \"hi\") )\n";
+        let res_nf = rewrite_and_analyze_skill(non_form);
+        assert!(!res_nf.has_form_calls);
+        assert!(res_nf.rewritten_source.contains("bf_vf_axlUIWPrint(nil \"hi\")"));
+    }
+
+    #[test]
+    fn static_form_extractor_expands_fprintf_format_args_and_rejects_unresolved() {
+        let qte_snippet = r#"
+defun(QTEFormCreate ()
+	QTEFormPort = outfile("QTEForm.form" "w")
+	fprintf(QTEFormPort "FILE_TYPE=FORM_DEFN VERSION=2\n")
+	fprintf(QTEFormPort "FORM\n")
+	fprintf(QTEFormPort "FIXED\n")
+	fprintf(QTEFormPort "PORT %d %d\n" 35 25);定义form的大小
+	fprintf(QTEFormPort "HEADER \"%s\"\n" "快速导出");标题栏
+	fprintf(QTEFormPort "TILE\n\n")
+	fprintf(QTEFormPort "FIELD %s\n" "adddrill_en")
+	fprintf(QTEFormPort "FLOC %d %d\n" 4 1);坐标x：y
+	fprintf(QTEFormPort "CHECKLIST \"%s\" \n" " ")
+	fprintf(QTEFormPort "ENDFIELD\n\n")
+	fprintf(QTEFormPort "FIELD %s\n" "adddrill")
+	fprintf(QTEFormPort "FLOC %d %d\n" 8 1)
+	fprintf(QTEFormPort "MENUBUTTON \"%s\" %d %d\n" "钻孔设置" 22 3)
+	fprintf(QTEFormPort "ENDFIELD\n\n")
+	fprintf(QTEFormPort "ENDTILE\n")
+	fprintf(QTEFormPort "ENDFORM\n")
+	close(QTEFormPort)
+)
+"#;
+        let form_text = try_extract_static_form_text(qte_snippet, "").expect("should expand fprintf");
+        let schema = parse_allegro_form(&form_text);
+        assert_eq!(schema.title, "快速导出");
+        assert_eq!(schema.fields.len(), 2);
+        assert_eq!(schema.fields[0].name, "adddrill_en");
+        assert_eq!(schema.fields[0].kind, "checkbox");
+        assert_eq!(schema.fields[0].x, 4);
+        assert_eq!(schema.fields[0].y, 1);
+        assert_eq!(schema.fields[0].width, 3);
+        assert_eq!(schema.fields[1].name, "adddrill");
+        assert_eq!(schema.fields[1].label, "钻孔设置");
+        assert_eq!(schema.fields[1].x, 8);
+        assert_eq!(schema.fields[1].y, 1);
+        assert_eq!(schema.fields[1].width, 22);
+
+        // Unresolvable dynamic variables in format args must return None instead of broken `%s`
+        let dynamic_snippet = r#"
+	fprintf(p "FILE_TYPE=FORM_DEFN VERSION=2\n")
+	fprintf(p "FORM\nTILE\n")
+	fprintf(p "HEADER \"%s\"\n" titleVar)
+	fprintf(p "FIELD %s\n" fieldNameVar)
+	fprintf(p "FLOC %d %d\n" xVar yVar)
+	fprintf(p "MENUBUTTON \"%s\" 10 3\n" btnLabelVar)
+	fprintf(p "ENDFIELD\nENDTILE\nENDFORM\n")
+"#;
+        assert!(try_extract_static_form_text(dynamic_snippet, "").is_none());
     }
 }

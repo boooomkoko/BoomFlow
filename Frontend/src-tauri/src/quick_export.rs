@@ -540,6 +540,8 @@ pub struct QuickExportProgressEvent {
     pub percent: u8,
     pub message: String,
     pub step_states: Vec<QuickExportStepStatus>,
+    #[serde(default)]
+    pub diagnostics: Vec<QuickExportDiagnostic>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -567,6 +569,9 @@ pub struct QuickExportDiagnostic {
     #[cfg_attr(feature = "ts-export", ts(type = "\"error\" | \"warning\" | \"info\""))]
     pub severity: String,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub step_key: Option<String>,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -982,10 +987,29 @@ fn clear_fab_drawing(app: &AppHandle) -> CommandResult<QuickExportFabDrawingResu
     })
 }
 
+fn step_status_from_counts(warns: usize, errs: usize) -> &'static str {
+    if errs > 0 {
+        "error"
+    } else if warns > 0 {
+        "warning"
+    } else {
+        "done"
+    }
+}
+
+fn tag_step_diagnostics(step_key: &str, diags: &mut [QuickExportDiagnostic]) {
+    for d in diags {
+        if d.step_key.is_none() {
+            d.step_key = Some(step_key.to_string());
+        }
+    }
+}
+
 struct PipelineTracker<'a> {
     app: &'a AppHandle,
     run_id: String,
     steps: Vec<QuickExportStepStatus>,
+    diagnostics: Vec<QuickExportDiagnostic>,
 }
 
 impl<'a> PipelineTracker<'a> {
@@ -1001,7 +1025,34 @@ impl<'a> PipelineTracker<'a> {
                 error_count: 0,
             })
             .collect();
-        Self { app, run_id, steps }
+        Self {
+            app,
+            run_id,
+            steps,
+            diagnostics: Vec::new(),
+        }
+    }
+
+    fn push_diag(
+        &mut self,
+        step_key: &str,
+        severity: &str,
+        source: &str,
+        message: String,
+        log_path: Option<String>,
+    ) {
+        self.diagnostics.push(QuickExportDiagnostic {
+            severity: severity.to_string(),
+            source: source.to_string(),
+            step_key: Some(step_key.to_string()),
+            message,
+            log_path,
+        });
+    }
+
+    fn extend_diags(&mut self, step_key: &str, mut diags: Vec<QuickExportDiagnostic>) {
+        tag_step_diagnostics(step_key, &mut diags);
+        self.diagnostics.extend(diags);
     }
 
     fn emit(&self, phase: &str, active_key: &str, message: &str) {
@@ -1022,6 +1073,7 @@ impl<'a> PipelineTracker<'a> {
             percent,
             message: message.to_string(),
             step_states: self.steps.clone(),
+            diagnostics: self.diagnostics.clone(),
         };
         let _ = self.app.emit(PROGRESS_EVENT_NAME, &payload);
     }
@@ -1132,25 +1184,10 @@ fn run_pipeline(
     let pdf_dir = output_root.join(format!("{pcbname}_PDF"));
     let dxf_dir = output_root.join(format!("{pcbname}_DXF"));
 
-    // Always run Fab Drawing when explicitly enabled, OR when steps.drill regenerates
-    // NCLEGEND-* on a board that already has BoomFlow Fab Drawing placed (so drill never
-    // collapses the arranged HDI drill grid back into an overlapping pile!).
-    let run_fab_drawing = payload.fab_drawing.any_module_enabled()
-        && (payload.fab_drawing.enabled || (steps.drill && context.subclasses.has_fab_drawing));
-    let export_fab_pdf =
-        run_fab_drawing || (context.subclasses.has_fab_drawing && (steps.gerber || steps.pdf));
+    // Strictly honor the user's explicit Fab Drawing checkbox (payload.fab_drawing.enabled).
+    // Never silently draw Fab Drawing or export *_FAB_DRAWING.pdf when unchecked.
+    let (run_fab_drawing, export_fab_pdf) = resolve_fab_drawing_plan(&payload.fab_drawing);
 
-    let needs_save = (payload.update_shapes_before_export
-        || steps.drill
-        || run_fab_drawing
-        || steps.set_gerber)
-        && (steps.gerber
-            || export_fab_pdf
-            || steps.asm
-            || steps.smt
-            || steps.pdf
-            || steps.dxf
-            || steps.ipc);
     let needs_post = steps.gerber
         || steps.smt
         || payload.create_gerber_zip
@@ -1172,9 +1209,6 @@ fn run_pipeline(
     }
     if steps.set_gerber {
         planned_keys.push("setGerber");
-    }
-    if needs_save {
-        planned_keys.push("save");
     }
     if steps.gerber {
         planned_keys.push("gerber");
@@ -1220,7 +1254,6 @@ fn run_pipeline(
     let (gerber_units, int_places, dec_places) =
         resolve_gerber_format(&payload.gerber_format, &context.design_units);
 
-    let mut diagnostics: Vec<QuickExportDiagnostic> = Vec::new();
     let mut overall_ok = true;
     let mut backup_path: Option<String> = None;
     let mut gerber_zip_path: Option<String> = None;
@@ -1252,12 +1285,7 @@ fn run_pipeline(
                     );
                 }
                 Err(err) => {
-                    diagnostics.push(QuickExportDiagnostic {
-                        severity: "warning".to_string(),
-                        source: "backup".to_string(),
-                        message: format!("Backup skipped: {err}"),
-                        log_path: None,
-                    });
+                    tracker.push_diag("backup", "warning", "backup", format!("Backup skipped: {err}"), None);
                     tracker.finish_step("backup", st, "warning", format!("Backup failed: {err}"), 1, 0);
                 }
             }
@@ -1272,12 +1300,7 @@ fn run_pipeline(
         match call_skill_json(app, "boomflow_QTE_Step_UpdateShapes", vec![], 120_000) {
             Ok(_) => tracker.finish_step("updateShapes", st, "done", "Dynamic shapes updated".to_string(), 0, 0),
             Err(err) => {
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "warning".to_string(),
-                    source: "updateShapes".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
+                tracker.push_diag("updateShapes", "warning", "updateShapes", err.message.clone(), None);
                 tracker.finish_step("updateShapes", st, "warning", err.message, 1, 0);
             }
         }
@@ -1288,12 +1311,13 @@ fn run_pipeline(
         let st = tracker.start_step("drill", "Building drill symbols & legend table...");
         let total_holes = context.drill_stats.plated_count + context.drill_stats.non_plated_count;
         if total_holes == 0 {
-            diagnostics.push(QuickExportDiagnostic {
-                severity: "info".to_string(),
-                source: "drill".to_string(),
-                message: "No drill holes detected on board; skipped drill legend table.".to_string(),
-                log_path: None,
-            });
+            tracker.push_diag(
+                "drill",
+                "info",
+                "drill",
+                "No drill holes detected on board; skipped drill legend table.".to_string(),
+                None,
+            );
             tracker.finish_step("drill", st, "done", "No drill holes (skipped)".to_string(), 0, 0);
         } else {
             let tmp_dir = std::env::temp_dir().join("boomflow_qte");
@@ -1338,12 +1362,7 @@ fn run_pipeline(
                         );
                     } else {
                         let msg = "Drill legend replay timed out (check Allegro for a pending confirmation dialog).".to_string();
-                        diagnostics.push(QuickExportDiagnostic {
-                            severity: "warning".to_string(),
-                            source: "drill".to_string(),
-                            message: msg.clone(),
-                            log_path: None,
-                        });
+                        tracker.push_diag("drill", "warning", "drill", msg.clone(), None);
                         tracker.finish_step("drill", st, "warning", msg, 1, 0);
                     }
                 }
@@ -1351,12 +1370,7 @@ fn run_pipeline(
                     let _ = fs::remove_file(&scr_path);
                     let _ = fs::remove_file(&sentinel_path);
                     overall_ok = false;
-                    diagnostics.push(QuickExportDiagnostic {
-                        severity: "error".to_string(),
-                        source: "drill".to_string(),
-                        message: err.message.clone(),
-                        log_path: None,
-                    });
+                    tracker.push_diag("drill", "error", "drill", err.message.clone(), None);
                     tracker.finish_step("drill", st, "error", err.message, 0, 1);
                 }
             }
@@ -1386,12 +1400,7 @@ fn run_pipeline(
                 tracker.finish_step("fabDrawing", st, "done", summary, 0, 0);
             }
             Err(err) => {
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "warning".to_string(),
-                    source: "fabDrawing".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
+                tracker.push_diag("fabDrawing", "warning", "fabDrawing", err.message.clone(), None);
                 tracker.finish_step("fabDrawing", st, "warning", err.message, 1, 0);
             }
         }
@@ -1436,36 +1445,13 @@ fn run_pipeline(
             }
             Err(err) => {
                 overall_ok = false;
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "error".to_string(),
-                    source: "setGerber".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
+                tracker.push_diag("setGerber", "error", "setGerber", err.message.clone(), None);
                 tracker.finish_step("setGerber", st, "error", err.message, 0, 1);
             }
         }
     }
 
-    // 5. Persist design before batch engines read .brd from disk
-    if needs_save {
-        let st = tracker.start_step("save", "Saving design before batch export...");
-        match call_skill_json(app, "boomflow_QTE_Step_SaveDesign", vec![], 90_000) {
-            Ok(_) => tracker.finish_step("save", st, "done", "Design saved".to_string(), 0, 0),
-            Err(err) => {
-                overall_ok = false;
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "error".to_string(),
-                    source: "save".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
-                tracker.finish_step("save", st, "error", err.message, 0, 1);
-            }
-        }
-    }
-
-    // 6. Export Gerber Artwork, NC Drill, NC Route
+    // 5. Export Gerber Artwork, NC Drill, NC Route (via Allegro TempDb; never auto-saves .brd)
     if steps.gerber {
         let st = tracker.start_step("gerber", "Exporting Gerber artwork & NC drill...");
         let _ = fs::create_dir_all(&cam_dir);
@@ -1487,6 +1473,23 @@ fn run_pipeline(
             300_000,
         ) {
             Ok(val) => {
+                let artwork_ok = val.get("artworkOk").and_then(Value::as_bool).unwrap_or(true);
+                let nctape_ok = val.get("nctapeOk").and_then(Value::as_bool).unwrap_or(true);
+                let ncroute_ok = val.get("ncrouteOk").and_then(Value::as_bool).unwrap_or(true);
+                let ncroute_needed = val
+                    .get("ncrouteNeeded")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let rou_created = val
+                    .get("rouCreated")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let rendered_cnt = val
+                    .get("renderedFilms")
+                    .and_then(Value::as_array)
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+
                 let log_dir = val
                     .get("logDir")
                     .and_then(Value::as_str)
@@ -1496,48 +1499,42 @@ fn run_pipeline(
                 for lf in ["photoplot.log", "ncdrill.log", "nctape.log", "ncroute.log", "dbdoctor.log"] {
                     log_diags.extend(parse_allegro_log_file(&log_dir, lf));
                 }
+                // Once ncroute actually produced a .rou file, nctape's SPMHMF-365/366 notices
+                // ("slot holes cannot be drilled; process by NC routing instead") are informational.
+                if rou_created {
+                    for d in &mut log_diags {
+                        let up = d.message.to_ascii_uppercase();
+                        if d.severity == "warning"
+                            && (up.contains("SPMHMF-365") || up.contains("SPMHMF-366"))
+                        {
+                            d.severity = "info".to_string();
+                        }
+                    }
+                }
                 let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
-                diagnostics.extend(log_diags);
+                tracker.extend_diags("gerber", log_diags);
 
-                let artwork_ok = val.get("artworkOk").and_then(Value::as_bool).unwrap_or(true);
-                let nctape_ok = val.get("nctapeOk").and_then(Value::as_bool).unwrap_or(true);
-                let rendered_cnt = val
-                    .get("renderedFilms")
-                    .and_then(Value::as_array)
-                    .map(|a| a.len())
-                    .unwrap_or(0);
-
-                if !artwork_ok || !nctape_ok {
+                if !artwork_ok || !nctape_ok || (ncroute_needed && !ncroute_ok) {
                     overall_ok = false;
-                    tracker.finish_step(
-                        "gerber",
-                        st,
-                        "error",
-                        format!("artwork={artwork_ok}, nctape={nctape_ok}"),
-                        warns,
-                        errs.max(1),
-                    );
+                    let summary = format!("artwork={artwork_ok}, nctape={nctape_ok}, ncroute={ncroute_ok}");
+                    if errs == 0 {
+                        tracker.push_diag("gerber", "error", "gerber", format!("Gerber/NC export failed ({summary})"), None);
+                    }
+                    tracker.finish_step("gerber", st, "error", summary, warns, errs.max(1));
                 } else {
-                    let status = if warns > 0 || errs > 0 { "warning" } else { "done" };
-                    tracker.finish_step(
-                        "gerber",
-                        st,
-                        status,
-                        format!("{rendered_cnt} film(s) + NC drill exported"),
-                        warns,
-                        errs,
-                    );
+                    let status = step_status_from_counts(warns, errs);
+                    let summary = if rou_created {
+                        format!("{rendered_cnt} film(s) + NC drill + NC route exported")
+                    } else {
+                        format!("{rendered_cnt} film(s) + NC drill exported")
+                    };
+                    tracker.finish_step("gerber", st, status, summary, warns, errs);
                 }
             }
             Err(err) => {
                 overall_ok = false;
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "error".to_string(),
-                    source: "gerber".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
+                tracker.push_diag("gerber", "error", "gerber", err.message.clone(), None);
                 tracker.finish_step("gerber", st, "error", err.message, 0, 1);
             }
         }
@@ -1551,7 +1548,12 @@ fn run_pipeline(
         match call_skill_json(
             app,
             "boomflow_QTE_Step_ExportAsm",
-            vec![Value::String(to_forward_slash(&asm_dir))],
+            vec![
+                Value::String(to_forward_slash(&asm_dir)),
+                Value::String(gerber_units.to_string()),
+                json!(int_places),
+                json!(dec_places),
+            ],
             120_000,
         ) {
             Ok(val) => {
@@ -1559,17 +1561,12 @@ fn run_pipeline(
                 let log_diags = parse_allegro_log_file(log_dir, "photoplot.log");
                 let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
-                diagnostics.extend(log_diags);
-                let status = if errs > 0 || warns > 0 { "warning" } else { "done" };
+                tracker.extend_diags("asm", log_diags);
+                let status = step_status_from_counts(warns, errs);
                 tracker.finish_step("asm", st, status, "ADT & ADB exported".to_string(), warns, errs);
             }
             Err(err) => {
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "warning".to_string(),
-                    source: "asm".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
+                tracker.push_diag("asm", "warning", "asm", err.message.clone(), None);
                 tracker.finish_step("asm", st, "warning", err.message, 1, 0);
             }
         }
@@ -1586,6 +1583,9 @@ fn run_pipeline(
             vec![
                 Value::String(to_forward_slash(&smt_dir)),
                 Value::String(pcbname.clone()),
+                Value::String(gerber_units.to_string()),
+                json!(int_places),
+                json!(dec_places),
             ],
             180_000,
         ) {
@@ -1597,7 +1597,7 @@ fn run_pipeline(
                 }
                 let mut warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
-                diagnostics.extend(log_diags);
+                tracker.extend_diags("smt", log_diags);
 
                 let comp_json_path = smt_dir.join("_boomflow_components.json");
                 let mut csv_note = String::new();
@@ -1614,18 +1614,19 @@ fn run_pipeline(
                         }
                         Err(e) => {
                             warns += 1;
-                            diagnostics.push(QuickExportDiagnostic {
-                                severity: "warning".to_string(),
-                                source: "smt".to_string(),
-                                message: format!("Standard SMT CSV generation warning: {e}"),
-                                log_path: None,
-                            });
+                            tracker.push_diag(
+                                "smt",
+                                "warning",
+                                "smt",
+                                format!("Standard SMT CSV generation warning: {e}"),
+                                None,
+                            );
                         }
                     }
                     let _ = fs::remove_file(&comp_json_path);
                 }
 
-                let status = if warns > 0 || errs > 0 { "warning" } else { "done" };
+                let status = step_status_from_counts(warns, errs);
                 tracker.finish_step(
                     "smt",
                     st,
@@ -1640,12 +1641,7 @@ fn run_pipeline(
                 );
             }
             Err(err) => {
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "warning".to_string(),
-                    source: "smt".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
+                tracker.push_diag("smt", "warning", "smt", err.message.clone(), None);
                 tracker.finish_step("smt", st, "warning", err.message, 1, 0);
             }
         }
@@ -1670,9 +1666,9 @@ fn run_pipeline(
                 let log_diags = parse_allegro_log_file(log_dir, "pdf_out.log");
                 let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
-                diagnostics.extend(log_diags);
+                tracker.extend_diags("pdf", log_diags);
                 let cnt = val.get("exportedCount").and_then(Value::as_u64).unwrap_or(0);
-                let status = if warns > 0 || errs > 0 { "warning" } else { "done" };
+                let status = step_status_from_counts(warns, errs);
                 tracker.finish_step(
                     "pdf",
                     st,
@@ -1683,12 +1679,7 @@ fn run_pipeline(
                 );
             }
             Err(err) => {
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "warning".to_string(),
-                    source: "pdf".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
+                tracker.push_diag("pdf", "warning", "pdf", err.message.clone(), None);
                 tracker.finish_step("pdf", st, "warning", err.message, 1, 0);
             }
         }
@@ -1721,7 +1712,7 @@ fn run_pipeline(
                 let log_diags = parse_allegro_log_file(log_dir, "pdf_out.log");
                 let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
-                diagnostics.extend(log_diags);
+                tracker.extend_diags("fabPdf", log_diags);
                 let file_str = val.get("file").and_then(Value::as_str).unwrap_or("");
                 let film = val.get("film").and_then(Value::as_str).unwrap_or("DRILL");
                 let size_bytes = val.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0);
@@ -1734,7 +1725,7 @@ fn run_pipeline(
                     }
                 }
                 let kb = (size_bytes as f64) / 1024.0;
-                let status = if warns > 0 || errs > 0 { "warning" } else { "done" };
+                let status = step_status_from_counts(warns, errs);
                 tracker.finish_step(
                     "fabPdf",
                     st,
@@ -1745,12 +1736,7 @@ fn run_pipeline(
                 );
             }
             Err(err) => {
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "warning".to_string(),
-                    source: "fabPdf".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
+                tracker.push_diag("fabPdf", "warning", "fabPdf", err.message.clone(), None);
                 tracker.finish_step("fabPdf", st, "warning", err.message, 1, 0);
             }
         }
@@ -1777,9 +1763,9 @@ fn run_pipeline(
                 let log_diags = parse_allegro_log_file(log_dir, "a2dxf.log");
                 let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
-                diagnostics.extend(log_diags);
+                tracker.extend_diags("dxf", log_diags);
                 let holes = val.get("holeShapesDrawn").and_then(Value::as_u64).unwrap_or(0);
-                let status = if warns > 0 || errs > 0 { "warning" } else { "done" };
+                let status = step_status_from_counts(warns, errs);
                 tracker.finish_step(
                     "dxf",
                     st,
@@ -1790,12 +1776,7 @@ fn run_pipeline(
                 );
             }
             Err(err) => {
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "warning".to_string(),
-                    source: "dxf".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
+                tracker.push_diag("dxf", "warning", "dxf", err.message.clone(), None);
                 tracker.finish_step("dxf", st, "warning", err.message, 1, 0);
             }
         }
@@ -1819,17 +1800,12 @@ fn run_pipeline(
                 let log_diags = parse_allegro_log_file(log_dir, "ipc356_out.log");
                 let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
-                diagnostics.extend(log_diags);
-                let status = if warns > 0 || errs > 0 { "warning" } else { "done" };
+                tracker.extend_diags("ipc", log_diags);
+                let status = step_status_from_counts(warns, errs);
                 tracker.finish_step("ipc", st, status, format!("{pcbname}.ipc exported"), warns, errs);
             }
             Err(err) => {
-                diagnostics.push(QuickExportDiagnostic {
-                    severity: "warning".to_string(),
-                    source: "ipc".to_string(),
-                    message: err.message.clone(),
-                    log_path: None,
-                });
+                tracker.push_diag("ipc", "warning", "ipc", err.message.clone(), None);
                 tracker.finish_step("ipc", st, "warning", err.message, 1, 0);
             }
         }
@@ -1852,12 +1828,7 @@ fn run_pipeline(
                 Ok(mappings) => mapped_table = mappings,
                 Err(e) => {
                     post_warns += 1;
-                    diagnostics.push(QuickExportDiagnostic {
-                        severity: "warning".to_string(),
-                        source: "postProcess".to_string(),
-                        message: format!("Gerber rename warning: {e}"),
-                        log_path: None,
-                    });
+                    tracker.push_diag("postProcess", "warning", "postProcess", format!("Gerber rename warning: {e}"), None);
                 }
             }
         }
@@ -1883,12 +1854,13 @@ fn run_pipeline(
                 }
                 Err(e) => {
                     post_warns += 1;
-                    diagnostics.push(QuickExportDiagnostic {
-                        severity: "warning".to_string(),
-                        source: "postProcess".to_string(),
-                        message: format!("Failed to write README_Fabrication.txt: {e}"),
-                        log_path: None,
-                    });
+                    tracker.push_diag(
+                        "postProcess",
+                        "warning",
+                        "postProcess",
+                        format!("Failed to write README_Fabrication.txt: {e}"),
+                        None,
+                    );
                 }
             }
         }
@@ -1911,12 +1883,13 @@ fn run_pipeline(
                 }
                 Err(e) => {
                     post_warns += 1;
-                    diagnostics.push(QuickExportDiagnostic {
-                        severity: "warning".to_string(),
-                        source: "postProcess".to_string(),
-                        message: format!("Failed to create Gerber ZIP: {e}"),
-                        log_path: None,
-                    });
+                    tracker.push_diag(
+                        "postProcess",
+                        "warning",
+                        "postProcess",
+                        format!("Failed to create Gerber ZIP: {e}"),
+                        None,
+                    );
                 }
             }
         }
@@ -1937,12 +1910,13 @@ fn run_pipeline(
                 }
                 Err(e) => {
                     post_warns += 1;
-                    diagnostics.push(QuickExportDiagnostic {
-                        severity: "warning".to_string(),
-                        source: "postProcess".to_string(),
-                        message: format!("Failed to create full delivery ZIP: {e}"),
-                        log_path: None,
-                    });
+                    tracker.push_diag(
+                        "postProcess",
+                        "warning",
+                        "postProcess",
+                        format!("Failed to create full delivery ZIP: {e}"),
+                        None,
+                    );
                 }
             }
         }
@@ -1999,24 +1973,18 @@ fn run_pipeline(
     );
     let verify_warns = verify_diags.iter().filter(|d| d.severity == "warning").count();
     let verify_errs = verify_diags.iter().filter(|d| d.severity == "error").count();
-    diagnostics.extend(verify_diags);
+    tracker.extend_diags("verify", verify_diags);
     tracker.finish_step(
         "verify",
         st,
-        if verify_errs > 0 {
-            "error"
-        } else if verify_warns > 0 {
-            "warning"
-        } else {
-            "done"
-        },
+        step_status_from_counts(verify_warns, verify_errs),
         format!("Verified {} output file(s)", files.len()),
         verify_warns,
         verify_errs,
     );
 
-    let warning_count = diagnostics.iter().filter(|d| d.severity == "warning").count();
-    let error_count = diagnostics.iter().filter(|d| d.severity == "error").count();
+    let warning_count = tracker.diagnostics.iter().filter(|d| d.severity == "warning").count();
+    let error_count = tracker.diagnostics.iter().filter(|d| d.severity == "error").count();
     let total_files = files.len();
     let gerber_count = files.iter().filter(|f| f.category == "cam").count();
     let drill_count = files.iter().filter(|f| f.category == "drill").count();
@@ -2051,7 +2019,7 @@ fn run_pipeline(
         fab_drawing_pdf_path,
         steps: tracker.steps,
         files,
-        diagnostics,
+        diagnostics: tracker.diagnostics,
         stats: QuickExportRunStats {
             total_files,
             total_bytes,
@@ -2062,6 +2030,12 @@ fn run_pipeline(
             elapsed_ms,
         },
     })
+}
+
+fn resolve_fab_drawing_plan(fab_drawing: &QuickExportFabDrawingOptions) -> (bool, bool) {
+    let run_fab_drawing = fab_drawing.enabled && fab_drawing.any_module_enabled();
+    let export_fab_pdf = run_fab_drawing;
+    (run_fab_drawing, export_fab_pdf)
 }
 
 fn call_skill_json(
@@ -2293,12 +2267,17 @@ pub fn map_gerber_filename(
         return (mapped, role);
     }
     if lower.ends_with(".rou") {
+        let role = if upper_stem.contains("PLATED") {
+            "NC Route / Slots (Plated)"
+        } else {
+            "NC Route / Milling & Slots"
+        };
         let mapped = if use_protel {
             format!("{stem}.ROU")
         } else {
             file_name.to_string()
         };
-        return (mapped, "NC Route / Milling".to_string());
+        return (mapped, role.to_string());
     }
     if lower.ends_with(".ipc") {
         return (file_name.to_string(), "IPC-356 Netlist".to_string());
@@ -2421,6 +2400,7 @@ pub fn apply_fab_gerber_renaming(
             || orig_name.eq_ignore_ascii_case("art_param.txt")
             || orig_name.eq_ignore_ascii_case("nc_param.txt")
             || orig_name.eq_ignore_ascii_case("nc_tools_auto.txt")
+            || orig_name.eq_ignore_ascii_case("ncroutebits_auto.txt")
             || is_allegro_backup_file(&orig_name)
         {
             continue;
@@ -2570,7 +2550,11 @@ pub fn parse_allegro_log_text(
             || upper.contains("SPMHMF-368")
             || upper.contains("SPMHMF-369")
             || upper.contains("SPMHMF-363")
+            || upper.contains("SPMHMF-326")
+            || upper.contains("SPMHMF-327")
+            || upper.contains("SPMHMF-296")
             || upper.contains("AUTO-GENERATE TOOL FILE")
+            || upper.contains("AUTO-GENERATE BIT TOOL FILE")
             || upper.contains("GENERATING METRIC OUTPUT DATA FROM AN ENGLISH DATABASE")
             || upper.contains("GENERATING ENGLISH OUTPUT DATA FROM A METRIC DATABASE");
 
@@ -2602,6 +2586,7 @@ pub fn parse_allegro_log_text(
                 out.push(QuickExportDiagnostic {
                     severity: sev.to_string(),
                     source: source.to_string(),
+                    step_key: None,
                     message: line.to_string(),
                     log_path: log_path.clone(),
                 });
@@ -2635,6 +2620,7 @@ pub fn parse_allegro_log_text(
         out.push(QuickExportDiagnostic {
             severity: "warning".to_string(),
             source: source.to_string(),
+            step_key: None,
             message,
             log_path: log_path.clone(),
         });
@@ -2645,6 +2631,7 @@ pub fn parse_allegro_log_text(
             out.push(QuickExportDiagnostic {
                 severity: "error".to_string(),
                 source: source.to_string(),
+                step_key: None,
                 message: summary_err,
                 log_path,
             });
@@ -3009,7 +2996,7 @@ pub fn build_fabrication_readme(
     }
     out.push_str("\r\n");
 
-    if payload.fab_drawing.enabled || context.subclasses.has_fab_drawing {
+    if payload.fab_drawing.enabled && payload.fab_drawing.any_module_enabled() {
         let fd = &payload.fab_drawing;
         out.push_str("------------------------------------------------------------------------\r\n");
         out.push_str("  3. FABRICATION DRAWING & PROCESS SPECIFICATIONS\r\n");
@@ -3240,6 +3227,7 @@ fn verify_file_list(
     let mut has_outline = false;
     let mut has_soldermask = false;
     let mut has_drill = false;
+    let mut has_route = false;
 
     for path in raw_files {
         let Some(name) = path.file_name().and_then(|s| s.to_str()).map(str::to_string) else {
@@ -3249,6 +3237,7 @@ fn verify_file_list(
             || name.eq_ignore_ascii_case("art_param.txt")
             || name.eq_ignore_ascii_case("nc_param.txt")
             || name.eq_ignore_ascii_case("nc_tools_auto.txt")
+            || name.eq_ignore_ascii_case("ncroutebits_auto.txt")
             || is_allegro_backup_file(&name)
         {
             continue;
@@ -3267,6 +3256,7 @@ fn verify_file_list(
             diags.push(QuickExportDiagnostic {
                 severity: "warning".to_string(),
                 source: "verifier".to_string(),
+                step_key: Some("verify".to_string()),
                 message: format!("Output file '{name}' is empty or suspiciously small ({size_bytes} B)."),
                 log_path: None,
             });
@@ -3314,6 +3304,9 @@ fn verify_file_list(
             if low.ends_with(".drl") {
                 has_drill = true;
             }
+            if low.ends_with(".rou") {
+                has_route = true;
+            }
         }
 
         items.push(QuickExportFileItem {
@@ -3333,6 +3326,7 @@ fn verify_file_list(
             diags.push(QuickExportDiagnostic {
                 severity: "warning".to_string(),
                 source: "verifier".to_string(),
+                step_key: Some("verify".to_string()),
                 message: "Missing Top Copper Gerber layer (GTL / TOP.art).".to_string(),
                 log_path: None,
             });
@@ -3341,6 +3335,7 @@ fn verify_file_list(
             diags.push(QuickExportDiagnostic {
                 severity: "warning".to_string(),
                 source: "verifier".to_string(),
+                step_key: Some("verify".to_string()),
                 message: "Missing Bottom Copper Gerber layer (GBL / BOTTOM.art).".to_string(),
                 log_path: None,
             });
@@ -3349,6 +3344,7 @@ fn verify_file_list(
             diags.push(QuickExportDiagnostic {
                 severity: "warning".to_string(),
                 source: "verifier".to_string(),
+                step_key: Some("verify".to_string()),
                 message: "Missing Board Outline Gerber layer (GKO / OUTLINE.art).".to_string(),
                 log_path: None,
             });
@@ -3357,18 +3353,41 @@ fn verify_file_list(
             diags.push(QuickExportDiagnostic {
                 severity: "warning".to_string(),
                 source: "verifier".to_string(),
+                step_key: Some("verify".to_string()),
                 message: "Missing Soldermask Gerber layer (GTS / GBS).".to_string(),
                 log_path: None,
             });
         }
         let total_holes = context.drill_stats.plated_count + context.drill_stats.non_plated_count;
-        if total_holes > 0 && !has_drill {
+        let round_holes = total_holes.saturating_sub(context.drill_stats.slot_count);
+        if round_holes > 0 && !has_drill {
             diags.push(QuickExportDiagnostic {
                 severity: "warning".to_string(),
                 source: "verifier".to_string(),
+                step_key: Some("verify".to_string()),
                 message: format!(
-                    "Board has {total_holes} drill hole(s), but no .DRL file was found in output."
+                    "Board has {round_holes} drill hole(s), but no .DRL file was found in output."
                 ),
+                log_path: None,
+            });
+        }
+        if (context.drill_stats.slot_count > 0 || context.subclasses.has_nc_route_path)
+            && !has_route
+        {
+            let msg = if context.drill_stats.slot_count > 0 {
+                format!(
+                    "Board has {} slot hole(s), but no .ROU NC route file was found in output.",
+                    context.drill_stats.slot_count
+                )
+            } else {
+                "Board has NC route path geometry, but no .ROU file was found in output."
+                    .to_string()
+            };
+            diags.push(QuickExportDiagnostic {
+                severity: "warning".to_string(),
+                source: "verifier".to_string(),
+                step_key: Some("verify".to_string()),
+                message: msg,
                 log_path: None,
             });
         }
@@ -3393,7 +3412,12 @@ fn classify_output_file(name: &str, rel_path: &str) -> (String, String) {
         return ("drill".to_string(), "NC Drill (Excellon)".to_string());
     }
     if low.ends_with(".rou") {
-        return ("drill".to_string(), "NC Route / Milling".to_string());
+        let role = if low.contains("plated") {
+            "NC Route / Slots (Plated)"
+        } else {
+            "NC Route / Milling & Slots"
+        };
+        return ("drill".to_string(), role.to_string());
     }
     if low.ends_with(".ipc") {
         return ("ipc".to_string(), "IPC-356 Netlist".to_string());
@@ -4060,5 +4084,160 @@ SUMMARY:
         assert!(
             txt_no_refdes.contains("Silkscreen RefDes : Excluded (Package & Board Silkscreen Only)")
         );
+    }
+
+    #[test]
+    fn test_fab_drawing_gating_respects_unchecked_flag() {
+        let disabled_opts = QuickExportFabDrawingOptions::default();
+        assert!(!disabled_opts.enabled);
+        assert!(disabled_opts.any_module_enabled());
+        assert_eq!(resolve_fab_drawing_plan(&disabled_opts), (false, false));
+
+        let mut enabled_opts = disabled_opts.clone();
+        enabled_opts.enabled = true;
+        assert_eq!(resolve_fab_drawing_plan(&enabled_opts), (true, true));
+
+        let enabled_no_modules = QuickExportFabDrawingOptions {
+            enabled: true,
+            include_cross_section_chart: false,
+            include_stackup_table: false,
+            arrange_hdi_drill_legends: false,
+            include_fab_notes: false,
+            include_dimensions: false,
+            include_title_block: false,
+            include_sheet_frame: false,
+            include_film_block: false,
+            include_tooling_corners: false,
+            ..Default::default()
+        };
+        assert_eq!(resolve_fab_drawing_plan(&enabled_no_modules), (false, false));
+
+        // Even when context reports has_fab_drawing = true, README must not claim
+        // FAB_DRAWING outputs when payload.fab_drawing.enabled is false.
+        let mut ctx = QuickExportContext {
+            design_name: "Demo".into(),
+            copper_layers: sample_4layer_copper(),
+            ..Default::default()
+        };
+        ctx.subclasses.has_fab_drawing = true;
+        let payload = QuickExportRunPayload {
+            run_id: None,
+            outline_class: "OUTLINE".into(),
+            line_width: 6.0,
+            steps: QuickExportSteps::default(),
+            output_dir: None,
+            revision: None,
+            use_timestamp_folder: false,
+            backup_before_export: false,
+            update_shapes_before_export: false,
+            run_db_doctor: false,
+            film_mode: "rebuild".into(),
+            gerber_format: "auto".into(),
+            include_ref_des_in_silk: true,
+            include_via_soldermask: true,
+            assembly_source: "assembly".into(),
+            include_outline_in_all_films: true,
+            include_board_paste: true,
+            vector_based_pad: false,
+            separate_pth_npth: false,
+            disabled_films: vec![],
+            pdf_mode: "both".into(),
+            dxf_include_cutout: true,
+            dxf_include_place_bound: false,
+            smt_exclude_dnp: true,
+            smt_unit: "mm".into(),
+            fab_preset: "allegro_raw".into(),
+            keep_raw_art_files: false,
+            create_gerber_zip: false,
+            create_full_archive_zip: false,
+            generate_readme: true,
+            fab_drawing: disabled_opts,
+        };
+        let readme = build_fabrication_readme(&ctx, &payload, "MILLIMETERS", 5, 5, &[]);
+        assert!(!readme.contains("FABRICATION DRAWING & PROCESS SPECIFICATIONS"));
+        assert!(!readme.contains("_FAB_DRAWING.pdf"));
+    }
+
+    #[test]
+    fn test_ncroute_slots_verifier_and_log_parser() {
+        let layers = sample_4layer_copper();
+        assert_eq!(
+            map_gerber_filename("Board_1-2.rou", "Board", "jlcpcb", &layers),
+            ("Board_1-2.ROU".to_string(), "NC Route / Milling & Slots".to_string())
+        );
+        assert_eq!(
+            map_gerber_filename("Board_1-2_plated.rou", "Board", "allegro_raw", &layers),
+            ("Board_1-2_plated.rou".to_string(), "NC Route / Slots (Plated)".to_string())
+        );
+
+        let route_log = r#"
+ WARNING(SPMHMF-326): Cannot find NC Route bit tool file 'ncroutebits.txt'
+ WARNING(SPMHMF-327): ... will auto-generate bit tool file 'ncroutebits_auto.txt'.
+ WARNING(SPMHMF-296): No route path data was found for processing.
+"#;
+        let diags = parse_allegro_log_text("ncroute.log", route_log, None);
+        assert_eq!(diags.len(), 3);
+        assert!(diags.iter().all(|d| d.severity == "info"));
+
+        let tmp = std::env::temp_dir().join(format!("bf_rou_test_{}", uuid::Uuid::new_v4().simple()));
+        let cam = tmp.join("Board_CAM");
+        fs::create_dir_all(&cam).unwrap();
+        fs::write(cam.join("Board.GTL"), vec![b'X'; 200]).unwrap();
+        fs::write(cam.join("Board.GBL"), vec![b'Y'; 200]).unwrap();
+        fs::write(cam.join("Board.GKO"), vec![b'Z'; 200]).unwrap();
+        fs::write(cam.join("Board.GTS"), vec![b'S'; 200]).unwrap();
+        fs::write(cam.join("Board.DRL"), vec![b'D'; 200]).unwrap();
+        fs::write(cam.join("ncroutebits_auto.txt"), b"0.8000 T01\n").unwrap();
+
+        let ctx = QuickExportContext {
+            design_name: "Board".into(),
+            copper_layers: sample_4layer_copper(),
+            drill_stats: QuickExportDrillStats {
+                plated_count: 20,
+                slot_count: 4,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let steps = QuickExportSteps {
+            gerber: true,
+            ..Default::default()
+        };
+
+        // Missing .ROU when board has 4 slot holes must warn, and ncroutebits_auto.txt must be ignored.
+        let (items_missing, diags_missing) = verify_outputs(&tmp, &ctx, &steps);
+        assert!(!items_missing.iter().any(|i| i.name == "ncroutebits_auto.txt"));
+        assert!(diags_missing
+            .iter()
+            .any(|d| d.source == "verifier" && d.message.contains("4 slot hole(s)")));
+
+        // Once .ROU exists, the slot warning clears cleanly.
+        fs::write(cam.join("Board_1-4.ROU"), vec![b'R'; 200]).unwrap();
+        let (items_ok, diags_ok) = verify_outputs(&tmp, &ctx, &steps);
+        assert!(items_ok.iter().any(|i| i.name == "Board_1-4.ROU" && i.category == "drill"));
+        assert!(!diags_ok
+            .iter()
+            .any(|d| d.source == "verifier" && d.message.contains(".ROU")));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_diagnostic_step_tagging_and_status_precedence() {
+        let mut diags = parse_allegro_log_text(
+            "photoplot.log",
+            "WARNING: Zero-width line\nERROR: Artwork aborted\n",
+            Some("C:/out/photoplot.log".to_string()),
+        );
+        assert!(diags.iter().all(|d| d.step_key.is_none()));
+        tag_step_diagnostics("asm", &mut diags);
+        assert!(diags.iter().all(|d| d.step_key.as_deref() == Some("asm")));
+        let serialized = serde_json::to_value(&diags[0]).unwrap();
+        assert_eq!(serialized.get("stepKey").and_then(Value::as_str), Some("asm"));
+
+        assert_eq!(step_status_from_counts(0, 0), "done");
+        assert_eq!(step_status_from_counts(3, 0), "warning");
+        assert_eq!(step_status_from_counts(1, 4), "error");
+        assert_eq!(step_status_from_counts(0, 1), "error");
     }
 }

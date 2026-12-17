@@ -101,7 +101,6 @@ export function QuickExportWorkbench() {
   );
 
   const activeRunIdRef = useRef<string | null>(null);
-  const fabTouchedByUserRef = useRef(false);
   const runningRef = useRef(false);
   const mountedRef = useRef(true);
   const resizingRef = useRef(false);
@@ -188,7 +187,7 @@ export function QuickExportWorkbench() {
         const ctx = await boomflowApi.quickExportGetContext();
         if (!mountedRef.current) return;
         setContext(ctx);
-        // Auto-select detected outline subclass & sync Fab Drawing state when board already has BoomFlow Fab Drawing placed
+        // Auto-select detected outline subclass without silently overriding the user's Fab Drawing checkbox
         setConfig((prev) => {
           let next = prev;
           const legacy16NoDesignOutline =
@@ -201,16 +200,6 @@ export function QuickExportWorkbench() {
             prev.outlineClass !== ctx.outlineDetection.recommended
           ) {
             next = { ...next, outlineClass: ctx.outlineDetection.recommended };
-          }
-          if (
-            !fabTouchedByUserRef.current &&
-            ctx.subclasses.hasFabDrawing &&
-            !next.fabDrawing.enabled
-          ) {
-            next = {
-              ...next,
-              fabDrawing: { ...next.fabDrawing, enabled: true }
-            };
           }
           return next;
         });
@@ -244,7 +233,6 @@ export function QuickExportWorkbench() {
     const dispose = boomflowApi.onAllegroBridgeEvent((envelope) => {
       if (!mountedRef.current || runningRef.current) return;
       if (envelope.event === "design.changed") {
-        fabTouchedByUserRef.current = false;
         setConfig((prev) =>
           prev.outlineTouchedByUser ? { ...prev, outlineTouchedByUser: false } : prev
         );
@@ -255,9 +243,6 @@ export function QuickExportWorkbench() {
   }, [refreshContext]);
 
   const patchConfig = useCallback((patch: Partial<QuickExportUiConfig>) => {
-    if (patch.fabDrawing && "enabled" in patch.fabDrawing) {
-      fabTouchedByUserRef.current = true;
-    }
     setConfig((prev) => ({ ...prev, ...patch }));
   }, []);
 
@@ -351,7 +336,6 @@ export function QuickExportWorkbench() {
       return;
     }
     // Automatically link Fab Drawing into 1-Click Export once placed in PCB preview!
-    fabTouchedByUserRef.current = true;
     setConfig((prev) =>
       prev.fabDrawing.enabled
         ? prev
@@ -402,7 +386,6 @@ export function QuickExportWorkbench() {
       return;
     }
     // Unlink Fab Drawing from 1-Click Export when user explicitly clears it from PCB
-    fabTouchedByUserRef.current = true;
     setConfig((prev) =>
       prev.fabDrawing.enabled
         ? { ...prev, fabDrawing: { ...prev.fabDrawing, enabled: false } }
@@ -454,7 +437,7 @@ export function QuickExportWorkbench() {
     let runResult: QuickExportRunResult | null = null;
     let totalWarnings = 0;
 
-    if (hasCoreStep) {
+    if (hasCoreStep || hasFabStep) {
       const payload = buildRunPayload(config, width, runId);
       const res = await runToolAction(() => boomflowApi.quickExportRun(payload));
       if (!mountedRef.current) return;
@@ -575,6 +558,7 @@ export function QuickExportWorkbench() {
           {
             severity: "warning",
             source: "ibom",
+            stepKey: "ibom",
             message: t("actions.ibomFailed", { detail })
           }
         ]);
@@ -603,6 +587,7 @@ export function QuickExportWorkbench() {
     context,
     hasAnySelected,
     hasCoreStep,
+    hasFabStep,
     isDark,
     isWide,
     refreshContext,

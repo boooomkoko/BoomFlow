@@ -102,7 +102,7 @@ async function pickSkillFileTauri(): Promise<string | null> {
   const selected = await open({
     multiple: false,
     filters: [
-      { name: "Allegro SKILL Script", extensions: ["il"] },
+      { name: "Allegro SKILL (.il / .ile / .cxt)", extensions: ["il", "ile", "eil", "cxt"] },
       { name: "All Files", extensions: ["*"] }
     ]
   });

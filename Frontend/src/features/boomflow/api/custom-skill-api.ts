@@ -56,5 +56,9 @@ export const customSkillApi = {
   customSkillCloseForm: bindApiMethod<[CustomSkillCloseFormPayload], SkillHostResponse>(
     "customSkillCloseForm",
     { command: "custom_skill_close_form", argKey: "payload" }
+  ),
+  customSkillCleanupSession: bindApiMethod<[{ skillId?: string }?], void>(
+    "customSkillCleanupSession",
+    { command: "custom_skill_cleanup_session", argKey: "payload" }
   )
 };

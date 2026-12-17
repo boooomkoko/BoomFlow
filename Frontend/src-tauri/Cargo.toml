@@ -1,6 +1,6 @@
 [package]
 name = "boomflow"
-version = "0.3.13"
+version = "0.3.14"
 description = "BoomFlow on Tauri"
 authors = ["BoomFlow Team"]
 license = ""

@@ -178,7 +178,7 @@ flowchart LR
 - **ENV 快捷键管理（ENV Shortcuts · `v0.3.4`）**：自动定位并解析当前生效的 `pcbenv/env` 中所有 `funckey` 与 `alias`，提供按键录制器、冲突标红预警、单条启用/停用切换、常用模板一键套用、`source telenv` 修复、撤销回滚与 **免重启 Allegro 实时热生效**。
 - **PCB 配色工具（PCB Color Reuse）**：内置 6 套经 Allegro `axlColorGet(1..96)` 实测校准主题（Altium 经典 / KiCad 现代 / 嘉立创 EDA / PADS 经典绿 / PADS 暗红 / Allegro 护眼），支持 `GND*` 高亮、铜皮透明度与全局亮度调节、任意 `.brd` 真实 RGB 色卡提取跨板复用及一键还原。
 - **封装库路径管理（Library Paths）**：分 Tab 可视化管理 `psmpath` / `padpath` / `steppath` / `devpath`，自动为含空格路径补双引号、保留大小写、豁免相对路径、标红失效绝对路径并一键清理，`永久 ENV` / `仅本次会话` 双模式一致生效。
-- **自定义 SKILL 托管 `Beta`**：导入个人 `.il` 脚本自动重写 `axlForm*`，在 BoomFlow 内以现代流式 / 经典网格布局实时接管渲染并与 Allegro 双向联动执行。
+- **自定义 SKILL 托管 `Beta`**：像虚拟 Allegro 一样即拖即用，支持明文 `.il` 自动接管表单（现代流式 / 经典网格双布局实时双向执行），并原生兼容加密 `.il` / `.ile` / `.eil`（支持密码弹窗与 Windows DPAPI 本机记住）与 `.cxt`，支持自动命令发现与离开即清理 Allegro 会话残留。
 
 ---
 
@@ -240,7 +240,7 @@ flowchart LR
 | **差分过孔挖空** | `反焊盘 · 批量挖空` | 单击自动配对 / 多对框选防跨对 / 全板批量生成胶囊形 `ROUTE KEEPOUT` 反焊盘，四级焊盘回退、双圆心判重与事务回滚 |
 | **焊盘四角挖空** | `圆角避铜 · 点选/框选` | 点选/框选焊盘或整颗器件，自动在四角铺铜挖除圆角矩形避铜（默认 `10×10 mil, R2.5 mil`），支持 Manual Void 与 Keepout |
 | **矢量丝印工具** | `文字 · SVG · 标牌` | DirectWrite 真矢量系统字体、SVG/位图/剪贴板粘贴与 16 种内置标牌，输出 `L2A/2` 原生圆弧、背面镜像与跟手放置框 |
-| **自定义 SKILL 托管** `Beta` | `.il 界面托管` | 导入个人 `.il` 脚本自动重写 `axlForm*`，以现代流式 / 经典网格双布局实时渲染并与 Allegro 双向闭环执行 |
+| **自定义 SKILL 托管** `Beta` | `.il / .ile / .cxt` | 即拖即用虚拟 Allegro：明文 `.il` 现代流式 / 经典网格双布局实时托管，原生支持加密 `.il/.ile/.cxt`（密码弹窗与本机安全记住）、自动命令发现与关闭自动清理 |
 | **快速网格** | `mil / mm 切换` | `mil` / `mm` 工作格点一键瞬切，自动适配当前设计单位 |
 | **计算器** | `线宽 · 过孔换算` | 高精度 `mil ↔ mm` 及 PCB 常用线宽、电流、过孔参数即时换算 |
 | **自动过孔** | `网络阵列打孔` | 在 `ROUTE KEEPIN` 内自动避让走线、焊盘与禁布区，按设定间距与格点批量打 GND 阵列过孔 |
@@ -338,7 +338,7 @@ BoomFlow/
 │  ├─ scripts/                   # 构建、本地签名、GitHub latest.json 生成与自托管 OTA 发布脚本
 │  └─ docs/                      # OTA 与 CI 文档
 ├─ Backend/                      # 可选私有自托管 OTA 服务端与内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.3.13）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
+├─ docs/                         # 发版日志（v0.2.0–v0.3.14）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
 └─ TODO.md                       # 近期计划、自定义 SKILL 托管路线图与版本演进记录
 ```
 
@@ -360,8 +360,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.13）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.14）</strong></summary>
 
+- [v0.3.14 完整更新日志](docs/releases/v0.3.14.md)（自定义 SKILL 托管 v3「虚拟 Allegro」：原生支持加密 `.il/.ile/.cxt` 与 DPAPI 记住密码、零配置命令发现、`axlUIWPrint`/布尔规范化、`fprintf` 静态展开与关闭自动清理 Allegro 残留 / Gerber 整改：修复 SPB 16.6 缺 `.rou` 槽孔、严格遵守工艺图勾选、移除自动保存 `.brd`、诊断悬浮弹窗 + 折叠面板与宽屏下拉修复）
 - [v0.3.13 完整更新日志](docs/releases/v0.3.13.md)（Windows 免安装便携版与安装版同步构建发布 / 独立 `data/` 便携数据与 WebView2 隔离 / 便携版双源查新 + GitHub 手动升级 / Capture 已打开 `.olb` 安全热同步 / ESP32-S3 真实引脚号优先与 OrCAD 300 mil 原生引脚长度规范）
 - [v0.3.12 完整更新日志](docs/releases/v0.3.12.md)（立创多 Part 连续放置 & SPB 16.6 防崩直写 & 已打开 `.olb` 防闪退 / RK3588 多 Part 预览优化 / Allegro 16.6 制板兼容 & 嘉立创 CPL 规范 / NSIS 安装卸载钩子 & 图标按需瘦身 / OTA 遥测看板重构）
 - [v0.3.11 完整更新日志](docs/releases/v0.3.11.md)（SPB 16.6 空格安装路径桥接解析修复 / 菜单重复加载与第三方 SKILL 兼容 / `tools\pcb\bin\allegro.exe` 探测补齐）

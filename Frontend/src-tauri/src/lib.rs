@@ -218,6 +218,7 @@ pub fn run() {
             custom_skill::custom_skill_launch,
             custom_skill::custom_skill_dispatch_event,
             custom_skill::custom_skill_close_form,
+            custom_skill::custom_skill_cleanup_session,
             footprint_hub::footprint_hub_warmup_worker,
             footprint_hub::footprint_hub_shutdown_worker,
             footprint_hub::footprint_hub_detect_dirs,

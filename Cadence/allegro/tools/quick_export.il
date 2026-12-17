@@ -461,13 +461,28 @@ let((inP outP line)
 procedure( boomflow_QTE_CleanTempParams(dirPath)
 let((norm)
 	norm = boomflow_QTE_StripTrailingSlash(dirPath)
-	foreach(fn '("art_param.txt" "nc_param.txt" "nc_tools_auto.txt")
+	foreach(fn '("art_param.txt" "nc_param.txt" "nc_tools_auto.txt" "ncroutebits_auto.txt")
 		when(isFile(strcat(norm "/" fn))
 			errset(deleteFile(strcat(norm "/" fn)) nil)
 		)
 	)
 	boomflow_QTE_DeleteOutputs(norm list(",[0-9]+$"))
 	t
+)
+)
+
+procedure( boomflow_QTE_DirHasPattern(dirPath pattern)
+let((norm found)
+	norm = boomflow_QTE_StripTrailingSlash(dirPath)
+	found = nil
+	when(isDir(norm)
+		foreach(fname or(getDirFiles(norm) nil)
+			when(!found && rexMatchp(pattern fname) && isFile(strcat(norm "/" fname))
+				found = t
+			)
+		)
+	)
+	found
 )
 )
 
@@ -489,6 +504,27 @@ let((ret rc)
 		)
 	else
 		axlUIWPrint(nil sprintf(nil "------------batch %s raised an error------------" prog))
+		nil
+	)
+)
+)
+
+procedure( boomflow_QTE_RunBatchWithTempDb(prog cmdFmt logfile)
+let((ret rc)
+	; Passing ?noUnload nil makes Allegro save the current in-memory database
+	; (e.g. temporary DXF hole outlines) to a temporary #T<num>.tmp snapshot
+	; substituted for %s in cmdFmt, WITHOUT overwriting the user's .brd on disk.
+	ret = errset(axlRunBatchDBProgram(prog cmdFmt ?noUnload nil ?reloadDB nil ?noLogview t ?silent t) t)
+	if(ret then
+		rc = car(ret)
+		if(rc == t || rc == 1 then
+			t
+		else
+			axlUIWPrint(nil sprintf(nil "------------batch %s (temp db) returned %L (failed)------------" prog rc))
+			nil
+		)
+	else
+		axlUIWPrint(nil sprintf(nil "------------batch %s (temp db) raised an error------------" prog))
 		nil
 	)
 )
@@ -550,23 +586,46 @@ let((logDir path)
 )
 
 procedure( boomflow_QTE_FilmBySuffix(suffix)
-let((members found pattern)
+let((members found pattern upSuffix)
 	members = car(errset(axlGetParam("artwork")->groupMembers nil))
+	upSuffix = upperCase(suffix)
 	found = nil
 	foreach(film or(members nil)
-		when(upperCase(film) == upperCase(suffix)
+		when(!found && upperCase(film) == upSuffix
 			found = film
 		)
 	)
 	unless(found
-		pattern = strcat("^[0-9][0-9]_" suffix "$")
+		pattern = strcat("^[0-9][0-9]_" upSuffix "$")
 		foreach(film or(members nil)
-			when(!found && rexMatchp(pattern film)
+			when(!found && rexMatchp(pattern upperCase(film))
 				found = film
 			)
 		)
 	)
 	found
+)
+)
+
+/* Fast check whether the board contains any padstack oval/rectangle slot holes. */
+procedure( boomflow_QTE_HasSlotHoles()
+prog((dsn sym pin ps ht)
+	dsn = car(errset(axlDBGetDesign() nil))
+	unless(dsn return(nil))
+	foreach(sym or(car(errset(dsn->symbols nil)) nil)
+		foreach(pin or(car(errset(sym->pins nil)) nil)
+			when(pin && car(errset(pin->isThrough nil))
+				ps = car(errset(pin->definition nil))
+				when(ps
+					ht = upperCase(sprintf(nil "%s" or(car(errset(ps->holeType nil)) "")))
+					when(rexMatchp("SLOT" ht) || rexMatchp("OVAL" ht) || rexMatchp("RECT" ht)
+						return(t)
+					)
+				)
+			)
+		)
+	)
+	return(nil)
 )
 )
 
@@ -645,12 +704,11 @@ let((norm path port unitsOut sepStr)
 		fprintf(port "TOOL-SELECT            YES\n")
 		fprintf(port "OPTIMIZE_DRILLING      YES\n")
 		fprintf(port "ENHANCED_EXCELLON      YES\n")
-		fprintf(port "TAPE-FILE              \n")
 		fprintf(port "HEADER                 none\n")
 		fprintf(port "LEADER                 12\n")
 		fprintf(port "CODE                   ASCII\n")
 		fprintf(port "SEPARATE               %s\n" sepStr)
-		fprintf(port "SEPARATE-ROUTING       NO\n")
+		fprintf(port "SEPARATE-ROUTING       %s\n" sepStr)
 		fprintf(port "DRILLING               LAYER-PAIR\n")
 		fprintf(port "BACKDRILL              NO\n")
 		fprintf(port "CAVITY                 NO\n")
@@ -1262,7 +1320,10 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 	hasBoardPasteBot = boomflow_QTE_LayerExists("BOARD GEOMETRY/PASTEMASK_BOTTOM")
 	hasPlaceTop = boomflow_QTE_LayerExists("PACKAGE GEOMETRY/PLACE_BOUND_TOP")
 	hasPlaceBot = boomflow_QTE_LayerExists("PACKAGE GEOMETRY/PLACE_BOUND_BOTTOM")
-	hasNcRoute = boomflow_QTE_LayerExists("BOARD GEOMETRY/NCROUTE_PATH")
+	hasNcRoute = or(
+		boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/NCROUTE_PATH") > 0
+		boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/NCROUTE_PLATED") > 0
+	)
 	hasDrillLeg = nil
 	foreach(msc or(car(errset(axlSubclasses("MANUFACTURING") nil)) nil)
 		when(!hasDrillLeg && rexMatchp("^NCLEGEND" msc)
@@ -1271,13 +1332,17 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 			)
 		)
 	)
+	; Strictly check BoomFlow-owned Fab Drawing subclasses with actual objects
+	; (NEVER built-in MANUFACTURING/XSECTION_CHART, which exists by default on all .brd files!).
 	hasFabDraw = or(
-		boomflow_QTE_LayerExists("MANUFACTURING/BF_STACKUP_TABLE")
-		boomflow_QTE_LayerExists("MANUFACTURING/BF_FAB_NOTES")
-		boomflow_QTE_LayerExists("MANUFACTURING/BF_TITLE_BLOCK")
-		boomflow_QTE_LayerExists("MANUFACTURING/XSECTION_CHART")
-		boomflow_QTE_LayerExists("MANUFACTURING/BF_XSEC_VIAS")
-		boomflow_QTE_LayerExists("DRAWING FORMAT/BF_SHEET_FRAME")
+		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_STACKUP_TABLE") > 0
+		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_FAB_NOTES") > 0
+		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_FAB_DIMS") > 0
+		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_TITLE_BLOCK") > 0
+		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_XSEC_VIAS") > 0
+		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_XSEC_TEXT") > 0
+		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_DRILL_SUMMARY") > 0
+		boomflow_QTE_CountLayerNonSymObjs("DRAWING FORMAT/BF_SHEET_FRAME") > 0
 	)
 
 	; Drill & HDI span statistics (non-destructive unified scan)
@@ -1671,9 +1736,6 @@ prog((dsn visList ncId ext dertar dx dy verStr port scrNorm sentNorm iPl dPl sep
 	fprintf(port "FORM nc_parameters integer_places %d\n" iPl)
 	fprintf(port "FORM nc_parameters decimal_places %d\n" dPl)
 	fprintf(port "FORM nc_parameters enhanced_format YES\n")
-	when(sepPth
-		fprintf(port "FORM nc_parameters separate_files YES\n")
-	)
 	fprintf(port "FORM nc_parameters Done\n")
 	fprintf(port "skill boomflow_QTE_ClearArtworkDir()\n")
 
@@ -1999,7 +2061,8 @@ prog((designPath saved)
 procedure( boomflow_QTE_Step_ExportGerber(artDir pcbname runDbDoctor gerberUnits intPlaces decPlaces separatePthNpth disabledFilmsCsv)
 prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
       disabledList disabledTbl members cmdString movePatterns renderedFilms
-      dbDocOk artworkOk nctapeOk ncrouteRan ncrouteOk ncDrillOut ncRouteOut hasRoutePath)
+      dbDocOk artworkOk nctapeOk ncrouteRan ncrouteOk ncDrillOut ncRouteOut
+      hasRoutePathObjs hasSlotHoles needsRoute rouCreated)
 	unless(axlDBGetDesign()
 		return(boomflow_QTE_JsonErr("No design is open."))
 	)
@@ -2031,7 +2094,7 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 
 	boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl)
 	boomflow_QTE_WriteNcParam(workDir gUnits iPl dPl sepPth)
-	; Allegro 17.2+ artwork/nctape reads art_param.txt & nc_param.txt inside ads_sdart!
+	; Allegro 17.2+ artwork/nctape/ncroute reads art_param.txt & nc_param.txt inside ads_sdart!
 	boomflow_QTE_WriteArtParam(artNorm gUnits iPl dPl)
 	boomflow_QTE_WriteNcParam(artNorm gUnits iPl dPl sepPth)
 
@@ -2039,7 +2102,7 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 
 	dbDocOk = t
 	when(doDbDoc
-		unless(boomflow_QTE_RunBatch("dbdoctor" sprintf(nil "dbdoctor -drc -shapes -no_backup \"%s\"" designPath) "dbdoctor.log")
+		unless(boomflow_QTE_RunBatchWithTempDb("dbdoctor" "dbdoctor -drc -shapes -no_backup %s" "dbdoctor.log")
 			dbDocOk = nil
 		)
 	)
@@ -2061,8 +2124,8 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 
 	artworkOk = t
 	if(length(renderedFilms) > 0 then
-		cmdString = sprintf(nil "%s \"%s\"" cmdString designPath)
-		unless(boomflow_QTE_RunBatch("artwork" cmdString "photoplot.log")
+		cmdString = sprintf(nil "%s %%s" cmdString)
+		unless(boomflow_QTE_RunBatchWithTempDb("artwork" cmdString "photoplot.log")
 			artworkOk = nil
 		)
 		boomflow_QTE_MoveOutputs(workDir artNorm movePatterns)
@@ -2071,24 +2134,36 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 		artworkOk = nil
 	)
 
-	; NC Drill output
-	boomflow_QTE_DeleteOutputs(workDir list("\\.drl$"))
+	; NC Drill output (circular drill holes, reading live in-memory TempDb without saving .brd)
+	boomflow_QTE_DeleteOutputs(workDir list("\\.[Dd][Rr][Ll]$"))
 	ncDrillOut = strcat(artNorm "/" pcbname ".drl")
-	nctapeOk = boomflow_QTE_RunBatch("nctape" sprintf(nil "nctape -o -n \"%s\" \"%s\"" ncDrillOut designPath) "nctape.log")
-	boomflow_QTE_MoveOutputs(workDir artNorm list("\\.drl$"))
-	boomflow_QTE_MoveOutputs(designDir artNorm list("\\.drl$"))
+	nctapeOk = boomflow_QTE_RunBatchWithTempDb("nctape" sprintf(nil "nctape -o -n \"%s\" %%s" ncDrillOut) "nctape.log")
+	boomflow_QTE_MoveOutputs(workDir artNorm list("\\.[Dd][Rr][Ll]$"))
+	when(lowerCase(designDir) != lowerCase(workDir) && !boomflow_QTE_DirHasPattern(artNorm "\\.[Dd][Rr][Ll]$")
+		boomflow_QTE_MoveOutputs(designDir artNorm list("\\.[Dd][Rr][Ll]$"))
+	)
 
-	; NC Route output (only if NCROUTE_PATH exists)
-	ncrouteRan = nil
-	ncrouteOk = t
-	hasRoutePath = boomflow_QTE_LayerExists("BOARD GEOMETRY/NCROUTE_PATH")
-	when(hasRoutePath && boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/NCROUTE_PATH") > 0
-		ncrouteRan = t
-		boomflow_QTE_DeleteOutputs(workDir list("\\.rou$"))
-		ncRouteOut = strcat(artNorm "/" pcbname ".rou")
-		ncrouteOk = boomflow_QTE_RunBatch("ncroute" sprintf(nil "ncroute -o \"%s\" \"%s\"" ncRouteOut designPath) "ncroute.log")
-		boomflow_QTE_MoveOutputs(workDir artNorm list("\\.rou$"))
-		boomflow_QTE_MoveOutputs(designDir artNorm list("\\.rou$"))
+	; NC Route output (padstack oval/rectangle slot holes + NCROUTE_PATH / NCROUTE_PLATED milling).
+	; Always run ncroute (matching QuickToExport reference SKILL): padstack slot holes live inside
+	; padstack definitions rather than on BOARD GEOMETRY/NCROUTE_PATH, and nctape only drills round holes!
+	hasRoutePathObjs = or(
+		(boomflow_QTE_LayerExists("BOARD GEOMETRY/NCROUTE_PATH") && boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/NCROUTE_PATH") > 0)
+		(boomflow_QTE_LayerExists("BOARD GEOMETRY/NCROUTE_PLATED") && boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/NCROUTE_PLATED") > 0)
+	)
+	hasSlotHoles = boomflow_QTE_HasSlotHoles()
+	needsRoute = or(hasRoutePathObjs hasSlotHoles)
+	ncrouteRan = t
+	boomflow_QTE_DeleteOutputs(workDir list("\\.[Rr][Oo][Uu]$"))
+	ncRouteOut = strcat(artNorm "/" pcbname ".rou")
+	ncrouteOk = boomflow_QTE_RunBatchWithTempDb("ncroute" sprintf(nil "ncroute -o \"%s\" %%s" ncRouteOut) "ncroute.log")
+	boomflow_QTE_MoveOutputs(workDir artNorm list("\\.[Rr][Oo][Uu]$"))
+	when(lowerCase(designDir) != lowerCase(workDir) && !boomflow_QTE_DirHasPattern(artNorm "\\.[Rr][Oo][Uu]$")
+		boomflow_QTE_MoveOutputs(designDir artNorm list("\\.[Rr][Oo][Uu]$"))
+	)
+	rouCreated = boomflow_QTE_DirHasPattern(artNorm "\\.[Rr][Oo][Uu]$")
+	unless(needsRoute
+		; Boards without slot holes or route paths legitimately produce no .rou file.
+		ncrouteOk = t
 	)
 
 	boomflow_QTE_CleanTempParams(artNorm)
@@ -2098,11 +2173,13 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 
 	return(strcat(
 		"{"
-		"\"ok\":" boomflow_QTE_JsonBool(artworkOk && nctapeOk) ","
+		"\"ok\":" boomflow_QTE_JsonBool(artworkOk && nctapeOk && (ncrouteOk || !needsRoute)) ","
 		"\"artworkOk\":" boomflow_QTE_JsonBool(artworkOk) ","
 		"\"nctapeOk\":" boomflow_QTE_JsonBool(nctapeOk) ","
 		"\"ncrouteRan\":" boomflow_QTE_JsonBool(ncrouteRan) ","
 		"\"ncrouteOk\":" boomflow_QTE_JsonBool(ncrouteOk) ","
+		"\"ncrouteNeeded\":" boomflow_QTE_JsonBool(needsRoute) ","
+		"\"rouCreated\":" boomflow_QTE_JsonBool(rouCreated) ","
 		"\"dbdoctorOk\":" boomflow_QTE_JsonBool(dbDocOk) ","
 		"\"logDir\":" boomflow_QTE_JsonStr(logDir) ","
 		"\"renderedFilms\":" boomflow_QTE_JsonStrList(renderedFilms)
@@ -2112,8 +2189,8 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 )
 
 /* Step: Export Assembly Gerber artwork (ADT / ADB) into absolute asmDir. */
-procedure( boomflow_QTE_Step_ExportAsm(asmDir)
-prog((asmNorm workDir designPath designDir logDir members targetFilms cmd movePats ok)
+procedure( boomflow_QTE_Step_ExportAsm(asmDir @optional (gerberUnits "MILLIMETERS") (intPlaces 4) (decPlaces 4))
+prog((asmNorm workDir designPath designDir logDir gUnits iPl dPl targetFilms fFound cmd movePats ok)
 	unless(axlDBGetDesign()
 		return(boomflow_QTE_JsonErr("No design is open."))
 	)
@@ -2127,11 +2204,15 @@ prog((asmNorm workDir designPath designDir logDir members targetFilms cmd movePa
 	designDir = boomflow_QTE_StripTrailingSlash(boomflow_QTE_DirOf(designPath))
 	logDir = strcat(workDir "/LogFile")
 
-	members = or(car(errset(axlGetParam("artwork")->groupMembers nil)) nil)
+	gUnits = if(stringp(gerberUnits) && gerberUnits != "" then upperCase(gerberUnits) else "MILLIMETERS")
+	iPl = boomflow_QTE_ToInt(intPlaces 4)
+	dPl = boomflow_QTE_ToInt(decPlaces 4)
+
 	targetFilms = '()
 	foreach(f '("ADT" "ADB")
-		when(member(f members)
-			targetFilms = append1(targetFilms f)
+		fFound = boomflow_QTE_FilmBySuffix(f)
+		when(fFound
+			targetFilms = append1(targetFilms fFound)
 		)
 	)
 	when(length(targetFilms) == 0
@@ -2140,6 +2221,9 @@ prog((asmNorm workDir designPath designDir logDir members targetFilms cmd movePa
 
 	errset(axlShell("set noconfirm") nil)
 	boomflow_QTE_SetArtworkDir(asmNorm)
+	unless(isFile(strcat(workDir "/art_param.txt"))
+		boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl)
+	)
 	boomflow_QTE_CopyTextFile(strcat(workDir "/art_param.txt") strcat(asmNorm "/art_param.txt"))
 	movePats = '()
 	cmd = "artwork"
@@ -2148,8 +2232,8 @@ prog((asmNorm workDir designPath designDir logDir members targetFilms cmd movePa
 		movePats = append1(movePats strcat("^" f "\\.art$"))
 	)
 	boomflow_QTE_DeleteOutputs(workDir movePats)
-	cmd = sprintf(nil "%s \"%s\"" cmd designPath)
-	ok = boomflow_QTE_RunBatch("artwork" cmd "photoplot.log")
+	cmd = sprintf(nil "%s %%s" cmd)
+	ok = boomflow_QTE_RunBatchWithTempDb("artwork" cmd "photoplot.log")
 	boomflow_QTE_MoveOutputs(workDir asmNorm movePats)
 	boomflow_QTE_MoveOutputs(designDir asmNorm movePats)
 	boomflow_QTE_CleanTempParams(asmNorm)
@@ -2378,10 +2462,10 @@ let((dsn scale port comps firstItem cnt sym xy ctr cx cy ox oy rot side valStr f
 )
 
 /* Step: Export SMT paste Gerbers, placement text, BOM reports, and structured JSON. */
-procedure( boomflow_QTE_Step_ExportSmt(smtDir pcbname)
-prog((smtNorm workDir designPath designDir logDir
+procedure( boomflow_QTE_Step_ExportSmt(smtDir pcbname @optional (gerberUnits "MILLIMETERS") (intPlaces 4) (decPlaces 4))
+prog((smtNorm workDir designPath designDir logDir gUnits iPl dPl
       pasteTop pasteBot pastePats pasteCmd pasteOk plctxtOk bomHtmlOk bomCsvOk
-      placeFile htmlFile csvFile compJsonPath compCnt)
+      plctxtDummy placeFile htmlFile csvFile compJsonPath compCnt)
 	unless(axlDBGetDesign()
 		return(boomflow_QTE_JsonErr("No design is open."))
 	)
@@ -2394,6 +2478,10 @@ prog((smtNorm workDir designPath designDir logDir
 	designPath = boomflow_QTE_DesignPath()
 	designDir = boomflow_QTE_StripTrailingSlash(boomflow_QTE_DirOf(designPath))
 	logDir = strcat(workDir "/LogFile")
+
+	gUnits = if(stringp(gerberUnits) && gerberUnits != "" then upperCase(gerberUnits) else "MILLIMETERS")
+	iPl = boomflow_QTE_ToInt(intPlaces 4)
+	dPl = boomflow_QTE_ToInt(decPlaces 4)
 
 	errset(axlShell("set noconfirm") nil)
 
@@ -2413,10 +2501,13 @@ prog((smtNorm workDir designPath designDir logDir
 			pastePats = append1(pastePats strcat("^" pasteBot "\\.art$"))
 		)
 		boomflow_QTE_SetArtworkDir(smtNorm)
+		unless(isFile(strcat(workDir "/art_param.txt"))
+			boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl)
+		)
 		boomflow_QTE_CopyTextFile(strcat(workDir "/art_param.txt") strcat(smtNorm "/art_param.txt"))
 		boomflow_QTE_DeleteOutputs(workDir pastePats)
-		pasteCmd = sprintf(nil "%s \"%s\"" pasteCmd designPath)
-		pasteOk = boomflow_QTE_RunBatch("artwork" pasteCmd "photoplot.log")
+		pasteCmd = sprintf(nil "%s %%s" pasteCmd)
+		pasteOk = boomflow_QTE_RunBatchWithTempDb("artwork" pasteCmd "photoplot.log")
 		boomflow_QTE_MoveOutputs(workDir smtNorm pastePats)
 		boomflow_QTE_MoveOutputs(designDir smtNorm pastePats)
 		boomflow_QTE_CleanTempParams(smtNorm)
@@ -2426,13 +2517,15 @@ prog((smtNorm workDir designPath designDir logDir
 		pasteOk = nil
 	)
 
-	; Native Allegro placement text + condensed BOM reports
+	; Native Allegro placement text + condensed BOM reports (via in-memory TempDb; never touches .brd)
+	plctxtDummy = strcat(smtNorm "/_boomflow_plctxt_out.brd")
 	placeFile = strcat(smtNorm "/" pcbname "_place.txt")
 	htmlFile = strcat(smtNorm "/" pcbname "_bom.html")
 	csvFile = strcat(smtNorm "/" pcbname "_bom_raw.csv")
-	plctxtOk = boomflow_QTE_RunBatch("plctxt" sprintf(nil "plctxt -c \"%s\" \"%s\" \"%s\"" designPath designPath placeFile) "plctxt.log")
-	bomHtmlOk = boomflow_QTE_RunBatch("report" sprintf(nil "report -v cbm -H \"%s\" \"%s\"" designPath htmlFile) "report.log")
-	bomCsvOk = boomflow_QTE_RunBatch("report" sprintf(nil "report -v cbm \"%s\" \"%s\"" designPath csvFile) "report.log")
+	plctxtOk = boomflow_QTE_RunBatchWithTempDb("plctxt" sprintf(nil "plctxt -c %%s \"%s\" \"%s\"" plctxtDummy placeFile) "plctxt.log")
+	when(isFile(plctxtDummy) errset(deleteFile(plctxtDummy) nil))
+	bomHtmlOk = boomflow_QTE_RunBatchWithTempDb("report" sprintf(nil "report -v cbm -H %%s \"%s\"" htmlFile) "report.log")
+	bomCsvOk = boomflow_QTE_RunBatchWithTempDb("report" sprintf(nil "report -v cbm %%s \"%s\"" csvFile) "report.log")
 
 	errset(axlShell("unset noconfirm") nil)
 
@@ -2485,12 +2578,11 @@ prog((outNorm workDir designPath logDir members targetFilm ef outBase outPdf ok 
 		)
 	)
 	unless(targetFilm
-		; Create a dedicated FAB_DRAWING film and save so pdf_out sees it cleanly
+		; Create a dedicated in-memory FAB_DRAWING film (pdf_out reads it via TempDb without saving .brd)
 		curAcc = boomflow_QTE_ToInt(car(errset(axlGetParam("paramDesign")->accuracy nil)) 2)
 		uw = fix(boomflow_QTE_ToFloat(axlMKSConvert(6.0 "mil") 6.0) * expt(10 curAcc))
 		targetFilm = "FAB_DRAWING"
 		axlfcreate(targetFilm list(0 0 0 uw 0 1 0 0 0 0 0 0 0) boomflow_QTE_BuildFabFilmLayers(outlineClass))
-		errset(axlSaveDesign(?design designPath ?noConfirm t) nil)
 	)
 
 	outBase = strcat(outNorm "/" pcbname "_FAB_DRAWING")
@@ -2498,7 +2590,7 @@ prog((outNorm workDir designPath logDir members targetFilm ef outBase outPdf ok 
 	when(isFile(outPdf) errset(deleteFile(outPdf) nil))
 
 	errset(axlShell("set noconfirm") nil)
-	ok = boomflow_QTE_RunBatch("pdf_out" sprintf(nil "pdf_out \"%s\" -o \"%s\" -f %s -r -p" designPath outBase targetFilm) "pdf_out.log")
+	ok = boomflow_QTE_RunBatchWithTempDb("pdf_out" sprintf(nil "pdf_out %%s -o \"%s\" -f %s -r -p" outBase targetFilm) "pdf_out.log")
 	errset(axlShell("unset noconfirm") nil)
 
 	fSize = if(isFile(outPdf) then fileLength(outPdf) else 0)
@@ -2516,7 +2608,7 @@ prog((outNorm workDir designPath logDir members targetFilm ef outBase outPdf ok 
 
 /* Step: Export Dual-Side (Top & Bottom) PDF assembly drawings. */
 procedure( boomflow_QTE_Step_ExportPdf(pdfDir pcbname pdfMode)
-prog((pdfNorm workDir designPath logDir mode members jobs outFiles okAll job film outBase outPdf)
+prog((pdfNorm workDir designPath logDir mode adtFilm adbFilm allFilm jobs outFiles okAll job film outBase outPdf)
 	unless(axlDBGetDesign()
 		return(boomflow_QTE_JsonErr("No design is open."))
 	)
@@ -2529,24 +2621,26 @@ prog((pdfNorm workDir designPath logDir mode members jobs outFiles okAll job fil
 	designPath = boomflow_QTE_DesignPath()
 	logDir = strcat(workDir "/LogFile")
 	mode = lowerCase(if(stringp(pdfMode) && pdfMode != "" then pdfMode else "both"))
-	members = or(car(errset(axlGetParam("artwork")->groupMembers nil)) nil)
+	adtFilm = boomflow_QTE_FilmBySuffix("ADT")
+	adbFilm = boomflow_QTE_FilmBySuffix("ADB")
+	allFilm = boomflow_QTE_FilmBySuffix("ALL")
 
 	jobs = '()
 	cond(
 		(mode == "top"
-			when(member("ADT" members) jobs = append1(jobs list("ADT" strcat(pdfNorm "/" pcbname "_ASM_TOP"))))
+			when(adtFilm jobs = append1(jobs list(adtFilm strcat(pdfNorm "/" pcbname "_ASM_TOP"))))
 		)
 		(mode == "bottom"
-			when(member("ADB" members) jobs = append1(jobs list("ADB" strcat(pdfNorm "/" pcbname "_ASM_BOTTOM"))))
+			when(adbFilm jobs = append1(jobs list(adbFilm strcat(pdfNorm "/" pcbname "_ASM_BOTTOM"))))
 		)
 		(mode == "all_films"
-			when(member("ADT" members) jobs = append1(jobs list("ADT" strcat(pdfNorm "/" pcbname "_ASM_TOP"))))
-			when(member("ADB" members) jobs = append1(jobs list("ADB" strcat(pdfNorm "/" pcbname "_ASM_BOTTOM"))))
-			when(member("ALL" members) jobs = append1(jobs list("ALL" strcat(pdfNorm "/" pcbname "_ALL"))))
+			when(adtFilm jobs = append1(jobs list(adtFilm strcat(pdfNorm "/" pcbname "_ASM_TOP"))))
+			when(adbFilm jobs = append1(jobs list(adbFilm strcat(pdfNorm "/" pcbname "_ASM_BOTTOM"))))
+			when(allFilm jobs = append1(jobs list(allFilm strcat(pdfNorm "/" pcbname "_ALL"))))
 		)
 		(t
-			when(member("ADT" members) jobs = append1(jobs list("ADT" strcat(pdfNorm "/" pcbname "_ASM_TOP"))))
-			when(member("ADB" members) jobs = append1(jobs list("ADB" strcat(pdfNorm "/" pcbname "_ASM_BOTTOM"))))
+			when(adtFilm jobs = append1(jobs list(adtFilm strcat(pdfNorm "/" pcbname "_ASM_TOP"))))
+			when(adbFilm jobs = append1(jobs list(adbFilm strcat(pdfNorm "/" pcbname "_ASM_BOTTOM"))))
 		)
 	)
 	when(length(jobs) == 0
@@ -2561,7 +2655,7 @@ prog((pdfNorm workDir designPath logDir mode members jobs outFiles okAll job fil
 		outBase = cadr(job)
 		outPdf = strcat(outBase ".pdf")
 		when(isFile(outPdf) errset(deleteFile(outPdf) nil))
-		if(boomflow_QTE_RunBatch("pdf_out" sprintf(nil "pdf_out \"%s\" -o \"%s\" -f %s -r -p" designPath outBase film) "pdf_out.log") then
+		if(boomflow_QTE_RunBatchWithTempDb("pdf_out" sprintf(nil "pdf_out %%s -o \"%s\" -f %s -r -p" outBase film) "pdf_out.log") then
 			outFiles = append1(outFiles outPdf)
 		else
 			okAll = nil
@@ -2635,7 +2729,9 @@ prog((dxfNorm workDir designPath logDir oClass incCut incPb createdShapes cnvPat
 			close(outPort)
 
 			dxfFile = strcat(dxfNorm "/" pcbname "_" side ".dxf")
-			if(boomflow_QTE_RunBatch("a2dxf" sprintf(nil "a2dxf -u MM -f 14 -s 0.001 \"%s\" \"%s\" \"%s\"" cnvPath dxfFile designPath) "a2dxf.log") then
+			; Use TempDb (?noUnload nil) so a2dxf reads the in-memory temporary hole outlines
+			; on REF DES/DISPLAY_TOP without modifying the user's .brd file on disk!
+			if(boomflow_QTE_RunBatchWithTempDb("a2dxf" sprintf(nil "a2dxf -$ -u MM -f 14 -s 0.001 \"%s\" \"%s\" %%s" cnvPath dxfFile) "a2dxf.log") then
 				outFiles = append1(outFiles dxfFile)
 			else
 				okAll = nil
@@ -2676,7 +2772,7 @@ prog((ipcNorm workDir designPath logDir outBase outFile ok)
 	when(isFile(outFile) errset(deleteFile(outFile) nil))
 
 	errset(axlShell("set noconfirm") nil)
-	ok = boomflow_QTE_RunBatch("ipc356_out" sprintf(nil "ipc356_out \"%s\" \"%s\"" designPath outBase) "ipc356_out.log")
+	ok = boomflow_QTE_RunBatchWithTempDb("ipc356_out" sprintf(nil "ipc356_out %%s \"%s\"" outBase) "ipc356_out.log")
 	errset(axlShell("unset noconfirm") nil)
 
 	return(strcat(
@@ -4789,9 +4885,6 @@ let((artpath asmpath smtpath dxfpath pdfpath)
 	pdfpath = strcat(outRoot "/" pcbname "_PDF")
 	when(doSetGerber
 		boomflow_QTE_Step_SetGerber(outlineClass lineWidthMil "rebuild" t t "assembly" t t nil "MILLIMETERS" 4 4)
-	)
-	when(doSetGerber && (doGerber || doAsm || doSmt || doPdf || doDxf || doIpc)
-		boomflow_QTE_Step_SaveDesign()
 	)
 	when(doGerber
 		boomflow_QTE_Step_ExportGerber(artpath pcbname t "MILLIMETERS" 4 4 nil "")

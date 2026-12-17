@@ -74,6 +74,9 @@ const CORE_STEP_KEYS: Array<keyof QuickExportSteps> = [
   "ipc"
 ];
 
+const FULL_WIDTH_SELECT_TRIGGER_CLASS =
+  "h-8 w-full min-w-0 text-left text-xs *:data-[slot=select-value]:block! *:data-[slot=select-value]:truncate";
+
 function OptionSwitchRow({
   id,
   label,
@@ -230,7 +233,11 @@ export function ExportConfigPanel({
         dxf: false,
         ipc: false
       },
-      includeIbom: false
+      includeIbom: false,
+      fabDrawing: {
+        ...config.fabDrawing,
+        enabled: false
+      }
     });
   };
 
@@ -656,8 +663,8 @@ export function ExportConfigPanel({
                 </div>
               </CollapsibleTrigger>
               <CollapsibleContent className="space-y-2.5 pt-2.5">
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-1">
                     <Label htmlFor="qe-fab-ipc" className="text-[11px] text-muted-foreground">
                       {t("fabDrawing.ipcClass")}
                     </Label>
@@ -666,7 +673,7 @@ export function ExportConfigPanel({
                       disabled={disabled}
                       onValueChange={(v) => patchFabDrawing({ ipcClass: v as QuickExportIpcClass })}
                     >
-                      <SelectTrigger id="qe-fab-ipc" className="h-8 text-xs">
+                      <SelectTrigger id="qe-fab-ipc" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -677,7 +684,7 @@ export function ExportConfigPanel({
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-1">
+                  <div className="min-w-0 space-y-1">
                     <Label htmlFor="qe-fab-finish" className="text-[11px] text-muted-foreground">
                       {t("fabDrawing.surfaceFinish")}
                     </Label>
@@ -688,7 +695,7 @@ export function ExportConfigPanel({
                         patchFabDrawing({ surfaceFinish: v as QuickExportSurfaceFinish })
                       }
                     >
-                      <SelectTrigger id="qe-fab-finish" className="h-8 text-xs">
+                      <SelectTrigger id="qe-fab-finish" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -706,7 +713,7 @@ export function ExportConfigPanel({
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-1">
+                  <div className="min-w-0 space-y-1">
                     <Label htmlFor="qe-fab-sm" className="text-[11px] text-muted-foreground">
                       {t("fabDrawing.soldermaskColor")}
                     </Label>
@@ -717,7 +724,7 @@ export function ExportConfigPanel({
                         patchFabDrawing({ soldermaskColor: v as QuickExportSoldermaskColor })
                       }
                     >
-                      <SelectTrigger id="qe-fab-sm" className="h-8 text-xs">
+                      <SelectTrigger id="qe-fab-sm" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -735,7 +742,7 @@ export function ExportConfigPanel({
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-1">
+                  <div className="min-w-0 space-y-1">
                     <Label htmlFor="qe-fab-silk" className="text-[11px] text-muted-foreground">
                       {t("fabDrawing.silkscreenColor")}
                     </Label>
@@ -746,7 +753,7 @@ export function ExportConfigPanel({
                         patchFabDrawing({ silkscreenColor: v as QuickExportSilkscreenColor })
                       }
                     >
-                      <SelectTrigger id="qe-fab-silk" className="h-8 text-xs">
+                      <SelectTrigger id="qe-fab-silk" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -842,7 +849,7 @@ export function ExportConfigPanel({
 
         {/* Fab Naming + Revision */}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
-          <div className="space-y-1 sm:col-span-3">
+          <div className="min-w-0 space-y-1 sm:col-span-3">
             <Label htmlFor="qe-fab-preset" className="text-[11px] text-muted-foreground">
               {t("delivery.fabNaming")}
             </Label>
@@ -853,7 +860,7 @@ export function ExportConfigPanel({
                 onPatchConfig({ fabPreset: v as QuickExportFabPreset, activePreset: "custom" })
               }
             >
-              <SelectTrigger id="qe-fab-preset" className="h-8 text-xs">
+              <SelectTrigger id="qe-fab-preset" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -866,13 +873,13 @@ export function ExportConfigPanel({
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1 sm:col-span-2">
+          <div className="min-w-0 space-y-1 sm:col-span-2">
             <Label htmlFor="qe-revision" className="text-[11px] text-muted-foreground">
               {t("delivery.revision")}
             </Label>
             <Input
               id="qe-revision"
-              className="h-8 font-mono text-xs"
+              className="h-8 w-full font-mono text-xs"
               placeholder={t("delivery.revisionPlaceholder")}
               value={config.revision}
               disabled={disabled}
@@ -938,16 +945,16 @@ export function ExportConfigPanel({
           )}
         >
           <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted/35">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
               <IconPlaceholder
                 lucide="SlidersHorizontal"
                 hugeicons="FilterHorizontalIcon"
                 remixicon="RiEqualizerLine"
-                className="size-3.5 text-primary"
+                className="size-3.5 shrink-0 text-primary"
               />
-              <span>{t("engineering.title")}</span>
+              <span className="truncate">{t("engineering.title")}</span>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               {!config.includeRefDesInSilk && config.filmMode !== "keep_existing" && (
                 <Badge
                   variant="outline"
@@ -982,7 +989,7 @@ export function ExportConfigPanel({
           <CollapsibleContent className="space-y-3 border-t border-border/60 px-3 py-3">
             {/* Row 1: Outline + Line Width */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <div className="space-y-1 sm:col-span-2">
+              <div className="min-w-0 space-y-1 sm:col-span-2">
                 <Label htmlFor="qe-outline-class" className="text-[11px] text-muted-foreground">
                   {t("engineering.outlineClass")}
                 </Label>
@@ -996,7 +1003,7 @@ export function ExportConfigPanel({
                     })
                   }
                 >
-                  <SelectTrigger id="qe-outline-class" className="h-8 text-xs">
+                  <SelectTrigger id="qe-outline-class" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1023,7 +1030,7 @@ export function ExportConfigPanel({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="qe-line-width" className="text-[11px] text-muted-foreground">
                   {t("engineering.lineWidth")}
                 </Label>
@@ -1032,7 +1039,7 @@ export function ExportConfigPanel({
                   type="number"
                   step="0.5"
                   min="0.5"
-                  className="h-8 font-mono text-xs"
+                  className="h-8 w-full font-mono text-xs"
                   value={config.lineWidth}
                   disabled={disabled}
                   onChange={(e) => onPatchConfig({ lineWidth: e.target.value })}
@@ -1042,7 +1049,7 @@ export function ExportConfigPanel({
 
             {/* Row 2: Gerber Format + Film Strategy */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="qe-gerber-fmt" className="text-[11px] text-muted-foreground">
                   {t("engineering.gerberFormat")}
                 </Label>
@@ -1056,7 +1063,7 @@ export function ExportConfigPanel({
                     })
                   }
                 >
-                  <SelectTrigger id="qe-gerber-fmt" className="h-8 text-xs">
+                  <SelectTrigger id="qe-gerber-fmt" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1075,7 +1082,7 @@ export function ExportConfigPanel({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="qe-film-mode" className="text-[11px] text-muted-foreground">
                   {t("engineering.filmMode")}
                 </Label>
@@ -1086,7 +1093,7 @@ export function ExportConfigPanel({
                     onPatchConfig({ filmMode: v as QuickExportFilmMode, activePreset: "custom" })
                   }
                 >
-                  <SelectTrigger id="qe-film-mode" className="h-8 text-xs">
+                  <SelectTrigger id="qe-film-mode" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1101,9 +1108,9 @@ export function ExportConfigPanel({
               </div>
             </div>
 
-            {/* Row 3: Assembly Source + PDF Mode + SMT Unit */}
+            {/* Row 3: Assembly Source (full row) + PDF Mode (2 cols) + SMT Unit (1 col) */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1 sm:col-span-3">
                 <Label htmlFor="qe-asm-src" className="text-[11px] text-muted-foreground">
                   {t("engineering.assemblySource")}
                 </Label>
@@ -1114,7 +1121,7 @@ export function ExportConfigPanel({
                     onPatchConfig({ assemblySource: v as QuickExportAssemblySource })
                   }
                 >
-                  <SelectTrigger id="qe-asm-src" className="h-8 text-xs">
+                  <SelectTrigger id="qe-asm-src" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1130,7 +1137,7 @@ export function ExportConfigPanel({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1 sm:col-span-2">
                 <Label htmlFor="qe-pdf-mode" className="text-[11px] text-muted-foreground">
                   {t("engineering.pdfMode")}
                 </Label>
@@ -1139,7 +1146,7 @@ export function ExportConfigPanel({
                   disabled={disabled}
                   onValueChange={(v) => onPatchConfig({ pdfMode: v as QuickExportPdfMode })}
                 >
-                  <SelectTrigger id="qe-pdf-mode" className="h-8 text-xs">
+                  <SelectTrigger id="qe-pdf-mode" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1154,7 +1161,7 @@ export function ExportConfigPanel({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="qe-smt-unit" className="text-[11px] text-muted-foreground">
                   {t("engineering.smtUnit")}
                 </Label>
@@ -1163,7 +1170,7 @@ export function ExportConfigPanel({
                   disabled={disabled}
                   onValueChange={(v) => onPatchConfig({ smtUnit: v as QuickExportSmtUnit })}
                 >
-                  <SelectTrigger id="qe-smt-unit" className="h-8 text-xs">
+                  <SelectTrigger id="qe-smt-unit" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1271,16 +1278,16 @@ export function ExportConfigPanel({
           )}
         >
           <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted/35">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
               <IconPlaceholder
                 lucide="Layers"
                 hugeicons="Layers01Icon"
                 remixicon="RiStackLine"
-                className="size-3.5 text-primary"
+                className="size-3.5 shrink-0 text-primary"
               />
-              <span>{t("films.title")}</span>
+              <span className="truncate">{t("films.title")}</span>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               {!config.includeRefDesInSilk && config.filmMode !== "keep_existing" && (
                 <Badge
                   variant="outline"

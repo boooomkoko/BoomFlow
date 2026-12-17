@@ -54,13 +54,26 @@ interface SkillFormRendererProps {
   onClose?: (allFields: Record<string, unknown>, listSelections: Record<string, string[]>) => void;
 }
 
+function isTruthySkillBool(raw: unknown): boolean {
+  if (raw === null || raw === undefined || raw === false || raw === 0) {
+    return false;
+  }
+  if (typeof raw === "string") {
+    const s = raw.trim().toLowerCase();
+    if (s === "" || s === "0" || s === "false" || s === "nil" || s === "off" || s === "no") {
+      return false;
+    }
+  }
+  return Boolean(raw);
+}
+
 function coerceFieldValueForSkill(field: FormFieldDef, raw: unknown): unknown {
   if (raw === null || raw === undefined) {
     if (field.kind === "checkbox" || field.kind === "radio") return false;
     return "";
   }
   if (field.kind === "checkbox" || field.kind === "radio") {
-    return Boolean(raw);
+    return isTruthySkillBool(raw);
   }
   if (field.kind === "intfillin" || field.kind === "slider") {
     if (typeof raw === "number" && Number.isFinite(raw)) return Math.trunc(raw);
@@ -380,7 +393,7 @@ export function SkillFormRenderer({
     emitEvent(field.name, true, 1);
   };
 
-  const renderControl = (field: FormFieldDef, inFlowMode: boolean) => {
+  const renderControl = (field: FormFieldDef, inFlowMode: boolean, flowFallbackLabel?: string) => {
     const editable = getFieldEditable(field);
     const disabled = busy || !editable;
     const val = localValues[field.name];
@@ -442,6 +455,7 @@ export function SkillFormRenderer({
           : isPrimaryButton(field, form?.defaultButton)
             ? "default"
             : "outline";
+        const isNarrowBtn = !inFlowMode && field.width <= 4;
         return (
           <Button
             type="button"
@@ -449,7 +463,11 @@ export function SkillFormRenderer({
             variant={variant}
             disabled={disabled}
             title={field.info ?? field.name}
-            className={cn("h-8 truncate px-3 text-xs", !inFlowMode && "w-full")}
+            className={cn(
+              "h-8 truncate text-xs",
+              isNarrowBtn ? "px-1.5" : "px-3",
+              !inFlowMode && "w-full"
+            )}
             onClick={() => handleButtonClick(field)}
           >
             {field.label || field.name}
@@ -458,34 +476,38 @@ export function SkillFormRenderer({
       }
 
       case "checkbox": {
-        const checked = Boolean(val);
+        const checked = isTruthySkillBool(val);
+        const trimmedLabel = field.label.trim();
+        const displayLabel = trimmedLabel || (inFlowMode ? flowFallbackLabel || field.name : "");
         return (
           <label
             className={cn(
               "inline-flex select-none items-center gap-2 text-xs leading-none",
               disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
             )}
-            title={field.info ?? field.name}
+            title={field.info ?? flowFallbackLabel ?? field.name}
           >
             <Checkbox
               checked={checked}
               disabled={disabled}
               onCheckedChange={(next) => handleCheckboxToggle(field, Boolean(next))}
             />
-            <span className="whitespace-nowrap">{field.label || field.name}</span>
+            {displayLabel ? <span className="whitespace-nowrap">{displayLabel}</span> : null}
           </label>
         );
       }
 
       case "radio": {
-        const checked = Boolean(val);
+        const checked = isTruthySkillBool(val);
+        const trimmedLabel = field.label.trim();
+        const displayLabel = trimmedLabel || (inFlowMode ? flowFallbackLabel || field.name : "");
         return (
           <label
             className={cn(
               "inline-flex select-none items-center gap-2 text-xs leading-none",
               disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
             )}
-            title={field.info ?? field.name}
+            title={field.info ?? flowFallbackLabel ?? field.name}
           >
             <input
               type="radio"
@@ -495,7 +517,7 @@ export function SkillFormRenderer({
               onChange={() => handleRadioSelect(field)}
               className="size-3.5 accent-primary"
             />
-            <span className="whitespace-nowrap">{field.label || field.name}</span>
+            {displayLabel ? <span className="whitespace-nowrap">{displayLabel}</span> : null}
           </label>
         );
       }
@@ -749,11 +771,19 @@ export function SkillFormRenderer({
           {surfaceFields.map((field) => {
             if (!getFieldVisible(field)) return null;
             const isAutoWidth = field.kind === "checkbox" || field.kind === "radio";
+            const isBlankCheck = isAutoWidth && field.label.trim() === "";
             const isTallControl =
               field.kind === "list" ||
               field.kind === "textedit" ||
               field.kind === "unsupported";
-            const widthPx = Math.max(Math.round(field.width * cellW), field.kind === "button" ? 68 : 54);
+            const minWidthPx = isBlankCheck
+              ? 20
+              : field.kind === "button"
+                ? field.width <= 3
+                  ? 32
+                  : 68
+                : 54;
+            const widthPx = Math.max(Math.round(field.width * cellW), minWidthPx);
             const heightPx = isTallControl
               ? Math.max(72, field.height * CELL_H)
               : 32;
@@ -787,10 +817,28 @@ export function SkillFormRenderer({
   ) => {
     const visibleFields = surfaceFields.filter(getFieldVisible);
 
-    // Pair nearest left-side TEXT on same row as field label
+    // Pair nearest left-side TEXT on same row as field label, or right-side button for blank checkboxes
     const pairedTextIdx = new Set<number>();
     const fieldLabelMap = new Map<string, string>();
+    const blankCheckLabelMap = new Map<string, string>();
     for (const f of visibleFields) {
+      if ((f.kind === "checkbox" || f.kind === "radio") && f.label.trim() === "") {
+        let bestBtnLabel: string | null = null;
+        let bestDist = Infinity;
+        for (const other of visibleFields) {
+          if (other.kind === "button" && Math.abs(other.y - f.y) <= 1 && other.x > f.x) {
+            const dist = other.x - f.x;
+            if (dist < bestDist && other.label.trim()) {
+              bestDist = dist;
+              bestBtnLabel = other.label.trim();
+            }
+          }
+        }
+        if (bestBtnLabel) {
+          blankCheckLabelMap.set(f.name, bestBtnLabel);
+        }
+        continue;
+      }
       if (f.kind === "button" || f.kind === "checkbox" || f.kind === "radio") continue;
       let bestIdx = -1;
       let bestDist = Infinity;
@@ -848,7 +896,7 @@ export function SkillFormRenderer({
                     ) : f.kind !== "checkbox" && f.kind !== "radio" && f.kind !== "list" ? (
                       <Label className="text-xs text-muted-foreground">{f.label || f.name}</Label>
                     ) : null}
-                    {renderControl(f, true)}
+                    {renderControl(f, true, blankCheckLabelMap.get(f.name))}
                   </div>
                 );
               })}

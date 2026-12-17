@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import type {
   CustomSkillEntry,
+  SkillHostLaunchMode,
   SkillHostResponse,
   VirtualFormInstance,
   VirtualFormSchema
@@ -26,6 +27,8 @@ interface CustomSkillStoreState {
   activeFormId: string | null;
   previewSchema: VirtualFormSchema | null;
   layoutMode: SkillFormLayoutMode;
+  lastLaunchMode: SkillHostLaunchMode | null;
+  lastLaunchedCommand: string | null;
   lastElapsedMs: number | null;
   lastError: string | null;
   sessionLogs: SkillSessionLogEntry[];
@@ -37,7 +40,7 @@ interface CustomSkillStoreState {
   setActiveFormId: (formId: string | null) => void;
   setPreviewSchema: (schema: VirtualFormSchema | null, skillId?: string | null) => void;
   setLayoutMode: (mode: SkillFormLayoutMode) => void;
-  setLastError: (error: string | null) => void;
+  setLastError: (error: string | null, skillId?: string | null) => void;
   clearSession: () => void;
   appendLog: (level: SkillSessionLogEntry["level"], message: string) => void;
   clearLogs: () => void;
@@ -59,6 +62,8 @@ export const useCustomSkillStore = create<CustomSkillStoreState>((set, get) => (
   activeFormId: null,
   previewSchema: null,
   layoutMode: "classic",
+  lastLaunchMode: null,
+  lastLaunchedCommand: null,
   lastElapsedMs: null,
   lastError: null,
   sessionLogs: [],
@@ -130,8 +135,10 @@ export const useCustomSkillStore = create<CustomSkillStoreState>((set, get) => (
       activeForms: openForms,
       activeFormId: nextActiveId,
       previewSchema: null,
+      lastLaunchMode: resp.launchMode ?? state.lastLaunchMode,
+      lastLaunchedCommand: resp.launchedCommand ?? state.lastLaunchedCommand,
       lastElapsedMs: resp.elapsedMs,
-      lastError: resp.error ?? null,
+      lastError: resp.passwordStatus ? null : resp.error ?? null,
       sessionLogs: [...state.sessionLogs, ...newLogs].slice(-80)
     }));
   },
@@ -143,13 +150,19 @@ export const useCustomSkillStore = create<CustomSkillStoreState>((set, get) => (
       runningSkillId: skillId !== undefined ? skillId : state.runningSkillId
     })),
   setLayoutMode: (mode) => set({ layoutMode: mode }),
-  setLastError: (error) => set({ lastError: error }),
+  setLastError: (error, skillId) =>
+    set((state) => ({
+      lastError: error,
+      runningSkillId: skillId !== undefined ? skillId : state.runningSkillId
+    })),
   clearSession: () =>
     set({
       runningSkillId: null,
       activeForms: [],
       activeFormId: null,
       previewSchema: null,
+      lastLaunchMode: null,
+      lastLaunchedCommand: null,
       lastElapsedMs: null,
       lastError: null
     }),

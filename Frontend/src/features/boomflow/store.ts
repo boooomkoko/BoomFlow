@@ -120,7 +120,10 @@ function deriveCadenceRootFromExecutable(executablePath: string): string {
 
 // ── Store 创建 ──
 
-export const useAppStore = create<AppState>((set, get) => {
+const STORE_SINGLETON_KEY = "__boomflowAppStoreSingleton__";
+
+function createAppStore() {
+  return create<AppState>((set, get) => {
   function logError(resolved: ResolvedError): void {
     const { appendLog } = get();
     appendLog(`[error][${resolved.code}] ${resolved.message}`);
@@ -475,4 +478,21 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     }
   };
-});
+  });
+}
+
+type AppStoreHook = ReturnType<typeof createAppStore>;
+
+export const useAppStore: AppStoreHook = (() => {
+  if (import.meta.env.DEV && typeof globalThis !== "undefined") {
+    const host = globalThis as Record<string, unknown>;
+    const existing = host[STORE_SINGLETON_KEY] as AppStoreHook | undefined;
+    if (existing) {
+      return existing;
+    }
+    const created = createAppStore();
+    host[STORE_SINGLETON_KEY] = created;
+    return created;
+  }
+  return createAppStore();
+})();

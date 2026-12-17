@@ -1372,7 +1372,18 @@ export interface LcscProgressEvent {
 export interface SkillCommandEntry {
   command: string;
   function: string;
+  cmdType?: string;
 }
+
+export type CustomSkillFileKind = "plain" | "encrypted" | "context";
+export type CustomSkillExecMode = "auto" | "native";
+export type SkillHostLaunchMode =
+  | "virtual_form"
+  | "native_allegro"
+  | "choose_command"
+  | "executed"
+  | "password_required"
+  | "error";
 
 export interface CustomSkillEntry {
   id: string;
@@ -1383,6 +1394,10 @@ export interface CustomSkillEntry {
   sourceDir: string;
   storedPath: string;
   rewrittenPath: string;
+  fileKind?: CustomSkillFileKind;
+  isInteractive?: boolean;
+  hasSavedPassword?: boolean;
+  preferredExecMode?: CustomSkillExecMode;
   detectedCommands: SkillCommandEntry[];
   detectedProcedures: string[];
   callableProcedures?: string[];
@@ -1401,6 +1416,7 @@ export interface CustomSkillImportPayload {
   filePath?: string;
   fileName?: string;
   content?: string;
+  contentBase64?: string;
   name?: string;
   description?: string;
 }
@@ -1410,11 +1426,17 @@ export interface CustomSkillUpdateMetaPayload {
   name?: string;
   description?: string;
   entryFunction?: string;
+  preferredExecMode?: CustomSkillExecMode;
+  clearSavedPassword?: boolean;
 }
 
 export interface CustomSkillLaunchPayload {
   skillId: string;
   entryFunction?: string;
+  command?: string;
+  password?: string;
+  rememberPassword?: boolean;
+  execMode?: CustomSkillExecMode;
 }
 
 export interface CustomSkillDispatchPayload {
@@ -1435,6 +1457,7 @@ export interface CustomSkillCloseFormPayload {
 
 export interface CustomSkillSourceView {
   skillId: string;
+  fileKind?: CustomSkillFileKind;
   originalSource: string;
   rewrittenSource: string;
   rewrittenCallCount: number;
@@ -1550,6 +1573,9 @@ export interface SkillHostNotice {
 export interface SkillHostResponse {
   ok: boolean;
   error?: string | null;
+  passwordStatus?: "required" | "wrong" | null;
+  launchMode?: SkillHostLaunchMode | null;
+  launchedCommand?: string | null;
   elapsedMs: number;
   activeFormId?: string | null;
   forms: VirtualFormInstance[];
