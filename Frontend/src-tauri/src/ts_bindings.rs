@@ -13,6 +13,7 @@ use ts_rs::TS;
 
 use crate::{
     bridge_events::BridgeEventEnvelope,
+    design_qa,
     error::CommandError,
     lcsc::ir,
     models,
@@ -79,6 +80,29 @@ fn export_bindings() {
     export_type::<quick_export::QuickExportPathPayload>(&out_dir, &mut names);
     export_type::<quick_export::QuickExportLogResult>(&out_dir, &mut names);
     export_type::<quick_export::QuickExportSaveIbomPayload>(&out_dir, &mut names);
+
+    // Design QA Contracts (Tier 1)
+    export_type::<design_qa::DesignQaContext>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaThresholds>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaWaiverEntry>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaIssueItem>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaRuleResult>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaRunPayload>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaProgressEvent>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaReport>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaFocusPayload>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaFocusResult>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaRestoreViewResult>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaRefDesLinksPayload>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaRefDesLinksResult>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaClearOverlayPayload>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaClearOverlayResult>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaFixDanglingPayload>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaFixDanglingResult>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaWaiversPayload>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaWaiversSnapshot>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaExportReportPayload>(&out_dir, &mut names);
+    export_type::<design_qa::DesignQaExportReportResult>(&out_dir, &mut names);
 
     // Collect all generated .ts stems deterministically for barrel export
     let mut stems: Vec<String> = fs::read_dir(&out_dir)

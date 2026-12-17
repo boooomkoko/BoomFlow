@@ -17,6 +17,7 @@ import enLibPath from "./locales/en/lib-path.json";
 import enEnvShortcut from "./locales/en/env-shortcut.json";
 import enQuickGrids from "./locales/en/quick-grids.json";
 import enQuickExport from "./locales/en/quick-export.json";
+import enDesignQa from "./locales/en/design-qa.json";
 import enAddDynShape from "./locales/en/add-dyn-shape.json";
 import enExportSymbol from "./locales/en/export-symbol.json";
 import enCaptureOffpage from "./locales/en/capture-offpage.json";
@@ -44,6 +45,7 @@ import zhLibPath from "./locales/zh/lib-path.json";
 import zhEnvShortcut from "./locales/zh/env-shortcut.json";
 import zhQuickGrids from "./locales/zh/quick-grids.json";
 import zhQuickExport from "./locales/zh/quick-export.json";
+import zhDesignQa from "./locales/zh/design-qa.json";
 import zhAddDynShape from "./locales/zh/add-dyn-shape.json";
 import zhExportSymbol from "./locales/zh/export-symbol.json";
 import zhCaptureOffpage from "./locales/zh/capture-offpage.json";
@@ -96,6 +98,7 @@ i18n.use(initReactI18next).init({
       "env-shortcut": enEnvShortcut,
       "quick-grids": enQuickGrids,
       "quick-export": enQuickExport,
+      "design-qa": enDesignQa,
       "add-dyn-shape": enAddDynShape,
       "export-symbol": enExportSymbol,
       "capture-offpage": enCaptureOffpage,
@@ -124,6 +127,7 @@ i18n.use(initReactI18next).init({
       "env-shortcut": zhEnvShortcut,
       "quick-grids": zhQuickGrids,
       "quick-export": zhQuickExport,
+      "design-qa": zhDesignQa,
       "add-dyn-shape": zhAddDynShape,
       "export-symbol": zhExportSymbol,
       "capture-offpage": zhCaptureOffpage,

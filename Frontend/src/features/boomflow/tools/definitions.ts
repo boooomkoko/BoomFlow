@@ -248,6 +248,25 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
         default: m.PcbDiffView
       }))
   }),
+  defineTool({
+    id: "design-qa",
+    title: "PCB Design QA",
+    titleKey: "constants:tools.designQa.title",
+    keyword: "General · Package · Design · Elec · Process",
+    keywordKey: "constants:tools.designQa.keyword",
+    description:
+      "Full 28-rule PCB QA engine (General, Package, Design, Electrical, Process) with exact layer focus, RefDes misplacement links, Undo-safe dangling cleanup, and HTML/MD reports.",
+    descriptionKey: "constants:tools.designQa.description",
+    tags: ["manufacturing", "automation", "management"],
+    category: "allegro",
+    icon: { lucide: "FileSearch", hugeicons: "FileSearchIcon", remixicon: "RiFileSearchLine" },
+    requiresBridge: "allegro",
+    layout: { flexFill: true, fullWidth: true },
+    loader: () =>
+      import("@/features/boomflow/views/design-qa/design-qa-view").then((m) => ({
+        default: m.DesignQaView
+      }))
+  }),
 
   // 6. Low-Frequency, Maintenance & Extension
   defineTool({

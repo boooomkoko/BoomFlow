@@ -1,0 +1,337 @@
+{
+  "title": "Design QA 板级检查",
+  "subtitle": "完整 28 项 PCB QA 规则引擎（常规 / 封装 / 设计 / 电气 / 工艺）· 精准图层定位 · 报告导出",
+  "bridgeNotAvailable": "Allegro 桥接未连接，请先在 Allegro 中加载 BoomFlow Bridge 后刷新。",
+  "loadingContext": "正在读取 Allegro 板级上下文与光绘 Artwork 信息...",
+  "noDesignLoaded": "未检测到已打开的 Allegro PCB 设计",
+  "noDesignLoadedHint": "请在 Allegro PCB Editor 中打开 .brd 文件后点击刷新。",
+  "refresh": "刷新板信息",
+  "runAll": "运行检查",
+  "rerunSingle": "单独重新检查此项",
+  "runSelected": "检查所选 ({{count}})",
+  "running": "正在检查 ({{current}}/{{total}})...",
+  "cancel": "停止",
+  "cancelling": "正在停止...",
+  "restoreView": "恢复原视图",
+  "clearOverlay": "清除高亮/连线",
+  "exportReport": "导出报告",
+  "exportHtml": "导出 HTML 体检报告",
+  "exportMarkdown": "导出 Markdown 评审报告",
+  "exportFilterHtml": "HTML 体检报告",
+  "exportFilterMarkdown": "Markdown 评审报告",
+  "settings": "QA 参数",
+  "artworkBtn": "光绘层设置",
+  "refLinksLabel": "位号连线",
+  "refLinksOff": "关闭",
+  "refLinksTop": "顶层",
+  "refLinksBottom": "底层",
+  "refLinksBoth": "双面",
+  "autoSwitchLayer": "定位自动切层",
+  "header": {
+    "layers": "{{count}} 层",
+    "unitAccuracy": "单位 {{units}} · 精度 {{accuracy}}",
+    "stats": "{{components}} 器件 · {{vias}} 过孔 · {{drcs}} DRC",
+    "version": "Allegro {{version}}"
+  },
+  "unknownDesign": "未知板文件",
+  "errors": {
+    "unknownRule": "未知检查规则：{{rule}}",
+    "decodeError": "解析规则返回结果失败：{{detail}}",
+    "contextFailed": "读取 Allegro 板级信息失败",
+    "ruleFailed": "执行 Allegro QA 规则失败",
+    "focusFailed": "在 Allegro 中定位问题点失败",
+    "restoreFailed": "恢复 Allegro 原视图失败",
+    "refLinkFailed": "切换位号错位连线失败",
+    "clearFailed": "清除 QA 高亮与临时连线失败",
+    "fixEmpty": "未选择任何可清理的悬空对象",
+    "fixFailed": "清理悬空对象失败",
+    "waiverSaveFailed": "保存本板白名单失败",
+    "noReport": "当前没有可导出的检查报告，请先运行检查",
+    "exportPathEmpty": "导出文件路径为空",
+    "exportWriteFailed": "写入检查报告文件失败",
+    "bridgeDisconnected": "Allegro 桥接未连接，请先在 Allegro 中加载 BoomFlow Bridge",
+    "timeout": "Allegro 执行超时，请检查 Allegro 是否处于阻塞命令状态"
+  },
+  "severity": {
+    "all": "全部",
+    "fail": "错误",
+    "warn": "警告",
+    "info": "提示"
+  },
+  "metrics": {
+    "viaDrills": "过孔孔径分布",
+    "viaDrillTypes": "（{{count}} 种孔径）",
+    "drcBreakdown": "DRC 违规分类",
+    "topRate": "顶层残铜率",
+    "bottomRate": "底层残铜率",
+    "outerDiff": "外层差值",
+    "innerUpper": "上半内层总和",
+    "innerLower": "下半内层总和",
+    "innerDiff": "内层差值"
+  },
+  "categories": {
+    "all": "全部",
+    "general": "常规",
+    "package": "封装",
+    "design": "设计",
+    "electrical": "电气",
+    "process": "工艺",
+    "waived": "已忽略白名单"
+  },
+  "status": {
+    "pass": "通过",
+    "warn": "警告",
+    "fail": "错误",
+    "error": "执行异常",
+    "pending": "未运行",
+    "running": "运行中"
+  },
+  "summary": {
+    "activeIssues": "活跃问题",
+    "waivedIssues": "已忽略",
+    "failRules": "错误项",
+    "warnRules": "提示项",
+    "passRules": "通过项",
+    "duration": "耗时 {{ms}} ms"
+  },
+  "table": {
+    "searchPlaceholder": "搜索位号、网络、图层或描述...",
+    "allLayers": "全部图层",
+    "hideWaived": "隐藏已忽略",
+    "onlyFixable": "仅看可清理",
+    "selectAllFixable": "全选可清理",
+    "fixSelectedDangling": "清理选中悬空 ({{count}})",
+    "emptyTitle": "尚未运行检查或当前筛选无问题",
+    "emptyHint": "点击上方「检查所选」开始扫描；结果支持键盘 ↑/↓ 快速逐条定位。",
+    "passTitle": "当前检查项通过",
+    "passHint": "未发现违规项。",
+    "colSeverity": "级别",
+    "colIssue": "问题描述",
+    "colTarget": "对象 / 图层",
+    "colCoord": "坐标 (mm)",
+    "colActions": "操作",
+    "focus": "定位",
+    "waive": "忽略",
+    "unwaive": "取消忽略",
+    "waivePrompt": "输入忽略原因（例如：工程师确认合理）",
+    "waiveConfirm": "加入白名单",
+    "waiveDefaultReason": "工程师确认合理",
+    "truncatedNotice": "该规则共检出 {{total}} 项，界面仅展示前 {{shown}} 项以保持流畅。",
+    "keyboardHint": "提示：选中任意行后可用 ↑ / ↓ 键连续飞到下一个问题点"
+  },
+  "config": {
+    "title": "QA 参数与光绘层配置",
+    "subtitle": "默认配置 (Default.dfx) · {{design}}",
+    "tabParams": "QA 参数",
+    "tabArtwork": "光绘层映射",
+    "tabWaivers": "单板白名单 ({{count}})",
+    "silkMinWidthMil": "丝印最小线宽 (mils)",
+    "originOffsetMil": "器件原点与中心最大偏移距离 (mils)",
+    "pcbThickness": "PCB 板厚",
+    "outerThickness": "外层铜厚",
+    "maxItems": "单条规则最大返回条数",
+    "solderTopArtwork": "光绘 顶层阻焊 (SolderMask Top)",
+    "solderBotArtwork": "光绘 底层阻焊 (SolderMask Bottom)",
+    "silkTopArtwork": "光绘 顶层丝印 (SilkScreen Top)",
+    "silkBotArtwork": "光绘 底层丝印 (SilkScreen Bottom)",
+    "filmAuto": "自动识别",
+    "filmNone": "不检查 (*None)",
+    "filmLayerCount": "{{name}}（{{count}} 层）",
+    "noWaivers": "当前板暂无忽略白名单记录。",
+    "clearAllWaivers": "清空本板白名单",
+    "resetDefaults": "恢复默认参数"
+  },
+  "issueMessages": {
+    "notANet": "无网络",
+    "dummyNet": "空网络",
+    "sideTop": "顶层",
+    "sideBottom": "底层",
+    "mirroredYes": "已镜像",
+    "mirroredNo": "未镜像",
+    "danglingViaFewConn": "连接数少于 2 个",
+    "danglingViaSingleLayer": "连接层面数少于 2 层（未有效换层）",
+    "skillRuntimeError": "规则 {{rule}} 执行异常：{{detail}}",
+    "titles": {
+      "designUnit": "当前设计单位：{{unit}}，精度：{{accuracy}}（要求 mils 且精度 ≥ 2）",
+      "drc": "DRC 违规：{{name}}",
+      "component": "器件名称：{{comp}}",
+      "compOrigin": "器件名称：{{comp}}  偏移距离：{{offset}}",
+      "padstack": "焊盘名称：{{pad}}",
+      "net": "网络名称：{{net}}",
+      "text": "字符内容：{{text}}",
+      "angle": "走线夹角：{{angle}}°",
+      "suspectedSignalNet": "可能误接的网络：{{net}}",
+      "package": "封装名称：{{pkg}}",
+      "viaKind": "过孔：{{name}}  孔径：{{drill}}（共 {{count}} 个）",
+      "width": "当前宽度：{{width}}",
+      "copperNoRki": "找不到 Route Keepin 区域，无法计算残铜率",
+      "copperBadArea": "无法获取有效残铜面积信息",
+      "copperOuter": "外层残铜率误差 {{diff}} > 0.20（顶层 {{top}}，底层 {{bot}}）",
+      "copperInner": "内层残铜率误差 {{diff}} > 0.40（L2-L{{upperEnd}}={{upperRate}}，L{{lowerStart}}-L{{lowerEnd}}={{lowerRate}}）",
+      "ncRoute": "请确认 NC Route Path 层面图形是否正确"
+    },
+    "details": {
+      "designUnit": "当前设计单位为 {{unit}}，小数精度为 {{accuracy}}，规范要求单位为 mils 且精度大于 1。",
+      "checkDrc": "DRC 违规类型：{{name}}，所在层面：{{layer}}。",
+      "noRefdes": "器件 {{comp}} 缺少附加在顶层或底层丝印位号层（REF DES/SILKSCREEN）上的位号文字。",
+      "symbolOrient": "器件 {{comp}} 原点坐标 ({{x}}, {{y}}) 位于封装外框范围之外。",
+      "compOrigin": "器件原点与本体中心偏移距离为 {{offset}}，超过设定阈值 {{limit}}（{{limitMil}} mil）。",
+      "noPlaceBound": "器件 {{comp}} 缺少占位框（PACKAGE GEOMETRY/PLACE_BOUND）图形。",
+      "padNoSolder": "表贴焊盘 {{pin}}（{{pad}}）缺少 {{layer}} 常规阻焊开窗定义。",
+      "padNoPaste": "表贴焊盘 {{pin}}（{{pad}}）缺少 {{layer}} 常规钢网开窗定义。",
+      "clineAcute": "层面 {{layer}} 上存在 {{angle}}° 直锐角走线折弯（网络：{{net}}）。",
+      "danglingCline": "层面 {{layer}} 上存在悬空走线（网络：{{net}}，连接对象少于 2 个）。",
+      "danglingVia": "过孔 {{via}} 为悬空过孔（网络：{{net}}，原因：{{reason}}）。",
+      "dupShape": "层面 {{layer}} 上的铜皮可能误接普通信号网络：{{net}}。",
+      "viaOverlap": "网络 {{net}} 上存在同坐标完全重叠的过孔。",
+      "shortCline": "层面 {{layer}} 上存在短折线（长度 {{len}}，介于线宽 1/20={{min}} 与 1/2={{max}} 之间）。",
+      "antiEtchVia": "负片层 {{layer}} 上过孔/焊盘花焊盘压到隔离带（Anti-Etch）边界。",
+      "invalidSymbol": "游离封装实例 {{pkg}} 缺少器件位号属性（RefDes），但该封装名在板内器件中存在。",
+      "singleNet": "单点网络 {{net}} 仅连接到单个管脚 {{pin}}。",
+      "singlePinComp": "多管脚器件 {{comp}}（共 {{pins}} 脚）仅连接了 1 个有效信号管脚。",
+      "viaKind": "当前设计共有 {{kinds}} 种过孔钻孔孔径（超过 2 种）；焊盘 {{pad}} 孔径 {{drill}}，共 {{count}} 个。",
+      "etchOnSolderPinVia": "{{side}}阻焊开窗区域暴露了焊盘/过孔（网络：{{net}}）。",
+      "etchOnSolderEtch": "{{side}}阻焊开窗与走线/铜皮相交导致线路开阻焊露铜（网络：{{net}}）。",
+      "silkWidthLine": "层面 {{layer}} 上丝印线条宽度为 {{val}}，小于最小要求 {{min}}。",
+      "silkWidthShape": "层面 {{layer}} 上丝印填充图形最小宽高为 {{val}}，小于最小要求 {{min}}。",
+      "silkWidthText": "层面 {{layer}} 上丝印文字「{{text}}」笔宽为 {{val}}，小于最小要求 {{min}}。",
+      "textDirection": "层面 {{layer}} 上丝印字符「{{text}}」旋转角度为 {{angle}}°（{{mirror}}），方向不规范。",
+      "refdesNoSameLayer": "位号「{{ref}}」（{{layer}}）与所属器件所在面或镜像状态不一致。",
+      "lineToPinAcute": "表贴焊盘 {{pin}} 处走线出焊盘存在小于 50° 的锐角（网络：{{net}}）。",
+      "textToSolderMask": "层面 {{layer}} 上丝印字符「{{text}}」与阻焊开窗区域重叠干涉。",
+      "textMirrorTop": "顶层丝印文字「{{text}}」（{{layer}}）被错误镜像。",
+      "textMirrorBottom": "底层丝印文字「{{text}}」（{{layer}}）未镜像。",
+      "copperNoRki": "板内未找到 ROUTE KEEPIN/ALL 图形，无法计算板面积与残铜率。",
+      "copperBadArea": "ROUTE KEEPIN/ALL 面积无效，无法计算残铜率。",
+      "copperOuter": "PCB 外层残铜率误差超过 0.2：顶层残铜率 {{top}}，底层残铜率 {{bot}}。",
+      "copperInner": "PCB 内层残铜率误差超过 0.4：L2-L{{upperEnd}} 残铜率总和 {{upperRate}}，L{{lowerStart}}-L{{lowerEnd}} 残铜率总和 {{lowerRate}}。",
+      "ncRoute": "在 BOARD GEOMETRY/NCROUTE_PATH 层面检测到铣槽路径图形，请人工确认是否正确。"
+    }
+  },
+  "rules": {
+    "general_design_unit": {
+      "name": "设计单位精度",
+      "desc": "检查设计单位是否为 mils 且小数精度大于 1。"
+    },
+    "general_check_drc": {
+      "name": "DRC检查",
+      "desc": "列出设计中全部 DRC 违规并自动切换关联层面定位。"
+    },
+    "package_no_refdes": {
+      "name": "无位号器件",
+      "desc": "检查器件是否缺少附加在顶层或底层丝印位号层上的位号文字。"
+    },
+    "package_symbol_orient": {
+      "name": "原点在器件范围外的器件",
+      "desc": "检查器件原点坐标是否位于封装外框（Place Bound / 管脚范围）之外。"
+    },
+    "package_comp_origin": {
+      "name": "器件原点与中心偏移检查",
+      "desc": "对比器件原点与本体中心坐标偏移距离是否超过设定阈值。"
+    },
+    "package_no_place_bound": {
+      "name": "无Place Bound层面的器件",
+      "desc": "检查带管脚的器件封装是否缺少占位框图形。"
+    },
+    "package_pad_no_solder": {
+      "name": "无开窗焊盘",
+      "desc": "检查非机械单面表贴焊盘是否缺少常规阻焊开窗定义。"
+    },
+    "package_pad_no_paste": {
+      "name": "无钢网焊盘",
+      "desc": "检查非机械单面表贴焊盘是否缺少常规钢网开窗定义。"
+    },
+    "design_cline_acute": {
+      "name": "直锐角走线",
+      "desc": "检查同路径相邻直线走线段夹角位于 1°–89° 的直锐角。"
+    },
+    "design_dangling_cline": {
+      "name": "悬空走线 (Dangling Line)",
+      "desc": "检查连接数小于 2 且无泪滴属性的悬空走线，支持勾选后安全撤销清理。"
+    },
+    "design_dangling_via": {
+      "name": "悬空过孔 (Dangling Via)",
+      "desc": "检查非测试点且连接数少于 2 或连接层面数少于 2 的孤立/无效换层过孔。"
+    },
+    "design_dup_shape": {
+      "name": "铜皮误接普通信号网络检查",
+      "desc": "检查所连管脚/过孔均已走线连接且网络不含电源/地关键词的铜皮。"
+    },
+    "design_via_overlap": {
+      "name": "重叠过孔",
+      "desc": "检查同网络同坐标完全重叠的过孔。"
+    },
+    "design_short_cline": {
+      "name": "短折线检查",
+      "desc": "检查未直接连管脚/过孔且长度介于线宽 1/20 至 1/2 之间的短线段。"
+    },
+    "design_anti_etch_via": {
+      "name": "负片花焊盘压隔离带",
+      "desc": "以钻孔径 + 6 mil 周围 8 点采样检测负片层连接铜皮边界是否被隔离带切开。"
+    },
+    "design_invalid_symbol": {
+      "name": "无属性器件检查",
+      "desc": "检查封装名在器件中存在但实例缺少位号逻辑属性的游离封装。"
+    },
+    "electrical_single_net": {
+      "name": "单点网络检查",
+      "desc": "检查仅连接 1 个或更少管脚的孤立网络。"
+    },
+    "electrical_single_pin_comp": {
+      "name": "多管脚器件只连接一个信号",
+      "desc": "检查多管脚封装中仅有 1 个有效信号管脚连接的器件。"
+    },
+    "process_via_kind": {
+      "name": "过孔种类超过2种",
+      "desc": "统计全板过孔钻孔孔径种类数，超过 2 种时列出全部过孔孔径明细。"
+    },
+    "process_etch_on_solder": {
+      "name": "线路开阻焊检查",
+      "desc": "基于阻焊光绘层检测阻焊开窗图形与外层焊盘/过孔及线路铜皮相交露铜。"
+    },
+    "process_check_silk_width": {
+      "name": "丝印宽度检查",
+      "desc": "基于丝印光绘层检查线段宽度、填充图形最小宽高及文字笔宽是否小于最小线宽。"
+    },
+    "process_text_direction": {
+      "name": "字符方向检查",
+      "desc": "基于丝印光绘层检查非对称字符旋转角度（非镜像 90°<θ≤270°；镜像 90°≤θ<270°）。"
+    },
+    "process_refdes_no_same_layer": {
+      "name": "器件与位号不同层面",
+      "desc": "检查器件与其附属位号文字的镜像属性或顶底层面是否一致。"
+    },
+    "process_line_to_pin_acute": {
+      "name": "走线出焊盘锐角",
+      "desc": "将表贴焊盘与相连走线求多边形并集，检查顶点夹角在 1°–50° 之间的锐角。"
+    },
+    "process_text_to_solder_mask": {
+      "name": "字符上阻焊检查",
+      "desc": "基于丝印与阻焊光绘层及字形精确外框检查字符是否压到阻焊开窗对象。"
+    },
+    "process_text_mirror": {
+      "name": "文字镜像错误",
+      "desc": "基于丝印光绘层检查顶层镜像或底层未镜像的非对称字符。"
+    },
+    "process_copper_rate": {
+      "name": "残铜率检查",
+      "desc": "基于布线禁止区（Route Keepin）面积计算外层残铜差（>0.2）及内层上下半区残铜差（>0.4）。"
+    },
+    "process_nc_route_path_check": {
+      "name": "NC Route Path检查",
+      "desc": "列出铣槽路径层面（NCROUTE_PATH）上全部线条与填充图形供人工确认。"
+    }
+  },
+  "toast": {
+    "scanComplete": "检查完成：{{active}} 个活跃问题，{{waived}} 个已忽略（耗时 {{ms}} ms）",
+    "scanCancelled": "已停止检查，保留已完成项结果",
+    "restoredView": "已恢复定位前的板层视图",
+    "noSavedView": "当前没有可恢复的视图快照",
+    "refLinksOn": "已生成 {{side}} 位号连线（共 {{count}} 条），请目视检查交叉错位",
+    "refLinksOff": "已清除位号错位连线",
+    "overlayCleared": "已清除 QA 高亮与临时连线",
+    "danglingFixed": "已安全清理 {{deleted}} 项悬空对象（支持 Allegro Ctrl+Z 撤销）",
+    "exportSuccess": "报告已导出：{{path}}",
+    "designChanged": "检测到 Allegro 切换设计，已刷新板级上下文"
+  }
+}

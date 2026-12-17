@@ -3,6 +3,7 @@ mod bridge;
 mod bridge_events;
 mod commands;
 mod custom_skill;
+mod design_qa;
 mod edif;
 mod env_shortcut;
 mod error;
@@ -69,6 +70,7 @@ pub fn run() {
         .manage(silk::SilkEngineState::new())
         .manage(footprint_hub::FootprintHubState::new())
         .manage(ibom::IbomState::new())
+        .manage(design_qa::DesignQaState::new())
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -241,7 +243,18 @@ pub fn run() {
             ibom::ibom_export_file,
             ibom::ibom_locate_in_allegro,
             ibom::ibom_clear_cache,
-            ibom::ibom_reveal_in_explorer
+            ibom::ibom_reveal_in_explorer,
+            commands::design_qa_get_context,
+            commands::design_qa_run,
+            commands::design_qa_cancel,
+            commands::design_qa_focus_item,
+            commands::design_qa_restore_view,
+            commands::design_qa_toggle_refdes_links,
+            commands::design_qa_clear_overlay,
+            commands::design_qa_fix_dangling,
+            commands::design_qa_load_waivers,
+            commands::design_qa_save_waivers,
+            commands::design_qa_export_report
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

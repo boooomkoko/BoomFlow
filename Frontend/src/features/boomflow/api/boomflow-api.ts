@@ -2,6 +2,7 @@ import { allegroApi } from "@/features/boomflow/api/allegro-api";
 import { captureApi } from "@/features/boomflow/api/capture-api";
 import { coreApi } from "@/features/boomflow/api/core-api";
 import { customSkillApi } from "@/features/boomflow/api/custom-skill-api";
+import { designQaApi } from "@/features/boomflow/api/design-qa-api";
 import { footprintHubApi } from "@/features/boomflow/api/footprint-hub-api";
 import { ibomApi } from "@/features/boomflow/api/ibom-api";
 import { lcscApi } from "@/features/boomflow/api/lcsc-api";
@@ -16,6 +17,7 @@ export {
   captureApi,
   coreApi,
   customSkillApi,
+  designQaApi,
   footprintHubApi,
   ibomApi,
   lcscApi,
@@ -29,6 +31,7 @@ export const boomflowApi = {
   ...allegroApi,
   ...lcscApi,
   ...customSkillApi,
+  ...designQaApi,
   ...footprintHubApi,
   ...ibomApi
 };

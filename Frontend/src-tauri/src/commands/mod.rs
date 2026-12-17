@@ -6,6 +6,7 @@
 
 mod allegro_cmds;
 mod allegro_layout_cmds;
+mod allegro_qa_cmds;
 mod bridge_cmds;
 mod capture_cmds;
 mod lcsc_cmds;
@@ -14,6 +15,7 @@ mod window_cmds;
 
 pub use allegro_cmds::*;
 pub use allegro_layout_cmds::*;
+pub use allegro_qa_cmds::*;
 pub use bridge_cmds::*;
 pub use capture_cmds::*;
 pub use lcsc_cmds::*;

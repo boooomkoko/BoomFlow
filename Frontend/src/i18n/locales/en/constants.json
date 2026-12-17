@@ -70,6 +70,11 @@
       "keyword": "All Layers · XOR · Report",
       "description": "Compare two Allegro PCB designs across all outer & inner copper layers, silkscreen, soldermask, components, and nets with pixel-exact XOR overlay, swipe curtain, blink, side-by-side sync, and offline HTML report export."
     },
+    "designQa": {
+      "title": "PCB Design QA",
+      "keyword": "General · Package · Design · Elec · Process",
+      "description": "Full 28-rule PCB QA engine (General, Package, Design, Electrical, Process) with exact layer focus, RefDes misplacement links, Undo-safe dangling cleanup, and HTML/MD reports."
+    },
     "addDynShape": {
       "title": "Add Dynamic Shape",
       "keyword": "Dynamic Copper",

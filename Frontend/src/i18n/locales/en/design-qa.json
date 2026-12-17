@@ -1,0 +1,337 @@
+{
+  "title": "PCB Design QA",
+  "subtitle": "Full 28-rule QA engine (General / Package / Design / Electrical / Process) · Exact layer focus · Report export",
+  "bridgeNotAvailable": "Allegro bridge is offline. Load BoomFlow Bridge in Allegro and refresh.",
+  "loadingContext": "Reading Allegro board context and Artwork films...",
+  "noDesignLoaded": "No Allegro PCB design is open",
+  "noDesignLoadedHint": "Open a .brd file in Allegro PCB Editor and click Refresh.",
+  "refresh": "Refresh",
+  "runAll": "Run QA",
+  "rerunSingle": "Re-run this rule",
+  "runSelected": "Run Selected ({{count}})",
+  "running": "Checking ({{current}}/{{total}})...",
+  "cancel": "Stop",
+  "cancelling": "Stopping...",
+  "restoreView": "Restore View",
+  "clearOverlay": "Clear Overlay",
+  "exportReport": "Export",
+  "exportHtml": "Export HTML Report",
+  "exportMarkdown": "Export Markdown Report",
+  "exportFilterHtml": "HTML Report",
+  "exportFilterMarkdown": "Markdown Report",
+  "settings": "QA Params",
+  "artworkBtn": "Artwork Films",
+  "refLinksLabel": "RefDes Links",
+  "refLinksOff": "Off",
+  "refLinksTop": "TOP",
+  "refLinksBottom": "BOT",
+  "refLinksBoth": "Both",
+  "autoSwitchLayer": "Auto-switch layer",
+  "header": {
+    "layers": "{{count}}L",
+    "unitAccuracy": "{{units}}({{accuracy}})",
+    "stats": "{{components}} comps · {{vias}} vias · {{drcs}} DRCs",
+    "version": "SPB {{version}}"
+  },
+  "unknownDesign": "unknown",
+  "errors": {
+    "unknownRule": "Unknown QA rule: {{rule}}",
+    "decodeError": "Failed to decode rule result: {{detail}}",
+    "contextFailed": "Failed to read Allegro board context",
+    "ruleFailed": "Allegro QA rule returned an error",
+    "focusFailed": "Failed to focus QA item in Allegro",
+    "restoreFailed": "Failed to restore saved view in Allegro",
+    "refLinkFailed": "Failed to toggle RefDes misplacement links in Allegro",
+    "clearFailed": "Failed to clear QA overlay in Allegro",
+    "fixEmpty": "No dangling items selected",
+    "fixFailed": "Failed to clean dangling items in Allegro",
+    "waiverSaveFailed": "Failed to save board waivers",
+    "noReport": "No Design QA report available to export. Run a check first.",
+    "exportPathEmpty": "Export file path is empty",
+    "exportWriteFailed": "Failed to write Design QA report file",
+    "bridgeDisconnected": "Allegro bridge is not connected. Load BoomFlow Bridge in Allegro first.",
+    "timeout": "Allegro command timed out. Check whether Allegro is waiting on an interactive command."
+  },
+  "severity": {
+    "all": "ALL",
+    "fail": "FAIL",
+    "warn": "WARN",
+    "info": "INFO"
+  },
+  "metrics": {
+    "viaDrills": "Via Drills",
+    "viaDrillTypes": " ({{count}})",
+    "drcBreakdown": "DRC Breakdown",
+    "topRate": "TOP",
+    "bottomRate": "BOT",
+    "outerDiff": "Outer Δ",
+    "innerUpper": "Inner A",
+    "innerLower": "Inner B",
+    "innerDiff": "Inner Δ"
+  },
+  "categories": {
+    "all": "All",
+    "general": "General",
+    "package": "Package",
+    "design": "Design",
+    "electrical": "Electrical",
+    "process": "Process",
+    "waived": "Waived"
+  },
+  "status": {
+    "pass": "Pass",
+    "warn": "Warn",
+    "fail": "Fail",
+    "error": "Error",
+    "pending": "Pending",
+    "running": "Running"
+  },
+  "summary": {
+    "activeIssues": "Active Issues",
+    "waivedIssues": "Waived",
+    "failRules": "Failed",
+    "warnRules": "Warnings",
+    "passRules": "Passed",
+    "duration": "{{ms}} ms"
+  },
+  "table": {
+    "searchPlaceholder": "Filter by RefDes, Net, Layer, or description...",
+    "allLayers": "All Layers",
+    "hideWaived": "Hide Waived",
+    "onlyFixable": "Fixable Only",
+    "selectAllFixable": "Select All Fixable",
+    "fixSelectedDangling": "Clean Selected ({{count}})",
+    "emptyTitle": "No issues to display",
+    "emptyHint": "Click Run Selected to inspect the current board. Use ↑/↓ arrows to step through issues.",
+    "passTitle": "Rule passed cleanly",
+    "passHint": "No violations detected.",
+    "colSeverity": "Severity",
+    "colIssue": "Issue",
+    "colTarget": "Target / Layer",
+    "colCoord": "Coord (mm)",
+    "colActions": "Actions",
+    "focus": "Focus",
+    "waive": "Waive",
+    "unwaive": "Restore",
+    "waivePrompt": "Waiver reason (e.g. reviewed and accepted)",
+    "waiveConfirm": "Save Waiver",
+    "waiveDefaultReason": "Reviewed and accepted",
+    "truncatedNotice": "{{total}} issues found; showing first {{shown}} for responsiveness.",
+    "keyboardHint": "Tip: Select any row and use ↑ / ↓ arrow keys to fly across violations in Allegro"
+  },
+  "config": {
+    "title": "QA Parameters & Artwork Films",
+    "subtitle": "Default.dfx · {{design}}",
+    "tabParams": "QA Params",
+    "tabArtwork": "Artwork Films",
+    "tabWaivers": "Board Waivers ({{count}})",
+    "silkMinWidthMil": "Min Silkscreen Width (mils)",
+    "originOffsetMil": "Max Origin-to-Center Offset (mils)",
+    "pcbThickness": "PCB Thickness",
+    "outerThickness": "Outer Copper Weight",
+    "maxItems": "Max Returned Items per Rule",
+    "solderTopArtwork": "Artwork SolderMask Top",
+    "solderBotArtwork": "Artwork SolderMask Bottom",
+    "silkTopArtwork": "Artwork SilkScreen Top",
+    "silkBotArtwork": "Artwork SilkScreen Bottom",
+    "filmAuto": "Auto Detect",
+    "filmNone": "Disabled (*None)",
+    "filmLayerCount": "{{name}} ({{count}})",
+    "noWaivers": "No waivers saved for this board.",
+    "clearAllWaivers": "Clear Board Waivers",
+    "resetDefaults": "Reset Defaults"
+  },
+  "issueMessages": {
+    "notANet": "Not a Net",
+    "dummyNet": "Dummy Net",
+    "sideTop": "TOP",
+    "sideBottom": "BOTTOM",
+    "mirroredYes": "mirrored",
+    "mirroredNo": "not mirrored",
+    "danglingViaFewConn": "connections < 2",
+    "danglingViaSingleLayer": "connected on fewer than 2 layers",
+    "skillRuntimeError": "SKILL runtime error in {{rule}}: {{detail}}",
+    "titles": {
+      "designUnit": "Unit={{unit}}, Accuracy={{accuracy}} (requires mils & accuracy >= 2)",
+      "drc": "DRC: {{name}}",
+      "component": "Component: {{comp}}",
+      "compOrigin": "Component: {{comp}}  Offset: {{offset}}",
+      "padstack": "Padstack: {{pad}}",
+      "net": "Net: {{net}}",
+      "text": "Text: {{text}}",
+      "angle": "Angle: {{angle}}°",
+      "suspectedSignalNet": "Suspected signal net: {{net}}",
+      "package": "Package: {{pkg}}",
+      "viaKind": "VIA: {{name}}  Drill: {{drill}} (×{{count}})",
+      "width": "Width: {{width}}",
+      "copperNoRki": "ROUTE KEEPIN/ALL not found",
+      "copperBadArea": "Cannot get copper area info",
+      "copperOuter": "Outer copper ratio diff {{diff}} > 0.20 (TOP={{top}}, BOT={{bot}})",
+      "copperInner": "Inner copper ratio diff {{diff}} > 0.40 (L2-L{{upperEnd}}={{upperRate}}, L{{lowerStart}}-L{{lowerEnd}}={{lowerRate}})",
+      "ncRoute": "Confirm NC Route Path geometry"
+    },
+    "details": {
+      "designUnit": "Current unit is {{unit}}, accuracy is {{accuracy}}. Expected unit='mils' with accuracy > 1.",
+      "checkDrc": "DRC violation: {{name}} on {{layer}}.",
+      "noRefdes": "Component {{comp}} has no attached REF DES/SILKSCREEN_TOP or BOTTOM text.",
+      "symbolOrient": "Component {{comp}} origin ({{x}}, {{y}}) is outside symbol bounding box.",
+      "compOrigin": "Origin-to-body-center offset {{offset}} exceeds {{limit}} ({{limitMil}} mil).",
+      "noPlaceBound": "Component {{comp}} has no PACKAGE GEOMETRY/PLACE_BOUND shape.",
+      "padNoSolder": "SMD pin {{pin}} ({{pad}}) missing {{layer}} REGULAR pad.",
+      "padNoPaste": "SMD pin {{pin}} ({{pad}}) missing {{layer}} REGULAR pad.",
+      "clineAcute": "Acute/right cline bend {{angle}}° on {{layer}} (Net: {{net}}).",
+      "danglingCline": "Dangling cline on {{layer}} (Net: {{net}}, connections < 2).",
+      "danglingVia": "Dangling via {{via}} (Net: {{net}}, {{reason}}).",
+      "dupShape": "Copper shape on {{layer}} assigned to non-power net {{net}}.",
+      "viaOverlap": "Overlapping vias at identical coordinate on net {{net}}.",
+      "shortCline": "Short cline segment (len={{len}}, width/20={{min}}..width/2={{max}}) on {{layer}}.",
+      "antiEtchVia": "Negative plane thermal/drill crosses anti-etch boundary on {{layer}}.",
+      "invalidSymbol": "Unassigned symbol instance '{{pkg}}' matches a component package but lacks RefDes.",
+      "singleNet": "Single-pin net {{net}} connected only to {{pin}}.",
+      "singlePinComp": "Multi-pin component {{comp}} ({{pins}} pins) has only 1 non-dummy net pin connected.",
+      "viaKind": "Design has {{kinds}} distinct via drill diameters (> 2). Padstack {{pad}} drill={{drill}}, count={{count}}.",
+      "etchOnSolderPinVia": "Pin/Via exposed by soldermask opening on {{side}} (Net: {{net}}).",
+      "etchOnSolderEtch": "Etch copper intersects soldermask opening on {{side}} (Net: {{net}}).",
+      "silkWidthLine": "Silkscreen line width {{val}} < min {{min}} on {{layer}}.",
+      "silkWidthShape": "Silkscreen shape min dimension {{val}} < min {{min}} on {{layer}}.",
+      "silkWidthText": "Silkscreen text '{{text}}' photoWidth {{val}} < min {{min}} on {{layer}}.",
+      "textDirection": "Silkscreen text '{{text}}' rotation={{angle}}° ({{mirror}}) on {{layer}}.",
+      "refdesNoSameLayer": "RefDes '{{ref}}' on {{layer}} mismatches symbol side/mirror.",
+      "lineToPinAcute": "Acute trace exit (< 50°) at SMD pin {{pin}} (Net: {{net}}).",
+      "textToSolderMask": "Silkscreen text '{{text}}' overlaps soldermask opening ({{layer}}).",
+      "textMirrorTop": "TOP silkscreen text '{{text}}' is mirrored ({{layer}}).",
+      "textMirrorBottom": "BOTTOM silkscreen text '{{text}}' is NOT mirrored ({{layer}}).",
+      "copperNoRki": "Cannot find ROUTE KEEPIN/ALL shape to compute board area.",
+      "copperBadArea": "Invalid ROUTE KEEPIN/ALL area.",
+      "copperOuter": "Outer layer copper ratio difference exceeds 0.2 (Top={{top}}, Bottom={{bot}}).",
+      "copperInner": "Inner layer copper ratio difference exceeds 0.4 (L2-L{{upperEnd}}={{upperRate}}, L{{lowerStart}}-L{{lowerEnd}}={{lowerRate}}).",
+      "ncRoute": "NCROUTE_PATH line/shape found on BOARD GEOMETRY/NCROUTE_PATH; confirm milling geometry."
+    }
+  },
+  "rules": {
+    "general_design_unit": {
+      "name": "Design Unit & Accuracy",
+      "desc": "Verify design unit is mils with decimal accuracy > 1."
+    },
+    "general_check_drc": {
+      "name": "DRC Check",
+      "desc": "List all DRC markers with associated layer visibility."
+    },
+    "package_no_refdes": {
+      "name": "Missing RefDes",
+      "desc": "Detect placed components without attached REF DES/SILKSCREEN_TOP or BOTTOM text."
+    },
+    "package_symbol_orient": {
+      "name": "Origin Outside Symbol",
+      "desc": "Check whether symbol origin falls outside its Place Bound / Pin bounding box."
+    },
+    "package_comp_origin": {
+      "name": "Origin vs Center Offset",
+      "desc": "Compare origin and body-center coordinates against ORIGIN_OFFSET."
+    },
+    "package_no_place_bound": {
+      "name": "Missing Place Bound",
+      "desc": "Detect pinned components missing PLACE_BOUND_TOP/BOTTOM shapes."
+    },
+    "package_pad_no_solder": {
+      "name": "Pad Missing Soldermask",
+      "desc": "Detect non-mechanical single-sided SMD pins missing REGULAR SOLDERMASK pad."
+    },
+    "package_pad_no_paste": {
+      "name": "Pad Missing Pastemask",
+      "desc": "Detect non-mechanical single-sided SMD pins missing REGULAR PASTEMASK pad."
+    },
+    "design_cline_acute": {
+      "name": "Acute / Right Cline Angle",
+      "desc": "Detect consecutive linear cline segments with vertex angle in (1°, 89°]."
+    },
+    "design_dangling_cline": {
+      "name": "Dangling Line",
+      "desc": "Detect clines with < 2 connections and no FILLET property; supports Undo-safe cleanup."
+    },
+    "design_dangling_via": {
+      "name": "Dangling Via",
+      "desc": "Detect non-testpoint vias with < 2 connections or < 2 distinct connected layers."
+    },
+    "design_dup_shape": {
+      "name": "Copper on Signal Net",
+      "desc": "Detect Etch shapes on non-power/ground nets whose pins/vias already have > 1 path."
+    },
+    "design_via_overlap": {
+      "name": "Overlapping Vias",
+      "desc": "Detect distinct vias on the same net with identical XY coordinates."
+    },
+    "design_short_cline": {
+      "name": "Short Cline Segment",
+      "desc": "Detect non-pin/via-attached cline segments with width/20 < length < width/2."
+    },
+    "design_anti_etch_via": {
+      "name": "Negative Plane Anti-Etch",
+      "desc": "Sample 8 points on (drill + 6 mil) circle around pins/vias connected to negative plane shapes."
+    },
+    "design_invalid_symbol": {
+      "name": "Unassigned Symbol",
+      "desc": "Detect placed symbols without RefDes whose package name matches a design component package."
+    },
+    "electrical_single_net": {
+      "name": "Single-Pin Net",
+      "desc": "Detect nets connected to 1 or fewer pins."
+    },
+    "electrical_single_pin_comp": {
+      "name": "Single-Net Multi-Pin Comp",
+      "desc": "Detect multi-pin symbols with only 1 pin connected to a non-dummy net."
+    },
+    "process_via_kind": {
+      "name": "Via Drill Types > 2",
+      "desc": "Count distinct via drill diameters across the design and report if > 2."
+    },
+    "process_etch_on_solder": {
+      "name": "Etch on Soldermask",
+      "desc": "Check outer pin/via/etch copper intersecting soldermask artwork openings."
+    },
+    "process_check_silk_width": {
+      "name": "Silkscreen Width",
+      "desc": "Check silkscreen artwork line width, shape min dimension, and text photoWidth < min width."
+    },
+    "process_text_direction": {
+      "name": "Text Orientation",
+      "desc": "Check silkscreen artwork text rotation angles excluding symmetric glyphs."
+    },
+    "process_refdes_no_same_layer": {
+      "name": "RefDes Layer Mismatch",
+      "desc": "Detect REF DES texts whose mirror state or TOP/BOTTOM layer mismatches parent symbol."
+    },
+    "process_line_to_pin_acute": {
+      "name": "Line-to-Pin Acute Angle",
+      "desc": "Boolean-OR SMD pin and connected cline polygon and check for vertex angles in (1°, 50°)."
+    },
+    "process_text_to_solder_mask": {
+      "name": "Text on Soldermask",
+      "desc": "Check tight glyph bounding boxes of silkscreen artwork text overlapping soldermask artwork."
+    },
+    "process_text_mirror": {
+      "name": "Text Mirror Error",
+      "desc": "Check TOP silkscreen mirrored or BOTTOM silkscreen unmirrored non-symmetric text."
+    },
+    "process_copper_rate": {
+      "name": "Copper Balance Rate",
+      "desc": "Compute outer (>0.2) and upper/lower inner (>0.4) copper area ratio balance vs ROUTE KEEPIN/ALL."
+    },
+    "process_nc_route_path_check": {
+      "name": "NC Route Path Check",
+      "desc": "List lines and shapes on BOARD GEOMETRY/NCROUTE_PATH for manual confirmation."
+    }
+  },
+  "toast": {
+    "scanComplete": "QA finished: {{active}} active, {{waived}} waived ({{ms}} ms)",
+    "scanCancelled": "QA scan stopped; partial results kept.",
+    "restoredView": "Restored original Allegro layer visibility and view.",
+    "noSavedView": "No saved view snapshot to restore.",
+    "refLinksOn": "Generated {{count}} {{side}} RefDes links; inspect visually for crossed lines.",
+    "refLinksOff": "Cleared RefDes misplacement links.",
+    "overlayCleared": "Cleared QA highlights and overlays.",
+    "danglingFixed": "Cleaned {{deleted}} dangling item(s) (Undo-safe in Allegro).",
+    "exportSuccess": "Report exported to {{path}}",
+    "designChanged": "Allegro design changed; refreshed QA board context."
+  }
+}

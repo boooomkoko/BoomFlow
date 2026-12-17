@@ -70,6 +70,11 @@
       "keyword": "全层 · 差异 · 报告",
       "description": "对两份 Allegro PCB 进行全内外层走线/铜皮、丝印、阻焊、器件与网络深度比对，支持红绿叠加差异、卷帘滑块、闪烁对比、并排同步及离线 HTML 报告导出。"
     },
+    "designQa": {
+      "title": "Design QA 体检台",
+      "keyword": "常规 · 封装 · 设计 · 电气 · 工艺",
+      "description": "完整 28 项 PCB QA 规则引擎（常规/封装/设计/电气/工艺），支持自动切层缩放定位、位号错位连线、悬空线/孔安全清理与 HTML/MD 报告导出。"
+    },
     "addDynShape": {
       "title": "添加动态铜皮",
       "keyword": "动态铜皮区域",
