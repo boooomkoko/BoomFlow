@@ -104,9 +104,15 @@ function sendHttpBufferRequest({
   agent,
   timeoutMs = 180000,
   stallTimeoutMs = 60000,
-  progressLabel = ""
+  progressLabel = "",
+  signal
 }) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error("Request aborted"), { cancelled: true }));
+      return;
+    }
+
     const parsed = new URL(url);
     const transport = parsed.protocol === "http:" ? http : https;
     const payload = Buffer.isBuffer(body) ? body : Buffer.from(body || "");
@@ -124,23 +130,34 @@ function sendHttpBufferRequest({
     let progressTimer = null;
     let req = null;
 
-    function cleanupTimers() {
+    function onAbort() {
+      fail(Object.assign(new Error("Request cancelled by faster hedge"), { cancelled: true }));
+    }
+
+    function cleanup() {
       if (overallTimer) clearTimeout(overallTimer);
       if (stallTimer) clearTimeout(stallTimer);
       if (progressTimer) clearInterval(progressTimer);
       overallTimer = null;
       stallTimer = null;
       progressTimer = null;
+      if (signal) {
+        signal.removeEventListener("abort", onAbort);
+      }
     }
 
     function fail(err) {
       if (settled) return;
       settled = true;
-      cleanupTimers();
+      cleanup();
       if (req && !req.destroyed) {
         req.destroy();
       }
       reject(err);
+    }
+
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
     }
 
     function resetStallTimer() {
@@ -194,7 +211,7 @@ function sendHttpBufferRequest({
         res.on("end", () => {
           if (settled) return;
           settled = true;
-          cleanupTimers();
+          cleanup();
           resolve({
             status: res.statusCode || 0,
             headers: res.headers || {},
@@ -530,7 +547,8 @@ async function s3UploadMultipart({
   cacheControl = "public, max-age=31536000, immutable",
   partSize,
   concurrency,
-  timeoutMs = 180000
+  timeoutMs = 180000,
+  hedgeDelayMs
 }) {
   const isCos = isTencentCosEndpoint(s3Endpoint);
   const minPartSize = isCos ? MIN_COS_MULTIPART_SIZE : MIN_S3_MULTIPART_SIZE;
@@ -593,87 +611,274 @@ async function s3UploadMultipart({
   }
 
   const workerCount = Math.min(Math.max(1, effectiveConcurrency), parts.length);
+  const fastHedgeDelayMs =
+    Number.isFinite(hedgeDelayMs) && hedgeDelayMs > 0
+      ? hedgeDelayMs
+      : isCos
+        ? 8000
+        : 20000;
+  const normalHedgeDelayMs =
+    Number.isFinite(hedgeDelayMs) && hedgeDelayMs > 0
+      ? Math.round(hedgeDelayMs * 1.5)
+      : isCos
+        ? 12000
+        : 30000;
+  const fastSocketMinKbps = 60;
+  const maxFailedAttemptsPerPart = 5;
+
   process.stdout.write(
     `[doge-s3] multipart start: ${parts.length} parts x ${(effectivePartSize / (1024 * 1024)).toFixed(2)} MB ` +
-      `(concurrency=${workerCount}, timeout=${Math.round(timeoutMs / 1000)}s)\n`
+      `(concurrency=${workerCount}, hedge=${fastHedgeDelayMs / 1000}s/${normalHedgeDelayMs / 1000}s, timeout=${Math.round(timeoutMs / 1000)}s)\n`
   );
 
-  const uploadedParts = new Array(parts.length);
+  const partStates = parts.map((p) => ({
+    ...p,
+    done: false,
+    etag: "",
+    slice: null,
+    payloadHash: "",
+    inFlight: new Set(),
+    failedAttempts: 0
+  }));
+
   const fileHandle = await fs.promises.open(filePath, "r");
-  let nextIdx = 0;
+  const workerAgents = Array.from({ length: workerCount }, () =>
+    useHttps
+      ? new https.Agent({ keepAlive: true, maxSockets: 1 })
+      : new http.Agent({ keepAlive: true, maxSockets: 1 })
+  );
 
-  async function worker() {
-    while (nextIdx < parts.length) {
-      const idx = nextIdx;
-      nextIdx += 1;
-      const part = parts[idx];
-      const buffer = Buffer.alloc(part.length);
-      const readRes = await fileHandle.read(buffer, 0, part.length, part.offset);
-      const slice = buffer.subarray(0, readRes.bytesRead);
-      const payloadHash = sha256Hex(slice);
+  let fatalError = null;
+  const waiters = new Set();
 
-      let partEtag = "";
-      let lastErr = null;
-      for (let attempt = 1; attempt <= 4; attempt += 1) {
-        const partStart = Date.now();
-        try {
-          const signed = signS3Request({
-            method: "PUT",
-            s3Endpoint,
-            s3Bucket,
-            objectKey,
-            queryParams: {
-              partNumber: String(part.partNumber),
-              uploadId
-            },
-            credentials,
-            region: s3Region,
-            payloadHash
-          });
-          const resp = await sendHttpBufferRequest({
-            url: signed.url,
-            method: "PUT",
-            headers: signed.headers,
-            body: slice,
-            agent,
-            timeoutMs,
-            stallTimeoutMs: Math.min(60000, timeoutMs),
-            progressLabel: `part ${part.partNumber}/${parts.length}`
-          });
-          if (resp.status < 200 || resp.status >= 300) {
-            throw new Error(`HTTP ${resp.status} ${resp.body.slice(0, 200)}`);
-          }
-          partEtag = String(resp.headers.etag || "");
-          if (!partEtag) {
-            throw new Error("Missing ETag header in UploadPart response");
-          }
-          const sec = Math.max(0.01, (Date.now() - partStart) / 1000);
-          const kbps = Math.round(slice.length / 1024 / sec);
-          process.stdout.write(
-            `[doge-s3] part ${part.partNumber}/${parts.length} (${(slice.length / (1024 * 1024)).toFixed(2)} MB) ${sec.toFixed(1)}s (${kbps} KB/s)\n`
-          );
-          lastErr = null;
-          break;
-        } catch (error) {
-          lastErr = error;
-          if (attempt < 4) {
-            const delayMs = attempt * 2000;
-            process.stdout.write(
-              `[doge-s3-retry] part ${part.partNumber}/${parts.length} attempt ${attempt}/4 failed: ${error.message}; retrying in ${delayMs / 1000}s\n`
-            );
-            await sleep(delayMs);
+  function notifyWaiters() {
+    for (const wake of waiters) {
+      wake();
+    }
+    waiters.clear();
+  }
+
+  function waitWithNotify(ms) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        waiters.delete(finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      waiters.add(finish);
+    });
+  }
+
+  function resetWorkerAgent(workerIdx) {
+    workerAgents[workerIdx].destroy();
+    workerAgents[workerIdx] = useHttps
+      ? new https.Agent({ keepAlive: true, maxSockets: 1 })
+      : new http.Agent({ keepAlive: true, maxSockets: 1 });
+  }
+
+  function cancelAllInFlight() {
+    for (const state of partStates) {
+      for (const attempt of state.inFlight) {
+        attempt.controller.abort();
+      }
+    }
+  }
+
+  async function ensurePartBuffer(state) {
+    if (state.slice) {
+      return { slice: state.slice, payloadHash: state.payloadHash };
+    }
+    const buffer = Buffer.alloc(state.length);
+    const readRes = await fileHandle.read(buffer, 0, state.length, state.offset);
+    const slice = buffer.subarray(0, readRes.bytesRead);
+    const payloadHash = sha256Hex(slice);
+    if (!state.done) {
+      state.slice = slice;
+      state.payloadHash = payloadHash;
+    }
+    return { slice, payloadHash };
+  }
+
+  function pickNextPart(workerFast) {
+    // 1. Prefer any unfinished part with zero in-flight attempts
+    for (const state of partStates) {
+      if (!state.done && state.inFlight.size === 0) {
+        return { state, isHedge: false, waitMs: 0 };
+      }
+    }
+
+    // 2. Otherwise speculatively hedge the oldest slow straggler
+    const now = Date.now();
+    const effectiveHedgeDelayMs = workerFast ? fastHedgeDelayMs : normalHedgeDelayMs;
+    const effectiveMaxHedges = workerFast ? 3 : 2;
+    const minRelaunchGapMs = Math.min(4000, effectiveHedgeDelayMs);
+    let best = null;
+    let bestAge = -1;
+    let minWaitMs = 2000;
+
+    for (const state of partStates) {
+      if (state.done || state.inFlight.size === 0 || state.inFlight.size >= effectiveMaxHedges) {
+        continue;
+      }
+      let oldestStart = Infinity;
+      let newestStart = 0;
+      for (const attempt of state.inFlight) {
+        if (attempt.startedAt < oldestStart) oldestStart = attempt.startedAt;
+        if (attempt.startedAt > newestStart) newestStart = attempt.startedAt;
+      }
+      const ageMs = now - oldestStart;
+      const sinceLastLaunchMs = now - newestStart;
+      const neededMs = Math.max(effectiveHedgeDelayMs - ageMs, minRelaunchGapMs - sinceLastLaunchMs);
+      if (neededMs <= 0) {
+        if (ageMs > bestAge) {
+          bestAge = ageMs;
+          best = state;
+        }
+      } else if (neededMs < minWaitMs) {
+        minWaitMs = neededMs;
+      }
+    }
+
+    if (best) {
+      return { state: best, isHedge: true, waitMs: 0 };
+    }
+    return { state: null, isHedge: false, waitMs: Math.max(50, minWaitMs) };
+  }
+
+  async function worker(workerIdx) {
+    let workerFast = false;
+
+    while (!fatalError) {
+      if (partStates.every((s) => s.done)) {
+        return;
+      }
+
+      const pick = pickNextPart(workerFast);
+      if (!pick.state) {
+        await waitWithNotify(pick.waitMs);
+        continue;
+      }
+
+      const state = pick.state;
+      const controller = new AbortController();
+      const startedAt = Date.now();
+      const attemptRef = { workerIdx, startedAt, controller, isHedge: pick.isHedge };
+      state.inFlight.add(attemptRef);
+
+      if (pick.isHedge) {
+        process.stdout.write(
+          `[doge-s3-hedge] w${workerIdx + 1}${workerFast ? "(fast)" : ""} hedging part ${state.partNumber}/${parts.length}\n`
+        );
+      }
+
+      try {
+        const { slice, payloadHash } = await ensurePartBuffer(state);
+        if (state.done || fatalError) {
+          continue;
+        }
+
+        const signed = signS3Request({
+          method: "PUT",
+          s3Endpoint,
+          s3Bucket,
+          objectKey,
+          queryParams: {
+            partNumber: String(state.partNumber),
+            uploadId
+          },
+          credentials,
+          region: s3Region,
+          payloadHash
+        });
+
+        const resp = await sendHttpBufferRequest({
+          url: signed.url,
+          method: "PUT",
+          headers: signed.headers,
+          body: slice,
+          agent: workerAgents[workerIdx],
+          timeoutMs,
+          stallTimeoutMs: Math.min(60000, timeoutMs),
+          progressLabel: `part ${state.partNumber}/${parts.length}`,
+          signal: controller.signal
+        });
+
+        if (resp.status < 200 || resp.status >= 300) {
+          throw new Error(`HTTP ${resp.status} ${resp.body.slice(0, 200)}`);
+        }
+        const etag = String(resp.headers.etag || "");
+        if (!etag) {
+          throw new Error("Missing ETag header in UploadPart response");
+        }
+
+        const sec = Math.max(0.01, (Date.now() - startedAt) / 1000);
+        const kbps = Math.round(slice.length / 1024 / sec);
+
+        // Keep proven fast TCP sockets alive; discard slow sockets so next part rolls a fresh route
+        if (slice.length >= 512 * 1024) {
+          if (kbps >= fastSocketMinKbps) {
+            workerFast = true;
+          } else {
+            workerFast = false;
+            resetWorkerAgent(workerIdx);
           }
         }
+
+        if (!state.done) {
+          state.done = true;
+          state.etag = etag;
+          state.slice = null;
+          process.stdout.write(
+            `[doge-s3] part ${state.partNumber}/${parts.length} (${(slice.length / (1024 * 1024)).toFixed(2)} MB) ` +
+              `${sec.toFixed(1)}s (${kbps} KB/s)${pick.isHedge ? " [hedged-win]" : ""}\n`
+          );
+          // Cancel any slower duplicate attempts for this part
+          for (const other of state.inFlight) {
+            if (other !== attemptRef) {
+              other.controller.abort();
+            }
+          }
+          notifyWaiters();
+        }
+      } catch (error) {
+        workerFast = false;
+        resetWorkerAgent(workerIdx);
+
+        if (error?.cancelled || state.done || fatalError) {
+          // Silently drop cancelled slow stragglers whose hedge already won
+          continue;
+        }
+
+        state.failedAttempts += 1;
+        process.stdout.write(
+          `[doge-s3-retry] part ${state.partNumber}/${parts.length} attempt ${state.failedAttempts}/${maxFailedAttemptsPerPart} failed: ${error.message}\n`
+        );
+        if (state.failedAttempts >= maxFailedAttemptsPerPart) {
+          fatalError = new Error(`UploadPart ${state.partNumber} failed: ${error.message}`);
+          cancelAllInFlight();
+          notifyWaiters();
+          return;
+        }
+        notifyWaiters();
+        await sleep(Math.min(6000, state.failedAttempts * 1500));
+      } finally {
+        state.inFlight.delete(attemptRef);
+        notifyWaiters();
       }
-      if (lastErr) {
-        throw new Error(`UploadPart ${part.partNumber} failed: ${lastErr.message}`);
-      }
-      uploadedParts[idx] = { partNumber: part.partNumber, etag: partEtag };
     }
   }
 
   try {
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    await Promise.all(Array.from({ length: workerCount }, (_, idx) => worker(idx)));
+    if (fatalError) {
+      throw fatalError;
+    }
+
+    const uploadedParts = partStates.map((s) => ({ partNumber: s.partNumber, etag: s.etag }));
 
     const completeXml =
       `<CompleteMultipartUpload>` +
@@ -741,6 +946,9 @@ async function s3UploadMultipart({
   } finally {
     await fileHandle.close();
     agent.destroy();
+    for (const wa of workerAgents) {
+      wa.destroy();
+    }
   }
 }
 
@@ -752,7 +960,8 @@ async function uploadFileToDogeCloudS3({
   cacheControl = "public, max-age=31536000, immutable",
   partSize,
   concurrency,
-  timeoutMs = 180000
+  timeoutMs = 180000,
+  hedgeDelayMs
 }) {
   const stat = fs.statSync(filePath);
   const sizeMB = (stat.size / (1024 * 1024)).toFixed(2);
@@ -793,7 +1002,8 @@ async function uploadFileToDogeCloudS3({
       cacheControl,
       partSize: partSize || threshold,
       concurrency: concurrency || (isCos ? 8 : 4),
-      timeoutMs
+      timeoutMs,
+      hedgeDelayMs
     });
     const kbps = Math.round(stat.size / 1024 / res.elapsedSec);
     process.stdout.write(
