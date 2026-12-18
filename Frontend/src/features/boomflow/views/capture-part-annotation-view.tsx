@@ -8,14 +8,16 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
-import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
+import { SHADCN_CONTROL_RADIUS, SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
   CaptureInspectSelectedPartsResult,
+  CaptureNcHotkeyStatus,
   CapturePartAnnotationAction,
   CapturePartAnnotationResult
 } from "@/features/boomflow/types";
@@ -23,28 +25,152 @@ import { cn } from "@/lib/utils";
 
 const PREFS_STORAGE_KEY = "boomflow:capture-nc:prefs:v1";
 
+interface NcHotkeys {
+  mark: string;
+  clear: string;
+  toggle: string;
+}
+
 interface NcPrefs {
   ncPrefix: string;
   greyPart: boolean;
+  hotkeysEnabled: boolean;
+  onlyCadenceOrBoomflow: boolean;
+  hotkeys: NcHotkeys;
 }
+
+const DEFAULT_HOTKEYS: NcHotkeys = {
+  mark: "",
+  clear: "",
+  toggle: ""
+};
 
 const DEFAULT_PREFS: NcPrefs = {
   ncPrefix: "NC/",
-  greyPart: true
+  greyPart: true,
+  hotkeysEnabled: false,
+  onlyCadenceOrBoomflow: true,
+  hotkeys: { ...DEFAULT_HOTKEYS }
 };
+
+function sanitizeShortcut(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
 
 function loadPrefs(): NcPrefs {
   try {
     const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
     if (!raw) return DEFAULT_PREFS;
-    const parsed = JSON.parse(raw) as Partial<NcPrefs>;
+    const parsed = JSON.parse(raw) as Partial<NcPrefs> & { hotkeys?: Partial<NcHotkeys> };
     return {
-      ncPrefix: typeof parsed.ncPrefix === "string" && parsed.ncPrefix.length > 0 ? parsed.ncPrefix : DEFAULT_PREFS.ncPrefix,
-      greyPart: typeof parsed.greyPart === "boolean" ? parsed.greyPart : DEFAULT_PREFS.greyPart
+      ncPrefix:
+        typeof parsed.ncPrefix === "string" && parsed.ncPrefix.length > 0
+          ? parsed.ncPrefix
+          : DEFAULT_PREFS.ncPrefix,
+      greyPart: typeof parsed.greyPart === "boolean" ? parsed.greyPart : DEFAULT_PREFS.greyPart,
+      hotkeysEnabled:
+        typeof parsed.hotkeysEnabled === "boolean"
+          ? parsed.hotkeysEnabled
+          : DEFAULT_PREFS.hotkeysEnabled,
+      onlyCadenceOrBoomflow:
+        typeof parsed.onlyCadenceOrBoomflow === "boolean"
+          ? parsed.onlyCadenceOrBoomflow
+          : DEFAULT_PREFS.onlyCadenceOrBoomflow,
+      hotkeys: {
+        mark: sanitizeShortcut(parsed.hotkeys?.mark),
+        clear: sanitizeShortcut(parsed.hotkeys?.clear),
+        toggle: sanitizeShortcut(parsed.hotkeys?.toggle)
+      }
     };
   } catch {
     return DEFAULT_PREFS;
   }
+}
+
+type ShortcutCaptureResult =
+  | { kind: "ignore" }
+  | { kind: "cancel" }
+  | { kind: "error"; reason: "need_modifier" | "reserved" | "unsupported" }
+  | { kind: "ok"; shortcut: string };
+
+const CODE_TO_KEY_TOKEN: Record<string, { label: string; isFunction?: boolean }> = {
+  Space: { label: "Space" },
+  Insert: { label: "Insert" },
+  Delete: { label: "Delete" },
+  Home: { label: "Home" },
+  End: { label: "End" },
+  PageUp: { label: "PageUp" },
+  PageDown: { label: "PageDown" },
+  Minus: { label: "-" },
+  Equal: { label: "=" },
+  BracketLeft: { label: "[" },
+  BracketRight: { label: "]" },
+  Semicolon: { label: ";" },
+  Quote: { label: "'" },
+  Comma: { label: "," },
+  Period: { label: "." },
+  Slash: { label: "/" },
+  Backquote: { label: "`" },
+  Backslash: { label: "\\" }
+};
+
+function keyboardEventToNcShortcut(event: KeyboardEvent): ShortcutCaptureResult {
+  const code = event.code || "";
+  if (code === "Escape") {
+    return { kind: "cancel" };
+  }
+  if (
+    code === "ControlLeft" ||
+    code === "ControlRight" ||
+    code === "AltLeft" ||
+    code === "AltRight" ||
+    code === "ShiftLeft" ||
+    code === "ShiftRight" ||
+    code === "MetaLeft" ||
+    code === "MetaRight"
+  ) {
+    return { kind: "ignore" };
+  }
+  if (event.metaKey) {
+    return { kind: "error", reason: "reserved" };
+  }
+
+  let keyLabel: string | null = null;
+  let isFunction = false;
+
+  if (/^Key[A-Z]$/.test(code)) {
+    keyLabel = code.slice(3);
+  } else if (/^Digit[0-9]$/.test(code)) {
+    keyLabel = code.slice(5);
+  } else if (/^F([1-9]|1[0-2])$/.test(code)) {
+    keyLabel = code;
+    isFunction = true;
+  } else if (/^Numpad[0-9]$/.test(code)) {
+    keyLabel = `Num${code.slice(6)}`;
+  } else if (CODE_TO_KEY_TOKEN[code]) {
+    keyLabel = CODE_TO_KEY_TOKEN[code].label;
+    isFunction = Boolean(CODE_TO_KEY_TOKEN[code].isFunction);
+  }
+
+  if (!keyLabel) {
+    return { kind: "error", reason: "unsupported" };
+  }
+
+  if (!isFunction && !event.ctrlKey && !event.altKey) {
+    return { kind: "error", reason: "need_modifier" };
+  }
+
+  if (event.altKey && !event.ctrlKey && !event.shiftKey && keyLabel === "F4") {
+    return { kind: "error", reason: "reserved" };
+  }
+
+  const parts: string[] = [];
+  if (event.ctrlKey) parts.push("Ctrl");
+  if (event.altKey) parts.push("Alt");
+  if (event.shiftKey) parts.push("Shift");
+  parts.push(keyLabel);
+
+  return { kind: "ok", shortcut: parts.join("+") };
 }
 
 function stripPrefixCaseInsensitive(value: string, prefix: string): string {
@@ -92,6 +218,8 @@ const SECONDARY_ACTIONS: ActionItem[] = [
   }
 ];
 
+const ALL_ACTIONS: ActionItem[] = [PRIMARY_ACTION, ...SECONDARY_ACTIONS];
+
 export function CapturePartAnnotationView() {
   const { t } = useTranslation("capture-part-annotation");
   const busy = useAppStore((s) => s.busy);
@@ -102,6 +230,8 @@ export function CapturePartAnnotationView() {
   const [inspecting, setInspecting] = useState(false);
   const [selectionInfo, setSelectionInfo] = useState<CaptureInspectSelectedPartsResult | null>(null);
   const [lastResult, setLastResult] = useState<CapturePartAnnotationResult | null>(null);
+  const [recordingAction, setRecordingAction] = useState<CapturePartAnnotationAction | null>(null);
+  const [hotkeyStatus, setHotkeyStatus] = useState<CaptureNcHotkeyStatus | null>(null);
   const inspectingRef = useRef(false);
 
   useEffect(() => {
@@ -120,7 +250,15 @@ export function CapturePartAnnotationView() {
   const bridgeChecked = captureBridgeStatus !== null;
   const disabled = busy || runningAction !== null || !bridgeReady;
   const effectiveNcPrefix = prefs.ncPrefix || "NC/";
-  const isModified = prefs.ncPrefix !== DEFAULT_PREFS.ncPrefix || prefs.greyPart !== DEFAULT_PREFS.greyPart;
+  const hasAnyHotkey = Boolean(
+    prefs.hotkeys.mark || prefs.hotkeys.clear || prefs.hotkeys.toggle
+  );
+  const isModified =
+    prefs.ncPrefix !== DEFAULT_PREFS.ncPrefix ||
+    prefs.greyPart !== DEFAULT_PREFS.greyPart ||
+    prefs.hotkeysEnabled !== DEFAULT_PREFS.hotkeysEnabled ||
+    prefs.onlyCadenceOrBoomflow !== DEFAULT_PREFS.onlyCadenceOrBoomflow ||
+    hasAnyHotkey;
 
   const inspectSelection = useCallback(
     async (silent = false) => {
@@ -202,8 +340,174 @@ export function CapturePartAnnotationView() {
   );
 
   const handleResetDefaults = useCallback(() => {
-    setPrefs(DEFAULT_PREFS);
+    setRecordingAction(null);
+    setPrefs({
+      ...DEFAULT_PREFS,
+      hotkeys: { ...DEFAULT_HOTKEYS }
+    });
     toast.success(t("toastDefaultsReset"));
+  }, [t]);
+
+  const clearHotkey = useCallback(
+    (action: CapturePartAnnotationAction) => {
+      setRecordingAction((prev) => (prev === action ? null : prev));
+      setPrefs((prev) => {
+        const nextHotkeys: NcHotkeys = { ...prev.hotkeys, [action]: "" };
+        const stillHasAny = Boolean(
+          nextHotkeys.mark || nextHotkeys.clear || nextHotkeys.toggle
+        );
+        return {
+          ...prev,
+          hotkeys: nextHotkeys,
+          hotkeysEnabled: stillHasAny ? prev.hotkeysEnabled : false
+        };
+      });
+      const item = ALL_ACTIONS.find((a) => a.action === action);
+      toast.info(t("toastHotkeyCleared", { action: item ? t(item.labelKey) : action }));
+    },
+    [t]
+  );
+
+  // Record a new shortcut when the user clicks a binding slot
+  useEffect(() => {
+    if (!recordingAction) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      const parsed = keyboardEventToNcShortcut(event);
+      if (parsed.kind === "ignore") return;
+      if (parsed.kind === "cancel") {
+        setRecordingAction(null);
+        return;
+      }
+      if (parsed.kind === "error") {
+        if (parsed.reason === "need_modifier") {
+          toast.warning(t("toastHotkeyNeedModifier"));
+        } else if (parsed.reason === "reserved") {
+          toast.warning(t("toastHotkeyReserved"));
+        } else {
+          toast.warning(t("toastHotkeyUnsupportedKey"));
+        }
+        return;
+      }
+
+      const conflict = ALL_ACTIONS.find(
+        (item) =>
+          item.action !== recordingAction &&
+          prefs.hotkeys[item.action].toLowerCase() === parsed.shortcut.toLowerCase()
+      );
+      if (conflict) {
+        toast.warning(
+          t("toastHotkeyDuplicate", {
+            shortcut: parsed.shortcut,
+            action: t(conflict.labelKey)
+          })
+        );
+        return;
+      }
+
+      const targetItem = ALL_ACTIONS.find((item) => item.action === recordingAction);
+      setPrefs((prev) => ({
+        ...prev,
+        hotkeysEnabled: true,
+        hotkeys: {
+          ...prev.hotkeys,
+          [recordingAction]: parsed.shortcut
+        }
+      }));
+      setRecordingAction(null);
+      toast.success(
+        t("toastHotkeyBound", {
+          action: targetItem ? t(targetItem.labelKey) : recordingAction,
+          shortcut: parsed.shortcut
+        })
+      );
+    };
+
+    const handleBlur = () => {
+      setRecordingAction(null);
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("blur", handleBlur);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("blur", handleBlur);
+    };
+  }, [prefs.hotkeys, recordingAction, t]);
+
+  // Keep the Windows low-level keyboard hook synced while this page is open
+  useEffect(() => {
+    let cancelled = false;
+    const bindings = ALL_ACTIONS.map((item) => ({
+      action: item.action,
+      shortcut: prefs.hotkeys[item.action]
+    })).filter((entry) => entry.shortcut.length > 0);
+
+    void boomflowApi
+      .syncCaptureNcHotkeys({
+        enabled: prefs.hotkeysEnabled && recordingAction === null && bindings.length > 0,
+        onlyCadenceOrBoomflow: prefs.onlyCadenceOrBoomflow,
+        bindings
+      })
+      .then((status) => {
+        if (!cancelled) {
+          setHotkeyStatus(status);
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setHotkeyStatus(null);
+          toast.error(t("toastHotkeySyncFailed"), {
+            description: error instanceof Error ? error.message : undefined
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [prefs.hotkeys, prefs.hotkeysEnabled, prefs.onlyCadenceOrBoomflow, recordingAction, t]);
+
+  // Uninstall the OS keyboard hook immediately when leaving this page
+  useEffect(() => {
+    return () => {
+      void boomflowApi
+        .syncCaptureNcHotkeys({
+          enabled: false,
+          onlyCadenceOrBoomflow: true,
+          bindings: []
+        })
+        .catch(() => {});
+    };
+  }, []);
+
+  // Subscribe to native hotkey trigger events with refs so latest state is always used
+  const runAnnotationRef = useRef(runAnnotation);
+  const bridgeReadyRef = useRef(bridgeReady);
+  const busyRef = useRef(busy);
+  const runningActionRef = useRef(runningAction);
+  const recordingActionRef = useRef(recordingAction);
+  useEffect(() => {
+    runAnnotationRef.current = runAnnotation;
+    bridgeReadyRef.current = bridgeReady;
+    busyRef.current = busy;
+    runningActionRef.current = runningAction;
+    recordingActionRef.current = recordingAction;
+  }, [bridgeReady, busy, recordingAction, runAnnotation, runningAction]);
+
+  useEffect(() => {
+    return boomflowApi.onCaptureNcHotkey((evt) => {
+      if (!evt?.action || recordingActionRef.current !== null) return;
+      if (!bridgeReadyRef.current) {
+        toast.warning(t("toastHotkeyBridgeNotReady"));
+        return;
+      }
+      if (busyRef.current || runningActionRef.current !== null) return;
+      void runAnnotationRef.current(evt.action);
+    });
   }, [t]);
 
   const previewSample = useMemo(() => {
@@ -319,6 +623,11 @@ export function CapturePartAnnotationView() {
               <span>
                 {runningAction === PRIMARY_ACTION.action ? t("running") : t(PRIMARY_ACTION.labelKey)}
               </span>
+              {prefs.hotkeysEnabled && prefs.hotkeys[PRIMARY_ACTION.action] ? (
+                <Kbd className="ml-1.5 bg-primary-foreground/15 px-1.5 py-0.5 font-mono text-[10px] text-primary-foreground">
+                  {prefs.hotkeys[PRIMARY_ACTION.action]}
+                </Kbd>
+              ) : null}
             </Button>
 
             <div className="grid grid-cols-2 gap-2">
@@ -338,7 +647,12 @@ export function CapturePartAnnotationView() {
                     remixicon={item.remixicon}
                     className="size-3.5"
                   />
-                  <span>{runningAction === item.action ? t("running") : t(item.labelKey)}</span>
+                  <span className="truncate">{runningAction === item.action ? t("running") : t(item.labelKey)}</span>
+                  {prefs.hotkeysEnabled && prefs.hotkeys[item.action] ? (
+                    <Kbd className="ml-0.5 shrink-0 px-1 py-0.5 font-mono text-[10px]">
+                      {prefs.hotkeys[item.action]}
+                    </Kbd>
+                  ) : null}
                 </Button>
               ))}
             </div>
@@ -378,6 +692,117 @@ export function CapturePartAnnotationView() {
                 onCheckedChange={(checked) => updatePref("greyPart", checked)}
                 disabled={disabled}
               />
+            </div>
+
+            {/* Hotkey Binding Section */}
+            <div className="space-y-2.5 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <IconPlaceholder
+                      lucide="Keyboard"
+                      hugeicons="KeyboardIcon"
+                      remixicon="RiKeyboardBoxLine"
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                    />
+                    <Label htmlFor="nc-hotkeys-enabled" className="cursor-pointer text-xs">
+                      {t("hotkeysTitle")}
+                    </Label>
+                    {hotkeyStatus?.active ? (
+                      <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
+                        {t("hotkeysActiveBadge")}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{t("hotkeysSubtitle")}</p>
+                </div>
+                <Switch
+                  id="nc-hotkeys-enabled"
+                  checked={prefs.hotkeysEnabled}
+                  onCheckedChange={(checked) => updatePref("hotkeysEnabled", checked)}
+                  disabled={busy || runningAction !== null}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                {ALL_ACTIONS.map((item) => {
+                  const bound = prefs.hotkeys[item.action];
+                  const isRecording = recordingAction === item.action;
+                  return (
+                    <div
+                      key={item.action}
+                      className="flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="text-muted-foreground">{t(item.labelKey)}</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRecordingAction((prev) =>
+                              prev === item.action ? null : item.action
+                            )
+                          }
+                          disabled={busy || runningAction !== null}
+                          className={cn(
+                            "inline-flex h-7 min-w-28 items-center justify-center border px-2 font-mono text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            SHADCN_CONTROL_RADIUS,
+                            isRecording
+                              ? "border-primary bg-primary/10 text-primary"
+                              : bound
+                                ? "border-border bg-muted/40 text-foreground hover:bg-muted/70"
+                                : "border-dashed border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+                          )}
+                        >
+                          {isRecording
+                            ? t("hotkeysRecording")
+                            : bound || t("hotkeysRecordPlaceholder")}
+                        </button>
+                        {bound ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 text-muted-foreground hover:text-foreground"
+                            onClick={() => clearHotkey(item.action)}
+                            disabled={busy || runningAction !== null}
+                            aria-label={t("hotkeysClearAria")}
+                          >
+                            <IconPlaceholder
+                              lucide="X"
+                              hugeicons="Cancel01Icon"
+                              remixicon="RiCloseLine"
+                              className="size-3.5"
+                            />
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <div className="space-y-0.5">
+                  <Label htmlFor="nc-hotkeys-scope" className="cursor-pointer text-xs">
+                    {t("hotkeysScopeLabel")}
+                  </Label>
+                  <p className="text-[11px] text-muted-foreground">{t("hotkeysScopeHint")}</p>
+                </div>
+                <Switch
+                  id="nc-hotkeys-scope"
+                  checked={prefs.onlyCadenceOrBoomflow}
+                  onCheckedChange={(checked) => updatePref("onlyCadenceOrBoomflow", checked)}
+                  disabled={busy || runningAction !== null}
+                />
+              </div>
+
+              {hotkeyStatus && !hotkeyStatus.supported ? (
+                <p className="text-[11px] text-destructive">{t("hotkeysUnsupported")}</p>
+              ) : hotkeyStatus?.warning ? (
+                <p className="text-[11px] text-destructive">{hotkeyStatus.warning}</p>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">{t("hotkeysHint")}</p>
+              )}
             </div>
           </div>
 

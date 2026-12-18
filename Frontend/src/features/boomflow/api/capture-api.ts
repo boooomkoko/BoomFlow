@@ -1,4 +1,4 @@
-import { bindApiMethod } from "@/features/boomflow/api/transport";
+import { bindApiMethod, bindSubscriptionMethod } from "@/features/boomflow/api/transport";
 import type {
   BomDataResult,
   CaptureBatchApplyPropertyEditsPayload,
@@ -9,6 +9,9 @@ import type {
   CaptureInspectSelectedPartsResult,
   CaptureLocatePartPayload,
   CaptureLocatePartResult,
+  CaptureNcHotkeyConfigPayload,
+  CaptureNcHotkeyEventPayload,
+  CaptureNcHotkeyStatus,
   CaptureOffpageApplyMissingPayload,
   CaptureOffpageAuditResult,
   CaptureOffpageAuditScope,
@@ -44,6 +47,24 @@ export const captureApi = {
     command: "inspect_capture_selected_parts",
     argKey: "payload"
   }),
+  syncCaptureNcHotkeys: bindApiMethod<[CaptureNcHotkeyConfigPayload], CaptureNcHotkeyStatus>(
+    "syncCaptureNcHotkeys",
+    {
+      command: "sync_capture_nc_hotkeys",
+      argKey: "payload",
+      useFallback: true,
+      fallbackValue: {
+        active: false,
+        supported: false,
+        onlyCadenceOrBoomflow: true,
+        boundCount: 0
+      }
+    }
+  ),
+  onCaptureNcHotkey: bindSubscriptionMethod<CaptureNcHotkeyEventPayload>(
+    "onCaptureNcHotkey",
+    "capture-nc:hotkey"
+  ),
   captureReannotate: bindApiMethod<[ReannotatePayload], ReannotateResult>("captureReannotate", {
     command: "capture_reannotate",
     argKey: "payload"
