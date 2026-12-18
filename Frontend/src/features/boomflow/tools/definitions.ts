@@ -261,6 +261,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     tags: ["automation"],
     category: "allegro",
     icon: { lucide: "Route", hugeicons: "Route02Icon", remixicon: "RiRouteLine" },
+    badge: "maintenance",
     requiresBridge: "allegro",
     loader: () =>
       import("@/features/boomflow/views/auto-via-view").then((m) => ({
