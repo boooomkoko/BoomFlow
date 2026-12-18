@@ -114,6 +114,24 @@ function persistCardOrder(order: HomeCardOrderState): void {
   }
 }
 
+function isMaintenanceTool(tool: ToolDescriptor): boolean {
+  return tool.badge === "maintenance";
+}
+
+function sortMaintenanceLast(tools: ToolDescriptor[]): ToolDescriptor[] {
+  if (tools.length <= 1) return tools;
+  const active: ToolDescriptor[] = [];
+  const maintenance: ToolDescriptor[] = [];
+  for (const tool of tools) {
+    if (isMaintenanceTool(tool)) {
+      maintenance.push(tool);
+    } else {
+      active.push(tool);
+    }
+  }
+  return maintenance.length ? [...active, ...maintenance] : tools;
+}
+
 function applySavedOrder<T extends { id: string }>(items: T[], savedIds: string[]): T[] {
   if (!savedIds.length || items.length <= 1) return items;
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -339,17 +357,23 @@ export const HomeView = memo(function HomeView() {
     [normalizedHomeSearchKeyword, t]
   );
 
-  const defaultCaptureTools = useMemo(() => getToolsByCategory("capture"), []);
+  const defaultCaptureTools = useMemo(
+    () => sortMaintenanceLast(getToolsByCategory("capture")),
+    []
+  );
 
-  const defaultAllegroTools = useMemo(() => getToolsByCategory("allegro"), []);
+  const defaultAllegroTools = useMemo(
+    () => sortMaintenanceLast(getToolsByCategory("allegro")),
+    []
+  );
 
   const orderedCaptureTools = useMemo(
-    () => applySavedOrder(defaultCaptureTools, cardOrder.capture),
+    () => sortMaintenanceLast(applySavedOrder(defaultCaptureTools, cardOrder.capture)),
     [defaultCaptureTools, cardOrder.capture]
   );
 
   const orderedAllegroTools = useMemo(
-    () => applySavedOrder(defaultAllegroTools, cardOrder.allegro),
+    () => sortMaintenanceLast(applySavedOrder(defaultAllegroTools, cardOrder.allegro)),
     [defaultAllegroTools, cardOrder.allegro]
   );
 
@@ -380,13 +404,13 @@ export const HomeView = memo(function HomeView() {
     if (normalizedHomeSearchKeyword) return false;
     if (activeTab === "capture") {
       return hasCustomOrder(
-        orderedCaptureTools.filter((x) => !x.isHero).map((x) => x.id),
-        defaultCaptureTools.filter((x) => !x.isHero).map((x) => x.id)
+        orderedCaptureTools.filter((x) => !x.isHero && !isMaintenanceTool(x)).map((x) => x.id),
+        defaultCaptureTools.filter((x) => !x.isHero && !isMaintenanceTool(x)).map((x) => x.id)
       );
     }
     const allegroChanged = hasCustomOrder(
-      orderedAllegroTools.filter((x) => !x.isHero).map((x) => x.id),
-      defaultAllegroTools.filter((x) => !x.isHero).map((x) => x.id)
+      orderedAllegroTools.filter((x) => !x.isHero && !isMaintenanceTool(x)).map((x) => x.id),
+      defaultAllegroTools.filter((x) => !x.isHero && !isMaintenanceTool(x)).map((x) => x.id)
     );
     const customChanged = hasCustomOrder(
       orderedCustomSkills.map((x) => x.id),
@@ -438,16 +462,23 @@ export const HomeView = memo(function HomeView() {
       if (!over || active.id === over.id) return;
 
       const sourceList = category === "capture" ? orderedCaptureTools : orderedAllegroTools;
-      const heroItem = sourceList.find((item) => item.isHero) ?? null;
+      const heroItem = sourceList.find((item) => item.isHero && !isMaintenanceTool(item)) ?? null;
       const sortableIds = sourceList
-        .filter((item) => !item.isHero)
+        .filter((item) => !item.isHero && !isMaintenanceTool(item))
+        .map((item) => item.id);
+      const maintenanceIds = sourceList
+        .filter((item) => isMaintenanceTool(item))
         .map((item) => item.id);
       const oldIndex = sortableIds.indexOf(String(active.id));
       const newIndex = sortableIds.indexOf(String(over.id));
       if (oldIndex < 0 || newIndex < 0) return;
 
       const movedIds = arrayMove(sortableIds, oldIndex, newIndex);
-      const nextIds = heroItem ? [heroItem.id, ...movedIds] : movedIds;
+      const nextIds = [
+        ...(heroItem ? [heroItem.id] : []),
+        ...movedIds,
+        ...maintenanceIds
+      ];
 
       setCardOrder((prev) => {
         const next: HomeCardOrderState = { ...prev, [category]: nextIds };
@@ -655,16 +686,18 @@ export const HomeView = memo(function HomeView() {
               const useHeroLayout =
                 !normalizedHomeSearchKeyword &&
                 tools.length >= 3 &&
-                tools.some((item) => item.isHero);
+                tools.some((item) => item.isHero && !isMaintenanceTool(item));
               const heroTool = useHeroLayout
-                ? tools.find((item) => item.isHero) ?? null
+                ? tools.find((item) => item.isHero && !isMaintenanceTool(item)) ?? null
                 : null;
               const gridTools = heroTool
                 ? tools.filter((item) => item.id !== heroTool.id)
                 : tools;
+              const sortableGridTools = gridTools.filter((item) => !isMaintenanceTool(item));
+              const maintenanceGridTools = gridTools.filter(isMaintenanceTool);
               const overlayTool =
                 activeDragTool && activeDragTool.category === cat
-                  ? gridTools.find((item) => item.id === activeDragTool.id) ?? null
+                  ? sortableGridTools.find((item) => item.id === activeDragTool.id) ?? null
                   : null;
 
               return (
@@ -763,14 +796,14 @@ export const HomeView = memo(function HomeView() {
                         onDragCancel={handleToolDragCancel}
                       >
                         <SortableContext
-                          items={gridTools.map((tool) => tool.id)}
+                          items={sortableGridTools.map((tool) => tool.id)}
                           strategy={rectSortingStrategy}
                         >
                           <div
                             role="list"
                             className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
                           >
-                            {gridTools.map((tool) => {
+                            {sortableGridTools.map((tool) => {
                               const isToolDisabledState = isInteractionLocked || tool.disabled;
                               const translatedTitle = tool.titleKey ? t(tool.titleKey) : tool.title;
                               const translatedKeyword = tool.keywordKey
@@ -830,6 +863,53 @@ export const HomeView = memo(function HomeView() {
                                     </Link>
                                   )}
                                 </SortableGridItem>
+                              );
+                            })}
+                            {maintenanceGridTools.map((tool) => {
+                              const translatedTitle = tool.titleKey ? t(tool.titleKey) : tool.title;
+                              const translatedKeyword = tool.keywordKey
+                                ? t(tool.keywordKey)
+                                : (tool.keyword ?? "");
+                              const translatedDesc = tool.descriptionKey
+                                ? t(tool.descriptionKey)
+                                : tool.description;
+                              const badgeInfo = getToolBadge(tool);
+                              const preview: HoveredToolPreview = {
+                                title: translatedTitle,
+                                description: translatedDesc,
+                                icon: tool.icon,
+                                badge: badgeInfo
+                              };
+
+                              return (
+                                <div key={tool.id} role="listitem" className="min-w-0">
+                                  <Link
+                                    to={buildToolRoutePath(tool.id)}
+                                    draggable={false}
+                                    onClick={(event) => handleToolLinkClick(event, tool.id)}
+                                    onMouseEnter={() => {
+                                      if (!isAnyDragging) setHoveredTool(preview);
+                                    }}
+                                    onFocus={() => {
+                                      if (!isAnyDragging) setHoveredTool(preview);
+                                    }}
+                                    onBlur={clearHover}
+                                    aria-disabled={true}
+                                    tabIndex={-1}
+                                    className={cn(
+                                      "block h-full min-w-0 cursor-not-allowed outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                                      SHADCN_ITEM_RADIUS
+                                    )}
+                                  >
+                                    <CompactCardFace
+                                      icon={tool.icon}
+                                      title={translatedTitle}
+                                      subtitle={translatedKeyword}
+                                      badge={badgeInfo}
+                                      disabled={true}
+                                    />
+                                  </Link>
+                                </div>
                               );
                             })}
                           </div>
