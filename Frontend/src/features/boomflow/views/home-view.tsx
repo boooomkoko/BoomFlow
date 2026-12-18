@@ -33,7 +33,6 @@ import {
 } from "@/components/ui/input-group";
 import {
   Item,
-  ItemActions,
   ItemContent,
   ItemDescription,
   ItemMedia,
@@ -138,6 +137,7 @@ interface HoveredToolPreview {
     label: string;
     variant: "default" | "secondary" | "outline";
     mono?: boolean;
+    dot?: boolean;
   };
 }
 
@@ -222,7 +222,7 @@ export const HomeView = memo(function HomeView() {
         return { label: "Beta", variant: "outline" };
       }
       if (!usedToolIds.has(toolId)) {
-        return { label: "New", variant: "default" };
+        return { label: "New", variant: "default", dot: true };
       }
       return undefined;
     },
@@ -446,50 +446,63 @@ export const HomeView = memo(function HomeView() {
               <IconPlaceholder {...tool.icon} aria-hidden="true" />
             </ItemMedia>
             <ItemContent className="pointer-events-none relative z-10 min-w-0 flex-row items-center justify-between gap-2">
-              <ItemTitle className="min-w-0 truncate text-xs">{translatedTitle}</ItemTitle>
-              <span className="flex shrink-0 items-center gap-1.5">
+              <ItemTitle className="block max-w-[58%] shrink-0 truncate text-xs">
+                {translatedTitle}
+              </ItemTitle>
+              <span
+                className={cn(
+                  "flex min-w-0 flex-1 items-center justify-end gap-1.5",
+                  !isMaint && isPinned && "pr-7"
+                )}
+              >
                 {translatedKeyword ? (
-                  <span className="max-w-[120px] truncate text-[11px] text-muted-foreground">
+                  <span className="min-w-0 truncate text-right text-[11px] text-muted-foreground">
                     {translatedKeyword}
                   </span>
                 ) : null}
                 {badgeInfo ? (
-                  <Badge
-                    variant={badgeInfo.variant}
-                    className={cn(
-                      "h-4 shrink-0 px-1 text-[10px]",
-                      badgeInfo.mono ? "font-mono font-normal" : "font-medium"
-                    )}
-                  >
-                    {badgeInfo.label}
-                  </Badge>
+                  badgeInfo.dot ? (
+                    <span
+                      className="size-1.5 shrink-0 rounded-full bg-primary"
+                      title={badgeInfo.label}
+                      aria-label={badgeInfo.label}
+                    />
+                  ) : (
+                    <Badge
+                      variant={badgeInfo.variant}
+                      className={cn(
+                        "h-4 shrink-0 px-1 text-[10px]",
+                        badgeInfo.mono ? "font-mono font-normal" : "font-medium"
+                      )}
+                    >
+                      {badgeInfo.label}
+                    </Badge>
+                  )
                 ) : null}
               </span>
             </ItemContent>
             {!isMaint ? (
-              <ItemActions className="relative z-10 shrink-0">
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-pressed={isPinned}
-                  aria-label={isPinned ? t("unpinTool") : t("pinTool")}
-                  title={isPinned ? t("unpinTool") : t("pinTool")}
-                  onClick={() => togglePinnedTool(tool.id)}
-                  className={cn(
-                    "transition-opacity",
-                    isPinned
-                      ? "text-primary opacity-100"
-                      : "pointer-events-none text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-                  )}
-                >
-                  <IconPlaceholder
-                    lucide={isPinned ? "PinOff" : "Pin"}
-                    hugeicons={isPinned ? "PinOffIcon" : "PinIcon"}
-                    remixicon={isPinned ? "RiUnpinLine" : "RiPushpinLine"}
-                  />
-                </Button>
-              </ItemActions>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant={isPinned ? "ghost" : "outline"}
+                aria-pressed={isPinned}
+                aria-label={isPinned ? t("unpinTool") : t("pinTool")}
+                title={isPinned ? t("unpinTool") : t("pinTool")}
+                onClick={() => togglePinnedTool(tool.id)}
+                className={cn(
+                  "absolute top-1/2 right-2 z-20 -translate-y-1/2 transition-opacity",
+                  isPinned
+                    ? "pointer-events-auto text-primary opacity-100"
+                    : "pointer-events-none bg-background text-muted-foreground opacity-0 shadow-xs group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                )}
+              >
+                <IconPlaceholder
+                  lucide={isPinned ? "PinOff" : "Pin"}
+                  hugeicons={isPinned ? "PinOffIcon" : "PinIcon"}
+                  remixicon={isPinned ? "RiUnpinLine" : "RiPushpinLine"}
+                />
+              </Button>
             ) : null}
           </Item>
         );
@@ -530,46 +543,62 @@ export const HomeView = memo(function HomeView() {
             )}
           />
           <CardContent className="pointer-events-none relative z-10 flex flex-1 flex-col justify-between gap-2.5">
-            <div className="flex items-start justify-between gap-1.5">
+            <div className="relative flex items-center justify-between gap-1.5">
               <span className="inline-flex size-6 shrink-0 items-center justify-start text-muted-foreground transition-colors group-hover:text-foreground">
                 <IconPlaceholder {...tool.icon} className="size-[18px]" aria-hidden="true" />
               </span>
-              <div className="flex shrink-0 items-center gap-1">
-                {badgeInfo ? (
+              {badgeInfo ? (
+                badgeInfo.dot ? (
+                  <span
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full bg-primary transition-opacity",
+                      !isMaint &&
+                        (isPinned
+                          ? "opacity-0"
+                          : "group-hover:opacity-0 group-focus-within:opacity-0")
+                    )}
+                    title={badgeInfo.label}
+                    aria-label={badgeInfo.label}
+                  />
+                ) : (
                   <Badge
                     variant={badgeInfo.variant}
                     className={cn(
-                      "h-5 shrink-0 px-1.5 text-[10px]",
-                      badgeInfo.mono ? "font-mono font-normal" : "font-medium"
+                      "h-5 shrink-0 px-1.5 text-[10px] transition-opacity",
+                      badgeInfo.mono ? "font-mono font-normal" : "font-medium",
+                      !isMaint &&
+                        (isPinned
+                          ? "opacity-0"
+                          : "group-hover:opacity-0 group-focus-within:opacity-0")
                     )}
                   >
                     {badgeInfo.label}
                   </Badge>
-                ) : null}
-                {!isMaint ? (
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-pressed={isPinned}
-                    aria-label={isPinned ? t("unpinTool") : t("pinTool")}
-                    title={isPinned ? t("unpinTool") : t("pinTool")}
-                    onClick={() => togglePinnedTool(tool.id)}
-                    className={cn(
-                      "transition-opacity",
-                      isPinned
-                        ? "pointer-events-auto text-primary opacity-100"
-                        : "pointer-events-none text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-                    )}
-                  >
-                    <IconPlaceholder
-                      lucide={isPinned ? "PinOff" : "Pin"}
-                      hugeicons={isPinned ? "PinOffIcon" : "PinIcon"}
-                      remixicon={isPinned ? "RiUnpinLine" : "RiPushpinLine"}
-                    />
-                  </Button>
-                ) : null}
-              </div>
+                )
+              ) : null}
+              {!isMaint ? (
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-pressed={isPinned}
+                  aria-label={isPinned ? t("unpinTool") : t("pinTool")}
+                  title={isPinned ? t("unpinTool") : t("pinTool")}
+                  onClick={() => togglePinnedTool(tool.id)}
+                  className={cn(
+                    "absolute top-1/2 right-0 -translate-y-1/2 transition-opacity",
+                    isPinned
+                      ? "pointer-events-auto text-primary opacity-100"
+                      : "pointer-events-none text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                  )}
+                >
+                  <IconPlaceholder
+                    lucide={isPinned ? "PinOff" : "Pin"}
+                    hugeicons={isPinned ? "PinOffIcon" : "PinIcon"}
+                    remixicon={isPinned ? "RiUnpinLine" : "RiPushpinLine"}
+                  />
+                </Button>
+              ) : null}
             </div>
             <div className="min-w-0 space-y-0.5">
               <CardTitle className="truncate text-[13px] leading-snug">
@@ -655,8 +684,10 @@ export const HomeView = memo(function HomeView() {
               <IconPlaceholder {...CUSTOM_SKILL_ICON} aria-hidden="true" />
             </ItemMedia>
             <ItemContent className="pointer-events-none relative z-10 min-w-0 flex-row items-center justify-between gap-2">
-              <ItemTitle className="min-w-0 truncate text-xs">{skill.name}</ItemTitle>
-              <span className="max-w-[120px] shrink-0 truncate font-mono text-[11px] text-muted-foreground">
+              <ItemTitle className="block max-w-[58%] shrink-0 truncate text-xs">
+                {skill.name}
+              </ItemTitle>
+              <span className="min-w-0 flex-1 truncate text-right font-mono text-[11px] text-muted-foreground">
                 {skill.originalFileName}
               </span>
             </ItemContent>
@@ -1210,15 +1241,23 @@ export const HomeView = memo(function HomeView() {
                     {hoveredTool.title}
                   </span>
                   {hoveredTool.badge ? (
-                    <Badge
-                      variant={hoveredTool.badge.variant}
-                      className={cn(
-                        "h-4 shrink-0 px-1.5 text-[10px]",
-                        hoveredTool.badge.mono && "font-mono font-normal"
-                      )}
-                    >
-                      {hoveredTool.badge.label}
-                    </Badge>
+                    hoveredTool.badge.dot ? (
+                      <span
+                        className="size-1.5 shrink-0 rounded-full bg-primary"
+                        title={hoveredTool.badge.label}
+                        aria-label={hoveredTool.badge.label}
+                      />
+                    ) : (
+                      <Badge
+                        variant={hoveredTool.badge.variant}
+                        className={cn(
+                          "h-4 shrink-0 px-1.5 text-[10px]",
+                          hoveredTool.badge.mono && "font-mono font-normal"
+                        )}
+                      >
+                        {hoveredTool.badge.label}
+                      </Badge>
+                    )
                   ) : null}
                 </div>
                 <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
