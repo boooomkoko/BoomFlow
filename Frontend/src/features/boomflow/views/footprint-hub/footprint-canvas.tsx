@@ -2259,9 +2259,9 @@ export const FootprintCanvas = forwardRef<FootprintCanvasHandle, FootprintCanvas
             <span className="truncate font-medium text-foreground">{calibPrompt}</span>
             <Button
               type="button"
-              size="sm"
+              size="xs"
               variant="ghost"
-              className="h-5 px-1.5 text-[11px]"
+              className="px-1.5 text-[11px]"
               onClick={() => onCalibrationChange({ stage: "idle", imgPts: [], fpPts: [] })}
             >
               取消
@@ -2294,9 +2294,9 @@ export const FootprintCanvas = forwardRef<FootprintCanvasHandle, FootprintCanvas
                 {activeStartLabel ? (
                   <Button
                     type="button"
-                    size="sm"
+                    size="xs"
                     variant="ghost"
-                    className="h-5 px-1.5 font-sans text-[11px]"
+                    className="px-1.5 font-sans text-[11px]"
                     title="取消当前起点 (右键 / Esc)"
                     onClick={() => {
                       activeStartRef.current = null;
@@ -2311,9 +2311,9 @@ export const FootprintCanvas = forwardRef<FootprintCanvasHandle, FootprintCanvas
                   measurements.length > 0 && (
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="ghost"
-                      className="h-5 gap-1 px-1.5 font-sans text-[11px]"
+                      className="gap-1 px-1.5 font-sans text-[11px]"
                       title="撤销上一条测量记录 (右键)"
                       onClick={() => {
                         setMeasurements((prev) => {
@@ -2336,9 +2336,9 @@ export const FootprintCanvas = forwardRef<FootprintCanvasHandle, FootprintCanvas
                 )}
                 <Button
                   type="button"
-                  size="sm"
+                  size="xs"
                   variant="ghost"
-                  className="h-5 px-1.5 font-sans text-[11px]"
+                  className="px-1.5 font-sans text-[11px]"
                   title="退出测距模式，保留画布上的测量记录 (Esc)"
                   onClick={() => onMeasureModeChange(false)}
                 >
@@ -2470,7 +2470,7 @@ export const FootprintCanvas = forwardRef<FootprintCanvasHandle, FootprintCanvas
               </div>
             </div>
             {!recordsCollapsed && (
-              <ScrollArea className="max-h-36 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+              <ScrollArea viewportClassName="max-h-36 [&>div]:!block [&>div]:!w-full [&>div]:!min-w-0">
                 <div className="space-y-0.5 p-1">
                   {measurements.map((m) => {
                     const color = getMeasureColor(m.colorIdx, isDark);

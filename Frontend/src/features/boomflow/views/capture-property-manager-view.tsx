@@ -1726,7 +1726,7 @@ export function CapturePropertyManagerView() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-8 gap-1 px-2 text-xs"
+                className="gap-1 px-2 text-xs"
                 onClick={() => void handleToggleWindowWidth()}
                 title={showCollapseLabel ? t("collapseWidth") : t("expandWidth")}
               >
@@ -1753,7 +1753,7 @@ export function CapturePropertyManagerView() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-8 gap-1 px-2 text-xs"
+                className="gap-1 px-2 text-xs"
                 disabled={!bridgeReady || loading}
                 onClick={() => void handleReadData()}
               >
@@ -1849,7 +1849,7 @@ export function CapturePropertyManagerView() {
           onValueChange={(v) => setScope(v as CapturePropertyManagerScope)}
           className="w-full"
         >
-          <TabsList className="grid h-8 w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="design" disabled={loading} className="gap-1 px-1.5 text-xs">
               <IconPlaceholder
                 lucide="Layers"
@@ -1897,7 +1897,7 @@ export function CapturePropertyManagerView() {
                 setTableScrollTop(0);
               }}
               placeholder={t("searchPlaceholder")}
-              className="h-8 pl-8 pr-7 text-xs"
+              className="pl-8 pr-7 text-xs"
             />
             {searchText ? (
               <button
@@ -1922,8 +1922,7 @@ export function CapturePropertyManagerView() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-8 shrink-0 justify-between gap-1 px-2 text-xs font-normal"
+                  className="shrink-0 justify-between gap-1 px-2 text-xs font-normal"
                   style={{ maxWidth: 132 }}
                 >
                   <span className="truncate">{activePageFilterLabel}</span>
@@ -1990,7 +1989,7 @@ export function CapturePropertyManagerView() {
             {/* Columns visibility picker */}
             <Popover modal={false}>
               <PopoverTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="h-8 gap-1 px-2 text-xs">
+                <Button type="button" variant="outline" className="gap-1 px-2 text-xs">
                   <IconPlaceholder
                     lucide="Columns3"
                     hugeicons="ColumnInsertIcon"
@@ -2006,8 +2005,8 @@ export function CapturePropertyManagerView() {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
-                    className="h-6 px-1.5 text-[11px]"
+                    size="xs"
+                    className="px-1.5 text-[11px]"
                     onClick={handleResetColumns}
                   >
                     {t("resetColumns")}
@@ -2090,8 +2089,7 @@ export function CapturePropertyManagerView() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-8 gap-1 px-2 text-xs"
+                  className="gap-1 px-2 text-xs"
                   disabled={!data || data.items.length === 0}
                 >
                   <IconPlaceholder
@@ -2109,7 +2107,7 @@ export function CapturePropertyManagerView() {
                   value={addColName}
                   onChange={(e) => setAddColName(e.target.value)}
                   placeholder={t("addColumnPlaceholder")}
-                  className="h-7 text-xs"
+                  className="text-xs"
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -2121,7 +2119,7 @@ export function CapturePropertyManagerView() {
                   value={addColDefault}
                   onChange={(e) => setAddColDefault(e.target.value)}
                   placeholder={t("addColumnDefaultPlaceholder")}
-                  className="h-7 text-xs"
+                  className="text-xs"
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -2132,7 +2130,7 @@ export function CapturePropertyManagerView() {
                 <Button
                   type="button"
                   size="sm"
-                  className="h-7 w-full text-xs"
+                  className="w-full text-xs"
                   disabled={!addColName.trim()}
                   onClick={handleAddColumn}
                 >
@@ -2145,8 +2143,7 @@ export function CapturePropertyManagerView() {
             <Button
               type="button"
               variant={replaceOpen ? "secondary" : "outline"}
-              size="sm"
-              className="h-8 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               disabled={!data || data.items.length === 0}
               onClick={() => setReplaceOpen((v) => !v)}
               title="Ctrl+H"
@@ -2167,7 +2164,7 @@ export function CapturePropertyManagerView() {
                   type="button"
                   variant="outline"
                   size="icon"
-                  className="relative size-8"
+                  className="relative"
                   title={t("locateSettingsTitle")}
                 >
                   <IconPlaceholder
@@ -2206,8 +2203,7 @@ export function CapturePropertyManagerView() {
             <Button
               type="button"
               variant={showInspector ? "secondary" : "outline"}
-              size="sm"
-              className="h-8 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               disabled={!data || data.items.length === 0}
               onClick={() => setShowInspector((v) => !v)}
             >
@@ -2224,8 +2220,7 @@ export function CapturePropertyManagerView() {
             <Button
               type="button"
               variant="default"
-              size="sm"
-              className="h-8 gap-1 px-2.5 text-xs font-medium"
+              className="gap-1 px-2.5 text-xs font-medium"
               disabled={!data || data.items.length === 0}
               onClick={() => setBomDialogOpen(true)}
             >
@@ -2252,7 +2247,7 @@ export function CapturePropertyManagerView() {
               value={replaceScope}
               onValueChange={(v) => setReplaceScope(v as "all" | "activeCol")}
             >
-              <SelectTrigger className="h-7 shrink-0 text-xs" style={{ width: 132 }}>
+              <SelectTrigger className="shrink-0 text-xs" style={{ width: 132 }}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
@@ -2268,7 +2263,7 @@ export function CapturePropertyManagerView() {
               value={replaceFind}
               onChange={(e) => setReplaceFind(e.target.value)}
               placeholder={t("replaceFindPlaceholder")}
-              className="h-7 min-w-0 flex-1 text-xs"
+              className="min-w-0 flex-1 text-xs"
               style={{ minWidth: 96 }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -2281,7 +2276,7 @@ export function CapturePropertyManagerView() {
               value={replaceWith}
               onChange={(e) => setReplaceWith(e.target.value)}
               placeholder={t("replaceWithPlaceholder")}
-              className="h-7 min-w-0 flex-1 text-xs"
+              className="min-w-0 flex-1 text-xs"
               style={{ minWidth: 96 }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -2300,8 +2295,7 @@ export function CapturePropertyManagerView() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-7 shrink-0 px-2 text-xs"
+              className="shrink-0 px-2 text-xs"
               disabled={!replaceFind}
               onClick={handleBatchReplace}
             >
@@ -2311,7 +2305,7 @@ export function CapturePropertyManagerView() {
               type="button"
               variant="ghost"
               size="icon"
-              className="size-7 shrink-0"
+              className="shrink-0"
               onClick={() => setReplaceOpen(false)}
             >
               <IconPlaceholder
@@ -2356,7 +2350,7 @@ export function CapturePropertyManagerView() {
               type="button"
               variant="outline"
               size="sm"
-              className="mt-1 h-8 gap-1.5 text-xs"
+              className="mt-1 gap-1.5 text-xs"
               disabled={loading}
               onClick={() => void handleReadData()}
             >
@@ -2906,8 +2900,7 @@ export function CapturePropertyManagerView() {
                         <Button
                           type="button"
                           variant="outline"
-                          size="icon"
-                          className="size-6"
+                          size="icon-xs"
                           title={t("locateAction")}
                           onClick={() => void handleLocatePart(activeItem, true)}
                         >
@@ -2921,8 +2914,7 @@ export function CapturePropertyManagerView() {
                         <Button
                           type="button"
                           variant="outline"
-                          size="icon"
-                          className="size-6"
+                          size="icon-xs"
                           title={t("addProp")}
                           onClick={() => setAddingInspectorProp((v) => !v)}
                         >
@@ -2936,8 +2928,7 @@ export function CapturePropertyManagerView() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon"
-                          className="size-6"
+                          size="icon-xs"
                           onClick={() => setShowInspector(false)}
                         >
                           <IconPlaceholder
@@ -2963,7 +2954,7 @@ export function CapturePropertyManagerView() {
                             value={inspectorSearch}
                             onChange={(e) => setInspectorSearch(e.target.value)}
                             placeholder={t("inspectorSearchPlaceholder")}
-                            className="h-7 flex-1 text-xs"
+                            className="flex-1 text-xs"
                           />
                           <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
                             {t("propCount", { count: activeInspectorProps.length })}
@@ -2976,13 +2967,13 @@ export function CapturePropertyManagerView() {
                               value={newInspectorPropName}
                               onChange={(e) => setNewInspectorPropName(e.target.value)}
                               placeholder={t("propNamePlaceholder")}
-                              className="h-7 w-24 text-xs"
+                              className="w-24 text-xs"
                             />
                             <Input
                               value={newInspectorPropValue}
                               onChange={(e) => setNewInspectorPropValue(e.target.value)}
                               placeholder={t("propValuePlaceholder")}
-                              className="h-7 min-w-0 flex-1 text-xs"
+                              className="min-w-0 flex-1 text-xs"
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") {
                                   e.preventDefault();
@@ -3005,8 +2996,7 @@ export function CapturePropertyManagerView() {
                             <Button
                               type="button"
                               variant="outline"
-                              size="sm"
-                              className="h-7 shrink-0 px-2 text-xs"
+                              className="shrink-0 px-2 text-xs"
                               disabled={!newInspectorPropName.trim()}
                               onClick={() => {
                                 const clean = newInspectorPropName.trim();
@@ -3076,7 +3066,7 @@ export function CapturePropertyManagerView() {
                                     autoFocus
                                     value={inspectorEditingValue}
                                     onChange={(e) => setInspectorEditingValue(e.target.value)}
-                                    className="h-6 min-w-0 flex-1 px-1.5 text-xs"
+                                    className="min-w-0 flex-1 px-1.5 text-xs"
                                     onKeyDown={(e) => {
                                       if (e.key === "Enter") {
                                         e.preventDefault();
@@ -3097,7 +3087,7 @@ export function CapturePropertyManagerView() {
                                     type="button"
                                     variant="outline"
                                     size="icon"
-                                    className="size-6 shrink-0"
+                                    className="shrink-0"
                                     title={t("saveProp")}
                                     onClick={() => {
                                       stageCellEdits([
@@ -3121,7 +3111,7 @@ export function CapturePropertyManagerView() {
                                     type="button"
                                     variant="ghost"
                                     size="icon"
-                                    className="size-6 shrink-0"
+                                    className="shrink-0"
                                     title={t("cancelEdit")}
                                     onClick={() => setInspectorEditingProp(null)}
                                   >
@@ -3158,8 +3148,7 @@ export function CapturePropertyManagerView() {
                                       <Button
                                         type="button"
                                         variant="ghost"
-                                        size="icon"
-                                        className="size-5"
+                                        size="icon-xs"
                                         title={t("copyValue")}
                                         onClick={() => handleCopyValue(prop.name, prop.value)}
                                       >
@@ -3175,8 +3164,7 @@ export function CapturePropertyManagerView() {
                                       <Button
                                         type="button"
                                         variant="ghost"
-                                        size="icon"
-                                        className="size-5"
+                                        size="icon-xs"
                                         title={t("editProp")}
                                         onClick={() => {
                                           setInspectorEditingProp(prop.name);
@@ -3195,8 +3183,8 @@ export function CapturePropertyManagerView() {
                                       <Button
                                         type="button"
                                         variant="ghost"
-                                        size="icon"
-                                        className="size-5 text-destructive/80 hover:text-destructive"
+                                        size="icon-xs"
+                                        className="text-destructive/80 hover:text-destructive"
                                         title={t("deleteProp")}
                                         disabled={deletingProp}
                                         onClick={() => void handleDeleteInspectorProperty(prop.name)}
@@ -3247,7 +3235,7 @@ export function CapturePropertyManagerView() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-7 gap-1 px-2 text-xs"
+                    className="gap-1 px-2 text-xs"
                     disabled={undoStack.length === 0 || applyingEdits}
                     onClick={handleUndo}
                     title="Ctrl+Z"
@@ -3264,7 +3252,7 @@ export function CapturePropertyManagerView() {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-7 gap-1 px-2 text-xs"
+                    className="gap-1 px-2 text-xs"
                     disabled={applyingEdits}
                     onClick={handleDiscardAll}
                   >
@@ -3279,7 +3267,7 @@ export function CapturePropertyManagerView() {
                   <Button
                     type="button"
                     size="sm"
-                    className="h-7 gap-1 px-2.5 text-xs"
+                    className="gap-1 px-2.5 text-xs"
                     disabled={applyingEdits}
                     onClick={() => void handleApplyAllEdits()}
                     title="Ctrl+S"

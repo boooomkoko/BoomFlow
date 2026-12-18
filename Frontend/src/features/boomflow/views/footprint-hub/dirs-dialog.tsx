@@ -132,7 +132,7 @@ export function DirsDialog({
           <Label className="text-xs font-medium">{title}</Label>
           <p className="text-[11px] text-muted-foreground">{hint}</p>
         </div>
-        <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 px-2 text-xs" onClick={() => void handleAddDir(key)}>
+        <Button type="button" size="sm" variant="outline" className="shrink-0 px-2 text-xs" onClick={() => void handleAddDir(key)}>
           <IconPlaceholder lucide="FolderPlus" hugeicons="FolderAddIcon" remixicon="RiFolderAddLine" className="mr-1 size-3.5" />
           添加
         </Button>
@@ -184,7 +184,7 @@ export function DirsDialog({
           <div ref={setBodyEl} className="min-w-0 space-y-4 px-4 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 flex-1 text-xs text-muted-foreground">一键从本机 Allegro 环境读取</span>
-              <Button type="button" size="sm" variant="secondary" className="h-7 shrink-0 text-xs" disabled={detecting} onClick={() => void handleAutoDetect()}>
+              <Button type="button" size="sm" variant="secondary" className="shrink-0 text-xs" disabled={detecting} onClick={() => void handleAutoDetect()}>
                 <IconPlaceholder lucide="Sparkles" hugeicons="SparklesIcon" remixicon="RiSparklingLine" className="mr-1 size-3.5" />
                 {detecting ? "识别中..." : "从 env 自动识别"}
               </Button>
@@ -201,9 +201,9 @@ export function DirsDialog({
                   value={draft.psmOutputDir}
                   onChange={(e) => setDraft((prev) => ({ ...prev, psmOutputDir: e.target.value }))}
                   placeholder="留空则输出到 .dra 同目录"
-                  className="h-8 min-w-0 flex-1 font-mono text-xs"
+                  className="min-w-0 flex-1 font-mono text-xs"
                 />
-                <Button type="button" size="sm" variant="outline" className="h-8 shrink-0 text-xs" onClick={() => void handlePickPsmOut()}>
+                <Button type="button" variant="outline" className="shrink-0 text-xs" onClick={() => void handlePickPsmOut()}>
                   浏览
                 </Button>
               </div>
@@ -243,7 +243,7 @@ export function DirsDialog({
                       : "-"}
                   </div>
                 </div>
-                <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 text-xs" disabled={clearing} onClick={() => void handleClear()}>
+                <Button type="button" size="sm" variant="outline" className="shrink-0 text-xs" disabled={clearing} onClick={() => void handleClear()}>
                   {clearing ? "清空中..." : "清空缓存"}
                 </Button>
               </div>

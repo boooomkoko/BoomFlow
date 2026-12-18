@@ -9,6 +9,7 @@ import type {
 
 export type ToolStatusBadge = "beta" | "maintenance";
 export type ToolBridgeRequirement = "allegro" | "capture" | "both" | "none";
+export type AllegroWorkflowGroup = "qa_output" | "lib" | "route" | "setup" | "ext";
 
 export interface ToolLayoutSpec {
   /** Occupy full available vertical height inside AppContent (formerly FLEX_FILL_TOOL_IDS). */
@@ -32,6 +33,10 @@ export interface ToolDefinitionSpec {
   tags: SkillToolTag[];
   category: SkillToolCategory;
   categories?: SkillToolCategory[];
+  /** Allegro workflow section grouping in HomeView (QA/Output, Library, Route/Silk, Setup, Ext). */
+  workflowGroup?: AllegroWorkflowGroup;
+  /** Extra abbreviations, acronyms, and pinyin initials for HomeView global quick search. */
+  searchAliases?: string;
   icon: IconNames;
   /** Pinned full-width hero card in Bento home grid (e.g. library-creator). */
   isHero?: boolean;
@@ -47,6 +52,8 @@ export interface ToolDefinitionSpec {
 
 export interface ToolDescriptor extends SkillToolItem {
   isHero: boolean;
+  workflowGroup?: AllegroWorkflowGroup;
+  searchAliases?: string;
   badge?: ToolStatusBadge;
   disabled: boolean;
   requiresBridge: ToolBridgeRequirement;
@@ -78,6 +85,8 @@ export function defineTool(spec: ToolDefinitionSpec): ToolDescriptor {
     tags: spec.tags,
     category: spec.category,
     categories: spec.categories,
+    workflowGroup: spec.workflowGroup,
+    searchAliases: spec.searchAliases,
     icon: spec.icon,
     isHero: Boolean(spec.isHero),
     badge: spec.badge,

@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
-import { SHADCN_CONTROL_RADIUS, SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
+import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
   CaptureInspectSelectedPartsResult,
@@ -532,7 +532,7 @@ export function CapturePartAnnotationView() {
                 size="sm"
                 onClick={handleResetDefaults}
                 disabled={busy || runningAction !== null}
-                className="h-7 px-2 text-xs text-muted-foreground"
+                className="px-2 text-xs text-muted-foreground"
               >
                 <IconPlaceholder lucide="RotateCcw" hugeicons="RefreshIcon" remixicon="RiRestartLine" className="mr-1 size-3.5" />
                 {t("resetDefaults")}
@@ -560,10 +560,10 @@ export function CapturePartAnnotationView() {
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="xs"
                 onClick={() => void inspectSelection(false)}
                 disabled={disabled || inspecting}
-                className="h-6 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+                className="shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
               >
                 <IconPlaceholder
                   lucide="RefreshCw"
@@ -675,7 +675,7 @@ export function CapturePartAnnotationView() {
                 onChange={(event) => updatePref("ncPrefix", event.target.value)}
                 disabled={disabled}
                 placeholder="NC/"
-                className="h-8 font-mono text-xs"
+                className="font-mono text-xs"
               />
             </div>
 
@@ -735,8 +735,10 @@ export function CapturePartAnnotationView() {
                     >
                       <span className="text-muted-foreground">{t(item.labelKey)}</span>
                       <div className="flex items-center gap-1">
-                        <button
+                        <Button
                           type="button"
+                          variant={isRecording ? "secondary" : "outline"}
+                          size="sm"
                           onClick={() =>
                             setRecordingAction((prev) =>
                               prev === item.action ? null : item.action
@@ -744,25 +746,23 @@ export function CapturePartAnnotationView() {
                           }
                           disabled={busy || runningAction !== null}
                           className={cn(
-                            "inline-flex h-7 min-w-28 items-center justify-center border px-2 font-mono text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            SHADCN_CONTROL_RADIUS,
+                            "min-w-28 font-mono text-xs",
                             isRecording
                               ? "border-primary bg-primary/10 text-primary"
-                              : bound
-                                ? "border-border bg-muted/40 text-foreground hover:bg-muted/70"
-                                : "border-dashed border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+                              : !bound &&
+                                  "border-dashed text-muted-foreground hover:text-foreground"
                           )}
                         >
                           {isRecording
                             ? t("hotkeysRecording")
                             : bound || t("hotkeysRecordPlaceholder")}
-                        </button>
+                        </Button>
                         {bound ? (
                           <Button
                             type="button"
                             variant="ghost"
-                            size="icon"
-                            className="size-7 text-muted-foreground hover:text-foreground"
+                            size="icon-sm"
+                            className="text-muted-foreground hover:text-foreground"
                             onClick={() => clearHotkey(item.action)}
                             disabled={busy || runningAction !== null}
                             aria-label={t("hotkeysClearAria")}

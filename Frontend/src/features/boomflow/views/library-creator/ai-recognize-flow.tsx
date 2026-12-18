@@ -282,7 +282,7 @@ export function AiRecognizeFlow({ onBack }: AiRecognizeFlowProps) {
                       variant="destructive"
                       size="icon-xs"
                       onClick={() => handleRemoveFile(i)}
-                      className="absolute -top-1.5 -right-1.5 hidden size-5 group-hover:inline-flex"
+                      className="absolute -top-1.5 -right-1.5 hidden group-hover:inline-flex"
                       title="Remove"
                     >
                       &times;
@@ -378,8 +378,8 @@ export function AiRecognizeFlow({ onBack }: AiRecognizeFlowProps) {
       {result && (
         <div className="space-y-4">
           {/* Detected info summary */}
-          <Card>
-            <CardContent className="p-4">
+          <Card size="sm">
+            <CardContent>
               <p className="mb-2 text-sm font-medium">{t("detectedInfo")}</p>
               <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
                 <span className="text-muted-foreground">{t("partNameLabel")}</span>
@@ -406,8 +406,8 @@ export function AiRecognizeFlow({ onBack }: AiRecognizeFlowProps) {
 
           {/* Editable pin table */}
           {editablePins.length > 0 && (
-            <Card>
-              <CardContent className="p-4">
+            <Card size="sm">
+              <CardContent>
                 <p className="mb-2 text-sm font-medium">
                   {t("pinDefinitions", { count: editablePins.length })}
                 </p>
@@ -483,18 +483,18 @@ function PinRow({
       <Input
         value={pin.pinNumber}
         onChange={(e) => onChange(index, "pinNumber", e.target.value)}
-        className="h-7 px-1 text-xs"
+        className="px-1 text-xs"
       />
       <Input
         value={pin.pinName}
         onChange={(e) => onChange(index, "pinName", e.target.value)}
-        className="h-7 px-1 text-xs"
+        className="px-1 text-xs"
       />
       <Select
         value={pin.pinFunction}
         onValueChange={(v) => onChange(index, "pinFunction", v)}
       >
-        <SelectTrigger className="h-7 px-1 text-xs">
+        <SelectTrigger className="px-1 text-xs">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -511,7 +511,7 @@ function PinRow({
         value={pin.side}
         onValueChange={(v) => onChange(index, "side", v)}
       >
-        <SelectTrigger className="h-7 px-1 text-xs">
+        <SelectTrigger className="px-1 text-xs">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

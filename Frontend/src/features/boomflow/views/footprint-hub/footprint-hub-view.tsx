@@ -17,6 +17,7 @@ import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import {
   COMPACT_WINDOW_WIDTH,
@@ -1344,15 +1345,15 @@ export function FootprintHubView() {
             chevronTitle="按封装快跳或按焊盘名筛选 (↓)"
             clearTitle="清空搜索"
             className="min-w-0 flex-1"
-            inputClassName="h-7 text-xs"
+            inputClassName="text-xs"
           />
           <Popover>
             <PopoverTrigger asChild>
               <Button
                 type="button"
-                size="icon-xs"
+                size="icon"
                 variant={hasExtraFilter ? "default" : "outline"}
-                className="h-7 w-7 shrink-0"
+                className="shrink-0"
                 title="按尺寸 / 引脚 / 间距筛选"
               >
                 <IconPlaceholder lucide="SlidersHorizontal" hugeicons="FilterHorizontalIcon" remixicon="RiEqualizerLine" className="size-3.5" />
@@ -1382,7 +1383,7 @@ export function FootprintHubView() {
                 <div className="min-w-0 space-y-1">
                   <Label className="text-[11px] text-muted-foreground">安装类型</Label>
                   <Select value={mountFilter} onValueChange={(v) => setMountFilter(v as typeof mountFilter)}>
-                    <SelectTrigger className="h-7 w-full text-xs"><SelectValue /></SelectTrigger>
+                    <SelectTrigger className="w-full text-xs"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="ALL">全部</SelectItem>
                       <SelectItem value="SMD">SMD 贴片</SelectItem>
@@ -1394,7 +1395,7 @@ export function FootprintHubView() {
                 <div className="min-w-0 space-y-1">
                   <Label className="text-[11px] text-muted-foreground">文件状态</Label>
                   <Select value={sourceFilter} onValueChange={(v) => setSourceFilter(v as typeof sourceFilter)}>
-                    <SelectTrigger className="h-7 w-full text-xs"><SelectValue /></SelectTrigger>
+                    <SelectTrigger className="w-full text-xs"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="ALL">全部</SelectItem>
                       <SelectItem value="both">DRA + PSM</SelectItem>
@@ -1406,24 +1407,24 @@ export function FootprintHubView() {
                 </div>
                 <div className="min-w-0 space-y-1">
                   <Label className="text-[11px] text-muted-foreground">最少引脚</Label>
-                  <Input value={minPins} onChange={(e) => setMinPins(e.target.value)} placeholder="如 16" className="h-7 font-mono text-xs" />
+                  <Input value={minPins} onChange={(e) => setMinPins(e.target.value)} placeholder="如 16" className="font-mono text-xs" />
                 </div>
                 <div className="min-w-0 space-y-1">
                   <Label className="text-[11px] text-muted-foreground">最多引脚</Label>
-                  <Input value={maxPins} onChange={(e) => setMaxPins(e.target.value)} placeholder="如 144" className="h-7 font-mono text-xs" />
+                  <Input value={maxPins} onChange={(e) => setMaxPins(e.target.value)} placeholder="如 144" className="font-mono text-xs" />
                 </div>
                 <div className="min-w-0 space-y-1">
                   <Label className="text-[11px] text-muted-foreground">最大宽 ({unit})</Label>
-                  <Input value={maxWidth} onChange={(e) => setMaxWidth(e.target.value)} placeholder="不限" className="h-7 font-mono text-xs" />
+                  <Input value={maxWidth} onChange={(e) => setMaxWidth(e.target.value)} placeholder="不限" className="font-mono text-xs" />
                 </div>
                 <div className="min-w-0 space-y-1">
                   <Label className="text-[11px] text-muted-foreground">最大高 ({unit})</Label>
-                  <Input value={maxHeight} onChange={(e) => setMaxHeight(e.target.value)} placeholder="不限" className="h-7 font-mono text-xs" />
+                  <Input value={maxHeight} onChange={(e) => setMaxHeight(e.target.value)} placeholder="不限" className="font-mono text-xs" />
                 </div>
               </div>
               <div className="space-y-1">
                 <Label className="text-[11px] text-muted-foreground">典型间距 Pitch ({unit}, ±0.05mm)</Label>
-                <Input value={targetPitch} onChange={(e) => setTargetPitch(e.target.value)} placeholder={unit === "mil" ? "如 50" : "如 0.5 / 1.27"} className="h-7 font-mono text-xs" />
+                <Input value={targetPitch} onChange={(e) => setTargetPitch(e.target.value)} placeholder={unit === "mil" ? "如 50" : "如 0.5 / 1.27"} className="font-mono text-xs" />
               </div>
               <label className="flex cursor-pointer items-center justify-between pt-0.5">
                 <span>仅显示存在告警项</span>
@@ -1433,9 +1434,9 @@ export function FootprintHubView() {
           </Popover>
           <Button
             type="button"
-            size="icon-xs"
+            size="icon"
             variant="outline"
-            className="h-7 w-7 shrink-0"
+            className="shrink-0"
             title={viewMode === "grid" ? "切换紧凑列表" : "切换缩略图网格"}
             onClick={() => setViewMode((v) => (v === "grid" ? "list" : "grid"))}
           >
@@ -1453,7 +1454,7 @@ export function FootprintHubView() {
           </span>
           <div className="flex items-center gap-1">
             <Select value={sortKey} onValueChange={(v) => setSortKey(v as SortKey)}>
-              <SelectTrigger className="h-5 w-auto gap-1 border-none bg-transparent px-1 text-[11px] shadow-none">
+              <SelectTrigger size="sm" className="w-auto gap-1 border-none bg-transparent px-1 text-[11px] shadow-none">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1498,7 +1499,7 @@ export function FootprintHubView() {
           <div className="flex flex-col items-center justify-center gap-2 px-4 py-10 text-center text-xs text-muted-foreground">
             <span>{scanning ? "正在扫描目录..." : summary.total === 0 ? "尚未扫描到 .dra / .psm" : "无匹配筛选条件的封装"}</span>
             {!scanning && summary.total === 0 && (
-              <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => setDirsOpen(true)}>
+              <Button type="button" size="sm" variant="outline" className="text-xs" onClick={() => setDirsOpen(true)}>
                 配置封装库目录
               </Button>
             )}
@@ -1597,14 +1598,14 @@ export function FootprintHubView() {
                   e.target.value = "";
                 }}
               />
-              <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => overlayFileInputRef.current?.click()}>
+              <Button type="button" size="xs" variant="outline" className="px-2 text-[11px]" onClick={() => overlayFileInputRef.current?.click()}>
                 选图
               </Button>
             </div>
             {!overlay ? (
               <div className={cn("space-y-2 border border-dashed border-border p-3 text-center text-muted-foreground", SHADCN_ITEM_RADIUS)}>
                 <p>直接按 <kbd className="rounded border border-border px-1 font-mono text-[10px]">Ctrl+V</kbd> 粘贴规格书推荐焊盘截图，或拖图到画布中。</p>
-                <Button type="button" size="sm" variant="secondary" className="h-7 text-xs" onClick={() => overlayFileInputRef.current?.click()}>
+                <Button type="button" size="sm" variant="secondary" className="text-xs" onClick={() => overlayFileInputRef.current?.click()}>
                   选择本地截图
                 </Button>
               </div>
@@ -1631,7 +1632,7 @@ export function FootprintHubView() {
                     type="button"
                     size="sm"
                     variant={calibration.stage !== "idle" ? "default" : "secondary"}
-                    className="h-7 w-full text-xs"
+                    className="w-full text-xs"
                     onClick={() =>
                       setCalibration(
                         calibration.stage === "idle"
@@ -1653,9 +1654,9 @@ export function FootprintHubView() {
                           value={calibDistInput}
                           onChange={(e) => setCalibDistInput(e.target.value)}
                           placeholder={`距离 (${unit})`}
-                          className="h-7 font-mono text-xs"
+                          className="font-mono text-xs"
                         />
-                        <Button type="button" size="sm" className="h-7 shrink-0 text-xs" onClick={handleApplyDistanceCalibration}>
+                        <Button type="button" className="shrink-0 text-xs" onClick={handleApplyDistanceCalibration}>
                           定标
                         </Button>
                       </div>
@@ -1697,10 +1698,10 @@ export function FootprintHubView() {
                     <span className="font-mono">{overlay.rotDeg.toFixed(2)}°</span>
                   </div>
                   <div className="grid grid-cols-4 gap-1">
-                    <Button type="button" size="sm" variant="outline" className="h-6 px-1 font-mono text-[11px]" onClick={() => setOverlay((p) => (p ? { ...p, rotDeg: p.rotDeg - 90 } : null))}>-90°</Button>
-                    <Button type="button" size="sm" variant="outline" className="h-6 px-1 font-mono text-[11px]" onClick={() => setOverlay((p) => (p ? { ...p, rotDeg: p.rotDeg + 90 } : null))}>+90°</Button>
-                    <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[11px]" onClick={() => setOverlay((p) => (p ? { ...p, rotDeg: Math.round(p.rotDeg / 90) * 90 } : null))}>取整</Button>
-                    <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[11px]" onClick={() => setOverlay((p) => (p ? { ...p, rotDeg: 0 } : null))}>归零</Button>
+                    <Button type="button" size="xs" variant="outline" className="px-1 font-mono text-[11px]" onClick={() => setOverlay((p) => (p ? { ...p, rotDeg: p.rotDeg - 90 } : null))}>-90°</Button>
+                    <Button type="button" size="xs" variant="outline" className="px-1 font-mono text-[11px]" onClick={() => setOverlay((p) => (p ? { ...p, rotDeg: p.rotDeg + 90 } : null))}>+90°</Button>
+                    <Button type="button" size="xs" variant="outline" className="px-1 text-[11px]" onClick={() => setOverlay((p) => (p ? { ...p, rotDeg: Math.round(p.rotDeg / 90) * 90 } : null))}>取整</Button>
+                    <Button type="button" size="xs" variant="outline" className="px-1 text-[11px]" onClick={() => setOverlay((p) => (p ? { ...p, rotDeg: 0 } : null))}>归零</Button>
                   </div>
                   <Slider
                     min={-180}
@@ -1716,7 +1717,7 @@ export function FootprintHubView() {
                     type="button"
                     size="sm"
                     variant={overlay.flipH ? "default" : "outline"}
-                    className="h-7 text-[11px]"
+                    className="text-[11px]"
                     onClick={() => setOverlay((p) => (p ? { ...p, flipH: !p.flipH } : null))}
                   >
                     水平镜像
@@ -1725,7 +1726,7 @@ export function FootprintHubView() {
                     type="button"
                     size="sm"
                     variant={overlay.flipV ? "default" : "outline"}
-                    className="h-7 text-[11px]"
+                    className="text-[11px]"
                     onClick={() => setOverlay((p) => (p ? { ...p, flipV: !p.flipV } : null))}
                   >
                     垂直镜像
@@ -1738,7 +1739,7 @@ export function FootprintHubView() {
                     <span className="font-mono">{(1 / overlay.mmPerPx).toFixed(2)}</span>
                   </div>
                   <div className="flex gap-1">
-                    <Button type="button" size="sm" variant="outline" className="h-7 px-2 font-mono text-xs" onClick={() => setOverlay((p) => (p ? { ...p, mmPerPx: p.mmPerPx * 0.98 } : null))}>−</Button>
+                    <Button type="button" variant="outline" className="px-2.5 font-mono text-xs" onClick={() => setOverlay((p) => (p ? { ...p, mmPerPx: p.mmPerPx * 0.98 } : null))}>−</Button>
                     <Input
                       type="number"
                       step="0.5"
@@ -1747,9 +1748,9 @@ export function FootprintHubView() {
                         const pxPerMm = Number(e.target.value);
                         if (pxPerMm > 0.1) setOverlay((p) => (p ? { ...p, mmPerPx: 1 / pxPerMm } : null));
                       }}
-                      className="h-7 font-mono text-xs"
+                      className="font-mono text-xs"
                     />
-                    <Button type="button" size="sm" variant="outline" className="h-7 px-2 font-mono text-xs" onClick={() => setOverlay((p) => (p ? { ...p, mmPerPx: p.mmPerPx * 1.02 } : null))}>+</Button>
+                    <Button type="button" variant="outline" className="px-2.5 font-mono text-xs" onClick={() => setOverlay((p) => (p ? { ...p, mmPerPx: p.mmPerPx * 1.02 } : null))}>+</Button>
                   </div>
                 </div>
               </>
@@ -1816,7 +1817,7 @@ export function FootprintHubView() {
               <div className="min-w-0 space-y-1">
                 <Label className="text-[11px] text-muted-foreground">对齐基准</Label>
                 <Select value={diffAlign} onValueChange={(v) => setDiffAlign(v as DiffAlignMode)}>
-                  <SelectTrigger className="h-7 w-full text-xs"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="w-full text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="origin">原点 (0,0)</SelectItem>
                     <SelectItem value="center">外框中心</SelectItem>
@@ -1835,7 +1836,7 @@ export function FootprintHubView() {
                     const n = Number(e.target.value);
                     if (Number.isFinite(n) && n >= 0) setDiffTolMm(n);
                   }}
-                  className="h-7 font-mono text-xs"
+                  className="font-mono text-xs"
                 />
               </div>
             </div>
@@ -1927,7 +1928,7 @@ export function FootprintHubView() {
           </div>
         ) : (
           <Tabs value={rightTab} onValueChange={(v) => setRightTab(v as RightTab)}>
-            <TabsList className="grid h-7 w-full grid-cols-2">
+            <TabsList className="grid w-full grid-cols-2">
               <TabsTrigger value="layers" className="text-xs">图层 / 属性</TabsTrigger>
               <TabsTrigger value="edit" className="text-xs">微调 / 批量</TabsTrigger>
             </TabsList>
@@ -2035,7 +2036,7 @@ export function FootprintHubView() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 flex-1 gap-1.5 border-primary/40 bg-primary/8 px-2 text-[11px] font-medium text-primary hover:bg-primary/15 hover:text-primary"
+                        className="flex-1 gap-1.5 border-primary/40 bg-primary/8 px-2 text-[11px] font-medium text-primary hover:bg-primary/15 hover:text-primary"
                         title={`编辑 ${selectedPin.ps}.pad（铜皮尺寸、阻焊开窗、钢网、异形 .ssm 与钻孔）`}
                         onClick={() => handleOpenPadEditor(selectedPin.ps)}
                       >
@@ -2053,7 +2054,7 @@ export function FootprintHubView() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 flex-1 gap-1 px-2 text-[11px]"
+                        className="flex-1 gap-1 px-2 text-[11px]"
                         onClick={() => setRightTab("edit")}
                       >
                         <IconPlaceholder
@@ -2226,21 +2227,27 @@ export function FootprintHubView() {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-1.5">
-            <Tabs value={mainTab} onValueChange={(v) => setMainTab(v as MainTab)}>
-              <TabsList className="h-7">
-                <TabsTrigger value="inspect" className="px-2.5 text-xs">预览</TabsTrigger>
-                <TabsTrigger value="overlay" className="px-2.5 text-xs">叠图核对</TabsTrigger>
-                <TabsTrigger value="diff" className="px-2.5 text-xs">对比 Diff</TabsTrigger>
-                <TabsTrigger value="audit" className="px-2.5 text-xs">
-                  体检
-                  {summary.itemsWithErrors + summary.itemsWithWarnings > 0 && (
-                    <Badge variant="secondary" className="ml-1 h-4 px-1 font-mono text-[10px]">
-                      {summary.itemsWithErrors + summary.itemsWithWarnings}
-                    </Badge>
-                  )}
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              value={mainTab}
+              onValueChange={(v) => {
+                if (v) setMainTab(v as MainTab);
+              }}
+            >
+              <ToggleGroupItem value="inspect" className="text-xs">预览</ToggleGroupItem>
+              <ToggleGroupItem value="overlay" className="text-xs">叠图核对</ToggleGroupItem>
+              <ToggleGroupItem value="diff" className="text-xs">对比 Diff</ToggleGroupItem>
+              <ToggleGroupItem value="audit" className="text-xs">
+                体检
+                {summary.itemsWithErrors + summary.itemsWithWarnings > 0 && (
+                  <Badge variant="secondary" className="ml-1 h-4 px-1 font-mono text-[10px]">
+                    {summary.itemsWithErrors + summary.itemsWithWarnings}
+                  </Badge>
+                )}
+              </ToggleGroupItem>
+            </ToggleGroup>
           </div>
         )}
 
@@ -2250,7 +2257,7 @@ export function FootprintHubView() {
               type="button"
               size="sm"
               variant="secondary"
-              className="h-7 px-2 text-xs"
+              className="px-2 text-xs"
               disabled={busy || scanning}
               onClick={() => void handleIndexBatch([], false)}
               title="增量提取未索引封装的几何、缩略图与体检信息（已索引的自动跳过）"
@@ -2263,9 +2270,8 @@ export function FootprintHubView() {
             <>
               <Button
                 type="button"
-                size="icon-xs"
+                size="icon-sm"
                 variant="outline"
-                className="h-7 w-7"
                 disabled={scanning || busy}
                 onClick={() => void runScan(config)}
                 title="重新扫描目录"
@@ -2284,7 +2290,7 @@ export function FootprintHubView() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-7 px-2 text-xs"
+                    className="px-2 text-xs"
                     title="新建 .pad（SMD / PTH / Via）或搜索打开任意本地 .pad 焊盘编辑"
                   >
                     <IconPlaceholder
@@ -2307,7 +2313,7 @@ export function FootprintHubView() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 border-primary/35 bg-primary/6 px-1.5 text-[11px] font-medium text-primary hover:bg-primary/14 hover:text-primary"
+                        className="border-primary/35 bg-primary/6 px-1.5 text-[11px] font-medium text-primary hover:bg-primary/14 hover:text-primary"
                         title="新建 SMD 贴片焊盘（矩形/圆/长圆/八边，含阻焊与钢网）"
                         onClick={() => handleOpenCreatePad("smd")}
                       >
@@ -2317,7 +2323,7 @@ export function FootprintHubView() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 border-primary/35 bg-primary/6 px-1.5 text-[11px] font-medium text-primary hover:bg-primary/14 hover:text-primary"
+                        className="border-primary/35 bg-primary/6 px-1.5 text-[11px] font-medium text-primary hover:bg-primary/14 hover:text-primary"
                         title="新建 PTH 通孔焊盘（圆孔/槽孔、金属化与 Anti-Pad）"
                         onClick={() => handleOpenCreatePad("pth")}
                       >
@@ -2327,7 +2333,7 @@ export function FootprintHubView() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 border-primary/35 bg-primary/6 px-1.5 text-[11px] font-medium text-primary hover:bg-primary/14 hover:text-primary"
+                        className="border-primary/35 bg-primary/6 px-1.5 text-[11px] font-medium text-primary hover:bg-primary/14 hover:text-primary"
                         title="新建 Via 过孔焊盘（默认绿油盖孔，可随时开窗）"
                         onClick={() => handleOpenCreatePad("via")}
                       >
@@ -2350,9 +2356,9 @@ export function FootprintHubView() {
                         <div>未扫描到本地 .pad 文件</div>
                         <Button
                           type="button"
-                          size="sm"
+                          size="xs"
                           variant="outline"
-                          className="h-6 px-2 text-[11px]"
+                          className="px-2 text-[11px]"
                           onClick={() => {
                             setPadHubPopoverOpen(false);
                             setDirsOpen(true);
@@ -2367,14 +2373,14 @@ export function FootprintHubView() {
                           value={padHubSearch}
                           onChange={(e) => setPadHubSearch(e.target.value)}
                           placeholder="搜索本地 .pad 名称..."
-                          className="h-7 font-mono text-xs"
+                          className="font-mono text-xs"
                         />
                         {filteredPadHubNames.length === 0 ? (
                           <div className="py-4 text-center text-[11px] text-muted-foreground">
                             未找到匹配的 .pad 文件
                           </div>
                         ) : (
-                          <ScrollArea className="max-h-52 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full">
+                          <ScrollArea viewportClassName="max-h-52 [&>div]:!block [&>div]:!w-full">
                             <div className="space-y-0.5 pr-1">
                               {filteredPadHubNames.slice(0, 100).map((name) => (
                                 <button
@@ -2408,7 +2414,7 @@ export function FootprintHubView() {
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-7 px-2 text-xs"
+                className="px-2 text-xs"
                 onClick={() => setDirsOpen(true)}
                 title="配置 DRA / PSM / PAD 目录"
               >
@@ -2421,7 +2427,7 @@ export function FootprintHubView() {
             type="button"
             size="sm"
             variant="outline"
-            className="h-7 px-2 text-xs"
+            className="px-2 text-xs"
             onClick={() => void handleToggleWide()}
             title={showCollapseLabel ? "恢复 400px 侧栏宽度" : "展开至 1240px 宽屏工作台"}
           >
@@ -2453,9 +2459,9 @@ export function FootprintHubView() {
           {progress.phase === "index" && (
             <Button
               type="button"
-              size="sm"
+              size="xs"
               variant="ghost"
-              className="h-6 px-2 text-xs"
+              className="px-2 text-xs"
               onClick={() => void boomflowApi.footprintHubCancelIndex()}
             >
               停止
@@ -2601,7 +2607,7 @@ export function FootprintHubView() {
                       type="button"
                       size="sm"
                       variant={narrowPane === id ? "default" : "outline"}
-                      className="h-7 min-w-0 px-2 text-xs"
+                      className="min-w-0 px-2 text-xs"
                       title={tip}
                       onClick={() => setNarrowPane(id)}
                     >

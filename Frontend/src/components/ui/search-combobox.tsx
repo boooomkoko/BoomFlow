@@ -216,7 +216,7 @@ export function SearchCombobox({
               }
             }}
             placeholder={placeholder}
-            className={cn("h-7 text-xs", rightPadClass, inputClassName)}
+            className={cn("text-xs", rightPadClass, inputClassName)}
           />
           {(loading || canClear || canToggleChevron) && (
             <div className="absolute right-1 flex items-center gap-0.5">
@@ -306,7 +306,7 @@ export function SearchCombobox({
           <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">{emptyText}</div>
         ) : (
           <>
-            <ScrollArea className="max-h-52 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+            <ScrollArea viewportClassName="max-h-52 [&>div]:!block [&>div]:!w-full [&>div]:!min-w-0">
               <div className="space-y-0.5">
                 {visible.map((opt, idx) => {
                   const isSelected =

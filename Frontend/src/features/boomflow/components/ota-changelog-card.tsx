@@ -111,11 +111,9 @@ export function OtaChangelogCard({
       </div>
 
       <ScrollArea
-        className={cn(
-          "[&_[data-slot=scroll-area-viewport]>div]:!block",
-          compact
-            ? "[&_[data-slot=scroll-area-viewport]]:max-h-44"
-            : "[&_[data-slot=scroll-area-viewport]]:max-h-56"
+        viewportClassName={cn(
+          "[&>div]:!block",
+          compact ? "max-h-44" : "max-h-56"
         )}
       >
         <div
@@ -168,8 +166,8 @@ export function OtaChangelogCard({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
-            className="h-7 w-full justify-between px-2 text-xs font-medium text-foreground/90 hover:text-foreground"
+            size="sm"
+            className="w-full justify-between px-2 text-xs font-medium text-foreground/90 hover:text-foreground"
             onClick={() => void handleOpenGithub()}
             disabled={opening}
           >

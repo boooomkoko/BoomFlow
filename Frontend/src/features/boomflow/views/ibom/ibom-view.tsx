@@ -15,6 +15,7 @@ import { SearchCombobox, type SearchComboboxOption } from "@/components/ui/searc
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { boomflowApi, isNativeBridgeAvailable } from "@/features/boomflow/api/boomflow-api";
 import {
   COMPACT_WINDOW_WIDTH,
@@ -939,7 +940,7 @@ export function IbomView() {
     <div className="flex min-h-0 flex-1 flex-col bg-card">
       <div className="border-b border-border p-2 pb-1.5">
         <Tabs value={leftTab} onValueChange={(v) => setLeftTab(v as LeftTab)}>
-          <TabsList className="grid h-7 w-full grid-cols-2">
+          <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="bom" className="text-xs">
               BOM 清单
               {board && (
@@ -970,7 +971,7 @@ export function IbomView() {
                   value={bomQuery}
                   onChange={(e) => setBomQuery(e.target.value)}
                   placeholder="搜位号 / 数值 / 封装 / 网络..."
-                  className="h-7 pr-6 text-xs"
+                  className="pr-6 text-xs"
                 />
                 {bomQuery && (
                   <button
@@ -992,9 +993,9 @@ export function IbomView() {
                 <PopoverTrigger asChild>
                   <Button
                     type="button"
-                    size="icon-xs"
+                    size="icon"
                     variant={hasBomFilter ? "default" : "outline"}
-                    className="h-7 w-7 shrink-0"
+                    className="shrink-0"
                     title="BOM 筛选与分组选项"
                   >
                     <IconPlaceholder
@@ -1034,9 +1035,9 @@ export function IbomView() {
                           <Button
                             key={val}
                             type="button"
-                            size="sm"
+                            size="xs"
                             variant={sideFilter === val ? "default" : "outline"}
-                            className="h-6 px-1 text-[11px]"
+                            className="px-1 text-[11px]"
                             onClick={() => setSideFilter(val)}
                           >
                             {label}
@@ -1056,9 +1057,9 @@ export function IbomView() {
                           <Button
                             key={val}
                             type="button"
-                            size="sm"
+                            size="xs"
                             variant={sortKey === val ? "default" : "outline"}
-                            className="h-6 px-1 text-[11px]"
+                            className="px-1 text-[11px]"
                             onClick={() => setSortKey(val)}
                           >
                             {label}
@@ -1086,7 +1087,7 @@ export function IbomView() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 w-full text-xs"
+                        className="w-full text-xs"
                         onClick={() => {
                           setPlacedRefs(new Set());
                           setSourcedRefs(new Set());
@@ -1125,7 +1126,7 @@ export function IbomView() {
                     type="button"
                     size="sm"
                     variant="default"
-                    className="h-7 text-xs"
+                    className="text-xs"
                     disabled={exporting || !context?.bridgeReady}
                     onClick={() => void handleExportBridged()}
                   >
@@ -1135,7 +1136,7 @@ export function IbomView() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-7 text-xs"
+                    className="text-xs"
                     disabled={exporting}
                     onClick={() => void handlePickSingleFile()}
                   >
@@ -1318,8 +1319,8 @@ export function IbomView() {
                       </div>
                       <Button
                         type="button"
-                        size="sm"
-                        className="h-6 shrink-0 px-2 text-[11px]"
+                        size="xs"
+                        className="shrink-0 px-2 text-[11px]"
                         disabled={exporting}
                         onClick={() => void handleExportBridged(sess.port)}
                       >
@@ -1341,13 +1342,13 @@ export function IbomView() {
                 value={fileQuery}
                 onChange={(e) => setFileQuery(e.target.value)}
                 placeholder="搜目录中的 .brd / .json..."
-                className="h-7 min-w-0 flex-1 text-xs"
+                className="min-w-0 flex-1 text-xs"
               />
               <Button
                 type="button"
-                size="icon-xs"
+                size="icon"
                 variant="outline"
-                className="h-7 w-7 shrink-0"
+                className="shrink-0"
                 disabled={scanning}
                 onClick={() => void runScanDirs(config)}
                 title="重新扫描 PCB 目录"
@@ -1361,9 +1362,9 @@ export function IbomView() {
               </Button>
               <Button
                 type="button"
-                size="icon-xs"
+                size="icon"
                 variant="outline"
-                className="h-7 w-7 shrink-0"
+                className="shrink-0"
                 onClick={() => void handlePickSingleFile()}
                 title="直接打开单个 .brd / .json 文件"
               >
@@ -1392,7 +1393,7 @@ export function IbomView() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-7 text-xs"
+                    className="text-xs"
                     onClick={() => setConfigOpen(true)}
                   >
                     配置 PCB 目录
@@ -1401,7 +1402,7 @@ export function IbomView() {
                     type="button"
                     size="sm"
                     variant="secondary"
-                    className="h-7 text-xs"
+                    className="text-xs"
                     onClick={() => void handlePickSingleFile()}
                   >
                     选单个文件
@@ -1499,7 +1500,7 @@ export function IbomView() {
     <ScrollArea className="min-h-0 flex-1 bg-card [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
       <div className="space-y-3 p-3 text-xs">
         <Tabs value={rightTab} onValueChange={(v) => setRightTab(v as RightTab)}>
-          <TabsList className="grid h-7 w-full grid-cols-2">
+          <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="layers" className="text-xs">图层 / 显示</TabsTrigger>
             <TabsTrigger value="inspect" className="text-xs">
               器件 / 网络
@@ -1644,7 +1645,7 @@ export function IbomView() {
                       type="button"
                       size="sm"
                       variant={boardTheme === opt.value ? "default" : "outline"}
-                      className="h-7 justify-center gap-1 px-1.5 text-[11px]"
+                      className="justify-center gap-1 px-1.5 text-[11px]"
                       onClick={() => setBoardTheme(opt.value)}
                     >
                       <span
@@ -1671,9 +1672,9 @@ export function IbomView() {
                     <Button
                       key={deg}
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant={rotationDeg === deg ? "default" : "outline"}
-                      className="h-6 px-1 font-mono text-[11px]"
+                      className="px-1 font-mono text-[11px]"
                       onClick={() => setRotationDeg(deg)}
                     >
                       {deg}°
@@ -1760,7 +1761,7 @@ export function IbomView() {
                 emptyText="未找到匹配的网络"
                 chevronTitle="展开网络列表"
                 clearTitle="清除网络高亮"
-                inputClassName="h-7 font-mono text-xs"
+                inputClassName="font-mono text-xs"
               />
               {activeNetInfo && (
                 <div className={cn("space-y-1.5 border border-sky-500/40 bg-sky-500/6 p-2", SHADCN_ITEM_RADIUS)}>
@@ -1775,9 +1776,9 @@ export function IbomView() {
                   {context?.bridgeReady && (
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="outline"
-                      className="h-6 w-full text-[11px]"
+                      className="w-full text-[11px]"
                       onClick={() => void handleLocateInAllegro({ netName: activeNetInfo.name })}
                     >
                       <IconPlaceholder
@@ -1879,7 +1880,7 @@ export function IbomView() {
                       type="button"
                       size="sm"
                       variant={placedRefs.has(selectedComp.ref) ? "default" : "outline"}
-                      className="h-7 flex-1 text-[11px]"
+                      className="flex-1 text-[11px]"
                       onClick={() => toggleRefsPlaced([selectedComp.ref])}
                     >
                       {placedRefs.has(selectedComp.ref) ? "已贴片 ✓" : "标记已贴片"}
@@ -1889,7 +1890,7 @@ export function IbomView() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 flex-1 text-[11px]"
+                        className="flex-1 text-[11px]"
                         onClick={() => void handleLocateInAllegro({ refdes: [selectedComp.ref] })}
                       >
                         <IconPlaceholder
@@ -1970,7 +1971,7 @@ export function IbomView() {
             value={bomQuery}
             onChange={(e) => setBomQuery(e.target.value)}
             placeholder="搜位号 / 数值 / 封装 / 属性 / 网络..."
-            className="h-7 min-w-[160px] flex-1 text-xs sm:max-w-xs"
+            className="min-w-[160px] flex-1 text-xs sm:max-w-xs"
           />
           <div className="flex shrink-0 items-center gap-1">
             {([
@@ -1981,9 +1982,8 @@ export function IbomView() {
               <Button
                 key={val}
                 type="button"
-                size="sm"
                 variant={sideFilter === val ? "default" : "outline"}
-                className="h-7 shrink-0 px-2 text-xs"
+                className="shrink-0 px-2.5 text-xs"
                 onClick={() => setSideFilter(val)}
               >
                 {label}
@@ -2127,21 +2127,27 @@ export function IbomView() {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-1.5">
-            <Tabs value={mainTab} onValueChange={(v) => setMainTab(v as MainTab)}>
-              <TabsList className="h-7">
-                <TabsTrigger value="interactive" className="px-2.5 text-xs">
-                  交互位号图
-                </TabsTrigger>
-                <TabsTrigger value="bom" className="px-2.5 text-xs">
-                  完整 BOM
-                  {board && (
-                    <Badge variant="secondary" className="ml-1 h-4 px-1 font-mono text-[10px]">
-                      {board.stats.totalComponents}
-                    </Badge>
-                  )}
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              value={mainTab}
+              onValueChange={(v) => {
+                if (v) setMainTab(v as MainTab);
+              }}
+            >
+              <ToggleGroupItem value="interactive" className="text-xs">
+                交互位号图
+              </ToggleGroupItem>
+              <ToggleGroupItem value="bom" className="text-xs">
+                完整 BOM
+                {board && (
+                  <Badge variant="secondary" className="ml-1 h-4 px-1 font-mono text-[10px]">
+                    {board.stats.totalComponents}
+                  </Badge>
+                )}
+              </ToggleGroupItem>
+            </ToggleGroup>
           </div>
         )}
 
@@ -2153,7 +2159,7 @@ export function IbomView() {
                 type="button"
                 size="sm"
                 variant={context?.bridgeReady ? "default" : "outline"}
-                className={cn("h-7 text-xs", isWide ? "px-2" : "px-1.5 text-[11px]")}
+                className={cn("text-xs", isWide ? "px-2" : "px-1.5 text-[11px]")}
                 disabled={exporting}
                 onClick={() => void handleExportBridged()}
                 title={
@@ -2188,7 +2194,7 @@ export function IbomView() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    className={cn("h-7 text-xs", isWide ? "px-2" : "px-1.5 text-[11px]")}
+                    className={cn("text-xs", isWide ? "px-2" : "px-1.5 text-[11px]")}
                     title="选择桥接工程、本地目录 .brd 或单个 PCB/JSON 文件"
                   >
                     <IconPlaceholder
@@ -2212,7 +2218,7 @@ export function IbomView() {
                         size="sm"
                         variant="outline"
                         disabled={exporting}
-                        className="h-7 border-primary/35 bg-primary/6 px-2 text-[11px] font-medium text-primary hover:bg-primary/14"
+                        className="border-primary/35 bg-primary/6 px-2 text-[11px] font-medium text-primary hover:bg-primary/14"
                         onClick={() => void handleExportBridged()}
                       >
                         当前桥接工程
@@ -2222,7 +2228,7 @@ export function IbomView() {
                         size="sm"
                         variant="outline"
                         disabled={exporting}
-                        className="h-7 px-2 text-[11px]"
+                        className="px-2 text-[11px]"
                         onClick={() => void handlePickSingleFile()}
                       >
                         浏览单个文件...
@@ -2249,9 +2255,9 @@ export function IbomView() {
                         <div>暂未扫描到目录中的 .brd / .json</div>
                         <Button
                           type="button"
-                          size="sm"
+                          size="xs"
                           variant="outline"
-                          className="h-6 px-2 text-[11px]"
+                          className="px-2 text-[11px]"
                           onClick={() => {
                             setPickerPopoverOpen(false);
                             setConfigOpen(true);
@@ -2266,9 +2272,9 @@ export function IbomView() {
                           value={pickerSearch}
                           onChange={(e) => setPickerSearch(e.target.value)}
                           placeholder="搜索文件名或目录..."
-                          className="h-7 font-mono text-xs"
+                          className="font-mono text-xs"
                         />
-                        <ScrollArea className="max-h-52 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full">
+                        <ScrollArea viewportClassName="max-h-52 [&>div]:!block [&>div]:!w-full">
                           <div className="space-y-0.5 pr-1">
                             {popoverPcbFiles.slice(0, 80).map((f) => (
                               <button
@@ -2302,7 +2308,7 @@ export function IbomView() {
                 size="sm"
                 variant="outline"
                 className={cn(
-                  "h-7 border-primary/40 bg-primary/8 text-primary hover:bg-primary/15 hover:text-primary",
+                  "border-primary/40 bg-primary/8 text-primary hover:bg-primary/15 hover:text-primary",
                   isWide ? "px-2 text-xs" : "px-1.5 text-[11px]"
                 )}
                 disabled={!board || exporting}
@@ -2321,9 +2327,9 @@ export function IbomView() {
               {/* Config Dialog */}
               <Button
                 type="button"
-                size="icon-xs"
+                size="icon-sm"
                 variant="outline"
-                className="h-7 w-7 shrink-0"
+                className="shrink-0"
                 onClick={() => setConfigOpen(true)}
                 title="配置 PCB 扫描目录、导出参数与缓存"
               >
@@ -2342,7 +2348,7 @@ export function IbomView() {
             type="button"
             size="sm"
             variant="outline"
-            className={cn("h-7 shrink-0", isWide ? "px-2 text-xs" : "px-1.5 text-[11px]")}
+            className={cn("shrink-0", isWide ? "px-2 text-xs" : "px-1.5 text-[11px]")}
             onClick={() => void handleToggleWide()}
             title={showCollapseLabel ? "恢复 400px 侧栏宽度" : "展开至 1240px 宽屏工作台"}
           >
@@ -2452,7 +2458,7 @@ export function IbomView() {
                       type="button"
                       size="sm"
                       variant={narrowPane === id ? "default" : "outline"}
-                      className="h-7 min-w-0 px-2 text-xs"
+                      className="min-w-0 px-2 text-xs"
                       onClick={() => setNarrowPane(id)}
                     >
                       <span className="min-w-0 truncate">{label}</span>

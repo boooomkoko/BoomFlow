@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -139,16 +140,16 @@ export function LcscSymbolPreviewSvg({
     <div className={cn("flex h-full w-full flex-col select-none", className)}>
       {unitCount > 1 &&
         (compact ? (
-          <div className="flex h-7 shrink-0 items-center gap-0.5 border-b bg-muted/30 px-1">
+          <div className="flex shrink-0 items-center gap-0.5 border-b bg-muted/30 p-1">
             <Button
               type="button"
               variant="ghost"
-              size="icon-xs"
+              size="icon-sm"
               disabled={safeIdx <= 0}
               onClick={() => selectUnit(safeIdx - 1)}
               title="上一个 Part"
               aria-label="上一个 Part"
-              className="size-5 shrink-0"
+              className="shrink-0"
             >
               <IconPlaceholder
                 lucide="ChevronLeftIcon"
@@ -164,7 +165,7 @@ export function LcscSymbolPreviewSvg({
               <SelectTrigger
                 size="sm"
                 aria-label="选择原理图 Part"
-                className="h-5 min-w-0 flex-1 gap-1 border-transparent bg-background/80 px-1.5 text-[10px] font-medium shadow-none hover:bg-background"
+                className="min-w-0 flex-1 gap-1 border-transparent bg-background/80 px-1.5 text-[10px] font-medium shadow-none hover:bg-background"
               >
                 <span
                   data-slot="select-value"
@@ -192,12 +193,12 @@ export function LcscSymbolPreviewSvg({
             <Button
               type="button"
               variant="ghost"
-              size="icon-xs"
+              size="icon-sm"
               disabled={safeIdx >= unitCount - 1}
               onClick={() => selectUnit(safeIdx + 1)}
               title="下一个 Part"
               aria-label="下一个 Part"
-              className="size-5 shrink-0"
+              className="shrink-0"
             >
               <IconPlaceholder
                 lucide="ChevronRightIcon"
@@ -213,12 +214,11 @@ export function LcscSymbolPreviewSvg({
               <Button
                 type="button"
                 variant="outline"
-                size="icon-xs"
+                size="icon-sm"
                 disabled={safeIdx <= 0}
                 onClick={() => selectUnit(safeIdx - 1)}
                 title="上一个 Part"
                 aria-label="上一个 Part"
-                className="size-6"
               >
                 <IconPlaceholder
                   lucide="ChevronLeftIcon"
@@ -230,12 +230,11 @@ export function LcscSymbolPreviewSvg({
               <Button
                 type="button"
                 variant="outline"
-                size="icon-xs"
+                size="icon-sm"
                 disabled={safeIdx >= unitCount - 1}
                 onClick={() => selectUnit(safeIdx + 1)}
                 title="下一个 Part"
                 aria-label="下一个 Part"
-                className="size-6"
               >
                 <IconPlaceholder
                   lucide="ChevronRightIcon"
@@ -246,24 +245,30 @@ export function LcscSymbolPreviewSvg({
               </Button>
             </div>
 
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5">
-              {symbol.units.map((u, i) => (
-                <Button
-                  key={u.unitIndex}
-                  ref={(el) => {
-                    pillRefs.current[i] = el;
-                  }}
-                  type="button"
-                  size="xs"
-                  variant={i === safeIdx ? "default" : "secondary"}
-                  onClick={() => selectUnit(i)}
-                  title={`Part ${u.unitLabel} (${u.pins.length} Pin)`}
-                  className="h-6 shrink-0 px-2 text-[11px]"
-                >
-                  Part {u.unitLabel}
-                </Button>
-              ))}
-            </div>
+            <ScrollArea
+              orientation="horizontal"
+              className="min-w-0 flex-1"
+              viewportClassName="[&>div]:!block"
+            >
+              <div className="flex w-max items-center gap-1 py-0.5">
+                {symbol.units.map((u, i) => (
+                  <Button
+                    key={u.unitIndex}
+                    ref={(el) => {
+                      pillRefs.current[i] = el;
+                    }}
+                    type="button"
+                    size="sm"
+                    variant={i === safeIdx ? "default" : "secondary"}
+                    onClick={() => selectUnit(i)}
+                    title={`Part ${u.unitLabel} (${u.pins.length} Pin)`}
+                    className="shrink-0 px-2 text-[11px]"
+                  >
+                    Part {u.unitLabel}
+                  </Button>
+                ))}
+              </div>
+            </ScrollArea>
 
             {unitCount > 6 ? (
               <Select
@@ -273,7 +278,7 @@ export function LcscSymbolPreviewSvg({
                 <SelectTrigger
                   size="sm"
                   aria-label="快速跳转 Part"
-                  className="h-6 w-auto shrink-0 gap-1 px-2 font-mono text-[11px]"
+                  className="w-auto shrink-0 gap-1 px-2 font-mono text-[11px]"
                 >
                   <span data-slot="select-value">
                     {safeIdx + 1}/{unitCount} · {unit.pins.length}P

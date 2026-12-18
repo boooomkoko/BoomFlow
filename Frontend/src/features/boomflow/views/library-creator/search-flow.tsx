@@ -623,7 +623,7 @@ export function SearchFlow() {
 
                 {!loading && results.length > 0 && (
                   <ScrollArea viewportClassName="max-h-[clamp(240px,36vh,560px)] lg:max-h-[clamp(360px,58vh,760px)] [&>div]:!block">
-                    <div className="space-y-2 pr-2">
+                    <div className="space-y-2 p-0.5 pr-2">
                     {results.map((result, idx) => {
                       const code = result.lcscCode?.toUpperCase() || "";
                       const inQueue = Boolean(code && queueCodeSet.has(code));
@@ -746,7 +746,7 @@ export function SearchFlow() {
                     </div>
 
                     <ScrollArea viewportClassName="max-h-[clamp(220px,34vh,520px)] lg:max-h-[clamp(340px,54vh,720px)] [&>div]:!block">
-                      <div className="space-y-1.5 pr-2">
+                      <div className="space-y-1.5 p-0.5 pr-2">
                       {queue.map((item) => {
                         const cached = previewCache[item.lcscCode];
                         const isSelected = activePreviewCode === item.lcscCode;
@@ -1142,7 +1142,7 @@ export function SearchFlow() {
           if (!open) setExpandedPreview(null);
         }}
       >
-        <DialogContent className="flex w-[calc(100vw-1.5rem)] max-w-3xl max-h-[88vh] flex-col overflow-hidden p-4 sm:p-6">
+        <DialogContent className="flex w-[calc(100vw-1.5rem)] max-w-3xl max-h-[88vh] flex-col overflow-hidden">
           <DialogHeader className="shrink-0">
             <DialogTitle className="flex flex-wrap items-center gap-2 text-sm">
               <span>
@@ -1390,7 +1390,7 @@ function ExpandIconButton({
       title={title}
       aria-label={title}
       onClick={onClick}
-      className="size-5 text-muted-foreground hover:text-foreground"
+      className="text-muted-foreground hover:text-foreground"
     >
       <IconPlaceholder
         lucide="Maximize2"

@@ -781,7 +781,7 @@ export function CustomSkillView() {
                 size="sm"
                 variant="outline"
                 disabled={working}
-                className="h-8 px-2.5 text-xs"
+                className="px-2.5 text-xs"
                 onClick={() => void launchSkill(currentSkill)}
                 title={t("relaunchSkill")}
               >
@@ -800,7 +800,7 @@ export function CustomSkillView() {
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-8 px-2.5 text-xs"
+                className="px-2.5 text-xs"
                 onClick={() => setLayoutMode(layoutMode === "classic" ? "flow" : "classic")}
                 title={t("switchLayoutTitle")}
               >
@@ -818,7 +818,7 @@ export function CustomSkillView() {
               type="button"
               size="sm"
               variant={showAdvanced ? "secondary" : "ghost"}
-              className="h-8 px-2.5 text-xs"
+              className="px-2.5 text-xs"
               onClick={() => setShowAdvanced((v) => !v)}
             >
               <IconPlaceholder
@@ -846,7 +846,7 @@ export function CustomSkillView() {
                   size="sm"
                   variant={isCurrent ? "default" : "outline"}
                   disabled={working}
-                  className="h-7 px-2.5 font-mono text-xs"
+                  className="px-2.5 font-mono text-xs"
                   onClick={() => void launchSkill(currentSkill, { command: cmd.command })}
                 >
                   {cmd.command}
@@ -873,7 +873,7 @@ export function CustomSkillView() {
                     >
                       <SelectTrigger
                         size="sm"
-                        className="h-8 w-full min-w-0 text-left text-xs *:data-[slot=select-value]:block! *:data-[slot=select-value]:truncate"
+                        className="w-full min-w-0 text-left text-xs *:data-[slot=select-value]:block! *:data-[slot=select-value]:truncate"
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -903,7 +903,7 @@ export function CustomSkillView() {
                     >
                       <SelectTrigger
                         size="sm"
-                        className="h-8 w-full min-w-0 text-left font-mono text-xs *:data-[slot=select-value]:block! *:data-[slot=select-value]:truncate"
+                        className="w-full min-w-0 text-left font-mono text-xs *:data-[slot=select-value]:block! *:data-[slot=select-value]:truncate"
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -978,9 +978,9 @@ export function CustomSkillView() {
                     </span>
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="ghost"
-                      className="h-6 px-2 text-xs"
+                      className="px-2 text-xs"
                       onClick={clearLogs}
                     >
                       {t("clearLogs")}
@@ -1042,7 +1042,7 @@ export function CustomSkillView() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 px-2 text-xs"
+                  className="px-2 text-xs"
                   disabled={working}
                   onClick={() => void handleExecModeChange("native")}
                 >
@@ -1059,7 +1059,7 @@ export function CustomSkillView() {
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-7 px-2 text-xs"
+                className="px-2 text-xs"
                 disabled={working}
                 onClick={() => void launchSkill(currentSkill)}
               >
@@ -1090,7 +1090,7 @@ export function CustomSkillView() {
                 type="button"
                 size="sm"
                 variant={f.formId === activeForm?.formId ? "default" : "outline"}
-                className="h-7 text-xs"
+                className="text-xs"
                 onClick={() => setActiveFormId(f.formId)}
               >
                 {f.title}
@@ -1178,7 +1178,7 @@ export function CustomSkillView() {
                     size="sm"
                     variant="outline"
                     disabled={working}
-                    className="h-8 gap-1.5 font-mono text-xs"
+                    className="gap-1.5 font-mono text-xs"
                     onClick={() => void launchSkill(currentSkill, { command: cmd.command })}
                   >
                     <span>{cmd.command}</span>
@@ -1224,7 +1224,7 @@ export function CustomSkillView() {
                         size="sm"
                         variant={isCurrent ? "default" : "outline"}
                         disabled={working}
-                        className="h-7 font-mono text-xs"
+                        className="font-mono text-xs"
                         onClick={() => void launchSkill(currentSkill, { command: cmd.command })}
                       >
                         {cmd.command}
@@ -1574,11 +1574,11 @@ export function CustomSkillView() {
                           {!encrypted && !context ? (
                             <Button
                               type="button"
-                              size="icon"
+                              size="icon-xs"
                               variant="ghost"
                               disabled={working}
                               title={t("viewRewrittenCode")}
-                              className="size-6 opacity-60 hover:opacity-100"
+                              className="opacity-60 hover:opacity-100"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 void handleInspectSource(skill);
@@ -1594,11 +1594,11 @@ export function CustomSkillView() {
                           ) : null}
                           <Button
                             type="button"
-                            size="icon"
+                            size="icon-xs"
                             variant="ghost"
                             disabled={working}
                             title={t("deleteSkill")}
-                            className="size-6 opacity-60 hover:text-destructive hover:opacity-100"
+                            className="opacity-60 hover:text-destructive hover:opacity-100"
                             onClick={(e) => {
                               e.stopPropagation();
                               void handleDeleteSkill(skill);

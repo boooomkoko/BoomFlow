@@ -73,13 +73,14 @@ function TemplateCard({
   const { t } = useTranslation("library-creator");
   return (
     <Card
+      size="sm"
       className={cn(
-        "cursor-pointer transition-colors hover:border-primary/50",
-        isSelected && "border-primary bg-primary/5"
+        "cursor-pointer transition-colors hover:ring-primary/50",
+        isSelected && "ring-primary bg-primary/5"
       )}
       onClick={() => onSelect(template.id)}
     >
-      <CardContent className="p-3">
+      <CardContent>
         <div className="flex items-start gap-2">
           <IconPlaceholder
             lucide="Cpu"

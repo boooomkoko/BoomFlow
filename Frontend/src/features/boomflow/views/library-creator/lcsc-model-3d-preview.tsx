@@ -563,7 +563,7 @@ export function LcscModel3dPreview({
           variant="outline"
           size="xs"
           onClick={handleResetView}
-          className="absolute top-2 right-2 h-6 bg-background/80 px-2 text-[10px] backdrop-blur hover:bg-background"
+          className="absolute top-2 right-2 bg-background/80 px-2 text-[10px] backdrop-blur hover:bg-background"
         >
           重置视角
         </Button>

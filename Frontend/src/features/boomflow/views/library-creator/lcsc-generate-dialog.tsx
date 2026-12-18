@@ -281,7 +281,7 @@ export function LcscGenerateDialog({
           className="min-h-0 flex-auto"
           viewportClassName="[&>div]:!block"
         >
-          <div className="pr-2">
+          <div className="p-0.5 pr-2">
           {!result ? (
             <div className="space-y-3 py-0.5">
               {effectiveCadenceEnv && !effectiveCadenceEnv.detected ? (
@@ -304,7 +304,7 @@ export function LcscGenerateDialog({
                       onValueChange={(value) => void handleSwitchCadenceVersion(value)}
                       disabled={busy || cadenceEnvLoading}
                     >
-                      <SelectTrigger className="h-7 min-w-0 flex-1 text-xs">
+                      <SelectTrigger size="sm" className="min-w-0 flex-1 text-xs">
                         <SelectValue placeholder="选择 Cadence 版本" />
                       </SelectTrigger>
                       <SelectContent>
@@ -342,7 +342,7 @@ export function LcscGenerateDialog({
                   )}
                   <Button
                     type="button"
-                    size="icon-xs"
+                    size="icon-sm"
                     variant="ghost"
                     className="shrink-0"
                     disabled={busy || cadenceEnvLoading}
@@ -549,7 +549,7 @@ export function LcscGenerateDialog({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-auto min-h-8 w-full justify-between py-1.5 text-xs font-normal"
+                    className="h-auto w-full justify-between py-1.5 text-xs font-normal"
                   >
                     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <span className="font-medium">高级与兼容选项</span>
@@ -828,7 +828,7 @@ export function LcscGenerateDialog({
                       type="button"
                       size="xs"
                       variant="outline"
-                      className="h-6 bg-background/80 text-[11px]"
+                      className="bg-background/80 text-[11px]"
                       onClick={() => {
                         const scriptDir = result.allegroScriptPath?.replace(/[\\/][^\\/]+$/, "");
                         void handleOpenFolder(scriptDir || result.pcbDir || result.outputRoot);

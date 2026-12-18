@@ -869,8 +869,8 @@ export function PadCornerVoidView() {
                         key={u}
                         type="button"
                         variant={unit === u ? "default" : "ghost"}
-                        size="sm"
-                        className="h-6 px-2 text-xs"
+                        size="xs"
+                        className="px-2 text-xs"
                         onClick={() => handleUnitChange(u)}
                         disabled={isInteractionLocked}
                       >
@@ -895,7 +895,7 @@ export function PadCornerVoidView() {
                   <Button
                     type="button"
                     variant={lockSquare ? "secondary" : "outline"}
-                    size="icon-sm"
+                    size="icon"
                     className="shrink-0"
                     title={lockSquare ? t("unlockSquare") : t("lockSquare")}
                     onClick={handleToggleLockSquare}
@@ -931,8 +931,8 @@ export function PadCornerVoidView() {
                         key={preset.label}
                         type="button"
                         variant={active ? "secondary" : "outline"}
-                        size="sm"
-                        className="h-7 px-2 font-mono text-xs"
+                        size="xs"
+                        className="px-2 font-mono text-xs"
                         onClick={() => handleApplySizePreset(preset)}
                         disabled={isInteractionLocked}
                       >
@@ -977,8 +977,8 @@ export function PadCornerVoidView() {
                         key={chip.label}
                         type="button"
                         variant={active ? "secondary" : "outline"}
-                        size="sm"
-                        className="h-6 px-2 font-mono text-[11px]"
+                        size="xs"
+                        className="px-2 font-mono text-[11px]"
                         onClick={() =>
                           setRadiusValue(
                             formatConverted(Math.max(0, targetR), unit)
@@ -1008,8 +1008,8 @@ export function PadCornerVoidView() {
                   <Button
                     type="button"
                     variant={showOffset || hasNonZeroOffset ? "secondary" : "ghost"}
-                    size="sm"
-                    className="h-6 px-2 text-[11px]"
+                    size="xs"
+                    className="px-2 text-[11px]"
                     onClick={() => setShowOffset((v) => !v)}
                     disabled={isInteractionLocked}
                   >
@@ -1070,7 +1070,7 @@ export function PadCornerVoidView() {
                           value={offsetX}
                           onChange={(e) => setOffsetX(e.target.value)}
                           disabled={isInteractionLocked}
-                          className="h-8 min-w-0 font-mono text-xs"
+                          className="min-w-0 font-mono text-xs"
                         />
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
@@ -1084,14 +1084,13 @@ export function PadCornerVoidView() {
                           value={offsetY}
                           onChange={(e) => setOffsetY(e.target.value)}
                           disabled={isInteractionLocked}
-                          className="h-8 min-w-0 font-mono text-xs"
+                          className="min-w-0 font-mono text-xs"
                         />
                       </div>
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
-                        className="h-8 shrink-0 px-2 text-xs text-muted-foreground"
+                        className="shrink-0 px-2 text-xs text-muted-foreground"
                         onClick={() => {
                           setOffsetX("0");
                           setOffsetY("0");
@@ -1154,8 +1153,8 @@ export function PadCornerVoidView() {
                           <Button
                             type="button"
                             variant="ghost"
-                            size="sm"
-                            className="h-6 px-1.5 text-[11px]"
+                            size="xs"
+                            className="px-1.5 text-[11px]"
                             onClick={() => setSelectedKeepoutLayers(["ALL"])}
                             disabled={isInteractionLocked}
                           >
@@ -1165,8 +1164,8 @@ export function PadCornerVoidView() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="h-6 px-1.5 text-[11px]"
+                          size="xs"
+                          className="px-1.5 text-[11px]"
                           onClick={selectOuterLayers}
                           disabled={isInteractionLocked}
                         >
@@ -1175,8 +1174,8 @@ export function PadCornerVoidView() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="h-6 px-1.5 text-[11px]"
+                          size="xs"
+                          className="px-1.5 text-[11px]"
                           onClick={selectInnerLayers}
                           disabled={isInteractionLocked}
                         >
@@ -1185,8 +1184,8 @@ export function PadCornerVoidView() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="h-6 px-1.5 text-[11px]"
+                          size="xs"
+                          className="px-1.5 text-[11px]"
                           onClick={selectPlaneLayers}
                           disabled={isInteractionLocked}
                         >
@@ -1195,8 +1194,8 @@ export function PadCornerVoidView() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="h-6 px-1.5 text-[11px] text-muted-foreground"
+                          size="xs"
+                          className="px-1.5 text-[11px] text-muted-foreground"
                           onClick={() =>
                             voidMethod === "keepout"
                               ? setSelectedKeepoutLayers([])

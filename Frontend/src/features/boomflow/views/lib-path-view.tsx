@@ -460,8 +460,8 @@ export function LibPathView() {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs text-destructive hover:text-destructive"
+                      size="xs"
+                      className="px-2 text-xs text-destructive hover:text-destructive"
                       onClick={() => handleCleanMissing(v.id)}
                       disabled={isInteractionLocked}
                     >

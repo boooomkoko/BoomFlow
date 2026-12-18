@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { SHADCN_CONTROL_RADIUS, SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import type {
   BatchFileReceipt,
@@ -623,7 +624,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
   return (
     <div className="space-y-3 text-xs">
       <Tabs value={subTab} onValueChange={(v) => setSubTab(v as "single" | "batch")}>
-        <TabsList className="grid h-7 w-full grid-cols-2">
+        <TabsList className="grid w-full grid-cols-2">
           <TabsTrigger value="single" className="text-xs">
             单件微调
             {pendingCount > 0 && (
@@ -662,7 +663,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                       value={pinNum}
                       onChange={(e) => setPinNum(e.target.value)}
                       placeholder="先点选焊盘"
-                      className="h-7 font-mono text-xs"
+                      className="font-mono text-xs"
                     />
                   </div>
                   <div className="min-w-0 space-y-1">
@@ -671,7 +672,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                       disabled={!selectedPin}
                       value={pinRot}
                       onChange={(e) => setPinRot(e.target.value)}
-                      className="h-7 font-mono text-xs"
+                      className="font-mono text-xs"
                     />
                   </div>
                   <div className="min-w-0 space-y-1">
@@ -680,7 +681,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                       disabled={!selectedPin}
                       value={pinX}
                       onChange={(e) => setPinX(e.target.value)}
-                      className="h-7 font-mono text-xs"
+                      className="font-mono text-xs"
                     />
                   </div>
                   <div className="min-w-0 space-y-1">
@@ -689,7 +690,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                       disabled={!selectedPin}
                       value={pinY}
                       onChange={(e) => setPinY(e.target.value)}
-                      className="h-7 font-mono text-xs"
+                      className="font-mono text-xs"
                     />
                   </div>
                 </div>
@@ -714,7 +715,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                       disabled={!pinPs.trim()}
                       onClick={() => onEditPadstack(pinPs.trim())}
                       title="打开 .pad 焊盘编辑器（修改铜皮尺寸、阻焊开窗、钢网、异形 .ssm 与钻孔）"
-                      className="h-7 min-w-0 flex-1 justify-center gap-1.5 border-primary/40 bg-primary/8 text-[11px] font-medium text-primary hover:bg-primary/15 hover:text-primary"
+                      className="min-w-0 flex-1 justify-center gap-1.5 border-primary/40 bg-primary/8 text-[11px] font-medium text-primary hover:bg-primary/15 hover:text-primary"
                     >
                       <IconPlaceholder
                         lucide="SlidersHorizontal"
@@ -732,7 +733,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                       variant="outline"
                       onClick={() => onCreatePadstack(selectedPin?.th ? "pth" : "smd")}
                       title="直接新建一个全新的 .pad 焊盘（SMD / PTH / Via）"
-                      className="h-7 shrink-0 px-2 text-[11px]"
+                      className="shrink-0 px-2 text-[11px]"
                     >
                       + 新建
                     </Button>
@@ -743,7 +744,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                     type="button"
                     size="sm"
                     variant="secondary"
-                    className="h-7 flex-1 text-[11px]"
+                    className="flex-1 text-[11px]"
                     disabled={!selectedPin}
                     onClick={stagePinUpdate}
                     title="暂存修改并在画布上实时预览新位置/角度"
@@ -754,7 +755,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-7 px-2.5 text-[11px] text-destructive"
+                    className="px-2.5 text-[11px] text-destructive"
                     disabled={!selectedPin}
                     onClick={stagePinDelete}
                     title="标记删除该焊盘（画布上实时标红叉）"
@@ -772,9 +773,9 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                   <span className="font-medium">位号 / 字符编辑</span>
                   <Button
                     type="button"
-                    size="sm"
+                    size="xs"
                     variant={liveTextDraft?.sourceIdx === null ? "default" : "outline"}
-                    className="h-6 px-2 text-[11px]"
+                    className="px-2 text-[11px]"
                     onClick={() => {
                       if (liveTextDraft?.sourceIdx === null) {
                         setLiveTextDraft(null);
@@ -792,7 +793,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                   value={selectedTextIdx !== null ? String(selectedTextIdx) : ""}
                   onValueChange={(val) => onSelectText(val === "" ? null : Number(val))}
                 >
-                  <SelectTrigger className="h-7 w-full min-w-0 text-xs">
+                  <SelectTrigger className="w-full min-w-0 text-xs">
                     <SelectValue placeholder="选择字符，或在画布直接点选..." />
                   </SelectTrigger>
                   <SelectContent>
@@ -829,7 +830,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                         value={liveTextDraft.text}
                         onChange={(e) => patchLiveText({ text: e.target.value })}
                         placeholder="如 #REF / #VAL / U*"
-                        className="h-7 font-mono text-xs"
+                        className="font-mono text-xs"
                       />
                     </div>
 
@@ -850,7 +851,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                         emptyText="可直接输入自定义 CLASS/SUBCLASS"
                         chevronTitle="选择常用丝印 / 装配 / 位号图层"
                         maxVisible={30}
-                        inputClassName="h-7 font-mono text-[11px]"
+                        inputClassName="font-mono text-[11px]"
                       />
                     </div>
 
@@ -866,7 +867,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                               const mm = toMm(raw, unit);
                               if (mm !== null) patchLiveText({ xMm: mm });
                             }}
-                            className="h-7 font-mono text-xs"
+                            className="font-mono text-xs"
                           />
                         </div>
                         <div className="min-w-0 space-y-1">
@@ -879,7 +880,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                               const mm = toMm(raw, unit);
                               if (mm !== null) patchLiveText({ yMm: mm });
                             }}
-                            className="h-7 font-mono text-xs"
+                            className="font-mono text-xs"
                           />
                         </div>
                       </div>
@@ -937,13 +938,12 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                               const n = Number(raw);
                               if (Number.isFinite(n)) patchLiveText({ rotation: n });
                             }}
-                            className="h-7 min-w-0 flex-1 font-mono text-xs"
+                            className="min-w-0 flex-1 font-mono text-xs"
                           />
                           <Button
                             type="button"
-                            size="sm"
                             variant="outline"
-                            className="h-7 shrink-0 px-1.5 font-mono text-[10px]"
+                            className="shrink-0 px-1.5 font-mono text-[10px]"
                             title="逆时针旋转 90°"
                             onClick={() => {
                               const next = (((liveTextDraft.rotation || 0) + 90) % 360 + 360) % 360;
@@ -969,49 +969,37 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                               : "当前封装无 TextBlock 列表，可直接输入编号"
                           }
                           maxVisible={40}
-                          inputClassName="h-7 font-mono text-xs"
+                          inputClassName="font-mono text-xs"
                         />
                       </div>
                     </div>
 
                     <div className="flex items-center justify-between gap-1.5">
-                      <div
-                        className={cn(
-                          "inline-flex flex-1 items-center gap-0.5 border border-border/80 bg-muted/40 p-0.5",
-                          SHADCN_CONTROL_RADIUS
-                        )}
+                      <ToggleGroup
+                        type="single"
+                        variant="outline"
+                        size="sm"
+                        value={(liveTextDraft.justify || "LEFT").toUpperCase()}
+                        onValueChange={(v) => {
+                          if (v) patchLiveText({ justify: v });
+                        }}
+                        className="flex-1"
                       >
-                        {(
-                          [
-                            ["LEFT", "左对齐"],
-                            ["CENTER", "居中"],
-                            ["RIGHT", "右对齐"]
-                          ] as const
-                        ).map(([val, label]) => {
-                          const active = (liveTextDraft.justify || "LEFT").toUpperCase() === val;
-                          return (
-                            <button
-                              key={val}
-                              type="button"
-                              onClick={() => patchLiveText({ justify: val })}
-                              className={cn(
-                                "h-5.5 flex-1 cursor-pointer text-[10px] font-medium transition-colors",
-                                SHADCN_CONTROL_RADIUS,
-                                active
-                                  ? "bg-primary text-primary-foreground shadow-2xs"
-                                  : "text-muted-foreground hover:bg-background/80 hover:text-foreground"
-                              )}
-                            >
-                              {label}
-                            </button>
-                          );
-                        })}
-                      </div>
+                        <ToggleGroupItem value="LEFT" className="flex-1 text-[10px]">
+                          左对齐
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="CENTER" className="flex-1 text-[10px]">
+                          居中
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="RIGHT" className="flex-1 text-[10px]">
+                          右对齐
+                        </ToggleGroupItem>
+                      </ToggleGroup>
                       <Button
                         type="button"
                         size="sm"
                         variant={liveTextDraft.mirrored ? "default" : "outline"}
-                        className="h-6.5 shrink-0 px-2 text-[10px]"
+                        className="shrink-0 px-2 text-[10px]"
                         onClick={() => patchLiveText({ mirrored: !liveTextDraft.mirrored })}
                         title="切换字符水平镜像（通常用于底层丝印/装配文字）"
                       >
@@ -1024,7 +1012,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                         type="button"
                         size="sm"
                         variant="secondary"
-                        className="h-7 flex-1 text-[11px]"
+                        className="flex-1 text-[11px]"
                         onClick={stageTextSave}
                       >
                         {liveTextDraft.sourceIdx === null ? "暂存新增字符" : "暂存字符修改"}
@@ -1034,7 +1022,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                           type="button"
                           size="sm"
                           variant="outline"
-                          className="h-7 px-2.5 text-[11px] text-destructive"
+                          className="px-2.5 text-[11px] text-destructive"
                           onClick={stageTextDelete}
                           title="标记删除该字符（画布上实时标红叉）"
                         >
@@ -1045,7 +1033,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                           type="button"
                           size="sm"
                           variant="outline"
-                          className="h-7 px-2.5 text-[11px]"
+                          className="px-2.5 text-[11px]"
                           onClick={() => setLiveTextDraft(null)}
                         >
                           取消
@@ -1085,7 +1073,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                       value={pbMaxStr}
                       onChange={(e) => setPbMaxStr(e.target.value)}
                       placeholder={unit === "mil" ? "如 50" : "如 1.20"}
-                      className="h-7 font-mono text-xs"
+                      className="font-mono text-xs"
                     />
                   </div>
                   <div className="min-w-0 space-y-1">
@@ -1094,7 +1082,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                       value={pbMinStr}
                       onChange={(e) => setPbMinStr(e.target.value)}
                       placeholder="可选"
-                      className="h-7 font-mono text-xs"
+                      className="font-mono text-xs"
                     />
                   </div>
                 </div>
@@ -1128,7 +1116,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                   type="button"
                   size="sm"
                   variant="secondary"
-                  className="h-7 w-full text-[11px]"
+                  className="w-full text-[11px]"
                   onClick={stagePlaceBoundUpdate}
                   title="暂存 PACKAGE_HEIGHT_MAX / MIN 修改，写入 .dra 后立即消除缺高度告警"
                 >
@@ -1272,15 +1260,15 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                   <span>保存后同步编译 .psm</span>
                   <Switch checked={compilePsm} onCheckedChange={setCompilePsm} />
                 </label>
-                <Button type="button" size="sm" className="h-8 w-full text-xs" disabled={busy || pendingCount === 0} onClick={() => void handleSaveSingle()}>
+                <Button type="button" className="w-full text-xs" disabled={busy || pendingCount === 0} onClick={() => void handleSaveSingle()}>
                   <IconPlaceholder lucide="Save" hugeicons="FloppyDiskIcon" remixicon="RiSaveLine" className="mr-1.5 size-3.5" />
                   {busy ? "Allegro 写入中..." : `写入保存 .dra (${pendingCount})`}
                 </Button>
                 <div className="grid grid-cols-2 gap-1.5">
-                  <Button type="button" size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy} onClick={() => onRefreshInBoard(activeItem.name)}>
+                  <Button type="button" size="sm" variant="outline" className="text-[11px]" disabled={busy} onClick={() => onRefreshInBoard(activeItem.name)}>
                     刷新当前 .brd
                   </Button>
-                  <Button type="button" size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => onOpenInAllegro(activeItem.draPath as string)}>
+                  <Button type="button" size="sm" variant="outline" className="text-[11px]" onClick={() => onOpenInAllegro(activeItem.draPath as string)}>
                     Allegro 精修
                   </Button>
                 </div>
@@ -1301,7 +1289,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                 <span>统一丝印线宽 ({unit})</span>
               </label>
               {enSilkW && (
-                <Input value={silkW} onChange={(e) => setSilkW(e.target.value)} placeholder={unit === "mil" ? "6" : "0.15"} className="h-7 font-mono text-xs" />
+                <Input value={silkW} onChange={(e) => setSilkW(e.target.value)} placeholder={unit === "mil" ? "6" : "0.15"} className="font-mono text-xs" />
               )}
             </div>
 
@@ -1311,7 +1299,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                 <span>统一位号 / 值 TextBlock 编号</span>
               </label>
               {enTb && (
-                <Input value={normTb} onChange={(e) => setNormTb(e.target.value)} placeholder="1" className="h-7 font-mono text-xs" />
+                <Input value={normTb} onChange={(e) => setNormTb(e.target.value)} placeholder="1" className="font-mono text-xs" />
               )}
             </div>
 
@@ -1332,7 +1320,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
               </label>
               {enOrigin && (
                 <Select value={originMode} onValueChange={(v) => setOriginMode(v as typeof originMode)}>
-                  <SelectTrigger className="h-7 w-full text-xs">
+                  <SelectTrigger className="w-full text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1383,7 +1371,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                 <span>补填 PLACE_BOUND 最大高度</span>
               </label>
               {enHeight && (
-                <Input value={heightMax} onChange={(e) => setHeightMax(e.target.value)} placeholder="例如 1.20 mm" className="h-7 font-mono text-xs" />
+                <Input value={heightMax} onChange={(e) => setHeightMax(e.target.value)} placeholder="例如 1.20 mm" className="font-mono text-xs" />
               )}
             </div>
           </div>
@@ -1400,14 +1388,14 @@ export const EditBatchPanel = memo(function EditBatchPanel({
           </label>
 
           <div className="space-y-1.5">
-            <Button type="button" size="sm" className="h-8 w-full text-xs" disabled={busy || checkedDraItems.length === 0} onClick={() => void handleRunBatch()}>
+            <Button type="button" className="w-full text-xs" disabled={busy || checkedDraItems.length === 0} onClick={() => void handleRunBatch()}>
               {busy ? "批量执行中..." : `执行批量规范 (${checkedDraItems.length})`}
             </Button>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 w-full text-[11px]"
+              className="w-full text-[11px]"
               disabled={busy || checkedDraItems.length === 0}
               onClick={() => onBatchCompile(checkedDraItems.map((i) => i.draPath as string))}
             >
@@ -1416,7 +1404,10 @@ export const EditBatchPanel = memo(function EditBatchPanel({
           </div>
 
           {receipts.length > 0 && (
-            <ScrollArea className={cn("max-h-40 border border-border bg-muted/25 p-2 font-mono text-[11px]", SHADCN_ITEM_RADIUS)}>
+            <ScrollArea
+              className={cn("border border-border bg-muted/25 p-2 font-mono text-[11px]", SHADCN_ITEM_RADIUS)}
+              viewportClassName="max-h-40 [&>div]:!block"
+            >
               <div className="space-y-1 pr-2">
                 {receipts.map((r) => (
                   <div key={r.draPath} className="flex items-start justify-between gap-1.5">

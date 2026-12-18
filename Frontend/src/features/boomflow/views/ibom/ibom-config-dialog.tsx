@@ -121,7 +121,7 @@ export function IbomConfigDialog({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 shrink-0 px-2 text-xs"
+                  className="shrink-0 px-2 text-xs"
                   onClick={() => void handleAddDir()}
                 >
                   <IconPlaceholder
@@ -266,7 +266,7 @@ export function IbomConfigDialog({
                       }))
                     }
                     placeholder="如 V1.0 / Rev A"
-                    className="h-7 font-mono text-xs"
+                    className="font-mono text-xs"
                   />
                 </div>
                 <div className="min-w-0 space-y-1">
@@ -280,7 +280,7 @@ export function IbomConfigDialog({
                       }))
                     }
                     placeholder="可选，写入导出 HTML 标题栏"
-                    className="h-7 text-xs"
+                    className="text-xs"
                   />
                 </div>
               </div>
@@ -305,7 +305,7 @@ export function IbomConfigDialog({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 shrink-0 text-xs"
+                  className="shrink-0 text-xs"
                   disabled={clearing}
                   onClick={() => void handleClear()}
                 >

@@ -300,7 +300,7 @@ export function SettingsView() {
                       type="button"
                       variant="ghost"
                       size="xs"
-                      className="h-6 px-2 text-xs"
+                      className="px-2 text-xs"
                       onClick={() => void refreshCadenceEnv()}
                       disabled={actionDisabled || cadenceEnvLoading}
                     >
@@ -335,8 +335,8 @@ export function SettingsView() {
                                 .join(" · ");
                               return (
                                 <SelectItem key={inst.root} value={inst.root}>
-                                  <Item size="xs" className="w-full p-0">
-                                    <ItemContent className="gap-0 normal-case">
+                                  <Item size="xs" className="w-full min-w-0 border-0 p-0">
+                                    <ItemContent className="min-w-0 gap-0 overflow-hidden normal-case">
                                       <ItemTitle className="flex items-center gap-1.5 font-sans">
                                         <span>{inst.version}</span>
                                         {inst.isSystemDefault ? (
@@ -443,7 +443,7 @@ export function SettingsView() {
                       type="button"
                       variant="ghost"
                       size="xs"
-                      className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      className="px-2 text-xs text-muted-foreground hover:text-foreground"
                       onClick={() => setUiScale(DEFAULT_UI_SCALE)}
                     >
                       {t("uiScaleReset")}
@@ -537,7 +537,7 @@ export function SettingsView() {
                       <SelectGroup>
                         {PRESETS.map((presetOption) => (
                           <SelectItem key={presetOption.name} value={presetOption.name}>
-                            <Item size="xs" className="w-full min-w-0 overflow-hidden p-0">
+                            <Item size="xs" className="w-full min-w-0 border-0 p-0">
                               <ItemContent className="min-w-0 gap-0 overflow-hidden normal-case">
                                 <ItemTitle className="truncate font-sans">{presetOption.title}</ItemTitle>
                                 <ItemDescription className="truncate text-xs font-normal tracking-normal">
@@ -568,7 +568,7 @@ export function SettingsView() {
                       <SelectGroup>
                         {STYLE_OPTIONS.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
-                            <Item size="xs" className="w-full min-w-0 overflow-hidden p-0">
+                            <Item size="xs" className="w-full min-w-0 border-0 p-0">
                               <ItemContent className="min-w-0 gap-0 overflow-hidden normal-case">
                                 <ItemTitle className="truncate font-sans">{option.label}</ItemTitle>
                                 <ItemDescription className="truncate text-xs font-normal tracking-normal">
@@ -600,7 +600,7 @@ export function SettingsView() {
                       <SelectGroup>
                         {FONT_OPTIONS.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
-                            <Item size="xs" className="w-full min-w-0 overflow-hidden p-0">
+                            <Item size="xs" className="w-full min-w-0 border-0 p-0">
                               <ItemContent className="min-w-0 gap-0 overflow-hidden normal-case">
                                 <ItemTitle className="truncate font-sans" style={{ fontFamily: option.family }}>
                                   {option.label}
@@ -634,7 +634,7 @@ export function SettingsView() {
                       <SelectGroup>
                         {ICON_LIBRARY_OPTIONS.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
-                            <Item size="xs" className="w-full min-w-0 overflow-hidden p-0">
+                            <Item size="xs" className="w-full min-w-0 border-0 p-0">
                               <ItemContent className="min-w-0 gap-0 overflow-hidden normal-case">
                                 <ItemTitle className="truncate font-sans">{option.label}</ItemTitle>
                                 <ItemDescription className="truncate text-xs font-normal tracking-normal">

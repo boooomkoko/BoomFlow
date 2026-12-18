@@ -934,10 +934,10 @@ export function EnvShortcutView() {
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
+                size="xs"
                 onClick={() => void handleFixTrailingSource()}
                 disabled={isInteractionLocked}
-                className="h-6 border-amber-500/40 bg-background/80 px-2 text-[10px]"
+                className="border-amber-500/40 bg-background/80 px-2 text-[10px]"
               >
                 {t("fixTrailingSource")}
               </Button>
@@ -962,10 +962,10 @@ export function EnvShortcutView() {
               </span>
               <Button
                 type="button"
-                size="sm"
+                size="xs"
                 onClick={() => void handleSyncAllLive()}
                 disabled={isInteractionLocked || syncing}
-                className="h-6 px-2 text-[10px]"
+                className="px-2 text-[10px]"
               >
                 {t("syncAllNow")}
               </Button>
@@ -987,7 +987,7 @@ export function EnvShortcutView() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t("searchPlaceholder")}
-                className="h-8 pr-7 pl-8 text-xs"
+                className="pr-7 pl-8 text-xs"
               />
               {searchQuery ? (
                 <button

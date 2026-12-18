@@ -419,7 +419,7 @@ export function SkillFormRenderer({
             disabled={disabled}
             title={field.info ?? field.name}
             className={cn(
-              "h-8 text-xs",
+              "text-xs",
               !editable && "bg-muted/60 text-muted-foreground",
               inFlowMode && "w-full"
             )}
@@ -459,12 +459,11 @@ export function SkillFormRenderer({
         return (
           <Button
             type="button"
-            size="sm"
             variant={variant}
             disabled={disabled}
             title={field.info ?? field.name}
             className={cn(
-              "h-8 truncate text-xs",
+              "truncate text-xs",
               isNarrowBtn ? "px-1.5" : "px-3",
               !inFlowMode && "w-full"
             )}
@@ -539,7 +538,7 @@ export function SkillFormRenderer({
             disabled={disabled || options.length === 0}
             onValueChange={(next) => handlePopupSelect(field, next)}
           >
-            <SelectTrigger size="sm" className="h-8 w-full text-xs" title={field.info ?? field.name}>
+            <SelectTrigger className="w-full text-xs" title={field.info ?? field.name}>
               <SelectValue placeholder={options.length ? t("selectPlaceholder") : t("emptyPopup")} />
             </SelectTrigger>
             <SelectContent>
@@ -985,7 +984,7 @@ export function SkillFormRenderer({
               size="sm"
               variant="ghost"
               disabled={busy}
-              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+              className="px-2 text-xs text-muted-foreground hover:text-foreground"
               onClick={() => onClose(buildNormalizedAllFields(), localListSelections)}
             >
               {t("closeForm")}

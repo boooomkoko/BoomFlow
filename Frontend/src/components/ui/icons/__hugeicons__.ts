@@ -37,7 +37,6 @@ export {
   DatabaseIcon,
   Delete02Icon,
   Download01Icon,
-  DragDropIcon,
   Edit02Icon,
   ElectricWireIcon,
   EraserIcon,

@@ -400,10 +400,10 @@ export function CaptureOffpageView() {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   onClick={() => void inspectSelection(false)}
                   disabled={disabled || inspecting}
-                  className="h-6 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  className="shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
                 >
                   <IconPlaceholder
                     lucide="RefreshCw"
@@ -487,8 +487,6 @@ export function CaptureOffpageView() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-9"
                   onClick={() => void handleFlipDirection()}
                   disabled={disabled}
                 >
@@ -503,8 +501,6 @@ export function CaptureOffpageView() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-9"
                   onClick={() => void handleAlignNames()}
                   disabled={disabled}
                 >
@@ -549,7 +545,7 @@ export function CaptureOffpageView() {
                   onValueChange={(value) => updatePref("wireLengthDoc", Number(value) || 0)}
                   disabled={disabled}
                 >
-                  <SelectTrigger id="wire-length" className="h-8 w-36 text-xs">
+                  <SelectTrigger id="wire-length" size="sm" className="w-36 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -709,8 +705,8 @@ export function CaptureOffpageView() {
                               <Button
                                 type="button"
                                 variant="ghost"
-                                size="sm"
-                                className="h-6 shrink-0 px-2 text-xs"
+                                size="xs"
+                                className="shrink-0 px-2 text-xs"
                                 disabled={disabled}
                                 onClick={() => void handleLocateOrphan(item)}
                               >
@@ -746,7 +742,7 @@ export function CaptureOffpageView() {
                           }
                           disabled={disabled}
                         >
-                          <SelectTrigger className="h-8 w-24 text-xs">
+                          <SelectTrigger size="sm" className="w-24 text-xs">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -760,7 +756,7 @@ export function CaptureOffpageView() {
                           type="button"
                           variant="outline"
                           size="sm"
-                          className="h-8 flex-1 text-xs"
+                          className="flex-1 text-xs"
                           disabled={disabled}
                           onClick={() =>
                             void handleApplyMissing(
@@ -811,8 +807,8 @@ export function CaptureOffpageView() {
                               <Button
                                 type="button"
                                 variant="ghost"
-                                size="sm"
-                                className="h-6 shrink-0 px-2 text-xs"
+                                size="xs"
+                                className="shrink-0 px-2 text-xs"
                                 disabled={disabled}
                                 onClick={() =>
                                   void handleApplyMissing(

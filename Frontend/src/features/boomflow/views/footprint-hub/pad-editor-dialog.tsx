@@ -1357,9 +1357,9 @@ export function PadEditorDialog({
               {!isCreateMode && spec && originalSpec && JSON.stringify(spec) !== JSON.stringify(originalSpec) && (
                 <Button
                   type="button"
-                  size="sm"
+                  size="xs"
                   variant="ghost"
-                  className={cn("h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground", SHADCN_CONTROL_RADIUS)}
+                  className={cn("px-2 text-[11px] text-muted-foreground hover:text-foreground", SHADCN_CONTROL_RADIUS)}
                   onClick={() => {
                     setSpec(originalSpec);
                     syncStringsFromSpec(originalSpec, unit);
@@ -1558,7 +1558,7 @@ export function PadEditorDialog({
                         <div className="min-w-0 space-y-1">
                           <Label className="text-[11px] text-muted-foreground">形状</Label>
                           <Select value={spec.copper.figure} onValueChange={(v) => handleFigureChange(v as PadFigureKind)}>
-                            <SelectTrigger className="h-7 w-full text-xs">
+                            <SelectTrigger className="w-full text-xs">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -1592,7 +1592,7 @@ export function PadEditorDialog({
                             <Input
                               value={cuShapeExpStr}
                               onChange={(e) => handleCopperShapeExpandChange(e.target.value)}
-                              className="h-7 w-24 font-mono text-xs"
+                              className="w-24 font-mono text-xs"
                             />
                             <div className="flex flex-wrap items-center gap-1">
                               {cuShapePresets.map((v) => (
@@ -1621,7 +1621,7 @@ export function PadEditorDialog({
                       <div className="min-w-0 space-y-1">
                         <Label className="text-[11px] text-muted-foreground">形状</Label>
                         <Select value={spec.copper.figure} onValueChange={(v) => handleFigureChange(v as PadFigureKind)}>
-                          <SelectTrigger className="h-7 w-full text-xs">
+                          <SelectTrigger className="w-full text-xs">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -1640,7 +1640,7 @@ export function PadEditorDialog({
                         <Input
                           value={cuWStr}
                           onChange={(e) => handleCopperSizeChange("w", e.target.value)}
-                          className="h-7 font-mono text-xs"
+                          className="font-mono text-xs"
                         />
                       </div>
                       <div className="min-w-0 space-y-1">
@@ -1649,7 +1649,7 @@ export function PadEditorDialog({
                           disabled={spec.copper.figure === "CIRCLE" || spec.copper.figure === "SQUARE"}
                           value={cuHStr}
                           onChange={(e) => handleCopperSizeChange("h", e.target.value)}
-                          className="h-7 font-mono text-xs"
+                          className="font-mono text-xs"
                         />
                       </div>
                     </div>
@@ -1711,7 +1711,7 @@ export function PadEditorDialog({
                               value={activeSm.figure}
                               onValueChange={(v) => handleMaskFigureChange("sm", v as PadFigureKind)}
                             >
-                              <SelectTrigger className="h-6 w-28 text-[11px]">
+                              <SelectTrigger size="sm" className="w-28 text-[11px]">
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
@@ -1785,7 +1785,7 @@ export function PadEditorDialog({
                                   <Input
                                     value={smExpStr}
                                     onChange={(e) => handleMaskShapeExpandChange("sm", e.target.value, false)}
-                                    className="h-7 font-mono text-xs"
+                                    className="font-mono text-xs"
                                   />
                                 </div>
                               )}
@@ -1798,7 +1798,7 @@ export function PadEditorDialog({
                               <Input
                                 value={smExpStr}
                                 onChange={(e) => handleMaskShapeExpandChange("sm", e.target.value, true)}
-                                className="h-7 w-24 font-mono text-xs"
+                                className="w-24 font-mono text-xs"
                               />
                             </div>
                           )}
@@ -1829,7 +1829,7 @@ export function PadEditorDialog({
                               <Input
                                 value={smExpStr}
                                 onChange={(e) => handleMaskExpansionChange("sm", e.target.value)}
-                                className="h-7 font-mono text-xs"
+                                className="font-mono text-xs"
                               />
                             </div>
                             <div className="min-w-0 space-y-1">
@@ -1837,7 +1837,7 @@ export function PadEditorDialog({
                               <Input
                                 value={smWStr}
                                 onChange={(e) => handleMaskAbsSizeChange("sm", "w", e.target.value)}
-                                className="h-7 font-mono text-xs"
+                                className="font-mono text-xs"
                               />
                             </div>
                             <div className="min-w-0 space-y-1">
@@ -1846,7 +1846,7 @@ export function PadEditorDialog({
                                 disabled={activeSm.figure === "CIRCLE" || activeSm.figure === "SQUARE"}
                                 value={smHStr}
                                 onChange={(e) => handleMaskAbsSizeChange("sm", "h", e.target.value)}
-                                className="h-7 font-mono text-xs"
+                                className="font-mono text-xs"
                               />
                             </div>
                           </div>
@@ -1927,7 +1927,7 @@ export function PadEditorDialog({
                               value={activePm.figure}
                               onValueChange={(v) => handleMaskFigureChange("pm", v as PadFigureKind)}
                             >
-                              <SelectTrigger className="h-6 w-28 text-[11px]">
+                              <SelectTrigger size="sm" className="w-28 text-[11px]">
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
@@ -2001,7 +2001,7 @@ export function PadEditorDialog({
                                   <Input
                                     value={pmExpStr}
                                     onChange={(e) => handleMaskShapeExpandChange("pm", e.target.value, false)}
-                                    className="h-7 font-mono text-xs"
+                                    className="font-mono text-xs"
                                   />
                                 </div>
                               )}
@@ -2014,7 +2014,7 @@ export function PadEditorDialog({
                               <Input
                                 value={pmExpStr}
                                 onChange={(e) => handleMaskShapeExpandChange("pm", e.target.value, true)}
-                                className="h-7 w-24 font-mono text-xs"
+                                className="w-24 font-mono text-xs"
                               />
                             </div>
                           )}
@@ -2045,7 +2045,7 @@ export function PadEditorDialog({
                               <Input
                                 value={pmExpStr}
                                 onChange={(e) => handleMaskExpansionChange("pm", e.target.value)}
-                                className="h-7 font-mono text-xs"
+                                className="font-mono text-xs"
                               />
                             </div>
                             <div className="min-w-0 space-y-1">
@@ -2053,7 +2053,7 @@ export function PadEditorDialog({
                               <Input
                                 value={pmWStr}
                                 onChange={(e) => handleMaskAbsSizeChange("pm", "w", e.target.value)}
-                                className="h-7 font-mono text-xs"
+                                className="font-mono text-xs"
                               />
                             </div>
                             <div className="min-w-0 space-y-1">
@@ -2062,7 +2062,7 @@ export function PadEditorDialog({
                                 disabled={activePm.figure === "CIRCLE" || activePm.figure === "SQUARE"}
                                 value={pmHStr}
                                 onChange={(e) => handleMaskAbsSizeChange("pm", "h", e.target.value)}
-                                className="h-7 font-mono text-xs"
+                                className="font-mono text-xs"
                               />
                             </div>
                           </div>
@@ -2117,7 +2117,7 @@ export function PadEditorDialog({
                             })
                           }
                         >
-                          <SelectTrigger className="h-7 w-full text-xs">
+                          <SelectTrigger className="w-full text-xs">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -2138,7 +2138,7 @@ export function PadEditorDialog({
                             })
                           }
                         >
-                          <SelectTrigger className="h-7 w-full text-xs">
+                          <SelectTrigger className="w-full text-xs">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -2165,7 +2165,7 @@ export function PadEditorDialog({
                               if (isCir) setDrillHStr(e.target.value);
                             }
                           }}
-                          className="h-7 font-mono text-xs"
+                          className="font-mono text-xs"
                         />
                       </div>
                       <div className="min-w-0 space-y-1">
@@ -2180,7 +2180,7 @@ export function PadEditorDialog({
                               setSpec({ ...spec, drill: { ...spec.drill, heightMm: mm } });
                             }
                           }}
-                          className="h-7 font-mono text-xs"
+                          className="font-mono text-xs"
                         />
                       </div>
                     </div>
@@ -2219,7 +2219,7 @@ export function PadEditorDialog({
                           <Input
                             value={antiClearStr}
                             onChange={(e) => handleAntiClearChange(e.target.value)}
-                            className="h-7 font-mono text-xs"
+                            className="font-mono text-xs"
                           />
                         </div>
                         <div className="min-w-0 space-y-1">
@@ -2227,7 +2227,7 @@ export function PadEditorDialog({
                           <Input
                             value={antiWStr}
                             onChange={(e) => handleAntiAbsSizeChange("w", e.target.value)}
-                            className="h-7 font-mono text-xs"
+                            className="font-mono text-xs"
                           />
                         </div>
                         <div className="min-w-0 space-y-1">
@@ -2236,7 +2236,7 @@ export function PadEditorDialog({
                             disabled={spec.antiPad.figure === "CIRCLE" || spec.antiPad.figure === "SQUARE"}
                             value={antiHStr}
                             onChange={(e) => handleAntiAbsSizeChange("h", e.target.value)}
-                            className="h-7 font-mono text-xs"
+                            className="font-mono text-xs"
                           />
                         </div>
                       </div>
@@ -2320,7 +2320,7 @@ export function PadEditorDialog({
                             if (isCreateMode) setIsCustomName(true);
                           }}
                           placeholder="例如 smd1m00_0m80 / via0m60_0m30"
-                          className="h-7 font-mono text-xs"
+                          className="font-mono text-xs"
                         />
                       </div>
                       <div className="space-y-1">
@@ -2330,9 +2330,9 @@ export function PadEditorDialog({
                             value={targetDir}
                             onChange={(e) => setTargetDir(e.target.value)}
                             placeholder="选择本地 .pad 焊盘库目录"
-                            className="h-7 min-w-0 flex-1 font-mono text-xs"
+                            className="min-w-0 flex-1 font-mono text-xs"
                           />
-                          <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={() => void handlePickTargetDir()}>
+                          <Button type="button" variant="outline" className="shrink-0 text-xs" onClick={() => void handlePickTargetDir()}>
                             浏览
                           </Button>
                         </div>

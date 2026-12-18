@@ -726,7 +726,7 @@ export function CaptureBomExportDialog({
             onValueChange={(v) => handleSwitchPreset(v as BomFormatPreset)}
             className="shrink-0"
           >
-            <TabsList className="h-8">
+            <TabsList>
               <TabsTrigger value="default" className="px-2.5 text-xs">
                 {t("bomPresetDefault")}
               </TabsTrigger>
@@ -746,7 +746,7 @@ export function CaptureBomExportDialog({
             }}
             className="shrink-0"
           >
-            <TabsList className="h-8">
+            <TabsList>
               <TabsTrigger value="grouped" className="px-2.5 text-xs">
                 {t("bomModeGrouped")}
               </TabsTrigger>
@@ -763,7 +763,7 @@ export function CaptureBomExportDialog({
               onValueChange={(v) => setSourceScope(v as "all" | "filtered")}
               className="shrink-0"
             >
-              <TabsList className="h-8">
+              <TabsList>
                 <TabsTrigger value="all" className="px-2 text-xs">
                   {t("bomScopeAll", { count: allItems.length })}
                 </TabsTrigger>
@@ -777,7 +777,7 @@ export function CaptureBomExportDialog({
           {/* Export / Grouping Columns Popover */}
           <Popover modal={false}>
             <PopoverTrigger asChild>
-              <Button type="button" variant="outline" size="sm" className="h-8 gap-1 px-2.5 text-xs">
+              <Button type="button" variant="outline" className="gap-1 px-2.5 text-xs">
                 <IconPlaceholder
                   lucide="Columns3"
                   hugeicons="ColumnInsertIcon"
@@ -795,8 +795,8 @@ export function CaptureBomExportDialog({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
-                      className="h-6 px-1.5 text-[11px] text-muted-foreground"
+                      size="xs"
+                      className="px-1.5 text-[11px] text-muted-foreground"
                       onClick={handleResetHeaderAliases}
                     >
                       {t("bomResetHeaders")}
@@ -805,8 +805,8 @@ export function CaptureBomExportDialog({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
-                    className="h-6 px-1.5 text-[11px]"
+                    size="xs"
+                    className="px-1.5 text-[11px]"
                     onClick={() => {
                       setCustomColumns(null);
                       persistPrefs({ customColumns: null });
@@ -858,7 +858,7 @@ export function CaptureBomExportDialog({
                   return (
                     <div
                       key={fixed.key}
-                      className="group/row flex h-7 items-center gap-2 px-1.5 text-xs text-foreground hover:bg-muted"
+                      className="group/row flex min-h-7 items-center gap-2 px-1.5 py-0.5 text-xs text-foreground hover:bg-muted"
                     >
                       <Checkbox
                         checked={fixed.checked}
@@ -882,7 +882,7 @@ export function CaptureBomExportDialog({
                               setPopoverEditingKey(null);
                             }
                           }}
-                          className="h-6 min-w-0 flex-1 px-1.5 text-xs"
+                          className="min-w-0 flex-1 px-1.5 text-xs"
                         />
                       ) : (
                         <>
@@ -921,7 +921,7 @@ export function CaptureBomExportDialog({
                   return (
                     <div
                       key={col}
-                      className="group/row flex h-7 items-center gap-2 px-1.5 text-xs text-foreground hover:bg-muted"
+                      className="group/row flex min-h-7 items-center gap-2 px-1.5 py-0.5 text-xs text-foreground hover:bg-muted"
                     >
                       <Checkbox checked={true} onCheckedChange={() => handleToggleColumn(col)} />
                       {isEditingThis ? (
@@ -941,7 +941,7 @@ export function CaptureBomExportDialog({
                               setPopoverEditingKey(null);
                             }
                           }}
-                          className="h-6 min-w-0 flex-1 px-1.5 text-xs"
+                          className="min-w-0 flex-1 px-1.5 text-xs"
                         />
                       ) : (
                         <>
@@ -1018,7 +1018,7 @@ export function CaptureBomExportDialog({
           {/* Grouping Options Popover (Separator + NC Handling) */}
           <Popover modal={false}>
             <PopoverTrigger asChild>
-              <Button type="button" variant="outline" size="sm" className="h-8 gap-1 px-2.5 text-xs">
+              <Button type="button" variant="outline" className="gap-1 px-2.5 text-xs">
                 <IconPlaceholder
                   lucide="SlidersHorizontal"
                   hugeicons="SlidersHorizontalIcon"
@@ -1038,7 +1038,7 @@ export function CaptureBomExportDialog({
                       setSeparator(e.target.value);
                       persistPrefs({ separator: e.target.value });
                     }}
-                    className="h-7 flex-1 font-mono text-xs"
+                    className="flex-1 font-mono text-xs"
                   />
                   {[
                     { label: ",", val: ", " },
@@ -1049,8 +1049,7 @@ export function CaptureBomExportDialog({
                       key={preset.label}
                       type="button"
                       variant={separator === preset.val ? "secondary" : "outline"}
-                      size="sm"
-                      className="h-7 px-2 font-mono text-[11px]"
+                      className="px-2 font-mono text-[11px]"
                       onClick={() => {
                         setSeparator(preset.val);
                         persistPrefs({ separator: preset.val });
@@ -1073,7 +1072,7 @@ export function CaptureBomExportDialog({
                   }}
                   className="w-full"
                 >
-                  <TabsList className="grid h-7 w-full grid-cols-3">
+                  <TabsList className="grid w-full grid-cols-3">
                     <TabsTrigger value="keep" className="px-1 text-[11px]">
                       {t("bomNcKeep")}
                     </TabsTrigger>
@@ -1101,7 +1100,7 @@ export function CaptureBomExportDialog({
               value={bomSearch}
               onChange={(e) => setBomSearch(e.target.value)}
               placeholder={t("bomSearchPlaceholder")}
-              className="h-8 pl-8 pr-7 text-xs"
+              className="pl-8 pr-7 text-xs"
             />
             {bomSearch ? (
               <button
@@ -1376,13 +1375,12 @@ export function CaptureBomExportDialog({
               }}
               placeholder={defaultOutputDir || t("bomOutputDirPlaceholder")}
               disabled={exporting}
-              className="h-8 min-w-0 flex-1 text-xs"
+              className="min-w-0 flex-1 text-xs"
             />
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 shrink-0 px-2.5 text-xs"
+              className="shrink-0 px-2.5 text-xs"
               disabled={exporting}
               onClick={() => void handlePickDirectory()}
             >
@@ -1399,7 +1397,7 @@ export function CaptureBomExportDialog({
             }}
             className="shrink-0"
           >
-            <TabsList className="h-8">
+            <TabsList>
               <TabsTrigger value="xlsx" disabled={exporting} className="px-2 font-mono text-[11px]">
                 XLSX
               </TabsTrigger>
@@ -1416,8 +1414,7 @@ export function CaptureBomExportDialog({
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 gap-1 px-2.5 text-xs"
+              className="gap-1 px-2.5 text-xs"
               disabled={displayRows.length === 0 || exporting}
               onClick={() => void handleCopyBomTsv()}
             >
@@ -1431,8 +1428,7 @@ export function CaptureBomExportDialog({
             </Button>
             <Button
               type="button"
-              size="sm"
-              className="h-8 gap-1 px-3 text-xs"
+              className="gap-1 px-3 text-xs"
               disabled={displayRows.length === 0 || exporting}
               onClick={() => void handleExportBom()}
             >

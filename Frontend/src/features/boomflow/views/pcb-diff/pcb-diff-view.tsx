@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { boomflowApi, isNativeBridgeAvailable } from "@/features/boomflow/api/boomflow-api";
 import {
   COMPACT_WINDOW_WIDTH,
@@ -562,7 +563,7 @@ export function PcbDiffView() {
             disabled={Boolean(loadingLabel)}
             title={loaded ? loaded.board.metadata.title : isA ? "选择基准旧版 PCB" : "选择对比新版 PCB"}
             className={cn(
-              "h-7 min-w-0 flex-1 justify-start gap-1 px-1.5 text-xs font-normal",
+              "min-w-0 flex-1 justify-start gap-1 px-1.5 text-xs font-normal",
               isWide && "max-w-52",
               loaded
                 ? isA
@@ -616,7 +617,7 @@ export function PcbDiffView() {
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 justify-start gap-1.5 text-[11px]"
+              className="justify-start gap-1.5 text-[11px]"
               onClick={() => void handlePickLocalFile(slot)}
             >
               <IconPlaceholder
@@ -632,7 +633,7 @@ export function PcbDiffView() {
               size="sm"
               variant={context?.bridgeReady ? "default" : "outline"}
               disabled={!context?.bridgeReady}
-              className="h-7 justify-start gap-1.5 text-[11px]"
+              className="justify-start gap-1.5 text-[11px]"
               onClick={() => void handleLoadBridged(slot)}
             >
               <IconPlaceholder
@@ -676,7 +677,7 @@ export function PcbDiffView() {
                 value={pickerSearch}
                 onChange={(e) => setPickerSearch(e.target.value)}
                 placeholder="筛选配置目录中的 PCB 文件..."
-                className="h-7 text-xs"
+                className="text-xs"
               />
               <ScrollArea className="h-44">
                 <div className="space-y-1 pr-1">
@@ -776,7 +777,7 @@ export function PcbDiffView() {
       {/* Tabs */}
       <div className="border-b border-border px-2 pt-2 pb-1.5">
         <Tabs value={leftTab} onValueChange={(v) => setLeftTab(v as LeftTab)}>
-          <TabsList className="grid h-7 w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="comps" className="px-1 text-[11px]">
               器件 ({diff ? diff.counts.compAdded + diff.counts.compRemoved + diff.counts.compModified : 0})
             </TabsTrigger>
@@ -797,7 +798,7 @@ export function PcbDiffView() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={leftTab === "comps" ? "搜位号 / 数值 / 封装..." : "搜网络名..."}
-            className="h-7 text-xs"
+            className="text-xs"
           />
           <div className="flex items-center justify-between gap-1">
             <div className="flex items-center gap-1">
@@ -1040,30 +1041,36 @@ export function PcbDiffView() {
       {/* Canvas Mode & Tool Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-2.5 py-1.5">
         <div className="flex items-center gap-1.5">
-          {/* 4 Visual Diff Modes (Official shadcn Tabs for exact 6-style radius parity) */}
-          <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as PcbDiffViewMode)}>
-            <TabsList className="h-7">
-              <TabsTrigger value="overlay" className="h-full px-2 text-[11px]">
-                叠加差异
-              </TabsTrigger>
-              <TabsTrigger value="swipe" className="h-full px-2 text-[11px]">
-                卷帘滑块
-              </TabsTrigger>
-              <TabsTrigger value="blink" className="h-full px-2 text-[11px]">
-                闪烁对比
-              </TabsTrigger>
-              <TabsTrigger value="side-by-side" className="h-full px-2 text-[11px]">
-                并排同步
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
+          {/* 4 Visual Diff Modes (Official shadcn ToggleGroup matching Button size="sm" across all 6 themes) */}
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={viewMode}
+            onValueChange={(v) => {
+              if (v) setViewMode(v as PcbDiffViewMode);
+            }}
+          >
+            <ToggleGroupItem value="overlay" className="text-[11px]">
+              叠加差异
+            </ToggleGroupItem>
+            <ToggleGroupItem value="swipe" className="text-[11px]">
+              卷帘滑块
+            </ToggleGroupItem>
+            <ToggleGroupItem value="blink" className="text-[11px]">
+              闪烁对比
+            </ToggleGroupItem>
+            <ToggleGroupItem value="side-by-side" className="text-[11px]">
+              并排同步
+            </ToggleGroupItem>
+          </ToggleGroup>
 
           {viewMode === "overlay" && (
             <Button
               type="button"
               size="sm"
               variant={!showUnchanged ? "default" : "outline"}
-              className="h-7 px-2 text-[11px]"
+              className="px-2 text-[11px]"
               onClick={() => setShowUnchanged((p) => !p)}
             >
               {showUnchanged ? "只看差异" : "已仅看差异"}
@@ -1076,7 +1083,7 @@ export function PcbDiffView() {
                 type="button"
                 size="sm"
                 variant={blinkPlaying && !blinkForceSide ? "default" : "outline"}
-                className="h-7 px-2 text-[11px]"
+                className="px-2 text-[11px]"
                 onClick={() => {
                   setBlinkForceSide(null);
                   setBlinkPlaying((p) => !p);
@@ -1096,7 +1103,7 @@ export function PcbDiffView() {
                   type="button"
                   size="sm"
                   variant={blinkIntervalMs === ms ? "secondary" : "ghost"}
-                  className="h-6 px-1.5 text-[10px]"
+                  className="px-1.5 text-[10px]"
                   onClick={() => {
                     setBlinkForceSide(null);
                     setBlinkIntervalMs(ms);
@@ -1109,7 +1116,7 @@ export function PcbDiffView() {
                 type="button"
                 size="sm"
                 variant={blinkForceSide === "A" ? "default" : "outline"}
-                className="h-6 px-1.5 font-mono text-[10px]"
+                className="px-1.5 font-mono text-[10px]"
                 onClick={() => setBlinkForceSide((p) => (p === "A" ? null : "A"))}
               >
                 定格A
@@ -1118,7 +1125,7 @@ export function PcbDiffView() {
                 type="button"
                 size="sm"
                 variant={blinkForceSide === "B" ? "default" : "outline"}
-                className="h-6 px-1.5 font-mono text-[10px]"
+                className="px-1.5 font-mono text-[10px]"
                 onClick={() => setBlinkForceSide((p) => (p === "B" ? null : "B"))}
               >
                 定格B
@@ -1132,7 +1139,7 @@ export function PcbDiffView() {
             type="button"
             size="sm"
             variant="outline"
-            className="h-7 px-2 font-mono text-[11px]"
+            className="px-2 font-mono text-[11px]"
             onClick={() => setUnit((u) => (u === "mm" ? "mil" : "mm"))}
           >
             {unit}
@@ -1141,7 +1148,7 @@ export function PcbDiffView() {
             type="button"
             size="sm"
             variant="outline"
-            className="h-7 px-2 font-mono text-[11px]"
+            className="px-2 font-mono text-[11px]"
             onClick={() => setRotationDeg((r) => (r + 90) % 360)}
           >
             {rotationDeg}°
@@ -1150,7 +1157,7 @@ export function PcbDiffView() {
             type="button"
             size="sm"
             variant="outline"
-            className="h-7 px-2 text-[11px]"
+            className="px-2 text-[11px]"
             onClick={() => canvasRef.current?.fitView()}
           >
             适配
@@ -1160,34 +1167,40 @@ export function PcbDiffView() {
 
       {/* Quick Stackup & Layer Strip */}
       {diff && (
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-muted/30 px-2.5 py-1.5">
-          {diff.layers.map((ly) => {
-            const isAct = activeLayer === ly.id;
-            return (
-              <button
-                key={ly.id}
-                type="button"
-                onClick={() => setActiveLayer(ly.id)}
-                className={cn(
-                  "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 border px-2 text-[11px] font-medium transition-colors",
-                  isAct
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border bg-card text-muted-foreground hover:text-foreground",
-                  SHADCN_CONTROL_RADIUS
-                )}
-                title={ly.label}
-              >
-                <span
+        <ScrollArea
+          orientation="horizontal"
+          className="shrink-0 border-b border-border bg-muted/30"
+          viewportClassName="[&>div]:!block"
+        >
+          <div className="flex w-max items-center gap-1 px-2.5 py-1.5">
+            {diff.layers.map((ly) => {
+              const isAct = activeLayer === ly.id;
+              return (
+                <button
+                  key={ly.id}
+                  type="button"
+                  onClick={() => setActiveLayer(ly.id)}
                   className={cn(
-                    "size-1.5 rounded-full",
-                    ly.changed ? "bg-amber-500" : "bg-emerald-500/50"
+                    "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 border px-2 text-[11px] font-medium transition-colors",
+                    isAct
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground",
+                    SHADCN_CONTROL_RADIUS
                   )}
-                />
-                <span>{ly.shortLabel}</span>
-              </button>
-            );
-          })}
-        </div>
+                  title={ly.label}
+                >
+                  <span
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      ly.changed ? "bg-amber-500" : "bg-emerald-500/50"
+                    )}
+                  />
+                  <span>{ly.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </ScrollArea>
       )}
 
       {/* Diff Canvas */}
@@ -1313,7 +1326,7 @@ export function PcbDiffView() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 w-full text-[11px]"
+                  className="w-full text-[11px]"
                   onClick={() => void handleLocateInAllegro({ refdes: [selectedCompItem.ref] })}
                 >
                   <IconPlaceholder
@@ -1399,7 +1412,7 @@ export function PcbDiffView() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 w-full text-[11px]"
+                  className="w-full text-[11px]"
                   onClick={() => void handleLocateInAllegro({ netName: selectedNetItem.name })}
                 >
                   <IconPlaceholder
@@ -1460,9 +1473,9 @@ export function PcbDiffView() {
               <Button
                 key={m}
                 type="button"
-                size="sm"
+                size="xs"
                 variant={alignMode === m ? "default" : "outline"}
-                className="h-6 px-1 text-[10.5px]"
+                className="px-1 text-[10.5px]"
                 onClick={() => setAlignMode(m)}
               >
                 {lbl}
@@ -1592,7 +1605,8 @@ export function PcbDiffView() {
   return (
     <div
       className={cn(
-        "flex h-full min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-150",
+        "flex h-full min-h-0 flex-1 flex-col overflow-hidden border border-border bg-background transition-opacity duration-150",
+        SHADCN_PANEL_RADIUS,
         justRevealed && "animate-in fade-in-0"
       )}
     >
@@ -1621,8 +1635,8 @@ export function PcbDiffView() {
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className="size-6 shrink-0 p-0"
+              size="icon-sm"
+              className="shrink-0"
               title="互换 A / B 基准与新版"
               disabled={!slotA && !slotB}
               onClick={handleSwapSlots}
@@ -1645,7 +1659,7 @@ export function PcbDiffView() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-7 gap-1.5 px-2.5 text-xs"
+                className="gap-1.5 px-2.5 text-xs"
                 disabled={!diff}
                 onClick={() => void handleExportHtmlReport()}
               >
@@ -1660,8 +1674,7 @@ export function PcbDiffView() {
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="size-7 p-0"
+                size="icon-sm"
                 title="配置 PCB 扫描目录与导出选项"
                 onClick={() => setConfigOpen(true)}
               >
@@ -1678,7 +1691,7 @@ export function PcbDiffView() {
             type="button"
             variant="outline"
             size="sm"
-            className="h-7 gap-1 px-2 text-xs"
+            className="gap-1 px-2 text-xs"
             onClick={() => void handleToggleWide()}
             title={showCollapseLabel ? "恢复 400px 侧栏宽度" : "展开至 1280px 宽屏工作台"}
           >
@@ -1732,7 +1745,7 @@ export function PcbDiffView() {
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <div className="border-b border-border bg-card px-2 py-1.5">
                 <Tabs value={narrowPane} onValueChange={(v) => setNarrowPane(v as NarrowPane)}>
-                  <TabsList className="grid h-7 w-full grid-cols-3">
+                  <TabsList className="grid w-full grid-cols-3">
                     <TabsTrigger value="list" className="text-xs">
                       差异清单
                     </TabsTrigger>

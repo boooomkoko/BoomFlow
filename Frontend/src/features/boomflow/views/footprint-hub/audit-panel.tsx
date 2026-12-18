@@ -101,7 +101,7 @@ export const AuditPanel = memo(function AuditPanel({
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {unindexedCount > 0 && (
-            <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={onIndexAllUnindexed}>
+            <Button type="button" size="sm" variant="outline" className="text-xs" disabled={busy} onClick={onIndexAllUnindexed}>
               <IconPlaceholder lucide="Database" hugeicons="DatabaseIcon" remixicon="RiDatabase2Line" className="mr-1 size-3.5" />
               索引剩余 {unindexedCount} 个
             </Button>
@@ -109,7 +109,7 @@ export const AuditPanel = memo(function AuditPanel({
           <Button
             type="button"
             size="sm"
-            className="h-7 text-xs"
+            className="text-xs"
             disabled={busy || compilablePaths.length === 0}
             onClick={() => onCompilePaths(compilablePaths)}
           >
@@ -166,13 +166,16 @@ export const AuditPanel = memo(function AuditPanel({
             )}
           </div>
           {summary.orphanPads.length > 0 && (
-            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setShowOrphans((v) => !v)}>
+            <Button type="button" size="xs" variant="ghost" className="px-2 text-xs" onClick={() => setShowOrphans((v) => !v)}>
               {showOrphans ? "收起" : "展开查看"}
             </Button>
           )}
         </div>
         {showOrphans && summary.orphanPads.length > 0 && (
-          <ScrollArea className="mt-2 max-h-28 border-t border-border pt-2">
+          <ScrollArea
+            className="mt-2 border-t border-border pt-2"
+            viewportClassName="max-h-28 [&>div]:!block"
+          >
             <div className="flex flex-wrap gap-1 pr-2">
               {summary.orphanPads.slice(0, 400).map((name) => (
                 <Badge key={name} variant="secondary" className="font-mono text-[10px] font-normal">
@@ -239,15 +242,15 @@ export const AuditPanel = memo(function AuditPanel({
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      <Button type="button" size="sm" variant="secondary" className="h-6 px-2 text-[11px]" onClick={() => onInspectItem(item.id)}>
+                      <Button type="button" size="xs" variant="secondary" className="px-2 text-[11px]" onClick={() => onInspectItem(item.id)}>
                         预览
                       </Button>
                       {item.draPath && (item.sourceKind === "dra_only" || item.psmOutdated) && (
                         <Button
                           type="button"
-                          size="sm"
+                          size="xs"
                           variant="outline"
-                          className="h-6 px-2 text-[11px]"
+                          className="px-2 text-[11px]"
                           disabled={busy}
                           onClick={() => onCompilePaths([item.draPath as string])}
                         >
@@ -257,9 +260,9 @@ export const AuditPanel = memo(function AuditPanel({
                       {item.draPath && (
                         <Button
                           type="button"
-                          size="sm"
+                          size="xs"
                           variant="ghost"
-                          className="h-6 px-2 text-[11px]"
+                          className="px-2 text-[11px]"
                           onClick={() => onOpenInAllegro(item.draPath as string)}
                           title="在 Allegro 中打开 .dra"
                         >

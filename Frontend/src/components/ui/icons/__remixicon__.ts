@@ -36,7 +36,6 @@ export {
   RiDownload2Line,
   RiDownloadLine,
   RiDraftLine,
-  RiDraggable,
   RiEditBoxLine,
   RiEditLine,
   RiEqualizerLine,

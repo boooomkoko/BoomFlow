@@ -128,14 +128,14 @@ export function StepPinDefinition() {
                 <tr key={index} className="border-b last:border-0">
                   <td className="px-2 py-1">
                     <Input
-                      className="h-7 text-xs"
+                      className="text-xs"
                       value={pin.pinNumber}
                       onChange={(e) => updatePin(index, { pinNumber: e.target.value })}
                     />
                   </td>
                   <td className="px-2 py-1">
                     <Input
-                      className="h-7 text-xs"
+                      className="text-xs"
                       value={pin.pinName}
                       onChange={(e) => updatePin(index, { pinName: e.target.value })}
                     />
@@ -145,7 +145,7 @@ export function StepPinDefinition() {
                       value={pin.pinFunction}
                       onValueChange={(v) => updatePin(index, { pinFunction: v as PinFunction })}
                     >
-                      <SelectTrigger className="h-7 text-xs">
+                      <SelectTrigger className="text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -162,7 +162,7 @@ export function StepPinDefinition() {
                       value={pin.side}
                       onValueChange={(v) => updatePin(index, { side: v as PinSide })}
                     >
-                      <SelectTrigger className="h-7 text-xs">
+                      <SelectTrigger className="text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

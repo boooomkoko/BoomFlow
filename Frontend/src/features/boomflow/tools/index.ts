@@ -7,6 +7,7 @@ export {
 } from "@/features/boomflow/tools/registry";
 export {
   defineTool,
+  type AllegroWorkflowGroup,
   type ToolBridgeRequirement,
   type ToolDefinitionSpec,
   type ToolDescriptor,

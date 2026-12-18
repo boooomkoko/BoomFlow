@@ -896,7 +896,6 @@ export function DiffViaKeepoutView() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
                           onClick={() =>
                             setSelectedDiffPairs(
                               filteredDiffPairs.map((dp) => dp.name)
@@ -909,7 +908,6 @@ export function DiffViaKeepoutView() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
                           className="text-muted-foreground"
                           onClick={() => setSelectedDiffPairs([])}
                           disabled={isInteractionLocked}

@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
@@ -511,7 +512,7 @@ export function CaptureReannotateView() {
                 size="sm"
                 onClick={handleResetDefaults}
                 disabled={isInteractionLocked}
-                className="h-7 px-2 text-xs text-muted-foreground"
+                className="px-2 text-xs text-muted-foreground"
               >
                 <IconPlaceholder
                   lucide="RotateCcw"
@@ -585,7 +586,7 @@ export function CaptureReannotateView() {
                     updatePref("startIndex", Math.min(99999, Math.floor(val)));
                   }}
                   disabled={isInteractionLocked}
-                  className="h-8 font-mono text-xs tabular-nums"
+                  className="font-mono text-xs tabular-nums"
                 />
               </div>
 
@@ -602,7 +603,7 @@ export function CaptureReannotateView() {
                   }}
                   disabled={isInteractionLocked}
                 >
-                  <SelectTrigger id="reannotate-digits" className="h-8 w-full text-xs">
+                  <SelectTrigger id="reannotate-digits" className="w-full text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -630,7 +631,7 @@ export function CaptureReannotateView() {
                 }}
                 disabled={isInteractionLocked}
               >
-                <SelectTrigger id="reannotate-sort-order" className="h-8 w-44 text-xs">
+                <SelectTrigger id="reannotate-sort-order" className="w-44 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -778,8 +779,8 @@ export function CaptureReannotateView() {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                  size="xs"
+                  className="px-1.5 text-xs text-muted-foreground hover:text-foreground"
                   onClick={toggleAllPrefixes}
                   disabled={isInteractionLocked}
                 >
@@ -825,7 +826,7 @@ export function CaptureReannotateView() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="h-7 shrink-0 px-2 text-xs"
+                        className="shrink-0 px-2 text-xs"
                         onClick={toggleAllPages}
                         disabled={isInteractionLocked}
                       >
@@ -839,7 +840,7 @@ export function CaptureReannotateView() {
                                 type="button"
                                 variant="ghost"
                                 size="sm"
-                                className="h-7 shrink-0 px-2 text-xs text-muted-foreground tabular-nums hover:text-foreground"
+                                className="shrink-0 px-2 text-xs text-muted-foreground tabular-nums hover:text-foreground"
                                 onClick={handleTogglePageNumberStyle}
                                 disabled={isInteractionLocked}
                               >
@@ -864,7 +865,10 @@ export function CaptureReannotateView() {
                   )}
                 </div>
 
-                <Tabs
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
                   value={prefs.groupBy}
                   onValueChange={(value) => {
                     if (value === "page" || value === "prefix") {
@@ -873,15 +877,13 @@ export function CaptureReannotateView() {
                   }}
                   className="shrink-0"
                 >
-                  <TabsList className="h-7 p-0.5">
-                    <TabsTrigger value="page" className="h-6 px-2 text-xs" disabled={isInteractionLocked}>
-                      {t("groupByPage")}
-                    </TabsTrigger>
-                    <TabsTrigger value="prefix" className="h-6 px-2 text-xs" disabled={isInteractionLocked}>
-                      {t("groupByPrefix")}
-                    </TabsTrigger>
-                  </TabsList>
-                </Tabs>
+                  <ToggleGroupItem value="page" className="text-xs" disabled={isInteractionLocked}>
+                    {t("groupByPage")}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="prefix" className="text-xs" disabled={isInteractionLocked}>
+                    {t("groupByPrefix")}
+                  </ToggleGroupItem>
+                </ToggleGroup>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
@@ -957,7 +959,7 @@ export function CaptureReannotateView() {
                               max={99999}
                               aria-label={getShortPageName(group.pageName, schematicRoot)}
                               className={cn(
-                                "h-7 w-14 shrink-0 px-1.5 text-center font-mono text-xs tabular-nums",
+                                "w-14 shrink-0 px-1.5 text-center font-mono text-xs tabular-nums",
                                 isDuplicatePage && "border-destructive text-destructive"
                               )}
                               value={pageNumberMap[group.pageName] ?? group.pageNumber}

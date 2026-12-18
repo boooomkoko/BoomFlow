@@ -62,7 +62,6 @@ export {
   FolderSearch,
   GitCompareArrows,
   Grid3x3,
-  GripVertical,
   Hammer,
   ImageIcon,
   Info,

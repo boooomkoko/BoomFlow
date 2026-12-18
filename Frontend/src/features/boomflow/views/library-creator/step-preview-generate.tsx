@@ -55,8 +55,8 @@ export function StepPreviewGenerate() {
     <div className="space-y-4">
       {/* Preview panels */}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Card>
-          <CardContent className="p-3">
+        <Card size="sm">
+          <CardContent>
             <p className="mb-2 text-xs font-medium text-muted-foreground">{t("footprintPreview")}</p>
             <div className={cn("flex aspect-square items-center justify-center border bg-muted/10", SHADCN_ITEM_RADIUS)}>
               <FootprintPreviewSvg
@@ -76,8 +76,8 @@ export function StepPreviewGenerate() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardContent className="p-3">
+        <Card size="sm">
+          <CardContent>
             <p className="mb-2 text-xs font-medium text-muted-foreground">{t("symbolPreview")}</p>
             <div className={cn("flex aspect-square items-center justify-center border bg-muted/10", SHADCN_ITEM_RADIUS)}>
               {pins.length > 0 ? (
