@@ -672,6 +672,31 @@ export interface CaptureOffpageSelectByNetResult {
 
 export type CapturePartAnnotationAction = "mark" | "clear" | "toggle";
 
+export interface CaptureNcHotkeyBinding {
+  action: CapturePartAnnotationAction;
+  shortcut: string;
+}
+
+export interface CaptureNcHotkeyConfigPayload {
+  enabled: boolean;
+  onlyCadenceOrBoomflow: boolean;
+  bindings: CaptureNcHotkeyBinding[];
+}
+
+export interface CaptureNcHotkeyStatus {
+  active: boolean;
+  supported: boolean;
+  onlyCadenceOrBoomflow: boolean;
+  boundCount: number;
+  warning?: string | null;
+}
+
+export interface CaptureNcHotkeyEventPayload {
+  action: CapturePartAnnotationAction;
+  shortcut: string;
+  source: string;
+}
+
 export interface CapturePartAnnotationPayload {
   action: CapturePartAnnotationAction;
   valuePrefix?: string;

@@ -1,6 +1,7 @@
 mod ai_recognizer;
 mod bridge;
 mod bridge_events;
+mod capture_hotkey;
 mod commands;
 mod custom_skill;
 mod design_qa;
@@ -49,6 +50,7 @@ pub fn run() {
     runtime_registry.register(runtime::FootprintHubModule);
     runtime_registry.register(session_scope::SessionScopeModule);
     runtime_registry.register(bridge_events::BridgeEventHubModule);
+    runtime_registry.register(capture_hotkey::CaptureHotkeyModule);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -71,6 +73,7 @@ pub fn run() {
         .manage(footprint_hub::FootprintHubState::new())
         .manage(ibom::IbomState::new())
         .manage(design_qa::DesignQaState::new())
+        .manage(capture_hotkey::CaptureHotkeyState::new())
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -129,6 +132,7 @@ pub fn run() {
             commands::get_capture_bom_data,
             commands::annotate_capture_parts,
             commands::inspect_capture_selected_parts,
+            capture_hotkey::sync_capture_nc_hotkeys,
             commands::capture_reannotate,
             commands::create_capture_offpage,
             commands::inspect_capture_offpage_selection,
