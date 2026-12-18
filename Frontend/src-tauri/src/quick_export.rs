@@ -1320,7 +1320,7 @@ fn run_pipeline(
             );
             tracker.finish_step("drill", st, "done", "No drill holes (skipped)".to_string(), 0, 0);
         } else {
-            let tmp_dir = std::env::temp_dir().join("boomflow_qte");
+            let tmp_dir = crate::util::ascii_temp_dir().join("boomflow_qte");
             let _ = fs::create_dir_all(&tmp_dir);
             // Guard pcbenv/env during drill param generation so Allegro never writes
             // nc_param.txt into a stale ads_sdart directory from pcbenv/env!

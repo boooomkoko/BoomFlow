@@ -333,13 +333,43 @@ prog((designActive menuReady)
 	return(t)
 )
 )
+procedure( boomflow_bridge_has_non_ascii(str)
+let((found i n sym codeRes code)
+	found = nil
+	when(stringp(str)
+		n = strlen(str)
+		i = 1
+		while(i <= n && !found
+			sym = getchar(str i)
+			codeRes = errset(charToInt(sym) nil)
+			code = if(codeRes then car(codeRes) else nil)
+			when(!numberp(code) || code < 0 || code > 127
+				found = t
+			)
+			i = i + 1
+		)
+	)
+	found
+)
+)
 procedure( boomflow_bridge_get_tempdir()
-let((tt)
+let((tt pubDir)
 	tt = getShellEnvVar("TEMP")
 	unless(tt && tt != ""
 		tt = getWorkingDir()
 	)
-	axlOSSlash(tt)
+	tt = axlOSSlash(tt)
+	when(boomflow_bridge_has_non_ascii(tt)
+		pubDir = getShellEnvVar("PUBLIC")
+		unless(pubDir && pubDir != "" && !boomflow_bridge_has_non_ascii(pubDir)
+			pubDir = "C:/Users/Public"
+		)
+		tt = strcat(axlOSSlash(pubDir) "/boomflow_temp")
+		unless(isDir(tt)
+			errset(createDir(tt) nil)
+		)
+	)
+	tt
 )
 )
 procedure( boomflow_temp_file_path(prefix suffix)
@@ -1140,7 +1170,10 @@ prog((tmpRoot bridgeDir)
 	tmpRoot = boomflow_bridge_get_tempdir()
 	bridgeDir = strcat(tmpRoot "/boomflow_bridge")
 	unless(isDir(bridgeDir)
-		shell(sprintf(nil "cmd /c if not exist %L mkdir %L" bridgeDir bridgeDir))
+		errset(createDir(bridgeDir) nil)
+		unless(isDir(bridgeDir)
+			shell(sprintf(nil "cmd /c if not exist %L mkdir %L" bridgeDir bridgeDir))
+		)
 	)
 	boomflow_global->BridgeDir = bridgeDir
 	boomflow_global->BridgeStopping = nil

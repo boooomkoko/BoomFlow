@@ -1005,7 +1005,7 @@ fn temp_bridge_file(prefix: &str, ext: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    env::temp_dir().join(format!(
+    crate::util::ascii_temp_dir().join(format!(
         "bf_es_{prefix}_{}_{}.{ext}",
         std::process::id(),
         stamp

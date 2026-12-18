@@ -1288,6 +1288,12 @@ pub fn apply_cadence_process_env(cmd: &mut Command, cadence_root: &Path) {
     } else {
         cmd.env_remove("OA_HOME");
     }
+
+    if let Some(ascii_tmp) = crate::util::ascii_temp_override_dir() {
+        let normalized_tmp = normalize_windows_path(ascii_tmp.to_string_lossy());
+        cmd.env("TEMP", &normalized_tmp);
+        cmd.env("TMP", &normalized_tmp);
+    }
 }
 
 pub fn build_cadence_env_bat_lines(cadence_root: &Path) -> Vec<String> {
@@ -1316,6 +1322,11 @@ pub fn build_cadence_env_bat_lines(cadence_root: &Path) -> Vec<String> {
     let isolated_path = build_isolated_cadence_path(cadence_root);
     if !isolated_path.is_empty() {
         lines.push(format!("set \"PATH={isolated_path}\""));
+    }
+    if let Some(ascii_tmp) = crate::util::ascii_temp_override_dir() {
+        let normalized_tmp = normalize_windows_path(ascii_tmp.to_string_lossy());
+        lines.push(format!("set \"TEMP={normalized_tmp}\""));
+        lines.push(format!("set \"TMP={normalized_tmp}\""));
     }
     lines
 }

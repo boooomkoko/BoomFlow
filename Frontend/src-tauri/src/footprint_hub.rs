@@ -3021,7 +3021,7 @@ fn write_runner_scr(scr_path: &Path, il_path: &Path) -> CommandResult<()> {
 }
 
 fn new_temp_work_dir(prefix: &str) -> CommandResult<PathBuf> {
-    let dir = std::env::temp_dir()
+    let dir = crate::util::ascii_temp_dir()
         .join("boomflow_footprint_hub")
         .join(format!("{prefix}_{}", uuid::Uuid::new_v4().simple()));
     fs::create_dir_all(&dir).map_err(|e| {
@@ -3065,6 +3065,164 @@ fn make_backup_copy(dra_path: &Path) -> CommandResult<String> {
     Ok(system::normalize_windows_path(dst.to_string_lossy()))
 }
 
+fn localize_pb_summary(raw: &str) -> String {
+    raw.split_whitespace()
+        .map(|part| match part {
+            "CLEAR_MAX" => "清除MAX",
+            "CLEAR_MIN" => "清除MIN",
+            "HEIGHT" => "高度",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Maps pure-ASCII SKILL receipt codes back to user-facing Chinese messages so generated `.il`
+/// scripts never contain non-ASCII bytes (which Allegro SPB 16.6's SKILL reader rejects).
+fn localize_skill_receipt_token(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("BFH_ERR_PAD_LOAD:") {
+        return format!(
+            "Allegro 无法加载焊盘 {rest}（请确认 .pad 与其引用的 .ssm 符号位于已配置目录中）"
+        );
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_ERR_SSM_COMPILE:") {
+        return format!("编译异形符号 {rest}.ssm 失败");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_ERR_SSM_SHAPE:") {
+        return format!("创建异形多边形 {rest} 失败");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_ERR_SSM_EXPAND:") {
+        return format!("异形轮廓 {rest} 扩缩失败（若内缩量过大可能导致图形消失）");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_ERR_PAD_RELOAD:") {
+        return format!("无法从磁盘重新加载焊盘 {rest}，已放弃修改 .dra");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_SILK:") {
+        return format!("丝印线宽({rest}段)");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_PAD:") {
+        return format!("换焊盘({rest}脚)");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_TB:") {
+        let mut sp = rest.splitn(2, '|');
+        let tb = sp.next().unwrap_or("");
+        let cnt = sp.next().unwrap_or("0");
+        return format!("字号TB{tb}({cnt}字)");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_CENTER:") {
+        return format!("字符归中({rest}字)");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_HMAX:") {
+        return format!("最大高度({rest}框)");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_ORIGIN:") {
+        let mut sp = rest.splitn(2, '|');
+        let ox = sp.next().unwrap_or("0");
+        let oy = sp.next().unwrap_or("0");
+        return format!("原点归一({ox},{oy}mm)");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_TXT_DEL:") {
+        return format!("删除文字 {rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_TXT_DEL_MISS:") {
+        return format!("未找到待删除文字 {rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_TXT_ADD:") {
+        let mut sp = rest.splitn(2, '|');
+        let txt = sp.next().unwrap_or("");
+        let ly = sp.next().unwrap_or("");
+        return format!("新增文字 {txt} ({ly})");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_TXT_ADD_FAIL:") {
+        let mut sp = rest.splitn(2, '|');
+        let txt = sp.next().unwrap_or("");
+        let ly = sp.next().unwrap_or("");
+        return format!("新增文字 {txt} 失败（请检查图层 {ly}）");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_TXT_UPD_LY:") {
+        let mut sp = rest.splitn(2, '|');
+        let txt = sp.next().unwrap_or("");
+        let ly = sp.next().unwrap_or("");
+        return format!("更新文字 {txt} → {ly}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_TXT_UPD:") {
+        return format!("更新文字 {rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_TXT_UPD_FAIL:") {
+        let mut sp = rest.splitn(2, '|');
+        let txt = sp.next().unwrap_or("");
+        let ly = sp.next().unwrap_or("");
+        return format!("更新文字 {txt} 失败（请检查图层 {ly}）");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_TXT_MISS:") {
+        return format!("未找到文字 {rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_PB_HEIGHT:") {
+        let mut sp = rest.splitn(2, '|');
+        let summary = localize_pb_summary(sp.next().unwrap_or(""));
+        let cnt = sp.next().unwrap_or("0");
+        return format!("器件高度 {summary} ({cnt}框)");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_PIN_DEL:") {
+        return format!("删除 Pin {rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_PIN_DEL_MISS:") {
+        return format!("未找到待删除 Pin {rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_PIN_ADD:") {
+        return format!("新增 Pin {rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_PIN_ADD_FAIL:") {
+        return format!("新增 Pin {rest} 失败");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_PIN_UPD:") {
+        let mut sp = rest.splitn(2, '|');
+        let orig = sp.next().unwrap_or("");
+        let next = sp.next().unwrap_or("");
+        return format!("更新 Pin {orig}→{next}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_PIN_MISS:") {
+        return format!("未找到 Pin {rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_PAD_REFRESHED:") {
+        let mut sp = rest.splitn(2, '|');
+        let cnt = sp.next().unwrap_or("0");
+        let name = sp.next().unwrap_or("");
+        return format!("已刷新 {cnt} 个引脚焊盘 {name}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("BFH_NOTE_PAD_REPLACED:") {
+        let mut sp = rest.splitn(2, '|');
+        let cnt = sp.next().unwrap_or("0");
+        let name = sp.next().unwrap_or("");
+        return format!("已替换 {cnt} 个引脚焊盘为 {name}");
+    }
+    match trimmed {
+        "BFH_ERR_PSM_EXPORT" => "导出 .psm 几何失败".into(),
+        "BFH_ERR_LOAD_SYMBOL" => "axlLoadSymbol 失败（可能缺少依赖 .pad/.ssm 或版本不兼容）".into(),
+        "BFH_ERR_WORKER_RESET" => "无头工作进程未能切回空板环境".into(),
+        "BFH_ERR_DRA_EXPORT" => "导出几何失败".into(),
+        "BFH_ERR_DRA_OPEN" => "无法打开 .dra（版本过高、文件损坏或被占用）".into(),
+        "BFH_ERR_COMPILE_SYMBOL" => "axlCompileSymbol 失败（请检查焊盘依赖、封装错误或写入权限）".into(),
+        "BFH_ERR_DRA_OPEN_SIMPLE" => "无法打开 .dra 文件".into(),
+        "BFH_ERR_SAVE_DESIGN" => "axlSaveDesign 保存失败".into(),
+        "BFH_ERR_SAVE_DESIGN_LOCKED" => "axlSaveDesign 保存失败（请确认文件未被 Allegro 独占锁定）".into(),
+        "BFH_ERR_SSM_SEED_OPEN" => "无法打开临时 .dra 模板编译异形 .ssm 符号".into(),
+        "BFH_ERR_SSM_NO_SEED" => "未找到可用于编译异形 .ssm 的本地 .dra 模板".into(),
+        "BFH_ERR_PAD_TEMP_WRITE" => "无法写出临时 .pad 文件".into(),
+        "BFH_ERR_PAD_TO_DISK" => "axlPadstackToDisk 导出 .pad 失败".into(),
+        "BFH_ERR_PAD_CREATE" => "axlDBCreatePadStack 创建焊盘定义失败，请检查尺寸、异形 .ssm 或钻孔参数".into(),
+        "BFH_ERR_DRA_SAVE_LOCKED" => "axlSaveDesign 保存 .dra 失败（请确认未被 Allegro 锁定）".into(),
+        "BFH_ERR_DRA_OPEN_REFRESH" => "无法打开目标 .dra 刷新焊盘".into(),
+        "BFH_NOTE_PSM_COMPILED" => "已编译.psm".into(),
+        "BFH_NOTE_PSM_RECOMPILED" => "已重编 .psm".into(),
+        "BFH_NOTE_PSM_FAILED" => ".psm 编译失败".into(),
+        "BFH_NOTE_PB_CREATED" => "补建 PLACE_BOUND_TOP".into(),
+        "BFH_NOTE_PB_MISS" => "未找到 PLACE_BOUND_TOP 占位框，未写入高度".into(),
+        other => other.to_string(),
+    }
+}
+
 fn parse_receipt_lines(path: &Path) -> HashMap<usize, (String, String)> {
     let mut map = HashMap::new();
     let Ok(text) = fs::read_to_string(path) else {
@@ -3074,7 +3232,12 @@ fn parse_receipt_lines(path: &Path) -> HashMap<usize, (String, String)> {
         let mut parts = line.splitn(3, '\t');
         let Some(tag) = parts.next() else { continue };
         let Some(idx_str) = parts.next() else { continue };
-        let msg = parts.next().unwrap_or("").to_string();
+        let raw_msg = parts.next().unwrap_or("");
+        let msg = if tag == "ERR" {
+            localize_skill_receipt_token(raw_msg)
+        } else {
+            raw_msg.to_string()
+        };
         if let Ok(idx) = idx_str.parse::<usize>() {
             map.insert(idx, (tag.to_string(), msg));
         }
@@ -3097,7 +3260,7 @@ fn ensure_gui_common_lib_file() -> CommandResult<(String, PathBuf)> {
     let mut hasher = Sha256::new();
     hasher.update(SKILL_COMMON_LIB.as_bytes());
     let version = hex::encode(hasher.finalize())[..12].to_string();
-    let path = std::env::temp_dir().join(format!("boomflow_bfh_lib_{version}.il"));
+    let path = crate::util::ascii_temp_dir().join(format!("boomflow_bfh_lib_{version}.il"));
     if !path.is_file() {
         let tmp = path.with_extension("il.tmp");
         fs::write(&tmp, SKILL_COMMON_LIB).map_err(|e| {
@@ -3530,14 +3693,14 @@ fn render_export_job_skill(
                 if(listp(exported) && car(exported) then
                     fprintf(rpt "OKP\t{idx}\t\n")
                 else
-                    fprintf(rpt "ERR\t{idx}\t导出 .psm 几何失败\n")
+                    fprintf(rpt "ERR\t{idx}\tBFH_ERR_PSM_EXPORT\n")
                 )
             else
-                fprintf(rpt "ERR\t{idx}\taxlLoadSymbol 失败（可能缺少依赖 .pad/.ssm 或版本不兼容）\n")
+                fprintf(rpt "ERR\t{idx}\tBFH_ERR_LOAD_SYMBOL\n")
             )
         )
     else
-        fprintf(rpt "ERR\t{idx}\t无头工作进程未能切回空板环境\n")
+        fprintf(rpt "ERR\t{idx}\tBFH_ERR_WORKER_RESET\n")
     )"#
                 );
             }
@@ -3574,10 +3737,10 @@ fn render_export_job_skill(
                 if(listp(exported) && car(exported) then
                     fprintf(rpt "OKD\t%d\t\n" idx)
                 else
-                    fprintf(rpt "ERR\t%d\t导出几何失败\n" idx)
+                    fprintf(rpt "ERR\t%d\tBFH_ERR_DRA_EXPORT\n" idx)
                 )
             else
-                fprintf(rpt "ERR\t%d\t无法打开 .dra（版本过高、文件损坏或被占用）\n" idx)
+                fprintf(rpt "ERR\t%d\tBFH_ERR_DRA_OPEN\n" idx)
             )
             drain(rpt)
         )
@@ -4406,10 +4569,10 @@ pub async fn footprint_hub_compile_psm(
             if(listp(compRes) && car(compRes) then
                 fprintf(rpt "OK\t{idx}\t%s\n" car(compRes))
             else
-                fprintf(rpt "ERR\t{idx}\taxlCompileSymbol 失败（请检查焊盘依赖、封装错误或写入权限）\n")
+                fprintf(rpt "ERR\t{idx}\tBFH_ERR_COMPILE_SYMBOL\n")
             )
         else
-            fprintf(rpt "ERR\t{idx}\t无法打开 .dra 文件\n")
+            fprintf(rpt "ERR\t{idx}\tBFH_ERR_DRA_OPEN_SIMPLE\n")
         )
         drain(rpt)
     )"#
@@ -4629,7 +4792,7 @@ pub async fn footprint_hub_batch_normalize(
                         )
                     )
                 )
-                notes = cons(sprintf(nil "丝印线宽(%d段)" cnt) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_SILK:%d" cnt) notes)
             )"#
                 );
             }
@@ -4652,7 +4815,7 @@ pub async fn footprint_hub_batch_normalize(
                         )
                     )
                 )
-                notes = cons(sprintf(nil "换焊盘(%d脚)" cnt) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_PAD:%d" cnt) notes)
             )"#
                 );
             }
@@ -4670,7 +4833,7 @@ pub async fn footprint_hub_batch_normalize(
                         )
                     )
                 )
-                notes = cons(sprintf(nil "字号TB{tb}(%d字)" cnt) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_TB:%s|%d" {tb_lit} cnt) notes)
             )"#
                 );
             }
@@ -4696,7 +4859,7 @@ pub async fn footprint_hub_batch_normalize(
                         )
                     )
                 )
-                notes = cons(sprintf(nil "字符归中(%d字)" cnt) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_CENTER:%d" cnt) notes)
             )"#,
                     layers = target_layers.join(" ")
                 );
@@ -4714,7 +4877,7 @@ pub async fn footprint_hub_batch_normalize(
                         cnt = cnt + 1
                     )
                 )
-                notes = cons(sprintf(nil "最大高度(%d框)" cnt) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_HMAX:%d" cnt) notes)
             )"#
                 );
             }
@@ -4769,7 +4932,7 @@ pub async fn footprint_hub_batch_normalize(
                     r#"                when(found && (abs(ox) * scale > 0.002 || abs(oy) * scale > 0.002)
                     when(car(errset(axlDBChangeDesignOrigin(list(-ox -oy)) nil))
                         axlDBRefreshId(nil)
-                        notes = cons(sprintf(nil "原点归一(%s,%smm)" bfh_fmt(ox * scale) bfh_fmt(oy * scale)) notes)
+                        notes = cons(sprintf(nil "BFH_NOTE_ORIGIN:%s|%s" bfh_fmt(ox * scale) bfh_fmt(oy * scale)) notes)
                     )
                 )
             )"#
@@ -4781,9 +4944,9 @@ pub async fn footprint_hub_batch_normalize(
                     r#"                compRes = errset(axlCompileSymbol(?symbol {stem_lit} ?type or(axlDesignType(t) "PACKAGE") ?silent t ?silentOnOverwrite t) nil)
                 if(listp(compRes) && car(compRes) then
                     psmOut = car(compRes)
-                    notes = cons("已编译.psm" notes)
+                    notes = cons("BFH_NOTE_PSM_COMPILED" notes)
                 else
-                    notes = cons(".psm编译失败" notes)
+                    notes = cons("BFH_NOTE_PSM_FAILED" notes)
                 )"#
                 )
             } else {
@@ -4797,12 +4960,12 @@ pub async fn footprint_hub_batch_normalize(
             if(listp(saveRes) && car(saveRes) then
 {compile_block}
                 errset(bfh_exportCurrentDra({out_json_lit}) nil)
-                fprintf(rpt "OK\t{idx}\t%s||%s\n" psmOut buildString(reverse(notes) " · "))
+                fprintf(rpt "OK\t{idx}\t%s||%s\n" psmOut buildString(reverse(notes) ";;"))
             else
-                fprintf(rpt "ERR\t{idx}\taxlSaveDesign 保存失败\n")
+                fprintf(rpt "ERR\t{idx}\tBFH_ERR_SAVE_DESIGN\n")
             )
         else
-            fprintf(rpt "ERR\t{idx}\t无法打开 .dra 文件\n")
+            fprintf(rpt "ERR\t{idx}\tBFH_ERR_DRA_OPEN_SIMPLE\n")
         )
         drain(rpt)
     )"#
@@ -4843,7 +5006,15 @@ pub async fn footprint_hub_batch_normalize(
                 Some((tag, raw_msg)) if tag == "OK" => {
                     let mut sp = raw_msg.splitn(2, "||");
                     let psm_raw = sp.next().unwrap_or("").trim();
-                    let note = sp.next().unwrap_or("已保存").trim();
+                    let note = sp
+                        .next()
+                        .unwrap_or("")
+                        .split(";;")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(localize_skill_receipt_token)
+                        .collect::<Vec<_>>()
+                        .join(" · ");
                     if out_json.is_file() {
                         let _ = ingest_exported_detail(&cache_dir, &mut cache, dra, "dra", &out_json);
                     }
@@ -4858,7 +5029,7 @@ pub async fn footprint_hub_batch_normalize(
                             Some(system::normalize_windows_path(psm_raw))
                         },
                         backup_path,
-                        message: if note.is_empty() { "已保存".into() } else { note.into() },
+                        message: if note.is_empty() { "已保存".into() } else { note },
                     });
                 }
                 Some((_, msg)) => {
@@ -4928,9 +5099,9 @@ fn render_text_edit_skill_snippet(te: &TextEditOp) -> String {
             tObj = bfh_matchText({orig_layer_lit} {orig_lit} {:.4} {:.4} scale)
             if(tObj then
                 axlDeleteObject(tObj)
-                notes = cons(sprintf(nil "删除文字 %s" {orig_lit}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_TXT_DEL:%s" {orig_lit}) notes)
             else
-                notes = cons(sprintf(nil "未找到待删除文字 %s" {orig_lit}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_TXT_DEL_MISS:%s" {orig_lit}) notes)
             )
         )
 "#,
@@ -4942,9 +5113,9 @@ fn render_text_edit_skill_snippet(te: &TextEditOp) -> String {
             orient = make_axlTextOrientation(?textBlock {tb_lit} ?rotation {:.4} ?mirrored {mir} ?justify lowerCase({just_lit}))
             res = errset(axlDBCreateText({new_lit} list({:.4} * inv {:.4} * inv) orient {layer_lit} nil) nil)
             if(listp(res) && caar(res) then
-                notes = cons(sprintf(nil "新增文字 %s (%s)" {new_lit} {layer_lit}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_TXT_ADD:%s|%s" {new_lit} {layer_lit}) notes)
             else
-                notes = cons(sprintf(nil "新增文字 %s 失败（请检查图层 %s）" {new_lit} {layer_lit}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_TXT_ADD_FAIL:%s|%s" {new_lit} {layer_lit}) notes)
             )
         )
 "#,
@@ -4952,9 +5123,9 @@ fn render_text_edit_skill_snippet(te: &TextEditOp) -> String {
         ),
         _ => {
             let note_expr = if layer_changed {
-                format!(r#"sprintf(nil "更新文字 %s → %s" {new_lit} {layer_lit})"#)
+                format!(r#"sprintf(nil "BFH_NOTE_TXT_UPD_LY:%s|%s" {new_lit} {layer_lit})"#)
             } else {
-                format!(r#"sprintf(nil "更新文字 %s" {new_lit})"#)
+                format!(r#"sprintf(nil "BFH_NOTE_TXT_UPD:%s" {new_lit})"#)
             };
             format!(
                 r#"        let((tObj)
@@ -4963,10 +5134,10 @@ fn render_text_edit_skill_snippet(te: &TextEditOp) -> String {
                 if(bfh_replaceTextObj(tObj {new_lit} list({:.4} * inv {:.4} * inv) {:.4} {just_lit} {mir} {tb_lit} {layer_lit}) then
                     notes = cons({note_expr} notes)
                 else
-                    notes = cons(sprintf(nil "更新文字 %s 失败（请检查图层 %s）" {new_lit} {layer_lit}) notes)
+                    notes = cons(sprintf(nil "BFH_NOTE_TXT_UPD_FAIL:%s|%s" {new_lit} {layer_lit}) notes)
                 )
             else
-                notes = cons(sprintf(nil "未找到文字 %s" {orig_lit}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_TXT_MISS:%s" {orig_lit}) notes)
             )
         )
 "#,
@@ -4986,7 +5157,7 @@ fn render_place_bound_edit_skill_snippet(pb: &PlaceBoundEditOp) -> String {
             actions.push_str(
                 "                    errset(axlDBDeleteProp(o list(\"PACKAGE_HEIGHT_MAX\")) nil)\n",
             );
-            labels.push("清除MAX".to_string());
+            labels.push("CLEAR_MAX".to_string());
         } else {
             let lit = bridge::to_skill_literal(trimmed);
             let _ = writeln!(
@@ -5003,7 +5174,7 @@ fn render_place_bound_edit_skill_snippet(pb: &PlaceBoundEditOp) -> String {
             actions.push_str(
                 "                    errset(axlDBDeleteProp(o list(\"PACKAGE_HEIGHT_MIN\")) nil)\n",
             );
-            labels.push("清除MIN".to_string());
+            labels.push("CLEAR_MIN".to_string());
         } else {
             let lit = bridge::to_skill_literal(trimmed);
             let _ = writeln!(
@@ -5052,7 +5223,7 @@ fn render_place_bound_edit_skill_snippet(pb: &PlaceBoundEditOp) -> String {
                     shp = car(errset(axlDBCreateShape(path t "PACKAGE GEOMETRY/PLACE_BOUND_TOP") nil))
                     when(listp(shp) && car(shp)
                         pbObjs = list(car(shp))
-                        notes = cons("补建 PLACE_BOUND_TOP" notes)
+                        notes = cons("BFH_NOTE_PB_CREATED" notes)
                     )
                 )
             )
@@ -5062,7 +5233,7 @@ fn render_place_bound_edit_skill_snippet(pb: &PlaceBoundEditOp) -> String {
     };
 
     let summary_lit = bridge::to_skill_literal(&if labels.is_empty() {
-        "高度".to_string()
+        "HEIGHT".to_string()
     } else {
         labels.join(" ")
     });
@@ -5081,9 +5252,9 @@ fn render_place_bound_edit_skill_snippet(pb: &PlaceBoundEditOp) -> String {
                 foreach(o pbObjs
 {actions}                    cnt = cnt + 1
                 )
-                notes = cons(sprintf(nil "器件高度 %s (%d框)" {summary_lit} cnt) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_PB_HEIGHT:%s|%d" {summary_lit} cnt) notes)
             else
-                notes = cons("未找到 PLACE_BOUND_TOP 占位框，未写入高度" notes)
+                notes = cons("BFH_NOTE_PB_MISS" notes)
             )
         )
 "#
@@ -5195,9 +5366,9 @@ let((rpt opened scale inv notes saveRes compRes psmOut)
             p = bfh_matchPin({orig_num} {:.4} {:.4} scale)
             if(p then
                 axlDeleteObject(p)
-                notes = cons(sprintf(nil "删除 Pin %s" {orig_num}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_PIN_DEL:%s" {orig_num}) notes)
             else
-                notes = cons(sprintf(nil "未找到待删除 Pin %s" {orig_num}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_PIN_DEL_MISS:%s" {orig_num}) notes)
             )
         )"#,
                         edit.orig_x_mm, edit.orig_y_mm
@@ -5211,9 +5382,9 @@ let((rpt opened scale inv notes saveRes compRes psmOut)
             pt = make_axlPinText(?number {new_num} ?offset list(0.0 0.0) ?text make_axlTextOrientation(?textBlock "1" ?rotation 0.0 ?mirrored nil ?justify "center"))
             np = errset(axlDBCreatePin({new_ps} list({:.4} * inv {:.4} * inv) pt {:.4}) nil)
             if(listp(np) && caar(np) then
-                notes = cons(sprintf(nil "新增 Pin %s" {new_num}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_PIN_ADD:%s" {new_num}) notes)
             else
-                notes = cons(sprintf(nil "新增 Pin %s 失败" {new_num}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_PIN_ADD_FAIL:%s" {new_num}) notes)
             )
         )"#,
                         edit.x_mm, edit.y_mm, edit.rotation
@@ -5251,9 +5422,9 @@ let((rpt opened scale inv notes saveRes compRes psmOut)
                         errset(axlDBCreatePin(curPs pxy pt prot) nil)
                     )
                 )
-                notes = cons(sprintf(nil "更新 Pin %s→%s" {orig_num} {new_num}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_PIN_UPD:%s|%s" {orig_num} {new_num}) notes)
             else
-                notes = cons(sprintf(nil "未找到 Pin %s" {orig_num}) notes)
+                notes = cons(sprintf(nil "BFH_NOTE_PIN_MISS:%s" {orig_num}) notes)
             )
         )"#,
                         edit.orig_x_mm, edit.orig_y_mm, edit.x_mm, edit.y_mm, edit.rotation
@@ -5275,9 +5446,9 @@ let((rpt opened scale inv notes saveRes compRes psmOut)
                 r#"            compRes = errset(axlCompileSymbol(?symbol {} ?type or(axlDesignType(t) "PACKAGE") ?silent t ?silentOnOverwrite t) nil)
             if(listp(compRes) && car(compRes) then
                 psmOut = car(compRes)
-                notes = cons("已重编 .psm" notes)
+                notes = cons("BFH_NOTE_PSM_RECOMPILED" notes)
             else
-                notes = cons(".psm 编译失败" notes)
+                notes = cons("BFH_NOTE_PSM_FAILED" notes)
             )"#,
                 bridge::to_skill_path_literal(&out_stem.to_string_lossy())
             )
@@ -5294,10 +5465,10 @@ let((rpt opened scale inv notes saveRes compRes psmOut)
             errset(bfh_exportCurrentDra({out_json_lit}) nil)
             fprintf(rpt "OK\t0\t%s||%s\n" psmOut buildString(reverse(notes) ";;"))
         else
-            fprintf(rpt "ERR\t0\taxlSaveDesign 保存失败（请确认文件未被 Allegro 独占锁定）\n")
+            fprintf(rpt "ERR\t0\tBFH_ERR_SAVE_DESIGN_LOCKED\n")
         )
     else
-        fprintf(rpt "ERR\t0\t无法打开 .dra 文件\n")
+        fprintf(rpt "ERR\t0\tBFH_ERR_DRA_OPEN_SIMPLE\n")
     )
     when(rpt close(rpt))
 )"#,
@@ -5338,7 +5509,7 @@ let((rpt opened scale inv notes saveRes compRes psmOut)
             .split(";;")
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(ToString::to_string)
+            .map(localize_skill_receipt_token)
             .collect();
 
         let dra_norm = system::normalize_windows_path(dra_path.to_string_lossy());
@@ -6149,7 +6320,7 @@ fn render_read_pad_skill(
         )
         fprintf(rpt "OK\t0\tREAD\n")
     else
-        fprintf(rpt "ERR\t0\tAllegro 无法加载焊盘 %s（请确认 .pad 与其引用的 .ssm 符号位于已配置目录中）\n" {pad_name_lit})
+        fprintf(rpt "ERR\t0\tBFH_ERR_PAD_LOAD:%s\n" {pad_name_lit})
     )
 {reset_after}    when(rpt close(rpt))
 )"#,
@@ -6239,13 +6410,13 @@ fn render_save_pad_skill(
                     if(listp(shRes) && car(shRes) then
                         compRes = errset(axlCompileSymbol(?symbol {stem_lit} ?type "shape" ?silent t ?silentOnOverwrite t) nil)
                         unless(listp(compRes) && car(compRes)
-                            ssmErr = sprintf(nil "编译异形符号 %s.ssm 失败" {ssm_name_lit})
+                            ssmErr = sprintf(nil "BFH_ERR_SSM_COMPILE:%s" {ssm_name_lit})
                         )
                     else
-                        ssmErr = sprintf(nil "创建异形多边形 %s 失败" {ssm_name_lit})
+                        ssmErr = sprintf(nil "BFH_ERR_SSM_SHAPE:%s" {ssm_name_lit})
                     )
                 else
-                    ssmErr = sprintf(nil "异形轮廓 %s 扩缩失败（若内缩量过大可能导致图形消失）" {ssm_name_lit})
+                    ssmErr = sprintf(nil "BFH_ERR_SSM_EXPAND:%s" {ssm_name_lit})
                 )
             )"#
                     );
@@ -6254,12 +6425,12 @@ fn render_save_pad_skill(
             let _ = writeln!(
                 ssm_compile_block,
                 r#"        else
-            ssmErr = "无法打开临时 .dra 模板编译异形 .ssm 符号"
+            ssmErr = "BFH_ERR_SSM_SEED_OPEN"
         )
     )"#
             );
         } else {
-            ssm_compile_block.push_str("    ssmErr = \"未找到可用于编译异形 .ssm 的本地 .dra 模板\"\n");
+            ssm_compile_block.push_str("    ssmErr = \"BFH_ERR_SSM_NO_SEED\"\n");
         }
     }
 
@@ -6384,13 +6555,13 @@ fn render_save_pad_skill(
                 if(listp(mvOk) && car(mvOk) && isFile({staged_pad_lit}) then
                     fprintf(rpt "OK\t0\tSAVED\n")
                 else
-                    fprintf(rpt "ERR\t0\t无法写出临时 .pad 文件\n")
+                    fprintf(rpt "ERR\t0\tBFH_ERR_PAD_TEMP_WRITE\n")
                 )
             else
-                fprintf(rpt "ERR\t0\taxlPadstackToDisk 导出 .pad 失败\n")
+                fprintf(rpt "ERR\t0\tBFH_ERR_PAD_TO_DISK\n")
             )
         else
-            fprintf(rpt "ERR\t0\taxlDBCreatePadStack 创建焊盘定义失败，请检查尺寸、异形 .ssm 或钻孔参数\n")
+            fprintf(rpt "ERR\t0\tBFH_ERR_PAD_CREATE\n")
         )
     )
     when(rpt close(rpt))
@@ -6426,9 +6597,9 @@ fn render_refresh_dra_pad_skill(
             r#"            compRes = errset(axlCompileSymbol(?symbol {} ?type or(axlDesignType(t) "PACKAGE") ?silent t ?silentOnOverwrite t) nil)
             if(listp(compRes) && car(compRes) then
                 psmOut = car(compRes)
-                notes = cons("已重编 .psm" notes)
+                notes = cons("BFH_NOTE_PSM_RECOMPILED" notes)
             else
-                notes = cons(".psm 编译失败" notes)
+                notes = cons("BFH_NOTE_PSM_FAILED" notes)
             )"#,
             bridge::to_skill_path_literal(&out_stem.to_string_lossy())
         )
@@ -6474,7 +6645,7 @@ fn render_refresh_dra_pad_skill(
                     repRes = car(errset(axlReplacePadstack(matchedPins loadedPs) nil))
                     repCount = if(listp(repRes) length(repRes) length(matchedPins))
                     errset(axlPurgePadstacks('padstacks nil) nil)
-                    notes = cons(sprintf(nil "已刷新 %d 个引脚焊盘 %s" repCount {target_lit}) notes)
+                    notes = cons(sprintf(nil "BFH_NOTE_PAD_REFRESHED:%d|%s" repCount {target_lit}) notes)
                 else
                     okToSave = nil
                 )
@@ -6490,7 +6661,7 @@ fn render_refresh_dra_pad_skill(
                     repRes = car(errset(axlReplacePadstack(matchedPins loadedPs) nil))
                     repCount = if(listp(repRes) length(repRes) length(matchedPins))
                     errset(axlPurgePadstacks('padstacks nil) nil)
-                    notes = cons(sprintf(nil "已替换 %d 个引脚焊盘为 %s" repCount {target_lit}) notes)
+                    notes = cons(sprintf(nil "BFH_NOTE_PAD_REPLACED:%d|%s" repCount {target_lit}) notes)
                 else
                     okToSave = nil
                 )
@@ -6504,13 +6675,13 @@ fn render_refresh_dra_pad_skill(
                 errset(bfh_exportCurrentDra({out_json_lit}) nil)
                 fprintf(rpt "OK\t0\t%s||%s\n" psmOut buildString(reverse(notes) ";;"))
             else
-                fprintf(rpt "ERR\t0\taxlSaveDesign 保存 .dra 失败（请确认未被 Allegro 锁定）\n")
+                fprintf(rpt "ERR\t0\tBFH_ERR_DRA_SAVE_LOCKED\n")
             )
         else
-            fprintf(rpt "ERR\t0\t无法从磁盘重新加载焊盘 %s，已放弃修改 .dra\n" {target_lit})
+            fprintf(rpt "ERR\t0\tBFH_ERR_PAD_RELOAD:%s\n" {target_lit})
         )
     else
-        fprintf(rpt "ERR\t0\t无法打开目标 .dra 刷新焊盘\n")
+        fprintf(rpt "ERR\t0\tBFH_ERR_DRA_OPEN_REFRESH\n")
     )
 {reset_after}    when(rpt close(rpt))
 )"#,
@@ -7437,7 +7608,7 @@ pub async fn footprint_hub_save_pad(
                         .split(";;")
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .map(ToString::to_string)
+                        .map(localize_skill_receipt_token)
                         .collect();
                     notes.extend(extra_notes);
                     if out_json.is_file() {
@@ -7494,6 +7665,12 @@ mod tests {
         for (idx, line) in code.lines().enumerate() {
             for ch in line.chars() {
                 if in_str {
+                    assert!(
+                        ch.is_ascii(),
+                        "{label}: non-ASCII char {:?} inside SKILL string literal at line {} (SPB 16.6 reader rejects >=0x80): {line}",
+                        ch,
+                        idx + 1
+                    );
                     if esc {
                         esc = false;
                     } else if ch == '\\' {
@@ -7513,6 +7690,10 @@ mod tests {
                 }
             }
         }
+        assert!(
+            code.is_ascii(),
+            "{label}: generated SKILL must be pure ASCII for Allegro SPB 16.6 compatibility"
+        );
         assert!(!in_str, "{label}: unclosed string literal");
         assert_eq!(depth, 0, "{label}: unbalanced parens (depth={depth})");
     }
@@ -7631,6 +7812,17 @@ mod tests {
             true,
         );
         assert_skill_parens_balanced("read_pad_warm", &read_warm);
+
+        let read_batch = render_read_pad_skill(
+            Path::new("C:/tmp/rpt.txt"),
+            Path::new("C:/tmp/pad.json"),
+            "SR2_0X1_1",
+            Some(Path::new("E:/Lib/ANT.dra")),
+            pad_expr,
+            psm_expr,
+            false,
+        );
+        assert_skill_parens_balanced("read_pad_batch", &read_batch);
 
         let sample_contour = serde_json::json!([
             [-0.25, -0.9],
@@ -7935,7 +8127,19 @@ mod tests {
         assert_skill_parens_balanced("text_edit_update", &upd_skill);
         assert!(upd_skill.contains(r#"bfh_matchText("REF DES/ASSEMBLY_TOP" "#));
         assert!(upd_skill.contains(r#""17" "REF DES/SILKSCREEN_TOP")"#));
-        assert!(upd_skill.contains("→ %s"));
+        assert!(upd_skill.contains("BFH_NOTE_TXT_UPD_LY:%s|%s"));
+        assert_eq!(
+            localize_skill_receipt_token("BFH_NOTE_TXT_UPD_LY:#REF|REF DES/SILKSCREEN_TOP"),
+            "更新文字 #REF → REF DES/SILKSCREEN_TOP"
+        );
+        assert_eq!(
+            localize_skill_receipt_token("BFH_ERR_PAD_LOAD:SR2_0X1_1"),
+            "Allegro 无法加载焊盘 SR2_0X1_1（请确认 .pad 与其引用的 .ssm 符号位于已配置目录中）"
+        );
+        assert_eq!(
+            localize_skill_receipt_token("BFH_NOTE_PB_HEIGHT:MAX=2.4 MM CLEAR_MIN|1"),
+            "器件高度 MAX=2.4 MM 清除MIN (1框)"
+        );
 
         // Deserializes legacy payloads without origLayer (falls back to layer)
         let legacy: TextEditOp = serde_json::from_value(serde_json::json!({

@@ -270,6 +270,8 @@ pub fn build_allegro_batch(
                 cmd.current_dir(pcb_out_dir);
                 if let Some(root) = effective_cadence_root.as_deref() {
                     crate::system::apply_cadence_process_env(&mut cmd, root);
+                } else {
+                    crate::util::apply_ascii_temp_env(&mut cmd);
                 }
                 spec.apply_args(&mut cmd);
                 cmd.arg("-j").arg(&jrl_path);
@@ -305,6 +307,8 @@ pub fn build_allegro_batch(
                 cmd.current_dir(pcb_out_dir);
                 if let Some(root) = effective_cadence_root.as_deref() {
                     crate::system::apply_cadence_process_env(&mut cmd, root);
+                } else {
+                    crate::util::apply_ascii_temp_env(&mut cmd);
                 }
                 cmd.env("HOME", &isolated_home);
                 spec.apply_args(&mut cmd);
@@ -562,6 +566,8 @@ pub(crate) fn run_allegro_script_batch(
             cmd.current_dir(working_dir);
             if let Some(root) = effective_cadence_root.as_deref() {
                 crate::system::apply_cadence_process_env(&mut cmd, root);
+            } else {
+                crate::util::apply_ascii_temp_env(&mut cmd);
             }
             spec.apply_args(&mut cmd);
             cmd.arg("-j").arg(jrl_path).arg("-s").arg(scr_path);
@@ -597,6 +603,8 @@ pub(crate) fn run_allegro_script_batch(
             cmd.current_dir(working_dir);
             if let Some(root) = effective_cadence_root.as_deref() {
                 crate::system::apply_cadence_process_env(&mut cmd, root);
+            } else {
+                crate::util::apply_ascii_temp_env(&mut cmd);
             }
             cmd.env("HOME", &isolated_home);
             spec.apply_args(&mut cmd);
@@ -2976,7 +2984,7 @@ impl WarmAllegroWorker {
             detect_target_cadence_version(effective_cadence_root.as_deref(), allegro_exe);
         let pcbenv_dirs = candidate_pcbenv_dirs(effective_cadence_root.as_deref());
 
-        let work_dir = std::env::temp_dir()
+        let work_dir = crate::util::ascii_temp_dir()
             .join(format!("boomflow_bfh_worker_{}", uuid::Uuid::new_v4().simple()));
         let isolated_home = work_dir.join("isolated_home");
         let isolated_pcbenv = isolated_home.join("pcbenv");
@@ -3090,6 +3098,8 @@ impl WarmAllegroWorker {
             cmd.current_dir(&work_dir);
             if let Some(root) = effective_cadence_root.as_deref() {
                 crate::system::apply_cadence_process_env(&mut cmd, root);
+            } else {
+                crate::util::apply_ascii_temp_env(&mut cmd);
             }
             cmd.env("HOME", &isolated_home);
             spec.apply_args(&mut cmd);
@@ -3445,6 +3455,10 @@ mod tests {
             Path::new("C:/tmp/quit.flag"),
             Path::new("C:/tmp/alive.flag"),
             Path::new("C:/tmp"),
+        );
+        assert!(
+            code.is_ascii(),
+            "warm worker boot SKILL must be pure ASCII for Allegro SPB 16.6 compatibility"
         );
         let mut depth = 0i32;
         let mut in_str = false;
