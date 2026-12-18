@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { useTheme } from "@/components/theme-provider";
@@ -10,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { COMPACT_WINDOW_WIDTH, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import { useToolAction } from "@/features/boomflow/hooks/use-tool-action";
+import { buildToolRoutePath } from "@/features/boomflow/router";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
   QuickExportContext,
@@ -73,6 +75,7 @@ function resolveErrorText(
 
 export function QuickExportWorkbench() {
   const { t } = useTranslation("quick-export");
+  const navigate = useNavigate();
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme
     ? resolvedTheme === "dark"
@@ -280,6 +283,10 @@ export function QuickExportWorkbench() {
       toast.error(err instanceof Error ? err.message : String(err));
     }
   }, []);
+
+  const handleOpenDesignQa = useCallback(() => {
+    navigate(buildToolRoutePath("design-qa"));
+  }, [navigate]);
 
   const hasCoreStep = useMemo(
     () => STEP_KEYS.some((key) => config.steps[key]),
@@ -600,7 +607,7 @@ export function QuickExportWorkbench() {
     : t("actions.runExport");
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
+    <div className="flex h-full min-h-0 flex-1 flex-col gap-2.5">
       {/* Compact Header Bar */}
       <div
         className={cn(
@@ -635,10 +642,10 @@ export function QuickExportWorkbench() {
 
       {/* Responsive Body: 2-column Wide Workbench vs Compact Tabbed Layout */}
       {isWide ? (
-        <div className="grid min-h-0 flex-1 grid-cols-12 gap-3 overflow-hidden">
+        <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
           {/* Left Column: Pre-flight & Configuration */}
           <ScrollArea className="col-span-7 min-h-0 [&_[data-slot=scroll-area-viewport]>div]:!block">
-            <div className="space-y-3 pr-2 pb-1">
+            <div className="space-y-3 p-0.5 pr-2 pb-1">
               <PreflightCard
                 context={context}
                 loading={loadingContext}
@@ -646,6 +653,7 @@ export function QuickExportWorkbench() {
                 updateShapesBeforeExport={config.updateShapesBeforeExport}
                 onRefresh={() => void refreshContext(false)}
                 onEnableUpdateShapes={() => patchConfig({ updateShapesBeforeExport: true })}
+                onOpenDesignQa={handleOpenDesignQa}
               />
               <ExportConfigPanel
                 config={config}
@@ -663,9 +671,9 @@ export function QuickExportWorkbench() {
           </ScrollArea>
 
           {/* Right Column: Live Pipeline, Verification Manifest & Pinned Bottom CTA */}
-          <div className="col-span-5 flex min-h-0 flex-col gap-2.5 overflow-hidden">
+          <div className="col-span-5 flex min-h-0 flex-col gap-2.5">
             <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-              <div className="pr-2 pb-1">
+              <div className="p-0.5 pr-2 pb-1">
                 <ExportProgressResults
                   running={running}
                   progress={progress}
@@ -703,11 +711,11 @@ export function QuickExportWorkbench() {
           </div>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5">
           <Tabs
             value={narrowTab}
             onValueChange={(v) => setNarrowTab(v as "config" | "output")}
-            className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            className="flex min-h-0 flex-1 flex-col"
           >
             <TabsList className="grid w-full shrink-0 grid-cols-2">
               <TabsTrigger value="config">{t("tabs.config")}</TabsTrigger>
@@ -719,10 +727,10 @@ export function QuickExportWorkbench() {
 
             <TabsContent
               value="config"
-              className="mt-2.5 min-h-0 flex-1 overflow-hidden data-[state=active]:flex data-[state=active]:flex-col data-[state=inactive]:hidden"
+              className="mt-2.5 min-h-0 flex-1 data-[state=active]:flex data-[state=active]:flex-col data-[state=inactive]:hidden"
             >
               <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-                <div className="space-y-3 pr-2 pb-1">
+                <div className="space-y-3 p-0.5 pr-2 pb-1">
                   <PreflightCard
                     context={context}
                     loading={loadingContext}
@@ -749,10 +757,10 @@ export function QuickExportWorkbench() {
 
             <TabsContent
               value="output"
-              className="mt-2.5 min-h-0 flex-1 overflow-hidden data-[state=active]:flex data-[state=active]:flex-col data-[state=inactive]:hidden"
+              className="mt-2.5 min-h-0 flex-1 data-[state=active]:flex data-[state=active]:flex-col data-[state=inactive]:hidden"
             >
               <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-                <div className="pr-2 pb-1">
+                <div className="p-0.5 pr-2 pb-1">
                   <ExportProgressResults
                     running={running}
                     progress={progress}

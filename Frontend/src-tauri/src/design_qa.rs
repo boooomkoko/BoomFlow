@@ -1,4 +1,4 @@
-//! BoomFlow PCB Design QA Engine (Faithful Port of FP_QA.cxt — 28 Rules).
+//! BoomFlow PCB Design QA Engine (40 Rules: 28 FP_QA + 2 Fab Capability + 10 Phase 2 SI/DFM/DFA Rules).
 //!
 //! Orchestrates sequential rule execution over the Allegro SKILL bridge
 //! (`Cadence/allegro/tools/design_qa.il`), emits live `design-qa-progress`
@@ -47,7 +47,7 @@ pub const FP_QA_RULE_IDS: &[&str] = &[
     "package_no_place_bound",
     "package_pad_no_solder",
     "package_pad_no_paste",
-    // 3. 设计 / Design (8)
+    // 3. 设计 / Design (9)
     "design_cline_acute",
     "design_dangling_cline",
     "design_dangling_via",
@@ -56,10 +56,13 @@ pub const FP_QA_RULE_IDS: &[&str] = &[
     "design_short_cline",
     "design_anti_etch_via",
     "design_invalid_symbol",
-    // 4. 电气 / Electrical (2)
+    "design_antipad_clearance",
+    // 4. 电气 / Electrical (4)
     "electrical_single_net",
     "electrical_single_pin_comp",
-    // 5. 工艺 / Process (10)
+    "electrical_two_pin_same_net",
+    "electrical_same_val_diff_pkg",
+    // 5. 工艺 / Process (13)
     "process_via_kind",
     "process_etch_on_solder",
     "process_check_silk_width",
@@ -70,6 +73,17 @@ pub const FP_QA_RULE_IDS: &[&str] = &[
     "process_text_mirror",
     "process_copper_rate",
     "process_nc_route_path_check",
+    "process_aspect_ratio",
+    "process_copper_trace_cap",
+    "process_annular_ring",
+    // 6. 高速信号 / SI (2)
+    "si_cross_plane",
+    "si_testpoint_stub",
+    // 7. 装配 / DFA (4)
+    "dfa_refdes_proximity",
+    "dfa_board_edge_clear",
+    "dfa_bga_rework_clear",
+    "dfa_wave_solder_clear",
 ];
 
 // =============================================================================
@@ -161,7 +175,7 @@ pub struct DesignQaThresholds {
     /// SILKBOT_ARTWORK
     #[serde(default)]
     pub silk_bot_artwork: String,
-    /// PCB_THICKNESS (0.2MM .. 3.0MM, default 1.6MM)
+    /// PCB_THICKNESS (AUTO or 0.2MM .. 3.0MM, default 1.6MM)
     #[serde(default = "default_pcb_thickness")]
     pub pcb_thickness: String,
     /// OUTER_THICKNESS (0.33OZ .. 4OZ, default 1OZ)
@@ -176,6 +190,75 @@ pub struct DesignQaThresholds {
     /// Safety cap on returned issue rows per rule over IPC
     #[serde(default = "default_max_items")]
     pub max_items: u32,
+    /// Allow metric design units (millimeters with accuracy >= 4) alongside mils >= 2
+    #[serde(default = "default_true")]
+    pub allow_metric_units: bool,
+    /// Maximum distinct through-hole via drill diameters allowed
+    #[serde(default = "default_max_via_types")]
+    pub max_via_types: u32,
+    /// Minimum center-to-center distance (mils) between vias sharing layer span
+    #[serde(default = "default_via_overlap_mil")]
+    pub via_overlap_mil: f64,
+    /// Also flag 90-degree right-angle cline bends (<= 90.5 deg) in addition to acute bends
+    #[serde(default)]
+    pub flag_right_angle: bool,
+    /// Maximum acute trace-to-SMD-pin exit angle threshold (degrees)
+    #[serde(default = "default_line_to_pin_acute_deg")]
+    pub line_to_pin_acute_deg: f64,
+    /// Maximum outer-layer (TOP vs BOTTOM) copper balance ratio difference (0..1)
+    #[serde(default = "default_outer_copper_diff_pct")]
+    pub outer_copper_diff_pct: f64,
+    /// Maximum inner-layer upper/lower half copper balance ratio difference
+    #[serde(default = "default_inner_copper_diff_pct")]
+    pub inner_copper_diff_pct: f64,
+    /// Anti-etch sampling margin added to drill diameter on negative planes (mils)
+    #[serde(default = "default_anti_etch_margin_mil")]
+    pub anti_etch_margin_mil: f64,
+    /// Maximum mechanical plated drill aspect ratio (board thickness / drill diameter)
+    #[serde(default = "default_max_aspect_ratio")]
+    pub max_aspect_ratio: f64,
+    /// Minimum NC route milling slot width (mm)
+    #[serde(default = "default_nc_route_min_width_mm")]
+    pub nc_route_min_width_mm: f64,
+    /// Minimum Etch copper clearance to NCROUTE_PATH milling geometry (mils)
+    #[serde(default = "default_nc_route_copper_clear_mil")]
+    pub nc_route_copper_clear_mil: f64,
+    /// Pipe-separated power/ground net keyword tokens exempted from signal-copper check
+    #[serde(default = "default_power_net_pattern")]
+    pub power_net_pattern: String,
+    /// Pipe-separated non-electrical/mechanical/mark component prefixes exempted from package checks
+    #[serde(default = "default_ignore_comp_pattern")]
+    pub ignore_comp_pattern: String,
+    /// Pipe-separated net prefixes exempted from single-pin net check
+    #[serde(default = "default_ignore_single_net_pattern")]
+    pub ignore_single_net_pattern: String,
+    /// Minimum single-sided plated annular ring width (mils, (pad - drill) / 2)
+    #[serde(default = "default_min_annular_ring_mil")]
+    pub min_annular_ring_mil: f64,
+    /// Minimum negative-plane antipad diameter clearance over drill (mils, antipad - drill)
+    #[serde(default = "default_min_antipad_clear_mil")]
+    pub min_antipad_clear_mil: f64,
+    /// Minimum continuous uncovered span (mils) for cross-plane split check (filters pin/via antipads)
+    #[serde(default = "default_cross_plane_min_mil")]
+    pub cross_plane_min_mil: f64,
+    /// Maximum allowed testpoint via/pad stub trace length (mils)
+    #[serde(default = "default_testpoint_stub_max_mil")]
+    pub testpoint_stub_max_mil: f64,
+    /// Minimum silkscreen text to soldermask opening clearance (mils; 0 = overlap only)
+    #[serde(default = "default_silk_solder_clear_mil")]
+    pub silk_solder_clear_mil: f64,
+    /// For through-hole pins, check silkscreen-to-soldermask only on the soldered (opposite) side
+    #[serde(default = "default_true")]
+    pub silk_soldered_pads_only: bool,
+    /// Minimum component body clearance to board edge & NPTH mounting holes (mm)
+    #[serde(default = "default_dfa_edge_clear_mm")]
+    pub dfa_edge_clear_mm: f64,
+    /// Minimum same-side rework clearance around BGA packages (mm)
+    #[serde(default = "default_dfa_bga_clear_mm")]
+    pub dfa_bga_clear_mm: f64,
+    /// Minimum wave-solder side SMD component clearance to PTH pin pads (mm)
+    #[serde(default = "default_dfa_wave_clear_mm")]
+    pub dfa_wave_clear_mm: f64,
 }
 
 fn default_pcb_thickness() -> String {
@@ -196,6 +279,66 @@ fn default_true() -> bool {
 fn default_max_items() -> u32 {
     500
 }
+fn default_max_via_types() -> u32 {
+    3
+}
+fn default_via_overlap_mil() -> f64 {
+    3.0
+}
+fn default_line_to_pin_acute_deg() -> f64 {
+    50.0
+}
+fn default_outer_copper_diff_pct() -> f64 {
+    0.20
+}
+fn default_inner_copper_diff_pct() -> f64 {
+    0.40
+}
+fn default_anti_etch_margin_mil() -> f64 {
+    6.0
+}
+fn default_max_aspect_ratio() -> f64 {
+    10.0
+}
+fn default_nc_route_min_width_mm() -> f64 {
+    0.8
+}
+fn default_nc_route_copper_clear_mil() -> f64 {
+    10.0
+}
+fn default_power_net_pattern() -> String {
+    "GND|VCC|VDD|VSS|VEE|PWR|POWER|VBUS|VBAT|VTT|VREF|VIN|VOUT|3V3|5V|12V|24V|1V8|1V2|2V5|3P3|5P0|1P8|1P5|1P2|1P0|2P5|AGND|PGND|DGND|AVDD|DVDD|PVDD|SW|BST|PH".to_string()
+}
+fn default_ignore_comp_pattern() -> String {
+    "MARK|FID|FIDUCIAL|MH|HOLE|MTG|TP|TEST|SHIELD|ID|REF|LOGO|MECH".to_string()
+}
+fn default_ignore_single_net_pattern() -> String {
+    "NC|TP|TEST|UNUSED|DUMMY|RSV|RSVD".to_string()
+}
+fn default_min_annular_ring_mil() -> f64 {
+    3.0
+}
+fn default_min_antipad_clear_mil() -> f64 {
+    10.0
+}
+fn default_cross_plane_min_mil() -> f64 {
+    15.0
+}
+fn default_testpoint_stub_max_mil() -> f64 {
+    300.0
+}
+fn default_silk_solder_clear_mil() -> f64 {
+    0.0
+}
+fn default_dfa_edge_clear_mm() -> f64 {
+    2.5
+}
+fn default_dfa_bga_clear_mm() -> f64 {
+    2.5
+}
+fn default_dfa_wave_clear_mm() -> f64 {
+    3.0
+}
 
 impl Default for DesignQaThresholds {
     fn default() -> Self {
@@ -209,14 +352,48 @@ impl Default for DesignQaThresholds {
             silk_min_width_mil: default_silk_min_width(),
             origin_offset_mil: default_origin_offset(),
             max_items: default_max_items(),
+            allow_metric_units: default_true(),
+            max_via_types: default_max_via_types(),
+            via_overlap_mil: default_via_overlap_mil(),
+            flag_right_angle: false,
+            line_to_pin_acute_deg: default_line_to_pin_acute_deg(),
+            outer_copper_diff_pct: default_outer_copper_diff_pct(),
+            inner_copper_diff_pct: default_inner_copper_diff_pct(),
+            anti_etch_margin_mil: default_anti_etch_margin_mil(),
+            max_aspect_ratio: default_max_aspect_ratio(),
+            nc_route_min_width_mm: default_nc_route_min_width_mm(),
+            nc_route_copper_clear_mil: default_nc_route_copper_clear_mil(),
+            power_net_pattern: default_power_net_pattern(),
+            ignore_comp_pattern: default_ignore_comp_pattern(),
+            ignore_single_net_pattern: default_ignore_single_net_pattern(),
+            min_annular_ring_mil: default_min_annular_ring_mil(),
+            min_antipad_clear_mil: default_min_antipad_clear_mil(),
+            cross_plane_min_mil: default_cross_plane_min_mil(),
+            testpoint_stub_max_mil: default_testpoint_stub_max_mil(),
+            silk_solder_clear_mil: default_silk_solder_clear_mil(),
+            silk_soldered_pads_only: default_true(),
+            dfa_edge_clear_mm: default_dfa_edge_clear_mm(),
+            dfa_bga_clear_mm: default_dfa_bga_clear_mm(),
+            dfa_wave_clear_mm: default_dfa_wave_clear_mm(),
         }
     }
 }
 
 impl DesignQaThresholds {
+    #[allow(dead_code)]
     pub fn to_skill_cfg_string(&self) -> String {
+        self.to_skill_cfg_string_with_profile("production")
+    }
+
+    pub fn to_skill_cfg_string_with_profile(&self, profile_id: &str) -> String {
         let clean = |s: &str| s.replace(';', ",").replace('\n', "").replace('\r', "");
+        let prof = if profile_id.trim().is_empty() {
+            "production"
+        } else {
+            profile_id.trim()
+        };
         let pairs = [
+            format!("profileId={}", clean(prof)),
             format!("solderTopArtwork={}", clean(&self.solder_top_artwork)),
             format!("solderBotArtwork={}", clean(&self.solder_bot_artwork)),
             format!("silkTopArtwork={}", clean(&self.silk_top_artwork)),
@@ -226,6 +403,77 @@ impl DesignQaThresholds {
             format!("silkMinWidthMil={:.4}", self.silk_min_width_mil.max(0.1)),
             format!("originOffsetMil={:.4}", self.origin_offset_mil.max(0.1)),
             format!("maxItems={}", self.max_items.clamp(10, 5000)),
+            format!(
+                "allowMetricUnits={}",
+                if self.allow_metric_units { 1 } else { 0 }
+            ),
+            format!("maxViaTypes={}", self.max_via_types.clamp(1, 50)),
+            format!("viaOverlapMil={:.4}", self.via_overlap_mil.max(0.1)),
+            format!(
+                "flagRightAngle={}",
+                if self.flag_right_angle { 1 } else { 0 }
+            ),
+            format!(
+                "lineToPinAcuteDeg={:.2}",
+                self.line_to_pin_acute_deg.clamp(5.0, 89.0)
+            ),
+            format!(
+                "outerCopperDiffPct={:.4}",
+                self.outer_copper_diff_pct.clamp(0.01, 1.0)
+            ),
+            format!(
+                "innerCopperDiffPct={:.4}",
+                self.inner_copper_diff_pct.clamp(0.01, 2.0)
+            ),
+            format!(
+                "antiEtchMarginMil={:.4}",
+                self.anti_etch_margin_mil.max(0.5)
+            ),
+            format!(
+                "maxAspectRatio={:.2}",
+                self.max_aspect_ratio.clamp(1.0, 30.0)
+            ),
+            format!(
+                "ncRouteMinWidthMm={:.4}",
+                self.nc_route_min_width_mm.max(0.1)
+            ),
+            format!(
+                "ncRouteCopperClearMil={:.4}",
+                self.nc_route_copper_clear_mil.max(1.0)
+            ),
+            format!("powerNetPattern={}", clean(&self.power_net_pattern)),
+            format!("ignoreCompPattern={}", clean(&self.ignore_comp_pattern)),
+            format!(
+                "ignoreSingleNetPattern={}",
+                clean(&self.ignore_single_net_pattern)
+            ),
+            format!(
+                "minAnnularRingMil={:.4}",
+                self.min_annular_ring_mil.max(0.5)
+            ),
+            format!(
+                "minAntipadClearMil={:.4}",
+                self.min_antipad_clear_mil.max(1.0)
+            ),
+            format!(
+                "crossPlaneMinMil={:.4}",
+                self.cross_plane_min_mil.max(2.0)
+            ),
+            format!(
+                "testpointStubMaxMil={:.4}",
+                self.testpoint_stub_max_mil.max(5.0)
+            ),
+            format!(
+                "silkSolderClearMil={:.4}",
+                self.silk_solder_clear_mil.max(0.0)
+            ),
+            format!(
+                "silkSolderedPadsOnly={}",
+                if self.silk_soldered_pads_only { 1 } else { 0 }
+            ),
+            format!("dfaEdgeClearMm={:.4}", self.dfa_edge_clear_mm.max(0.2)),
+            format!("dfaBgaClearMm={:.4}", self.dfa_bga_clear_mm.max(0.2)),
+            format!("dfaWaveClearMm={:.4}", self.dfa_wave_clear_mm.max(0.2)),
         ];
         pairs.join(";")
     }
@@ -358,6 +606,8 @@ pub struct DesignQaFocusPayload {
     pub net: Option<String>,
     #[serde(default = "default_true")]
     pub auto_switch_layer: bool,
+    #[serde(default = "default_true")]
+    pub spotlight_dim: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -721,7 +971,12 @@ pub fn run_rules(app: &AppHandle, payload: DesignQaRunPayload) -> CommandResult<
     if thresholds.silk_bot_artwork.trim().is_empty() {
         thresholds.silk_bot_artwork = ctx.recommended_films.silk_bottom.clone();
     }
-    let cfg_str = thresholds.to_skill_cfg_string();
+    let profile_id = if payload.profile_id.trim().is_empty() {
+        "production".to_string()
+    } else {
+        payload.profile_id.trim().to_string()
+    };
+    let cfg_str = thresholds.to_skill_cfg_string_with_profile(&profile_id);
 
     let run_id = uuid::Uuid::new_v4().to_string();
     let total_rules = selected_rules.len();
@@ -850,11 +1105,7 @@ pub fn run_rules(app: &AppHandle, payload: DesignQaRunPayload) -> CommandResult<
         design_name: ctx.design_name,
         design_path: ctx.design_path,
         units: ctx.units,
-        profile_id: if payload.profile_id.trim().is_empty() {
-            "default".to_string()
-        } else {
-            payload.profile_id
-        },
+        profile_id,
         generated_at_ms: now_epoch_ms(),
         total_duration_ms: total_start.elapsed().as_millis() as u64,
         cancelled,
@@ -908,6 +1159,7 @@ pub fn focus_item(
             Value::String(payload.net.unwrap_or_default()),
             Value::Bool(payload.auto_switch_layer),
             Value::String(payload.issue_id.unwrap_or_default()),
+            Value::Bool(payload.spotlight_dim),
         ],
         Some(SKILL_TOOL_NAME),
         false,
@@ -1070,6 +1322,10 @@ fn infer_category(rule_id: &str) -> &'static str {
         "electrical"
     } else if rule_id.starts_with("process_") {
         "process"
+    } else if rule_id.starts_with("si_") {
+        "si"
+    } else if rule_id.starts_with("dfa_") {
+        "dfa"
     } else {
         "other"
     }
@@ -1151,11 +1407,15 @@ fn localized_category(cat: &str, is_zh: bool) -> &'static str {
         ("design", true) => "设计",
         ("electrical", true) => "电气",
         ("process", true) => "工艺",
+        ("si", true) => "高速 SI",
+        ("dfa", true) => "装配 DFA",
         ("general", false) => "General",
         ("package", false) => "Package",
         ("design", false) => "Design",
         ("electrical", false) => "Electrical",
         ("process", false) => "Process",
+        ("si", false) => "Signal Integrity",
+        ("dfa", false) => "Assembly DFA",
         (_, true) => "其他",
         (_, false) => "Other",
     }
@@ -1191,18 +1451,35 @@ fn localized_severity(sev: &str, is_zh: bool) -> &'static str {
     }
 }
 
+fn localized_profile(profile_id: &str, is_zh: bool) -> String {
+    match (profile_id.trim().to_ascii_lowercase().as_str(), is_zh) {
+        ("prototype", true) => "经济打样 (Prototype)".to_string(),
+        ("production", true) => "量产标准 (Production)".to_string(),
+        ("hdi", true) => "高密 HDI (HDI)".to_string(),
+        ("custom", true) => "自定义 (Custom)".to_string(),
+        ("prototype", false) => "Prototype".to_string(),
+        ("production", false) => "Production".to_string(),
+        ("hdi", false) => "HDI".to_string(),
+        ("custom", false) => "Custom".to_string(),
+        (other, _) if !other.is_empty() => other.to_string(),
+        (_, true) => "量产标准 (Production)".to_string(),
+        (_, false) => "Production".to_string(),
+    }
+}
+
 pub fn render_markdown_report(
     report: &DesignQaReport,
     is_zh: bool,
     rule_names: &HashMap<String, String>,
 ) -> String {
     let mut out = String::new();
+    let profile_label = localized_profile(&report.profile_id, is_zh);
     if is_zh {
         out.push_str(&format!("# BoomFlow Design QA 检查报告 — `{}`\n\n", report.design_name));
         out.push_str(&format!("- **板文件路径**：`{}`\n", report.design_path));
         out.push_str(&format!(
-            "- **设计单位**：`{}` | **耗时**：`{} ms`\n",
-            report.units, report.total_duration_ms
+            "- **工艺规范**：`{}` | **设计单位**：`{}` | **耗时**：`{} ms`\n",
+            profile_label, report.units, report.total_duration_ms
         ));
         out.push_str(&format!(
             "- **汇总**：活跃问题：**{}** | 已忽略：**{}** | 错误项：**{}** | 提示项：**{}** | 通过项：**{}** | 异常项：**{}**\n\n",
@@ -1220,8 +1497,8 @@ pub fn render_markdown_report(
         out.push_str(&format!("# BoomFlow Design QA Report — `{}`\n\n", report.design_name));
         out.push_str(&format!("- **Board Path**: `{}`\n", report.design_path));
         out.push_str(&format!(
-            "- **Units**: `{}` | **Duration**: `{} ms`\n",
-            report.units, report.total_duration_ms
+            "- **Profile**: `{}` | **Units**: `{}` | **Duration**: `{} ms`\n",
+            profile_label, report.units, report.total_duration_ms
         ));
         out.push_str(&format!(
             "- **Summary**: Active Issues: **{}** | Waived: **{}** | Fail Rules: **{}** | Warn Rules: **{}** | Pass Rules: **{}** | Error Rules: **{}**\n\n",
@@ -1433,12 +1710,14 @@ pub fn render_html_report(
         ));
     }
 
+    let profile_label = localized_profile(&report.profile_id, is_zh);
     let (lang, heading, sub_line, lbl_active, lbl_waived, lbl_fail, lbl_warn, lbl_pass) = if is_zh {
         (
             "zh-CN",
             format!("BoomFlow Design QA 检查报告 — {}", escape_html(&report.design_name)),
             format!(
-                "文件路径：<code>{}</code> · 单位：<code>{}</code> · 耗时：{} ms",
+                "工艺规范：<code>{}</code> · 文件路径：<code>{}</code> · 单位：<code>{}</code> · 耗时：{} ms",
+                escape_html(&profile_label),
                 escape_html(&report.design_path),
                 escape_html(&report.units),
                 report.total_duration_ms
@@ -1454,7 +1733,8 @@ pub fn render_html_report(
             "en",
             format!("BoomFlow Design QA Report — {}", escape_html(&report.design_name)),
             format!(
-                "Path: <code>{}</code> · Units: <code>{}</code> · Duration: {} ms",
+                "Profile: <code>{}</code> · Path: <code>{}</code> · Units: <code>{}</code> · Duration: {} ms",
+                escape_html(&profile_label),
                 escape_html(&report.design_path),
                 escape_html(&report.units),
                 report.total_duration_ms
@@ -1539,8 +1819,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fp_qa_rule_catalog_has_all_28_rules_with_valid_categories() {
-        assert_eq!(FP_QA_RULE_IDS.len(), 28);
+    fn fp_qa_rule_catalog_has_all_40_rules_with_valid_categories() {
+        assert_eq!(FP_QA_RULE_IDS.len(), 40);
         for id in FP_QA_RULE_IDS {
             assert_ne!(infer_category(id), "other", "unexpected category for {id}");
         }
@@ -1553,13 +1833,55 @@ mod tests {
         cfg.origin_offset_mil = 6.0;
         cfg.silk_top_artwork = "SILK;TOP".to_string();
         cfg.solder_top_artwork = "SMT".to_string();
-        let encoded = cfg.to_skill_cfg_string();
+        cfg.flag_right_angle = true;
+        cfg.max_aspect_ratio = 12.0;
+        let encoded = cfg.to_skill_cfg_string_with_profile("hdi");
+        assert!(encoded.contains("profileId=hdi"));
         assert!(encoded.contains("silkMinWidthMil=4.5000"));
         assert!(encoded.contains("originOffsetMil=6.0000"));
         assert!(encoded.contains("silkTopArtwork=SILK,TOP"));
         assert!(encoded.contains("solderTopArtwork=SMT"));
         assert!(encoded.contains("pcbThickness=1.6MM"));
         assert!(encoded.contains("outerThickness=1OZ"));
+        assert!(encoded.contains("allowMetricUnits=1"));
+        assert!(encoded.contains("maxViaTypes=3"));
+        assert!(encoded.contains("viaOverlapMil=3.0000"));
+        assert!(encoded.contains("flagRightAngle=1"));
+        assert!(encoded.contains("maxAspectRatio=12.00"));
+        assert!(encoded.contains("ncRouteMinWidthMm=0.8000"));
+        assert!(encoded.contains("ncRouteCopperClearMil=10.0000"));
+        assert!(encoded.contains("powerNetPattern=GND|VCC|"));
+        assert!(encoded.contains("ignoreCompPattern=MARK|FID|"));
+        assert!(encoded.contains("ignoreSingleNetPattern=NC|TP|"));
+        assert!(encoded.contains("minAnnularRingMil=3.0000"));
+        assert!(encoded.contains("minAntipadClearMil=10.0000"));
+        assert!(encoded.contains("crossPlaneMinMil=15.0000"));
+        assert!(encoded.contains("testpointStubMaxMil=300.0000"));
+        assert!(encoded.contains("silkSolderedPadsOnly=1"));
+        assert!(encoded.contains("dfaEdgeClearMm=2.5000"));
+        assert!(encoded.contains("dfaBgaClearMm=2.5000"));
+        assert!(encoded.contains("dfaWaveClearMm=3.0000"));
+    }
+
+    #[test]
+    fn thresholds_deserialize_legacy_json_with_defaults() {
+        let legacy = r#"{"silkMinWidthMil": 4.0, "originOffsetMil": 5.0}"#;
+        let parsed: DesignQaThresholds = serde_json::from_str(legacy).expect("legacy json");
+        assert_eq!(parsed.pcb_thickness, "1.6MM");
+        assert_eq!(parsed.outer_thickness, "1OZ");
+        assert!(parsed.allow_metric_units);
+        assert_eq!(parsed.max_via_types, 3);
+        assert!((parsed.via_overlap_mil - 3.0).abs() < 1e-6);
+        assert!(!parsed.flag_right_angle);
+        assert!((parsed.max_aspect_ratio - 10.0).abs() < 1e-6);
+        assert!((parsed.min_annular_ring_mil - 3.0).abs() < 1e-6);
+        assert!((parsed.min_antipad_clear_mil - 10.0).abs() < 1e-6);
+        assert!((parsed.cross_plane_min_mil - 15.0).abs() < 1e-6);
+        assert!((parsed.testpoint_stub_max_mil - 300.0).abs() < 1e-6);
+        assert!(parsed.silk_soldered_pads_only);
+        assert!((parsed.dfa_edge_clear_mm - 2.5).abs() < 1e-6);
+        assert!(parsed.power_net_pattern.contains("VBUS"));
+        assert!(parsed.ignore_comp_pattern.contains("FIDUCIAL"));
     }
 
     #[test]

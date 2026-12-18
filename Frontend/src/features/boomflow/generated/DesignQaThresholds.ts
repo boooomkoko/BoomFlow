@@ -18,7 +18,7 @@ silkTopArtwork: string,
  */
 silkBotArtwork: string, 
 /**
- * PCB_THICKNESS (0.2MM .. 3.0MM, default 1.6MM)
+ * PCB_THICKNESS (AUTO or 0.2MM .. 3.0MM, default 1.6MM)
  */
 pcbThickness: string, 
 /**
@@ -36,4 +36,96 @@ originOffsetMil: number,
 /**
  * Safety cap on returned issue rows per rule over IPC
  */
-maxItems: number, };
+maxItems: number, 
+/**
+ * Allow metric design units (millimeters with accuracy >= 4) alongside mils >= 2
+ */
+allowMetricUnits: boolean, 
+/**
+ * Maximum distinct through-hole via drill diameters allowed
+ */
+maxViaTypes: number, 
+/**
+ * Minimum center-to-center distance (mils) between vias sharing layer span
+ */
+viaOverlapMil: number, 
+/**
+ * Also flag 90-degree right-angle cline bends (<= 90.5 deg) in addition to acute bends
+ */
+flagRightAngle: boolean, 
+/**
+ * Maximum acute trace-to-SMD-pin exit angle threshold (degrees)
+ */
+lineToPinAcuteDeg: number, 
+/**
+ * Maximum outer-layer (TOP vs BOTTOM) copper balance ratio difference (0..1)
+ */
+outerCopperDiffPct: number, 
+/**
+ * Maximum inner-layer upper/lower half copper balance ratio difference
+ */
+innerCopperDiffPct: number, 
+/**
+ * Anti-etch sampling margin added to drill diameter on negative planes (mils)
+ */
+antiEtchMarginMil: number, 
+/**
+ * Maximum mechanical plated drill aspect ratio (board thickness / drill diameter)
+ */
+maxAspectRatio: number, 
+/**
+ * Minimum NC route milling slot width (mm)
+ */
+ncRouteMinWidthMm: number, 
+/**
+ * Minimum Etch copper clearance to NCROUTE_PATH milling geometry (mils)
+ */
+ncRouteCopperClearMil: number, 
+/**
+ * Pipe-separated power/ground net keyword tokens exempted from signal-copper check
+ */
+powerNetPattern: string, 
+/**
+ * Pipe-separated non-electrical/mechanical/mark component prefixes exempted from package checks
+ */
+ignoreCompPattern: string, 
+/**
+ * Pipe-separated net prefixes exempted from single-pin net check
+ */
+ignoreSingleNetPattern: string, 
+/**
+ * Minimum single-sided plated annular ring width (mils, (pad - drill) / 2)
+ */
+minAnnularRingMil: number, 
+/**
+ * Minimum negative-plane antipad diameter clearance over drill (mils, antipad - drill)
+ */
+minAntipadClearMil: number, 
+/**
+ * Minimum continuous uncovered span (mils) for cross-plane split check (filters pin/via antipads)
+ */
+crossPlaneMinMil: number, 
+/**
+ * Maximum allowed testpoint via/pad stub trace length (mils)
+ */
+testpointStubMaxMil: number, 
+/**
+ * Minimum silkscreen text to soldermask opening clearance (mils; 0 = overlap only)
+ */
+silkSolderClearMil: number, 
+/**
+ * For through-hole pins, check silkscreen-to-soldermask only on the soldered (opposite) side
+ */
+silkSolderedPadsOnly: boolean, 
+/**
+ * Minimum component body clearance to board edge & NPTH mounting holes (mm)
+ */
+dfaEdgeClearMm: number, 
+/**
+ * Minimum same-side rework clearance around BGA packages (mm)
+ */
+dfaBgaClearMm: number, 
+/**
+ * Minimum wave-solder side SMD component clearance to PTH pin pads (mm)
+ */
+dfaWaveClearMm: number, };

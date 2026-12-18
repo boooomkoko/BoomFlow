@@ -27,6 +27,8 @@ const DRILL_SENTINEL_POLL_MS: u64 = 150;
 const DRILL_SENTINEL_TIMEOUT_SECS: u64 = 90;
 const MAX_LOG_READ_BYTES: usize = 128 * 1024;
 const MAX_DIAGNOSTICS_PER_LOG: usize = 40;
+/// Maximum allowed modified-time spread across Gerber & Drill files (EDA365 5-min anti-stale guard)
+const CAM_TIMESTAMP_MAX_SPAN_SECS: u64 = 300;
 
 // =============================================================================
 // Public Serde Models (camelCase — 1:1 with Frontend/src/features/boomflow/types.ts)
@@ -3228,6 +3230,7 @@ fn verify_file_list(
     let mut has_soldermask = false;
     let mut has_drill = false;
     let mut has_route = false;
+    let mut cam_mtimes: Vec<(u64, String)> = Vec::new();
 
     for path in raw_files {
         let Some(name) = path.file_name().and_then(|s| s.to_str()).map(str::to_string) else {
@@ -3246,7 +3249,13 @@ fn verify_file_list(
             .strip_prefix(output_root)
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_else(|_| name.clone());
-        let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let meta = fs::metadata(&path).ok();
+        let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let mtime_secs = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
         let (category, layer_role) = classify_output_file(&name, &rel);
 
         let is_empty_warning = size_bytes == 0
@@ -3265,6 +3274,11 @@ fn verify_file_list(
         let low = name.to_ascii_lowercase();
         let in_raw_art = rel.to_ascii_lowercase().contains("/raw_art/");
         if !in_raw_art {
+            if matches!(category.as_str(), "cam" | "drill") {
+                if let Some(secs) = mtime_secs {
+                    cam_mtimes.push((secs, name.clone()));
+                }
+            }
             let first_copper = context
                 .copper_layers
                 .first()
@@ -3391,9 +3405,33 @@ fn verify_file_list(
                 log_path: None,
             });
         }
+        if let Some(ts_diag) = check_cam_timestamp_span(&cam_mtimes) {
+            diags.push(ts_diag);
+        }
     }
 
     (items, diags)
+}
+
+fn check_cam_timestamp_span(cam_mtimes: &[(u64, String)]) -> Option<QuickExportDiagnostic> {
+    if cam_mtimes.len() < 2 {
+        return None;
+    }
+    let (min_ts, oldest_name) = cam_mtimes.iter().min_by_key(|(ts, _)| *ts)?;
+    let (max_ts, newest_name) = cam_mtimes.iter().max_by_key(|(ts, _)| *ts)?;
+    let span = max_ts.saturating_sub(*min_ts);
+    if span > CAM_TIMESTAMP_MAX_SPAN_SECS {
+        return Some(QuickExportDiagnostic {
+            severity: "warning".to_string(),
+            source: "verifier".to_string(),
+            step_key: Some("verify".to_string()),
+            message: format!(
+                "Gerber/Drill output timestamps span {span}s (> {CAM_TIMESTAMP_MAX_SPAN_SECS}s / 5 min): oldest '{oldest_name}' vs newest '{newest_name}'. Check for stale leftover files from an earlier export."
+            ),
+            log_path: None,
+        });
+    }
+    None
 }
 
 fn classify_output_file(name: &str, rel_path: &str) -> (String, String) {
@@ -4239,5 +4277,27 @@ SUMMARY:
         assert_eq!(step_status_from_counts(3, 0), "warning");
         assert_eq!(step_status_from_counts(1, 4), "error");
         assert_eq!(step_status_from_counts(0, 1), "error");
+    }
+
+    #[test]
+    fn test_cam_timestamp_consistency_guard() {
+        let ok_batch = vec![
+            (1_700_000_000, "Board.GTL".to_string()),
+            (1_700_000_045, "Board.GBL".to_string()),
+            (1_700_000_299, "Board.DRL".to_string()),
+        ];
+        assert!(check_cam_timestamp_span(&ok_batch).is_none());
+
+        let stale_batch = vec![
+            (1_700_000_000, "Board.GTL".to_string()),
+            (1_700_000_420, "Board.DRL".to_string()),
+        ];
+        let diag = check_cam_timestamp_span(&stale_batch).expect("stale timestamp warning");
+        assert_eq!(diag.severity, "warning");
+        assert_eq!(diag.source, "verifier");
+        assert_eq!(diag.step_key.as_deref(), Some("verify"));
+        assert!(diag.message.contains("420s"));
+        assert!(diag.message.contains("Board.GTL"));
+        assert!(diag.message.contains("Board.DRL"));
     }
 }

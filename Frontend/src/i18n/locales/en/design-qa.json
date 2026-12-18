@@ -1,6 +1,6 @@
 {
   "title": "PCB Design QA",
-  "subtitle": "Full 28-rule QA engine (General / Package / Design / Electrical / Process) · Exact layer focus · Report export",
+  "subtitle": "Full 40-rule QA engine (General / Package / Design / Electrical / Process / SI / DFA) · Process profiles · Exact layer focus · Report export",
   "bridgeNotAvailable": "Allegro bridge is offline. Load BoomFlow Bridge in Allegro and refresh.",
   "loadingContext": "Reading Allegro board context and Artwork films...",
   "noDesignLoaded": "No Allegro PCB design is open",
@@ -27,6 +27,44 @@
   "refLinksBottom": "BOT",
   "refLinksBoth": "Both",
   "autoSwitchLayer": "Auto-switch layer",
+  "spotlightDim": "Spotlight dim",
+  "spotlightDimHint": "Dim non-highlighted background with native Allegro Shadow Mode on focus without drawing marker boxes",
+  "viewOptionsMenu": "View",
+  "viewFocusGroup": "Focus Display",
+  "expandWidth": "Wide",
+  "collapseWidth": "Compact",
+  "expandWidthTitle": "Expand to wide split workbench",
+  "collapseWidthTitle": "Restore 400px compact sidebar width",
+  "expandingWorkbench": "Expanding wide workbench...",
+  "collapsingWorkbench": "Collapsing to compact sidebar...",
+  "tabs": {
+    "rules": "Rules",
+    "issues": "Issues",
+    "backToRules": "Back to Rules"
+  },
+  "profiles": {
+    "label": "Profile",
+    "prototype": {
+      "name": "Prototype",
+      "short": "Proto",
+      "desc": "Relaxed thresholds for quick-turn prototypes: 3.5 mil 1OZ trace, 3 mil ring, 10 mil origin offset, <= 4 TH vias, AR <= 10:1."
+    },
+    "production": {
+      "name": "Production",
+      "short": "Prod",
+      "desc": "Modern Tier-1/JLCPCB mass-production defaults: 3.5 mil 1OZ trace, 4 mil silk, 3 mil ring, <= 3 TH vias, AR <= 10:1, 2.5 mm edge/BGA."
+    },
+    "hdi": {
+      "name": "High-Density HDI",
+      "short": "HDI",
+      "desc": "High-density & high-speed rules: 3.0 mil 1OZ trace, 2.5 mil ring, 3 mil origin, flags 90° bends, <= 100 mil stub, AR <= 12:1."
+    },
+    "custom": {
+      "name": "Custom",
+      "short": "Custom",
+      "desc": "One or more thresholds customized manually."
+    }
+  },
   "header": {
     "layers": "{{count}}L",
     "unitAccuracy": "{{units}}({{accuracy}})",
@@ -61,13 +99,39 @@
   "metrics": {
     "viaDrills": "Via Drills",
     "viaDrillTypes": " ({{count}})",
+    "viaThroughTypes": "TH {{count}}",
+    "viaBbTypes": "BB {{count}}",
+    "viaLimit": "Limit {{limit}}",
     "drcBreakdown": "DRC Breakdown",
     "topRate": "TOP",
     "bottomRate": "BOT",
     "outerDiff": "Outer Δ",
     "innerUpper": "Inner A",
     "innerLower": "Inner B",
-    "innerDiff": "Inner Δ"
+    "innerDiff": "Inner Δ",
+    "areaSource": "Area",
+    "aspectBoardThk": "Board",
+    "aspectMinDrill": "Min Drill",
+    "aspectWorstRatio": "Worst AR",
+    "aspectLimit": "Limit",
+    "aspectSourceAuto": "Stackup",
+    "aspectSourceCfg": "Config",
+    "copperWeight": "Outer Cu",
+    "copperMinCap": "Min Cap",
+    "copperMinFound": "Min Found",
+    "ringMinLimit": "Min Ring",
+    "ringWorst": "Worst",
+    "checkedPadstacks": "{{count}} padstack(s)",
+    "negativePlanes": "{{count}} neg plane(s)",
+    "antipadLimit": "Min Clear",
+    "antipadWorst": "Worst",
+    "refPlanes": "Ref Planes",
+    "crossPlaneMin": "Min Span",
+    "checkedSegs": "{{count}} segs",
+    "stubLimit": "Max Stub",
+    "checkedTestpoints": "{{count}} TP(s)",
+    "detectedBgas": "{{count}} BGA(s)",
+    "bgaClearLimit": "Rework Clear"
   },
   "categories": {
     "all": "All",
@@ -76,6 +140,8 @@
     "design": "Design",
     "electrical": "Electrical",
     "process": "Process",
+    "si": "Signal Integrity",
+    "dfa": "Assembly DFA",
     "waived": "Waived"
   },
   "status": {
@@ -121,15 +187,46 @@
   },
   "config": {
     "title": "QA Parameters & Artwork Films",
-    "subtitle": "Default.dfx · {{design}}",
+    "subtitle": "Process Profile & Thresholds · {{design}}",
     "tabParams": "QA Params",
     "tabArtwork": "Artwork Films",
     "tabWaivers": "Board Waivers ({{count}})",
+    "sectionProfile": "Process Profile Preset",
+    "sectionFab": "Fabrication & Process Capability",
+    "sectionRouting": "Routing, Via & Silkscreen Thresholds",
+    "sectionSiDfa": "Signal Integrity & Assembly DFA Thresholds",
+    "sectionPatterns": "Exemption Patterns (| separated)",
     "silkMinWidthMil": "Min Silkscreen Width (mils)",
     "originOffsetMil": "Max Origin-to-Center Offset (mils)",
     "pcbThickness": "PCB Thickness",
+    "pcbThicknessAuto": "Auto (Allegro Cross-Section)",
+    "pcbThicknessHint": "At {{ratio}}:1 aspect ratio, min plated drill >= {{minDrillMm}} mm ({{minDrillMil}} mil)",
     "outerThickness": "Outer Copper Weight",
+    "outerThicknessHint": "Min outer etch width capability for active profile: >= {{minMil}} mil ({{minMm}} mm)",
     "maxItems": "Max Returned Items per Rule",
+    "allowMetricUnits": "Allow metric units (mm, accuracy >= 4)",
+    "flagRightAngle": "Also flag 90° right-angle cline bends (HDI)",
+    "maxViaTypes": "Max Through-Hole Via Drill Types",
+    "viaOverlapMil": "Via Overlap / Near-Overlap Distance (mils)",
+    "lineToPinAcuteDeg": "Line-to-Pin Acute Angle Limit (°)",
+    "antiEtchMarginMil": "Negative Plane Anti-Etch Margin (mils)",
+    "outerCopperDiffPct": "Max Outer Copper Ratio Diff (0.01–1.0)",
+    "innerCopperDiffPct": "Max Inner Copper Ratio Diff",
+    "maxAspectRatio": "Max Plated Drill Aspect Ratio (Board / Drill)",
+    "ncRouteMinWidthMm": "Min NC Milling Slot Width (mm)",
+    "ncRouteCopperClearMil": "Min Copper Clearance to NC Slot (mils)",
+    "minAnnularRingMil": "Min Plated Annular Ring Width (mils)",
+    "minAntipadClearMil": "Min Negative-Plane AntiPad Clearance (mils)",
+    "silkSolderClearMil": "Min Silkscreen-to-Soldermask Clearance (mils, 0=overlap)",
+    "silkSolderedPadsOnly": "Check PTH pins on soldered side only for silkscreen clearance",
+    "crossPlaneMinMil": "Min Unreferenced Cross-Plane Span (mils)",
+    "testpointStubMaxMil": "Max Testpoint Stub Length (mils)",
+    "dfaEdgeClearMm": "Min Component Clearance to Board Edge & NPTH Holes (mm)",
+    "dfaBgaClearMm": "Min Same-Side BGA Rework Clearance (mm)",
+    "dfaWaveClearMm": "Min Wave-Solder Side SMD to PTH Pin Clearance (mm)",
+    "powerNetPattern": "Power / Ground Net Keywords (Copper Check)",
+    "ignoreCompPattern": "Non-Electrical / Fiducial / Mech Prefix Exemptions",
+    "ignoreSingleNetPattern": "Single-Pin Net Prefix Exemptions",
     "solderTopArtwork": "Artwork SolderMask Top",
     "solderBotArtwork": "Artwork SolderMask Bottom",
     "silkTopArtwork": "Artwork SilkScreen Top",
@@ -139,7 +236,7 @@
     "filmLayerCount": "{{name}} ({{count}})",
     "noWaivers": "No waivers saved for this board.",
     "clearAllWaivers": "Clear Board Waivers",
-    "resetDefaults": "Reset Defaults"
+    "resetDefaults": "Reset Profile Defaults"
   },
   "issueMessages": {
     "notANet": "Not a Net",
@@ -153,6 +250,7 @@
     "skillRuntimeError": "SKILL runtime error in {{rule}}: {{detail}}",
     "titles": {
       "designUnit": "Unit={{unit}}, Accuracy={{accuracy}} (requires mils & accuracy >= 2)",
+      "designUnitMetric": "Unit={{unit}}, Accuracy={{accuracy}} (requires mils >= 2 or mm >= 4)",
       "drc": "DRC: {{name}}",
       "component": "Component: {{comp}}",
       "compOrigin": "Component: {{comp}}  Offset: {{offset}}",
@@ -164,14 +262,31 @@
       "package": "Package: {{pkg}}",
       "viaKind": "VIA: {{name}}  Drill: {{drill}} (×{{count}})",
       "width": "Width: {{width}}",
-      "copperNoRki": "ROUTE KEEPIN/ALL not found",
+      "copperNoRki": "Board outline / ROUTE KEEPIN/ALL not found",
       "copperBadArea": "Cannot get copper area info",
-      "copperOuter": "Outer copper ratio diff {{diff}} > 0.20 (TOP={{top}}, BOT={{bot}})",
-      "copperInner": "Inner copper ratio diff {{diff}} > 0.40 (L2-L{{upperEnd}}={{upperRate}}, L{{lowerStart}}-L{{lowerEnd}}={{lowerRate}})",
-      "ncRoute": "Confirm NC Route Path geometry"
+      "copperOuter": "Outer copper ratio diff {{diff}} > {{limit}} (TOP={{top}}, BOT={{bot}})",
+      "copperInner": "Inner copper ratio diff {{diff}} > {{limit}} (L2-L{{upperEnd}}={{upperRate}}, L{{lowerStart}}-L{{lowerEnd}}={{lowerRate}})",
+      "ncRoute": "Confirm NC Route Path geometry",
+      "ncRouteWidth": "NC slot width {{width}} mm < {{min}} mm",
+      "ncRouteCopper": "Copper < {{clear}} mil from NC slot ({{layer}})",
+      "aspectRatio": "Aspect Ratio {{ratio}}:1 > {{limit}}:1 (Drill {{drill}} mm)",
+      "copperTraceCap": "Outer trace {{width}} mil < {{min}} mil ({{oz}})",
+      "antipadClearance": "AntiPad {{pad}}: {{clear}} mil < {{min}} mil ({{layer}})",
+      "twoPinSameNet": "2-Pin Short: {{comp}} -> {{net}}",
+      "sameValDiffPkg": "Same Value Diff Pkg: {{prefix}} {{val}} ({{pkg}} vs {{majority}})",
+      "annularRing": "Annular Ring {{ring}} mil < {{min}} mil ({{pad}})",
+      "crossPlaneSplit": "Cross Plane Split: {{net}} ({{planeA}} / {{planeB}})",
+      "crossPlaneGap": "Cross Plane Gap: {{net}} ({{span}} mil)",
+      "testpointStub": "Testpoint Stub {{len}} mil > {{limit}} mil ({{net}})",
+      "refdesProximity": "RefDes '{{ref}}' closer to {{neighbor}}",
+      "boardEdgeClear": "Board Edge: {{comp}} ({{dist}} mm < {{limit}} mm)",
+      "mountingHoleClear": "Mounting Hole: {{comp}} ({{dist}} mm < {{limit}} mm)",
+      "bgaReworkClear": "BGA Rework: {{bga}} -> {{comp}} ({{dist}} mm < {{limit}} mm)",
+      "waveSolderClear": "Wave Solder: {{smd}} -> {{pth}} ({{dist}} mm < {{limit}} mm)"
     },
     "details": {
       "designUnit": "Current unit is {{unit}}, accuracy is {{accuracy}}. Expected unit='mils' with accuracy > 1.",
+      "designUnitMetric": "Current unit is {{unit}}, accuracy is {{accuracy}}. Expected mils (accuracy >= 2) or mm (accuracy >= 4).",
       "checkDrc": "DRC violation: {{name}} on {{layer}}.",
       "noRefdes": "Component {{comp}} has no attached REF DES/SILKSCREEN_TOP or BOTTOM text.",
       "symbolOrient": "Component {{comp}} origin ({{x}}, {{y}}) is outside symbol bounding box.",
@@ -184,12 +299,14 @@
       "danglingVia": "Dangling via {{via}} (Net: {{net}}, {{reason}}).",
       "dupShape": "Copper shape on {{layer}} assigned to non-power net {{net}}.",
       "viaOverlap": "Overlapping vias at identical coordinate on net {{net}}.",
+      "viaOverlapNear": "Near-overlapping vias on net {{net}} (center dist {{dist}} mil < {{limit}} mil).",
+      "viaOverlapCrossNet": "Near-overlapping vias across nets {{net1}} / {{net2}} (center dist {{dist}} mil < {{limit}} mil).",
       "shortCline": "Short cline segment (len={{len}}, width/20={{min}}..width/2={{max}}) on {{layer}}.",
       "antiEtchVia": "Negative plane thermal/drill crosses anti-etch boundary on {{layer}}.",
       "invalidSymbol": "Unassigned symbol instance '{{pkg}}' matches a component package but lacks RefDes.",
       "singleNet": "Single-pin net {{net}} connected only to {{pin}}.",
       "singlePinComp": "Multi-pin component {{comp}} ({{pins}} pins) has only 1 non-dummy net pin connected.",
-      "viaKind": "Design has {{kinds}} distinct via drill diameters (> 2). Padstack {{pad}} drill={{drill}}, count={{count}}.",
+      "viaKind": "Design has {{kinds}} distinct through-hole via drill diameters (> {{limit}}). Padstack {{pad}} drill={{drill}}, count={{count}}.",
       "etchOnSolderPinVia": "Pin/Via exposed by soldermask opening on {{side}} (Net: {{net}}).",
       "etchOnSolderEtch": "Etch copper intersects soldermask opening on {{side}} (Net: {{net}}).",
       "silkWidthLine": "Silkscreen line width {{val}} < min {{min}} on {{layer}}.",
@@ -197,21 +314,38 @@
       "silkWidthText": "Silkscreen text '{{text}}' photoWidth {{val}} < min {{min}} on {{layer}}.",
       "textDirection": "Silkscreen text '{{text}}' rotation={{angle}}° ({{mirror}}) on {{layer}}.",
       "refdesNoSameLayer": "RefDes '{{ref}}' on {{layer}} mismatches symbol side/mirror.",
-      "lineToPinAcute": "Acute trace exit (< 50°) at SMD pin {{pin}} (Net: {{net}}).",
+      "lineToPinAcute": "Acute trace exit (< {{deg}}°) at SMD pin {{pin}} (Net: {{net}}).",
       "textToSolderMask": "Silkscreen text '{{text}}' overlaps soldermask opening ({{layer}}).",
+      "textToSolderMaskClear": "Silkscreen text '{{text}}' violates {{clear}} mil clearance to soldermask opening ({{layer}}).",
       "textMirrorTop": "TOP silkscreen text '{{text}}' is mirrored ({{layer}}).",
       "textMirrorBottom": "BOTTOM silkscreen text '{{text}}' is NOT mirrored ({{layer}}).",
-      "copperNoRki": "Cannot find ROUTE KEEPIN/ALL shape to compute board area.",
-      "copperBadArea": "Invalid ROUTE KEEPIN/ALL area.",
-      "copperOuter": "Outer layer copper ratio difference exceeds 0.2 (Top={{top}}, Bottom={{bot}}).",
-      "copperInner": "Inner layer copper ratio difference exceeds 0.4 (L2-L{{upperEnd}}={{upperRate}}, L{{lowerStart}}-L{{lowerEnd}}={{lowerRate}}).",
-      "ncRoute": "NCROUTE_PATH line/shape found on BOARD GEOMETRY/NCROUTE_PATH; confirm milling geometry."
+      "copperNoRki": "Cannot find ROUTE KEEPIN/ALL, DESIGN_OUTLINE, or OUTLINE shape to compute board area.",
+      "copperBadArea": "Invalid board area geometry for copper balance calculation.",
+      "copperOuter": "Outer layer copper ratio difference exceeds {{limit}} (Top={{top}}, Bottom={{bot}}).",
+      "copperInner": "Inner layer copper ratio difference exceeds {{limit}} (L2-L{{upperEnd}}={{upperRate}}, L{{lowerStart}}-L{{lowerEnd}}={{lowerRate}}).",
+      "ncRoute": "NCROUTE_PATH line/shape found on BOARD GEOMETRY/NCROUTE_PATH; confirm milling geometry.",
+      "ncRouteWidth": "NCROUTE_PATH slot width {{width}} mm is narrower than min {{min}} mm milling cutter.",
+      "ncRouteCopper": "Etch copper on {{layer}} (Net: {{net}}) is within {{clear}} mil of BOARD GEOMETRY/NCROUTE_PATH.",
+      "aspectRatio": "Plated drill {{pad}} diameter {{drill}} mm ({{drillMil}} mil) on {{board}} mm board gives aspect ratio {{ratio}}:1 > {{limit}}:1.",
+      "copperTraceCap": "Outer etch cline width {{width}} mil ({{widthMm}} mm) on {{layer}} is below {{min}} mil capability for {{oz}} copper (Net: {{net}}).",
+      "antipadClearance": "Negative plane {{layer}} antipad clearance {{clear}} mil (radial {{radial}} mil) on padstack {{pad}} is below {{min}} mil (Net: {{net}}).",
+      "twoPinSameNet": "2-pin component {{comp}} ({{pkg}}) has both electrical pins connected to the same net {{net}}.",
+      "sameValDiffPkg": "Value '{{val}}' ({{prefix}}) uses minority package {{pkg}} (×{{count}}: {{refs}}) vs majority {{majority}} (×{{majCount}}).",
+      "annularRing": "Padstack {{pad}} on {{layer}} has annular ring {{ring}} mil (pad {{padMil}} mil / drill {{drillMil}} mil) < {{min}} mil (Net: {{net}}).",
+      "crossPlaneSplit": "Trace on {{layer}} (Net: {{net}}) crosses reference plane split on {{planeLayer}} ({{planeA}} -> {{planeB}}).",
+      "crossPlaneGap": "Trace on {{layer}} (Net: {{net}}) runs {{span}} mil (>= {{min}} mil) without adjacent reference plane on {{planeLayer}}.",
+      "testpointStub": "Testpoint {{tp}} (Net: {{net}}) on {{layer}} has dead-end stub length {{len}} mil (> {{limit}} mil).",
+      "refdesProximity": "{{side}} RefDes '{{ref}}' is closer to neighbor {{neighbor}} ({{nbrDist}} mil) than its own component ({{ownDist}} mil).",
+      "boardEdgeClear": "{{side}} component {{comp}} is {{dist}} mm from board edge (< {{limit}} mm assembly clearance).",
+      "mountingHoleClear": "{{side}} component {{comp}} is {{dist}} mm from NPTH mounting hole {{hole}} (< {{limit}} mm).",
+      "bgaReworkClear": "Same-side {{side}} component {{comp}} is {{dist}} mm from BGA {{bga}} (< {{limit}} mm rework clearance).",
+      "waveSolderClear": "Wave-side {{side}} SMD {{smd}} is {{dist}} mm from PTH pin {{pth}} (< {{limit}} mm wave solder clearance)."
     }
   },
   "rules": {
     "general_design_unit": {
       "name": "Design Unit & Accuracy",
-      "desc": "Verify design unit is mils with decimal accuracy > 1."
+      "desc": "Verify design unit precision (mils >= 2, or metric mm >= 4 when enabled)."
     },
     "general_check_drc": {
       "name": "DRC Check",
@@ -227,7 +361,7 @@
     },
     "package_comp_origin": {
       "name": "Origin vs Center Offset",
-      "desc": "Compare origin and body-center coordinates against ORIGIN_OFFSET."
+      "desc": "Compare symbol origin and in-memory body center against ORIGIN_OFFSET (exempts fiducial/mech parts)."
     },
     "package_no_place_bound": {
       "name": "Missing Place Bound",
@@ -243,7 +377,7 @@
     },
     "design_cline_acute": {
       "name": "Acute / Right Cline Angle",
-      "desc": "Detect consecutive linear cline segments with vertex angle in (1°, 89°]."
+      "desc": "Detect consecutive linear cline segments with acute bends (1°–89°; optionally flags 90° bends in HDI)."
     },
     "design_dangling_cline": {
       "name": "Dangling Line",
@@ -258,8 +392,8 @@
       "desc": "Detect Etch shapes on non-power/ground nets whose pins/vias already have > 1 path."
     },
     "design_via_overlap": {
-      "name": "Overlapping Vias",
-      "desc": "Detect distinct vias on the same net with identical XY coordinates."
+      "name": "Overlapping / Near Vias",
+      "desc": "Detect same-net or cross-net vias with overlapping drill spans closer than the configured threshold."
     },
     "design_short_cline": {
       "name": "Short Cline Segment",
@@ -267,7 +401,7 @@
     },
     "design_anti_etch_via": {
       "name": "Negative Plane Anti-Etch",
-      "desc": "Sample 8 points on (drill + 6 mil) circle around pins/vias connected to negative plane shapes."
+      "desc": "Sample 8 points on (drill + configurable margin) circle around pins/vias on negative planes."
     },
     "design_invalid_symbol": {
       "name": "Unassigned Symbol",
@@ -275,15 +409,15 @@
     },
     "electrical_single_net": {
       "name": "Single-Pin Net",
-      "desc": "Detect nets connected to 1 or fewer pins."
+      "desc": "Detect nets connected to 1 or fewer pins (exempts NO_RAT and NC/TP/TEST prefixes)."
     },
     "electrical_single_pin_comp": {
       "name": "Single-Net Multi-Pin Comp",
       "desc": "Detect multi-pin symbols with only 1 pin connected to a non-dummy net."
     },
     "process_via_kind": {
-      "name": "Via Drill Types > 2",
-      "desc": "Count distinct via drill diameters across the design and report if > 2."
+      "name": "Through-Hole Via Drill Types",
+      "desc": "Count distinct through-hole and blind/buried via drill diameters separately; fail when through-hole exceeds limit."
     },
     "process_etch_on_solder": {
       "name": "Etch on Soldermask",
@@ -303,11 +437,11 @@
     },
     "process_line_to_pin_acute": {
       "name": "Line-to-Pin Acute Angle",
-      "desc": "Boolean-OR SMD pin and connected cline polygon and check for vertex angles in (1°, 50°)."
+      "desc": "Boolean-OR SMD pin and connected cline polygon and check for acute vertex angles below threshold (default 50°)."
     },
     "process_text_to_solder_mask": {
       "name": "Text on Soldermask",
-      "desc": "Check tight glyph bounding boxes of silkscreen artwork text overlapping soldermask artwork."
+      "desc": "Exact polygon intersection of silkscreen text against soldermask artwork with Soldered-Pads-Only PTH filtering and configurable clearance (0.2 mil tolerance)."
     },
     "process_text_mirror": {
       "name": "Text Mirror Error",
@@ -315,11 +449,59 @@
     },
     "process_copper_rate": {
       "name": "Copper Balance Rate",
-      "desc": "Compute outer (>0.2) and upper/lower inner (>0.4) copper area ratio balance vs ROUTE KEEPIN/ALL."
+      "desc": "Compute outer and upper/lower inner copper ratio balance vs ROUTE KEEPIN/ALL (falls back to DESIGN_OUTLINE/OUTLINE)."
     },
     "process_nc_route_path_check": {
       "name": "NC Route Path Check",
-      "desc": "List lines and shapes on BOARD GEOMETRY/NCROUTE_PATH for manual confirmation."
+      "desc": "Verify NCROUTE_PATH slot width (>= 0.8 mm) and copper clearance (>= 12 mil), plus manual review prompt."
+    },
+    "process_aspect_ratio": {
+      "name": "Drill Aspect Ratio",
+      "desc": "Check plated mechanical drill aspect ratio (board thickness / drill diameter) against the profile limit."
+    },
+    "process_copper_trace_cap": {
+      "name": "Outer Copper Trace Capability",
+      "desc": "Check TOP/BOTTOM etch trace widths against fab capability for the configured outer copper weight and profile."
+    },
+    "design_antipad_clearance": {
+      "name": "Negative-Plane AntiPad Clearance",
+      "desc": "Check antipad-to-drill diameter clearance on negative plane layers to prevent plane shorts."
+    },
+    "electrical_two_pin_same_net": {
+      "name": "2-Pin Component Same Net",
+      "desc": "Detect 2-pin passives/diodes whose two electrical pins are shorted to the same net."
+    },
+    "electrical_same_val_diff_pkg": {
+      "name": "Same Value Different Package",
+      "desc": "Group components by RefDes prefix and Value to highlight mixed footprints (e.g. 0402 vs 0603) for BOM/SMT review."
+    },
+    "process_annular_ring": {
+      "name": "Min Annular Ring Width",
+      "desc": "Verify single-sided plated annular ring (pad - drill)/2 across connected layers (ignores unused inner pad suppression)."
+    },
+    "si_cross_plane": {
+      "name": "Cross-Plane Split Trace",
+      "desc": "Detect signal traces crossing adjacent reference plane splits or unreferenced spans (exempts via antipads and unbroken dual-plane return paths)."
+    },
+    "si_testpoint_stub": {
+      "name": "Testpoint Stub Length",
+      "desc": "Check dead-end stub length on testpoint vias and single-pin TP pads to guard high-speed signal integrity."
+    },
+    "dfa_refdes_proximity": {
+      "name": "RefDes Misplacement Proximity",
+      "desc": "Quantitatively detect RefDes texts placed closer to a neighbor component Place Bound than their own component."
+    },
+    "dfa_board_edge_clear": {
+      "name": "Board Edge & NPTH Clearance",
+      "desc": "Check interior components against board edge (auto-exempts overhanging edge connectors) and NPTH mounting hole keepouts."
+    },
+    "dfa_bga_rework_clear": {
+      "name": "BGA Rework Keepout Clearance",
+      "desc": "Auto-detect BGA/CSP packages and verify same-side hot-air rework clearance (exempts backside decoupling caps)."
+    },
+    "dfa_wave_solder_clear": {
+      "name": "Wave-Solder SMD-to-PTH Clearance",
+      "desc": "Check wave-side SMD components against through-hole PTH pins to prevent shadowing and solder bridges."
     }
   },
   "toast": {

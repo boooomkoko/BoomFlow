@@ -52,7 +52,8 @@
     "unplacedWarn": "{{count}} 个器件未摆放",
     "unsavedWarn": "设计尚未保存",
     "blindBuriedWarn": "含 {{count}} 个盲埋孔",
-    "quickFixShapes": "已勾选导出前刷新铜皮"
+    "quickFixShapes": "已勾选导出前刷新铜皮",
+    "openDesignQa": "运行 Design QA 全面体检"
   },
   "presets": {
     "title": "场景与板厂预设",

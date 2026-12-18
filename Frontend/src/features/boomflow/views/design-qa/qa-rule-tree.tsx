@@ -3,10 +3,16 @@ import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger
+} from "@/components/ui/collapsible";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { SHADCN_ITEM_RADIUS, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { SHADCN_CONTROL_RADIUS } from "@/features/boomflow/constants";
 import type { DesignQaRuleResult } from "@/features/boomflow/generated";
 import { cn } from "@/lib/utils";
 
@@ -75,7 +81,7 @@ function StatusDot({ status, isRunning }: { status?: string; isRunning: boolean 
         />
       );
     default:
-      return <span className="size-2 shrink-0 rounded-full bg-muted-foreground/35" />;
+      return <span className="mx-0.5 size-2 shrink-0 rounded-full bg-muted-foreground/35" />;
   }
 }
 
@@ -96,24 +102,14 @@ export const QaRuleTree = memo(function QaRuleTree({
   const totalActive = Object.values(resultsByRule).reduce((acc, r) => acc + r.activeCount, 0);
 
   return (
-    <div
-      className={cn(
-        "flex h-full min-h-0 flex-col border border-border/75 bg-card",
-        SHADCN_PANEL_RADIUS
-      )}
-    >
-      {/* All rules summary selector */}
-      <div className="border-b border-border/60 p-2">
-        <button
+    <Card size="sm" className="h-full min-h-0 gap-0 pb-0">
+      <CardHeader className="border-b">
+        <Button
           type="button"
+          size="sm"
+          variant={selectedRuleId === null ? "secondary" : "ghost"}
           onClick={() => onSelectRule(null)}
-          className={cn(
-            "flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
-            SHADCN_ITEM_RADIUS,
-            selectedRuleId === null
-              ? "bg-primary/10 text-primary"
-              : "text-foreground hover:bg-muted/60"
-          )}
+          className="w-full justify-between"
         >
           <span className="flex items-center gap-2">
             <IconPlaceholder
@@ -126,60 +122,68 @@ export const QaRuleTree = memo(function QaRuleTree({
           </span>
           <Badge
             variant={totalActive > 0 ? "destructive" : "secondary"}
-            className="h-5 px-1.5 font-mono text-[10px] tabular-nums"
+            className="font-mono tabular-nums"
           >
             {totalActive}
           </Badge>
-        </button>
-      </div>
+        </Button>
+      </CardHeader>
 
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-2 p-2">
-          {CATEGORIES.map((cat) => {
-            const catRules = FP_QA_RULES.filter((r) => r.category === cat);
-            const allChecked = catRules.every((r) => enabledRuleIds.has(r.id));
-            const someChecked = catRules.some((r) => enabledRuleIds.has(r.id));
-            const isCollapsed = !!collapsed[cat];
-            const catActive = catRules.reduce(
-              (sum, r) => sum + (resultsByRule[r.id]?.activeCount ?? 0),
-              0
-            );
+      <CardContent className="flex min-h-0 flex-1 flex-col px-0">
+        <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block">
+          <div className="space-y-3 p-3">
+            {CATEGORIES.map((cat) => {
+              const catRules = FP_QA_RULES.filter((r) => r.category === cat);
+              const allChecked = catRules.every((r) => enabledRuleIds.has(r.id));
+              const someChecked = catRules.some((r) => enabledRuleIds.has(r.id));
+              const isOpen = !collapsed[cat];
+              const catActive = catRules.reduce(
+                (sum, r) => sum + (resultsByRule[r.id]?.activeCount ?? 0),
+                0
+              );
 
-            return (
-              <div key={cat} className="space-y-1">
-                <div className="flex items-center justify-between gap-1.5 px-1 py-0.5">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <Checkbox
-                      checked={allChecked ? true : someChecked ? "indeterminate" : false}
-                      disabled={running}
-                      onCheckedChange={(checked) => onToggleCategory(cat, checked === true)}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setCollapsed((prev) => ({ ...prev, [cat]: !prev[cat] }))}
-                      className="flex min-w-0 items-center gap-1 text-xs font-semibold text-foreground hover:text-primary"
-                    >
-                      <IconPlaceholder
-                        lucide={isCollapsed ? "ChevronRight" : "ChevronDown"}
-                        hugeicons={isCollapsed ? "ArrowRight01Icon" : "ArrowDown01Icon"}
-                        remixicon={isCollapsed ? "RiArrowRightSLine" : "RiArrowDownSLine"}
-                        className="size-3.5 shrink-0 text-muted-foreground"
+              return (
+                <Collapsible
+                  key={cat}
+                  open={isOpen}
+                  onOpenChange={(nextOpen) =>
+                    setCollapsed((prev) => ({ ...prev, [cat]: !nextOpen }))
+                  }
+                  className="space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Checkbox
+                        checked={allChecked ? true : someChecked ? "indeterminate" : false}
+                        disabled={running}
+                        onCheckedChange={(checked) => onToggleCategory(cat, checked === true)}
                       />
-                      <span className="truncate">{t(`categories.${cat}`)}</span>
-                    </button>
+                      <CollapsibleTrigger asChild>
+                        <button
+                          type="button"
+                          className="flex min-w-0 items-center gap-1 text-xs font-semibold text-foreground transition-colors hover:text-primary"
+                        >
+                          <IconPlaceholder
+                            lucide={isOpen ? "ChevronDown" : "ChevronRight"}
+                            hugeicons={isOpen ? "ArrowDown01Icon" : "ArrowRight01Icon"}
+                            remixicon={isOpen ? "RiArrowDownSLine" : "RiArrowRightSLine"}
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                          />
+                          <span className="truncate">{t(`categories.${cat}`)}</span>
+                        </button>
+                      </CollapsibleTrigger>
+                    </div>
+                    {catActive > 0 && (
+                      <Badge
+                        variant="outline"
+                        className="border-amber-500/40 bg-amber-500/10 font-mono tabular-nums text-amber-600 dark:text-amber-300"
+                      >
+                        {catActive}
+                      </Badge>
+                    )}
                   </div>
-                  {catActive > 0 && (
-                    <Badge
-                      variant="outline"
-                      className="h-4 border-amber-500/40 bg-amber-500/10 px-1.5 font-mono text-[10px] text-amber-600 dark:text-amber-300"
-                    >
-                      {catActive}
-                    </Badge>
-                  )}
-                </div>
 
-                {!isCollapsed && (
-                  <div className="space-y-0.5 pl-1">
+                  <CollapsibleContent className="space-y-0.5 pl-1">
                     {catRules.map((rule) => {
                       const res = resultsByRule[rule.id];
                       const isSelected = selectedRuleId === rule.id;
@@ -190,9 +194,11 @@ export const QaRuleTree = memo(function QaRuleTree({
                         <div
                           key={rule.id}
                           className={cn(
-                            "group flex items-center gap-1.5 px-1.5 py-1 transition-colors",
-                            SHADCN_ITEM_RADIUS,
-                            isSelected ? "bg-primary/10" : "hover:bg-muted/50",
+                            "group flex items-center gap-2 px-2 py-0.5 transition-colors",
+                            SHADCN_CONTROL_RADIUS,
+                            isSelected
+                              ? "bg-secondary text-secondary-foreground"
+                              : "hover:bg-muted/60",
                             !enabled && "opacity-55"
                           )}
                         >
@@ -211,7 +217,7 @@ export const QaRuleTree = memo(function QaRuleTree({
                             <span
                               className={cn(
                                 "truncate text-xs",
-                                isSelected ? "font-medium text-primary" : "text-foreground"
+                                isSelected ? "font-medium text-foreground" : "text-foreground/90"
                               )}
                             >
                               {t(`rules.${rule.id}.name`)}
@@ -219,10 +225,27 @@ export const QaRuleTree = memo(function QaRuleTree({
                           </button>
 
                           <div className="flex shrink-0 items-center gap-1">
+                            <Button
+                              size="icon-xs"
+                              variant="ghost"
+                              disabled={running}
+                              title={t("rerunSingle")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRunSingleRule(rule.id);
+                              }}
+                              className="pointer-events-none opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                            >
+                              <IconPlaceholder
+                                lucide="RefreshCw"
+                                hugeicons="Refresh01Icon"
+                                remixicon="RiRefreshLine"
+                              />
+                            </Button>
                             {res && (
                               <span
                                 className={cn(
-                                  "min-w-[20px] text-right font-mono text-[11px] tabular-nums",
+                                  "min-w-5 text-right font-mono text-xs tabular-nums",
                                   res.activeCount > 0
                                     ? res.status === "fail"
                                       ? "font-semibold text-destructive"
@@ -233,35 +256,17 @@ export const QaRuleTree = memo(function QaRuleTree({
                                 {res.status === "error" ? "!" : res.activeCount}
                               </span>
                             )}
-                            <Button
-                              size="icon-xs"
-                              variant="ghost"
-                              disabled={running}
-                              title={t("rerunSingle")}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onRunSingleRule(rule.id);
-                              }}
-                              className="size-5 opacity-0 transition-opacity group-hover:opacity-100"
-                            >
-                              <IconPlaceholder
-                                lucide="RefreshCw"
-                                hugeicons="Refresh01Icon"
-                                remixicon="RiRefreshLine"
-                                className="size-3"
-                              />
-                            </Button>
                           </div>
                         </div>
                       );
                     })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </ScrollArea>
-    </div>
+                  </CollapsibleContent>
+                </Collapsible>
+              );
+            })}
+          </div>
+        </ScrollArea>
+      </CardContent>
+    </Card>
   );
 });

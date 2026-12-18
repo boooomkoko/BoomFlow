@@ -1,6 +1,6 @@
 {
   "title": "Design QA 板级检查",
-  "subtitle": "完整 28 项 PCB QA 规则引擎（常规 / 封装 / 设计 / 电气 / 工艺）· 精准图层定位 · 报告导出",
+  "subtitle": "完整 40 项 PCB QA 规则引擎（常规 / 封装 / 设计 / 电气 / 工艺 / 高速 SI / 装配 DFA）· 工艺分层预设 · 精准图层定位 · 报告导出",
   "bridgeNotAvailable": "Allegro 桥接未连接，请先在 Allegro 中加载 BoomFlow Bridge 后刷新。",
   "loadingContext": "正在读取 Allegro 板级上下文与光绘 Artwork 信息...",
   "noDesignLoaded": "未检测到已打开的 Allegro PCB 设计",
@@ -27,6 +27,44 @@
   "refLinksBottom": "底层",
   "refLinksBoth": "双面",
   "autoSwitchLayer": "定位自动切层",
+  "spotlightDim": "聚光灯压暗",
+  "spotlightDimHint": "定位时开启 Allegro Shadow Mode 压暗非高亮背景，仅高亮目标对象，不画辅助框",
+  "viewOptionsMenu": "视图",
+  "viewFocusGroup": "定位显示",
+  "expandWidth": "宽屏",
+  "collapseWidth": "收起",
+  "expandWidthTitle": "展开至宽屏分栏工作台",
+  "collapseWidthTitle": "恢复 400px 侧栏宽度",
+  "expandingWorkbench": "正在展开宽屏工作台...",
+  "collapsingWorkbench": "正在收起为侧栏视图...",
+  "tabs": {
+    "rules": "检查项",
+    "issues": "问题明细",
+    "backToRules": "返回检查项"
+  },
+  "profiles": {
+    "label": "工艺规范",
+    "prototype": {
+      "name": "经济打样",
+      "short": "打样",
+      "desc": "适合快速打样验证：1OZ 线宽 ≥ 3.5 mil、孔环 ≥ 3 mil、10 mil 原点偏移、≤ 4 种通孔、厚径比 ≤ 10:1。"
+    },
+    "production": {
+      "name": "量产标准",
+      "short": "量产",
+      "desc": "贴合嘉立创/主流大厂量产能力：1OZ 线宽 ≥ 3.5 mil、丝印 4 mil、孔环 ≥ 3 mil、≤ 3 种通孔、厚径比 ≤ 10:1、板边/BGA 2.5 mm。"
+    },
+    "hdi": {
+      "name": "高密 HDI",
+      "short": "HDI",
+      "desc": "适合高密/高速板：1OZ 线宽 ≥ 3.0 mil、孔环 ≥ 2.5 mil、3 mil 原点、检出 90° 直角、Stub ≤ 100 mil、厚径比 ≤ 12:1。"
+    },
+    "custom": {
+      "name": "自定义",
+      "short": "自定义",
+      "desc": "已手动调整部分规则阈值。"
+    }
+  },
   "header": {
     "layers": "{{count}} 层",
     "unitAccuracy": "单位 {{units}} · 精度 {{accuracy}}",
@@ -61,13 +99,39 @@
   "metrics": {
     "viaDrills": "过孔孔径分布",
     "viaDrillTypes": "（{{count}} 种孔径）",
+    "viaThroughTypes": "通孔 {{count}} 种",
+    "viaBbTypes": "盲埋孔 {{count}} 种",
+    "viaLimit": "上限 {{limit}} 种",
     "drcBreakdown": "DRC 违规分类",
     "topRate": "顶层残铜率",
     "bottomRate": "底层残铜率",
     "outerDiff": "外层差值",
     "innerUpper": "上半内层总和",
     "innerLower": "下半内层总和",
-    "innerDiff": "内层差值"
+    "innerDiff": "内层差值",
+    "areaSource": "板面积来源",
+    "aspectBoardThk": "板厚",
+    "aspectMinDrill": "最小镀孔",
+    "aspectWorstRatio": "最大厚径比",
+    "aspectLimit": "上限",
+    "aspectSourceAuto": "叠层",
+    "aspectSourceCfg": "配置",
+    "copperWeight": "外层铜厚",
+    "copperMinCap": "能力下限",
+    "copperMinFound": "实测最细",
+    "ringMinLimit": "孔环下限",
+    "ringWorst": "实测最小",
+    "checkedPadstacks": "已检 {{count}} 种焊盘",
+    "negativePlanes": "负片层 {{count}} 层",
+    "antipadLimit": "隔离下限",
+    "antipadWorst": "实测最小",
+    "refPlanes": "参考平面",
+    "crossPlaneMin": "跨缝阈值",
+    "checkedSegs": "已检 {{count}} 线段",
+    "stubLimit": "Stub 上限",
+    "checkedTestpoints": "已检 {{count}} 测试点",
+    "detectedBgas": "识别 BGA {{count}} 颗",
+    "bgaClearLimit": "返修间距"
   },
   "categories": {
     "all": "全部",
@@ -76,6 +140,8 @@
     "design": "设计",
     "electrical": "电气",
     "process": "工艺",
+    "si": "高速 SI",
+    "dfa": "装配 DFA",
     "waived": "已忽略白名单"
   },
   "status": {
@@ -121,15 +187,46 @@
   },
   "config": {
     "title": "QA 参数与光绘层配置",
-    "subtitle": "默认配置 (Default.dfx) · {{design}}",
+    "subtitle": "工艺规范与阈值配置 · {{design}}",
     "tabParams": "QA 参数",
     "tabArtwork": "光绘层映射",
     "tabWaivers": "单板白名单 ({{count}})",
+    "sectionProfile": "工艺分层预设 (Profile)",
+    "sectionFab": "制板工艺与能力参数",
+    "sectionRouting": "布线、过孔与丝印阈值",
+    "sectionSiDfa": "高速 SI 与 SMT/波峰焊装配 DFA 阈值",
+    "sectionPatterns": "误报豁免词库（| 分隔）",
     "silkMinWidthMil": "丝印最小线宽 (mils)",
-    "originOffsetMil": "器件原点与中心最大偏移距离 (mils)",
+    "originOffsetMil": "器件原点与中心最大偏移 (mils)",
     "pcbThickness": "PCB 板厚",
+    "pcbThicknessAuto": "自动读取 Allegro 叠层 (Auto)",
+    "pcbThicknessHint": "按 {{ratio}}:1 厚径比，最小机械镀孔 ≥ {{minDrillMm}} mm ({{minDrillMil}} mil)",
     "outerThickness": "外层铜厚",
+    "outerThicknessHint": "当前规范外层蚀刻最小线宽能力：≥ {{minMil}} mil ({{minMm}} mm)",
     "maxItems": "单条规则最大返回条数",
+    "allowMetricUnits": "允许公制单位（mm，精度 ≥ 4）",
+    "flagRightAngle": "同时检出 90° 直角走线（HDI / 高速）",
+    "maxViaTypes": "允许最大通孔过孔孔径种数",
+    "viaOverlapMil": "过孔重叠/近距告警阈值 (mils)",
+    "lineToPinAcuteDeg": "走线出焊盘锐角阈值 (°)",
+    "antiEtchMarginMil": "负片花焊盘防压隔离带余量 (mils)",
+    "outerCopperDiffPct": "外层残铜率最大允许差值 (0.01–1.0)",
+    "innerCopperDiffPct": "内层上下半区残铜率最大差值",
+    "maxAspectRatio": "机械镀孔最大厚径比 (Board / Drill)",
+    "ncRouteMinWidthMm": "NC 铣槽最小槽宽下限 (mm)",
+    "ncRouteCopperClearMil": "NC 铣槽到 Etch 铜皮最小间距 (mils)",
+    "minAnnularRingMil": "镀通孔/过孔最小单边孔环宽 (mils)",
+    "minAntipadClearMil": "负片 AntiPad 直径净空下限 (mils)",
+    "silkSolderClearMil": "丝印到阻焊开窗最小安全距 (mils，0=仅查重叠)",
+    "silkSolderedPadsOnly": "通孔插件丝印仅检查焊接面阻焊（减少正面误报）",
+    "crossPlaneMinMil": "跨分割最小有效跨缝长度 (mils，过滤反焊盘)",
+    "testpointStubMaxMil": "测试点过孔/焊盘最大 Stub 长度 (mils)",
+    "dfaEdgeClearMm": "器件距板边 / NPTH 安装孔最小间距 (mm)",
+    "dfaBgaClearMm": "BGA 同面周边返修禁布间距 (mm)",
+    "dfaWaveClearMm": "波峰焊背面 SMD 距插件通孔脚间距 (mm)",
+    "powerNetPattern": "电源/地网络豁免关键词（铜皮检查）",
+    "ignoreCompPattern": "非电气/定位/测试器件前缀豁免（封装检查）",
+    "ignoreSingleNetPattern": "单点网络前缀豁免（电气检查）",
     "solderTopArtwork": "光绘 顶层阻焊 (SolderMask Top)",
     "solderBotArtwork": "光绘 底层阻焊 (SolderMask Bottom)",
     "silkTopArtwork": "光绘 顶层丝印 (SilkScreen Top)",
@@ -139,7 +236,7 @@
     "filmLayerCount": "{{name}}（{{count}} 层）",
     "noWaivers": "当前板暂无忽略白名单记录。",
     "clearAllWaivers": "清空本板白名单",
-    "resetDefaults": "恢复默认参数"
+    "resetDefaults": "恢复当前规范默认"
   },
   "issueMessages": {
     "notANet": "无网络",
@@ -153,6 +250,7 @@
     "skillRuntimeError": "规则 {{rule}} 执行异常：{{detail}}",
     "titles": {
       "designUnit": "当前设计单位：{{unit}}，精度：{{accuracy}}（要求 mils 且精度 ≥ 2）",
+      "designUnitMetric": "当前设计单位：{{unit}}，精度：{{accuracy}}（要求 mils ≥ 2 或 mm ≥ 4）",
       "drc": "DRC 违规：{{name}}",
       "component": "器件名称：{{comp}}",
       "compOrigin": "器件名称：{{comp}}  偏移距离：{{offset}}",
@@ -164,14 +262,31 @@
       "package": "封装名称：{{pkg}}",
       "viaKind": "过孔：{{name}}  孔径：{{drill}}（共 {{count}} 个）",
       "width": "当前宽度：{{width}}",
-      "copperNoRki": "找不到 Route Keepin 区域，无法计算残铜率",
+      "copperNoRki": "找不到板框或 Route Keepin 区域，无法计算残铜率",
       "copperBadArea": "无法获取有效残铜面积信息",
-      "copperOuter": "外层残铜率误差 {{diff}} > 0.20（顶层 {{top}}，底层 {{bot}}）",
-      "copperInner": "内层残铜率误差 {{diff}} > 0.40（L2-L{{upperEnd}}={{upperRate}}，L{{lowerStart}}-L{{lowerEnd}}={{lowerRate}}）",
-      "ncRoute": "请确认 NC Route Path 层面图形是否正确"
+      "copperOuter": "外层残铜率误差 {{diff}} > {{limit}}（顶层 {{top}}，底层 {{bot}}）",
+      "copperInner": "内层残铜率误差 {{diff}} > {{limit}}（L2-L{{upperEnd}}={{upperRate}}，L{{lowerStart}}-L{{lowerEnd}}={{lowerRate}}）",
+      "ncRoute": "请确认 NC Route Path 层面图形是否正确",
+      "ncRouteWidth": "NC 铣槽宽度 {{width}} mm < {{min}} mm",
+      "ncRouteCopper": "铜皮距 NC 铣槽 < {{clear}} mil（{{layer}}）",
+      "aspectRatio": "厚径比 {{ratio}}:1 > {{limit}}:1（孔径 {{drill}} mm）",
+      "copperTraceCap": "外层线宽 {{width}} mil < {{min}} mil（{{oz}}）",
+      "antipadClearance": "负片 AntiPad {{pad}}：{{clear}} mil < {{min}} mil（{{layer}}）",
+      "twoPinSameNet": "两脚同网短路：{{comp}} → {{net}}",
+      "sameValDiffPkg": "同值异封装：{{prefix}} {{val}}（{{pkg}} vs {{majority}}）",
+      "annularRing": "孔环不足 {{ring}} mil < {{min}} mil（{{pad}}）",
+      "crossPlaneSplit": "跨分割走线：{{net}}（{{planeA}} / {{planeB}}）",
+      "crossPlaneGap": "无参考平面跨越：{{net}}（{{span}} mil）",
+      "testpointStub": "测试点 Stub {{len}} mil > {{limit}} mil（{{net}}）",
+      "refdesProximity": "位号「{{ref}}」更靠近邻居 {{neighbor}}",
+      "boardEdgeClear": "近板边器件：{{comp}}（{{dist}} mm < {{limit}} mm）",
+      "mountingHoleClear": "近安装孔器件：{{comp}}（{{dist}} mm < {{limit}} mm）",
+      "bgaReworkClear": "BGA 返修区干涉：{{bga}} ↔ {{comp}}（{{dist}} mm < {{limit}} mm）",
+      "waveSolderClear": "波峰焊间距不足：{{smd}} ↔ {{pth}}（{{dist}} mm < {{limit}} mm）"
     },
     "details": {
       "designUnit": "当前设计单位为 {{unit}}，小数精度为 {{accuracy}}，规范要求单位为 mils 且精度大于 1。",
+      "designUnitMetric": "当前设计单位为 {{unit}}，小数精度为 {{accuracy}}，规范要求 mils（精度 ≥ 2）或 mm（精度 ≥ 4）。",
       "checkDrc": "DRC 违规类型：{{name}}，所在层面：{{layer}}。",
       "noRefdes": "器件 {{comp}} 缺少附加在顶层或底层丝印位号层（REF DES/SILKSCREEN）上的位号文字。",
       "symbolOrient": "器件 {{comp}} 原点坐标 ({{x}}, {{y}}) 位于封装外框范围之外。",
@@ -184,12 +299,14 @@
       "danglingVia": "过孔 {{via}} 为悬空过孔（网络：{{net}}，原因：{{reason}}）。",
       "dupShape": "层面 {{layer}} 上的铜皮可能误接普通信号网络：{{net}}。",
       "viaOverlap": "网络 {{net}} 上存在同坐标完全重叠的过孔。",
+      "viaOverlapNear": "网络 {{net}} 上存在过近重叠过孔（中心距 {{dist}} mil < {{limit}} mil）。",
+      "viaOverlapCrossNet": "网络 {{net1}} 与 {{net2}} 存在过近重叠过孔（中心距 {{dist}} mil < {{limit}} mil）。",
       "shortCline": "层面 {{layer}} 上存在短折线（长度 {{len}}，介于线宽 1/20={{min}} 与 1/2={{max}} 之间）。",
       "antiEtchVia": "负片层 {{layer}} 上过孔/焊盘花焊盘压到隔离带（Anti-Etch）边界。",
       "invalidSymbol": "游离封装实例 {{pkg}} 缺少器件位号属性（RefDes），但该封装名在板内器件中存在。",
       "singleNet": "单点网络 {{net}} 仅连接到单个管脚 {{pin}}。",
       "singlePinComp": "多管脚器件 {{comp}}（共 {{pins}} 脚）仅连接了 1 个有效信号管脚。",
-      "viaKind": "当前设计共有 {{kinds}} 种过孔钻孔孔径（超过 2 种）；焊盘 {{pad}} 孔径 {{drill}}，共 {{count}} 个。",
+      "viaKind": "当前设计共有 {{kinds}} 种通孔过孔钻孔孔径（超过设定上限 {{limit}} 种）；焊盘 {{pad}} 孔径 {{drill}}，共 {{count}} 个。",
       "etchOnSolderPinVia": "{{side}}阻焊开窗区域暴露了焊盘/过孔（网络：{{net}}）。",
       "etchOnSolderEtch": "{{side}}阻焊开窗与走线/铜皮相交导致线路开阻焊露铜（网络：{{net}}）。",
       "silkWidthLine": "层面 {{layer}} 上丝印线条宽度为 {{val}}，小于最小要求 {{min}}。",
@@ -197,21 +314,38 @@
       "silkWidthText": "层面 {{layer}} 上丝印文字「{{text}}」笔宽为 {{val}}，小于最小要求 {{min}}。",
       "textDirection": "层面 {{layer}} 上丝印字符「{{text}}」旋转角度为 {{angle}}°（{{mirror}}），方向不规范。",
       "refdesNoSameLayer": "位号「{{ref}}」（{{layer}}）与所属器件所在面或镜像状态不一致。",
-      "lineToPinAcute": "表贴焊盘 {{pin}} 处走线出焊盘存在小于 50° 的锐角（网络：{{net}}）。",
+      "lineToPinAcute": "表贴焊盘 {{pin}} 处走线出焊盘存在小于 {{deg}}° 的锐角（网络：{{net}}）。",
       "textToSolderMask": "层面 {{layer}} 上丝印字符「{{text}}」与阻焊开窗区域重叠干涉。",
+      "textToSolderMaskClear": "层面 {{layer}} 上丝印字符「{{text}}」距阻焊开窗小于设定安全距 {{clear}} mil。",
       "textMirrorTop": "顶层丝印文字「{{text}}」（{{layer}}）被错误镜像。",
       "textMirrorBottom": "底层丝印文字「{{text}}」（{{layer}}）未镜像。",
-      "copperNoRki": "板内未找到 ROUTE KEEPIN/ALL 图形，无法计算板面积与残铜率。",
-      "copperBadArea": "ROUTE KEEPIN/ALL 面积无效，无法计算残铜率。",
-      "copperOuter": "PCB 外层残铜率误差超过 0.2：顶层残铜率 {{top}}，底层残铜率 {{bot}}。",
-      "copperInner": "PCB 内层残铜率误差超过 0.4：L2-L{{upperEnd}} 残铜率总和 {{upperRate}}，L{{lowerStart}}-L{{lowerEnd}} 残铜率总和 {{lowerRate}}。",
-      "ncRoute": "在 BOARD GEOMETRY/NCROUTE_PATH 层面检测到铣槽路径图形，请人工确认是否正确。"
+      "copperNoRki": "板内未找到 ROUTE KEEPIN/ALL、DESIGN_OUTLINE 或 OUTLINE 图形，无法计算板面积与残铜率。",
+      "copperBadArea": "板面积区域无效，无法计算残铜率。",
+      "copperOuter": "PCB 外层残铜率误差超过 {{limit}}：顶层残铜率 {{top}}，底层残铜率 {{bot}}。",
+      "copperInner": "PCB 内层残铜率误差超过 {{limit}}：L2-L{{upperEnd}} 残铜率总和 {{upperRate}}，L{{lowerStart}}-L{{lowerEnd}} 残铜率总和 {{lowerRate}}。",
+      "ncRoute": "在 BOARD GEOMETRY/NCROUTE_PATH 层面检测到铣槽路径图形，请人工确认是否正确。",
+      "ncRouteWidth": "NCROUTE_PATH 铣槽宽度 {{width}} mm 小于最小铣刀槽宽要求 {{min}} mm。",
+      "ncRouteCopper": "层面 {{layer}} 上的线路/铜皮（网络：{{net}}）距 NCROUTE_PATH 铣槽不足 {{clear}} mil。",
+      "aspectRatio": "镀孔 {{pad}} 钻孔径 {{drill}} mm（{{drillMil}} mil），在 {{board}} mm 板厚下厚径比达 {{ratio}}:1，超过上限 {{limit}}:1。",
+      "copperTraceCap": "层面 {{layer}} 外层走线宽度 {{width}} mil（{{widthMm}} mm）低于 {{oz}} 铜厚工艺能力下限 {{min}} mil（网络：{{net}}）。",
+      "antipadClearance": "负片层 {{layer}} 上焊盘 {{pad}} 的 AntiPad 直径净空 {{clear}} mil（单边 {{radial}} mil）低于下限 {{min}} mil（网络：{{net}}）。",
+      "twoPinSameNet": "两脚器件 {{comp}}（封装 {{pkg}}）两个电气管脚均连接到同一网络 {{net}}，疑似原理图/封装短接。",
+      "sameValDiffPkg": "同规格值「{{val}}」（{{prefix}} 类）存在少数封装 {{pkg}}（共 {{count}} 颗：{{refs}}），主流封装为 {{majority}}（共 {{majCount}} 颗）。",
+      "annularRing": "焊盘 {{pad}} 在 {{layer}} 层单边孔环宽 {{ring}} mil（焊盘 {{padMil}} mil / 钻孔 {{drillMil}} mil）小于下限 {{min}} mil（网络：{{net}}）。",
+      "crossPlaneSplit": "层面 {{layer}} 走线（网络：{{net}}）跨越相邻参考平面 {{planeLayer}} 的电源/地分割缝（{{planeA}} → {{planeB}}）。",
+      "crossPlaneGap": "层面 {{layer}} 走线（网络：{{net}}）在相邻参考平面 {{planeLayer}} 上无参考平面连续跨越 {{span}} mil（≥ {{min}} mil）。",
+      "testpointStub": "测试点 {{tp}}（网络：{{net}}）在 {{layer}} 层的死端支线 Stub 长 {{len}} mil，超过上限 {{limit}} mil。",
+      "refdesProximity": "{{side}}位号「{{ref}}」距邻居器件 {{neighbor}}（{{nbrDist}} mil）比距自身本体（{{ownDist}} mil）更近，存在贴装/调试误读风险。",
+      "boardEdgeClear": "{{side}}器件 {{comp}} 距板边仅 {{dist}} mm，小于装配/分板安全距 {{limit}} mm。",
+      "mountingHoleClear": "{{side}}器件 {{comp}} 距非镀通安装孔 {{hole}} 仅 {{dist}} mm，小于螺钉/垫片禁布距 {{limit}} mm。",
+      "bgaReworkClear": "{{side}}同面器件 {{comp}} 距 BGA {{bga}} 仅 {{dist}} mm，小于热风返修安全距 {{limit}} mm。",
+      "waveSolderClear": "波峰焊{{side}}贴片器件 {{smd}} 距通孔插件管脚 {{pth}} 仅 {{dist}} mm，小于防遮蔽连锡安全距 {{limit}} mm。"
     }
   },
   "rules": {
     "general_design_unit": {
       "name": "设计单位精度",
-      "desc": "检查设计单位是否为 mils 且小数精度大于 1。"
+      "desc": "检查设计单位精度（默认支持 mils ≥ 2 或公制 mm ≥ 4，可在参数中切换）。"
     },
     "general_check_drc": {
       "name": "DRC检查",
@@ -227,7 +361,7 @@
     },
     "package_comp_origin": {
       "name": "器件原点与中心偏移检查",
-      "desc": "对比器件原点与本体中心坐标偏移距离是否超过设定阈值。"
+      "desc": "纯内存对比器件原点与本体中心偏移距离（自动豁免 Mark/机械/测试器件）。"
     },
     "package_no_place_bound": {
       "name": "无Place Bound层面的器件",
@@ -243,7 +377,7 @@
     },
     "design_cline_acute": {
       "name": "直锐角走线",
-      "desc": "检查同路径相邻直线走线段夹角位于 1°–89° 的直锐角。"
+      "desc": "检查同路径相邻直线走线段夹角位于 1°–89° 的锐角（HDI 模式可选同时检出 90° 直角）。"
     },
     "design_dangling_cline": {
       "name": "悬空走线 (Dangling Line)",
@@ -258,8 +392,8 @@
       "desc": "检查所连管脚/过孔均已走线连接且网络不含电源/地关键词的铜皮。"
     },
     "design_via_overlap": {
-      "name": "重叠过孔",
-      "desc": "检查同网络同坐标完全重叠的过孔。"
+      "name": "重叠/过近过孔",
+      "desc": "基于空间网格检查层跨度相交且中心距小于设定阈值的同网/异网重叠过孔（不误报独立叠层盲埋孔）。"
     },
     "design_short_cline": {
       "name": "短折线检查",
@@ -267,7 +401,7 @@
     },
     "design_anti_etch_via": {
       "name": "负片花焊盘压隔离带",
-      "desc": "以钻孔径 + 6 mil 周围 8 点采样检测负片层连接铜皮边界是否被隔离带切开。"
+      "desc": "以钻孔径 + 可配余量（默认 6 mil）周围 8 点采样检测负片层连接铜皮边界是否被隔离带切开。"
     },
     "design_invalid_symbol": {
       "name": "无属性器件检查",
@@ -275,15 +409,15 @@
     },
     "electrical_single_net": {
       "name": "单点网络检查",
-      "desc": "检查仅连接 1 个或更少管脚的孤立网络。"
+      "desc": "检查仅连接 1 个或更少管脚的孤立网络（自动豁免 NO_RAT 与 NC/TP/TEST 前缀）。"
     },
     "electrical_single_pin_comp": {
       "name": "多管脚器件只连接一个信号",
       "desc": "检查多管脚封装中仅有 1 个有效信号管脚连接的器件。"
     },
     "process_via_kind": {
-      "name": "过孔种类超过2种",
-      "desc": "统计全板过孔钻孔孔径种类数，超过 2 种时列出全部过孔孔径明细。"
+      "name": "通孔过孔种类超限",
+      "desc": "分别统计通孔与盲埋孔钻孔孔径种类数，通孔种类超过设定上限时列出明细。"
     },
     "process_etch_on_solder": {
       "name": "线路开阻焊检查",
@@ -303,11 +437,11 @@
     },
     "process_line_to_pin_acute": {
       "name": "走线出焊盘锐角",
-      "desc": "将表贴焊盘与相连走线求多边形并集，检查顶点夹角在 1°–50° 之间的锐角。"
+      "desc": "将表贴焊盘与相连走线求多边形并集，检查顶点夹角小于设定阈值（默认 50°）的锐角。"
     },
     "process_text_to_solder_mask": {
       "name": "字符上阻焊检查",
-      "desc": "基于丝印与阻焊光绘层及字形精确外框检查字符是否压到阻焊开窗对象。"
+      "desc": "基于丝印与阻焊光绘层做精确多边形求交，支持通孔仅查焊接面防误报与可配安全距（含 0.2 mil 容差）。"
     },
     "process_text_mirror": {
       "name": "文字镜像错误",
@@ -315,11 +449,59 @@
     },
     "process_copper_rate": {
       "name": "残铜率检查",
-      "desc": "基于布线禁止区（Route Keepin）面积计算外层残铜差（>0.2）及内层上下半区残铜差（>0.4）。"
+      "desc": "优先按 ROUTE KEEPIN/ALL（缺失自动回退 DESIGN_OUTLINE/OUTLINE）计算外层与内层上下半区残铜平衡差。"
     },
     "process_nc_route_path_check": {
-      "name": "NC Route Path检查",
-      "desc": "列出铣槽路径层面（NCROUTE_PATH）上全部线条与填充图形供人工确认。"
+      "name": "NC Route Path 铣槽检查",
+      "desc": "检查 NCROUTE_PATH 铣槽宽度下限（默认 0.8 mm）及槽边到 Etch 铜皮净空（默认 12 mil），并保留人工确认提示。"
+    },
+    "process_aspect_ratio": {
+      "name": "机械钻孔厚径比检查",
+      "desc": "依据 PCB 板厚（支持配置值或自动读取 Allegro 叠层）校验镀通孔/机械埋孔厚径比是否超过工艺上限。"
+    },
+    "process_copper_trace_cap": {
+      "name": "外层铜厚-线宽能力检查",
+      "desc": "依据外层铜厚（0.33OZ–4OZ）与当前工艺规范能力表，扫描 TOP/BOTTOM 外层过细走线。"
+    },
+    "design_antipad_clearance": {
+      "name": "负片 AntiPad 净空检查",
+      "desc": "扫描负片内电层上镀孔/过孔的 AntiPad 与钻孔直径差，拦截负片短路隐患（仅负片层生效）。"
+    },
+    "electrical_two_pin_same_net": {
+      "name": "两脚器件同网短路检查",
+      "desc": "检测两脚阻容/二极管等器件两端管脚意外接到同一网络的原理图/布线防呆隐患。"
+    },
+    "electrical_same_val_diff_pkg": {
+      "name": "同 Value 不同封装核对",
+      "desc": "按器件前缀与 Value 分组核对封装一致性，提示 0402/0603 等混用情况以减少 SMT 换料与贴错风险。"
+    },
+    "process_annular_ring": {
+      "name": "最小孔环宽检查",
+      "desc": "校验镀通孔/过孔各连接层单边孔环宽 (Pad - Drill)/2 是否满足当前制板工艺下限（自动忽略未用内层削盘）。"
+    },
+    "si_cross_plane": {
+      "name": "跨分割走线检查",
+      "desc": "自动识别相邻电源/地参考平面，检测信号线跨不同平面岛分割或无参考平面长距离跨越（自动过滤反焊盘与双平面连续回流）。"
+    },
+    "si_testpoint_stub": {
+      "name": "测试点 Stub 长度检查",
+      "desc": "检测测试点过孔与单脚 TP 焊盘所挂死端支线长度是否超限，避免高速信号反射。"
+    },
+    "dfa_refdes_proximity": {
+      "name": "位号邻近错位定量检测",
+      "desc": "对比丝印位号到本器件与同面邻居 Place Bound 间距，自动定量揪出归属歧义错位位号。"
+    },
+    "dfa_board_edge_clear": {
+      "name": "板边与安装孔禁布距",
+      "desc": "检查板内器件距板边（自动豁免伸出板边接插件）及 NPTH 安装孔的安全装配间距，防分板压裂与螺钉干涉。"
+    },
+    "dfa_bga_rework_clear": {
+      "name": "BGA 周边返修禁布距",
+      "desc": "自动识别 BGA/CSP 封装，检查同面周边器件是否预留足够热风枪返修间距（不误报背面去耦电容）。"
+    },
+    "dfa_wave_solder_clear": {
+      "name": "波峰焊 SMD-PTH 间距",
+      "desc": "当存在通孔插件时，检查其焊接面一侧 SMD 器件距 PTH 管脚是否满足波峰焊防阴影遮蔽/连锡间距。"
     }
   },
   "toast": {

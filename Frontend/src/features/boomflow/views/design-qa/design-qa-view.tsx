@@ -4,12 +4,40 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle
+} from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from "@/components/ui/dropdown-menu";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
-import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { COMPACT_WINDOW_WIDTH, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import type {
   DesignQaContext,
   DesignQaIssueItem,
@@ -19,19 +47,33 @@ import type {
   DesignQaWaiverEntry
 } from "@/features/boomflow/generated";
 import { useAppStore } from "@/features/boomflow/store";
+import {
+  getLogicalWindowWidth,
+  loadWideModePref,
+  saveWideModePref,
+  setWindowExpandedByTool
+} from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 
 import { QaConfigDrawer } from "./qa-config-drawer";
 import { localizeQaError, localizeQaReportForExport } from "./qa-issue-i18n";
 import { QaIssueTable } from "./qa-issue-table";
 import {
+  applyProfileToThresholds,
   DEFAULT_FP_QA_THRESHOLDS,
+  detectProfileId,
   FP_QA_RULES,
   loadDesignQaPrefs,
+  QA_PRESET_PROFILE_IDS,
   saveDesignQaPrefs,
-  type QaCategoryId
+  type QaCategoryId,
+  type QaPresetProfileId
 } from "./qa-presets";
 import { QaRuleTree } from "./qa-rule-tree";
+
+const WIDE_WINDOW_WIDTH = 1040;
+const SPLIT_BREAKPOINT_PX = 768;
+const WIDE_PREF_TOOL_ID = "design-qa";
 
 function applyWaiversClientSide(
   resultsByRule: Record<string, DesignQaRuleResult>,
@@ -91,12 +133,111 @@ export function DesignQaView() {
   const [waivers, setWaivers] = useState<DesignQaWaiverEntry[]>([]);
   const [configOpen, setConfigOpen] = useState(false);
   const [configInitialTab, setConfigInitialTab] = useState("params");
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+
+  // Responsive layout mode: >= 768px side-by-side split; < 768px full-height native Tabs
+  const [isSplitLayout, setIsSplitLayout] = useState(() =>
+    typeof window !== "undefined" ? getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX : true
+  );
+  const [windowTransition, setWindowTransition] = useState<"expanding" | "collapsing" | null>(null);
+  const [justRevealed, setJustRevealed] = useState(false);
+  const [narrowTab, setNarrowTab] = useState<"rules" | "issues">("rules");
 
   const activeRunIdRef = useRef<string | null>(null);
   const focusInFlightRef = useRef(false);
   const pendingFocusRef = useRef<DesignQaIssueItem | null>(null);
+  const resizingWindowRef = useRef(false);
+  const windowTransitionSeqRef = useRef(0);
+  const revealTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (resizingWindowRef.current) return;
+      setIsSplitLayout(getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const runWindowWidthTransition = useCallback(
+    async (nextWide: boolean, persistPref: boolean) => {
+      const seq = ++windowTransitionSeqRef.current;
+      const backgroundHex = document.documentElement.classList.contains("dark")
+        ? "#0a0a0a"
+        : "#ffffff";
+      if (revealTimerRef.current !== null) {
+        window.clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+      setJustRevealed(false);
+      if (persistPref) saveWideModePref(WIDE_PREF_TOOL_ID, nextWide);
+      setWindowExpandedByTool(nextWide);
+      resizingWindowRef.current = true;
+      setWindowTransition(nextWide ? "expanding" : "collapsing");
+
+      await new Promise<void>((resolve) =>
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
+      );
+      if (windowTransitionSeqRef.current !== seq) return;
+
+      try {
+        await boomflowApi.setWindowSize({
+          width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
+          animate: true,
+          durationMs: nextWide ? 185 : 165,
+          backgroundHex
+        });
+      } catch {
+        // Ignore in browser preview
+      }
+      if (windowTransitionSeqRef.current !== seq) return;
+      resizingWindowRef.current = false;
+      setIsSplitLayout(
+        nextWide ? bridgeAvailable || getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX : false
+      );
+      setWindowTransition(null);
+      setJustRevealed(true);
+      revealTimerRef.current = window.setTimeout(() => {
+        revealTimerRef.current = null;
+        setJustRevealed(false);
+      }, 180);
+    },
+    [bridgeAvailable]
+  );
+
+  useEffect(() => {
+    if (loadWideModePref(WIDE_PREF_TOOL_ID) && getLogicalWindowWidth() < SPLIT_BREAKPOINT_PX) {
+      void runWindowWidthTransition(true, false);
+    } else if (getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX) {
+      setWindowExpandedByTool(true);
+      setIsSplitLayout(true);
+    }
+    return () => {
+      windowTransitionSeqRef.current += 1;
+      if (revealTimerRef.current !== null) {
+        window.clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+    };
+  }, [runWindowWidthTransition]);
+
+  const handleToggleWide = useCallback(async () => {
+    const effectiveWide =
+      windowTransition === "expanding"
+        ? true
+        : windowTransition === "collapsing"
+          ? false
+          : isSplitLayout;
+    await runWindowWidthTransition(!effectiveWide, true);
+  }, [isSplitLayout, runWindowWidthTransition, windowTransition]);
+
+  const isWindowResizing = windowTransition !== null;
+  const showCollapseLabel =
+    windowTransition === "expanding"
+      ? true
+      : windowTransition === "collapsing"
+        ? false
+        : isSplitLayout;
 
   useEffect(() => {
     saveDesignQaPrefs(prefs);
@@ -195,19 +336,43 @@ export function DesignQaView() {
     };
   }, [loadBoardContext, t]);
 
+  const handleSelectProfile = (nextProfile: QaPresetProfileId) => {
+    setPrefs((p) => ({
+      ...p,
+      profileId: nextProfile,
+      thresholds: applyProfileToThresholds(p.thresholds, nextProfile)
+    }));
+  };
+
   const handleThresholdsChange = (next: DesignQaThresholds) => {
     setPrefs((p) => ({
       ...p,
+      profileId: detectProfileId(next),
       thresholds: next
     }));
   };
 
   const handleResetDefaults = () => {
-    setPrefs((p) => ({
-      ...p,
-      thresholds: { ...DEFAULT_FP_QA_THRESHOLDS }
-    }));
+    setPrefs((p) => {
+      const targetProfile: QaPresetProfileId =
+        p.profileId === "prototype" || p.profileId === "hdi" ? p.profileId : "production";
+      return {
+        ...p,
+        profileId: targetProfile,
+        thresholds: applyProfileToThresholds(DEFAULT_FP_QA_THRESHOLDS, targetProfile)
+      };
+    });
   };
+
+  const handleSelectRule = useCallback(
+    (ruleId: string | null) => {
+      setSelectedRuleId(ruleId);
+      if (!isSplitLayout) {
+        setNarrowTab("issues");
+      }
+    },
+    [isSplitLayout]
+  );
 
   const handleToggleRule = useCallback((ruleId: string, enabled: boolean) => {
     setPrefs((p) => {
@@ -244,7 +409,7 @@ export function DesignQaView() {
       try {
         const report = await boomflowApi.designQaRun({
           ruleIds,
-          profileId: "default",
+          profileId: prefs.profileId,
           thresholds: prefs.thresholds,
           designName: context?.designName ?? ""
         });
@@ -294,7 +459,7 @@ export function DesignQaView() {
         setRunningRuleId(null);
       }
     },
-    [bridgeAvailable, running, prefs.thresholds, context?.designName, t]
+    [bridgeAvailable, running, prefs.profileId, prefs.thresholds, context?.designName, t]
   );
 
   const handleCancel = async () => {
@@ -327,7 +492,8 @@ export function DesignQaView() {
             layer: current.layer,
             refdes: current.refdes,
             net: current.net,
-            autoSwitchLayer: prefs.autoSwitchLayer
+            autoSwitchLayer: prefs.autoSwitchLayer,
+            spotlightDim: prefs.spotlightDim
           });
           setHasSavedView(res.hasSavedView);
           current = pendingFocusRef.current;
@@ -339,7 +505,7 @@ export function DesignQaView() {
         pendingFocusRef.current = null;
       }
     },
-    [bridgeAvailable, prefs.autoSwitchLayer, t]
+    [bridgeAvailable, prefs.autoSwitchLayer, prefs.spotlightDim, t]
   );
 
   const handleRestoreView = async () => {
@@ -462,7 +628,6 @@ export function DesignQaView() {
   );
 
   const handleExportReport = async (format: "html" | "markdown") => {
-    setExportMenuOpen(false);
     const orderedResults = FP_QA_RULES.map((r) => resultsByRule[r.id]).filter(
       (r): r is DesignQaRuleResult => Boolean(r)
     );
@@ -482,7 +647,7 @@ export function DesignQaView() {
         designName: context?.designName || lastReport?.designName || t("unknownDesign"),
         designPath: context?.designPath || lastReport?.designPath || "",
         units: context?.units || lastReport?.units || "mils",
-        profileId: "default",
+        profileId: prefs.profileId,
         generatedAtMs: Date.now(),
         totalDurationMs: orderedResults.reduce((s, r) => s + r.durationMs, 0),
         cancelled: false,
@@ -542,96 +707,90 @@ export function DesignQaView() {
   const progressPct =
     progressTotal > 0 ? Math.min(100, Math.round((progressCur / progressTotal) * 100)) : 0;
 
+  const openConfig = (tab: "params" | "artwork") => {
+    setConfigInitialTab(tab);
+    setConfigOpen(true);
+  };
+
+  const boardMetaLine = context
+    ? [
+        t("header.layers", { count: context.copperLayers.length }),
+        t("header.unitAccuracy", { units: context.units, accuracy: context.accuracy }),
+        t("header.stats", {
+          components: context.stats.components,
+          vias: context.stats.vias,
+          drcs: context.stats.drcs
+        }),
+        t("header.version", { version: context.allegroVersion })
+      ].join(" · ")
+    : !bridgeAvailable
+      ? t("bridgeNotAvailable")
+      : loadingContext
+        ? t("loadingContext")
+        : t("noDesignLoadedHint");
+
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col gap-2.5 p-2.5 sm:p-3">
-      {/* Top Board Context & Action Bar */}
-      <div
-        className={cn(
-          "space-y-2 border border-border/75 bg-card px-3 py-2.5 shadow-xs",
-          SHADCN_PANEL_RADIUS
-        )}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-sm font-semibold tracking-tight text-foreground">
-                {context ? context.designName : t("title")}
-              </span>
-              {context && (
-                <>
-                  <Badge variant="secondary" className="h-5 px-1.5 font-mono text-[10px]">
-                    {t("header.layers", { count: context.copperLayers.length })}
-                  </Badge>
-                  <Badge variant="outline" className="h-5 px-1.5 font-mono text-[10px]">
-                    {t("header.unitAccuracy", {
-                      units: context.units,
-                      accuracy: context.accuracy
-                    })}
-                  </Badge>
-                  <Badge variant="outline" className="h-5 px-1.5 font-mono text-[10px]">
-                    {t("header.stats", {
-                      components: context.stats.components,
-                      vias: context.stats.vias,
-                      drcs: context.stats.drcs
-                    })}
-                  </Badge>
-                  <Badge
-                    variant="outline"
-                    className="h-5 px-1.5 font-mono text-[10px] text-muted-foreground"
-                  >
-                    {t("header.version", { version: context.allegroVersion })}
-                  </Badge>
-                </>
-              )}
-            </div>
-            {!context && (
-              <p className="text-[11px] text-muted-foreground">
-                {!bridgeAvailable
-                  ? t("bridgeNotAvailable")
-                  : loadingContext
-                    ? t("loadingContext")
-                    : t("noDesignLoadedHint")}
-              </p>
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col gap-3">
+      {/* Top Board Context & Action Card (Pure Native shadcn CardHeader/Content/Footer) */}
+      <Card size="sm" className="shrink-0">
+        <CardHeader className="grid-cols-[minmax(0,1fr)_auto]">
+          <CardTitle
+            className="min-w-0 truncate"
+            title={context ? context.designName : t("title")}
+          >
+            {context ? context.designName : t("title")}
+          </CardTitle>
+          <CardDescription
+            className={cn("min-w-0 truncate text-xs", context && "font-mono")}
+            title={boardMetaLine}
+          >
+            {boardMetaLine}
+          </CardDescription>
+          <CardAction className="flex items-center gap-1.5">
+            {isSplitLayout && (
+              <Button size="sm" variant="outline" onClick={() => openConfig("artwork")}>
+                <IconPlaceholder
+                  lucide="Layers"
+                  hugeicons="Layers01Icon"
+                  remixicon="RiStackLine"
+                />
+                {t("artworkBtn")}
+              </Button>
             )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                setConfigInitialTab("artwork");
-                setConfigOpen(true);
-              }}
-            >
-              <IconPlaceholder
-                lucide="Layers"
-                hugeicons="Layers01Icon"
-                remixicon="RiStackLine"
-                className="size-3.5"
-              />
-              {t("artworkBtn")}
-            </Button>
 
             <Button
-              size="xs"
+              size={isSplitLayout ? "sm" : "icon-sm"}
               variant="outline"
-              onClick={() => {
-                setConfigInitialTab("params");
-                setConfigOpen(true);
-              }}
+              title={t("settings")}
+              onClick={() => openConfig("params")}
             >
               <IconPlaceholder
                 lucide="SlidersHorizontal"
                 hugeicons="SlidersHorizontalIcon"
                 remixicon="RiEqualizerLine"
-                className="size-3.5"
               />
-              {t("settings")}
+              {isSplitLayout && t("settings")}
             </Button>
 
+            {bridgeAvailable && (
+              <Button
+                type="button"
+                size={isSplitLayout ? "sm" : "icon-sm"}
+                variant="outline"
+                title={showCollapseLabel ? t("collapseWidthTitle") : t("expandWidthTitle")}
+                onClick={() => void handleToggleWide()}
+              >
+                <IconPlaceholder
+                  lucide={showCollapseLabel ? "Minimize2" : "Maximize2"}
+                  hugeicons={showCollapseLabel ? "ArrowShrink02Icon" : "ArrowExpand02Icon"}
+                  remixicon={showCollapseLabel ? "RiContractLeftRightLine" : "RiExpandLeftRightLine"}
+                />
+                {isSplitLayout && (showCollapseLabel ? t("collapseWidth") : t("expandWidth"))}
+              </Button>
+            )}
+
             <Button
-              size="icon-xs"
+              size="icon-sm"
               variant="ghost"
               disabled={loadingContext || !bridgeAvailable}
               title={t("refresh")}
@@ -641,241 +800,431 @@ export function DesignQaView() {
                 lucide="RefreshCw"
                 hugeicons="Refresh01Icon"
                 remixicon="RiRefreshLine"
-                className={cn("size-3.5", loadingContext && "animate-spin")}
+                className={cn(loadingContext && "animate-spin")}
               />
             </Button>
-          </div>
-        </div>
+          </CardAction>
+        </CardHeader>
 
-        {/* Action toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {running ? (
-              <Button
-                size="xs"
-                variant="destructive"
-                disabled={cancelling}
-                onClick={() => void handleCancel()}
-              >
-                <IconPlaceholder
-                  lucide="X"
-                  hugeicons="Cancel01Icon"
-                  remixicon="RiCloseLine"
-                  className="size-3.5"
-                />
-                {cancelling ? t("cancelling") : t("cancel")}
-              </Button>
-            ) : (
-              <Button
-                size="xs"
-                disabled={!bridgeAvailable || !context || prefs.enabledRuleIds.length === 0}
-                onClick={() => void runScan(prefs.enabledRuleIds)}
-              >
-                <IconPlaceholder
-                  lucide="Zap"
-                  hugeicons="ZapIcon"
-                  remixicon="RiFlashlightLine"
-                  className="size-3.5"
-                />
-                {t("runSelected", { count: prefs.enabledRuleIds.length })}
-              </Button>
-            )}
+        {/* Action Bar (Pure Native shadcn `sm` tier — zero custom height overrides) */}
+        <CardContent className="space-y-2.5">
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {running ? (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={cancelling}
+                  onClick={() => void handleCancel()}
+                >
+                  <IconPlaceholder
+                    lucide="X"
+                    hugeicons="Cancel01Icon"
+                    remixicon="RiCloseLine"
+                  />
+                  {cancelling ? t("cancelling") : t("cancel")}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={!bridgeAvailable || !context || prefs.enabledRuleIds.length === 0}
+                  onClick={() => void runScan(prefs.enabledRuleIds)}
+                >
+                  <IconPlaceholder
+                    lucide="Zap"
+                    hugeicons="ZapIcon"
+                    remixicon="RiFlashlightLine"
+                  />
+                  {t("runSelected", { count: prefs.enabledRuleIds.length })}
+                </Button>
+              )}
 
-            {/* Auto-switch layer toggle */}
-            <label className="ml-1 flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
-              <Switch
-                checked={prefs.autoSwitchLayer}
-                onCheckedChange={(v) => setPrefs((p) => ({ ...p, autoSwitchLayer: v }))}
-              />
-              <span>{t("autoSwitchLayer")}</span>
-            </label>
-
-            {/* Restore View button */}
-            <Button
-              size="xs"
-              variant={hasSavedView ? "secondary" : "outline"}
-              disabled={!bridgeAvailable || actionBusy || !hasSavedView}
-              onClick={() => void handleRestoreView()}
-            >
-              <IconPlaceholder
-                lucide="RotateCcw"
-                hugeicons="RotateLeft01Icon"
-                remixicon="RiAnticlockwiseLine"
-                className="size-3.5"
-              />
-              {t("restoreView")}
-            </Button>
-
-            {/* Clear Overlay button */}
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={!bridgeAvailable || actionBusy}
-              onClick={() => void handleClearOverlay()}
-            >
-              <IconPlaceholder
-                lucide="Eraser"
-                hugeicons="EraserIcon"
-                remixicon="RiEraserLine"
-                className="size-3.5"
-              />
-              {t("clearOverlay")}
-            </Button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* RefDes Misplacement Links segmented control */}
-            <div className="flex items-center gap-1 rounded-md border border-border/70 bg-muted/30 px-1.5 py-0.5 text-[11px]">
-              <IconPlaceholder
-                lucide="Link2"
-                hugeicons="Link01Icon"
-                remixicon="RiLinkM"
-                className="size-3 text-muted-foreground"
-              />
-              <span className="mr-0.5 text-muted-foreground">{t("refLinksLabel")}:</span>
-              {(["OFF", "TOP", "BOTTOM", "BOTH"] as const).map((side) => (
-                <button
-                  key={side}
-                  type="button"
-                  disabled={!bridgeAvailable || !context || actionBusy}
-                  onClick={() => void handleToggleRefDesLinks(side)}
-                  className={cn(
-                    "rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors disabled:opacity-40",
-                    refLinkSide === side
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              {/* Split (>= 768px): Native shadcn ToggleGroup for Profile */}
+              {isSplitLayout ? (
+                <div className="flex items-center gap-1.5">
+                  <ToggleGroup
+                    type="single"
+                    variant="outline"
+                    size="sm"
+                    spacing={0}
+                    disabled={running}
+                    value={prefs.profileId === "custom" ? "" : prefs.profileId}
+                    onValueChange={(val) => {
+                      if (val === "prototype" || val === "production" || val === "hdi") {
+                        handleSelectProfile(val);
+                      }
+                    }}
+                  >
+                    {QA_PRESET_PROFILE_IDS.map((pid) => (
+                      <ToggleGroupItem
+                        key={pid}
+                        value={pid}
+                        title={t(`profiles.${pid}.desc`)}
+                        className="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                      >
+                        {t(`profiles.${pid}.short`)}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                  {prefs.profileId === "custom" && (
+                    <Badge variant="secondary">{t("profiles.custom.short")}</Badge>
                   )}
+                </div>
+              ) : (
+                /* Narrow (< 768px): Native shadcn Select for Profile */
+                <Select
+                  disabled={running}
+                  value={prefs.profileId}
+                  onValueChange={(val) => {
+                    if (val === "prototype" || val === "production" || val === "hdi") {
+                      handleSelectProfile(val);
+                    }
+                  }}
                 >
-                  {side === "OFF"
-                    ? t("refLinksOff")
-                    : side === "TOP"
-                      ? t("refLinksTop")
-                      : side === "BOTTOM"
-                        ? t("refLinksBottom")
-                        : t("refLinksBoth")}
-                </button>
-              ))}
+                  <SelectTrigger size="sm" className="w-auto">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="start">
+                    {QA_PRESET_PROFILE_IDS.map((pid) => (
+                      <SelectItem key={pid} value={pid}>
+                        {t(`profiles.${pid}.name`)}
+                      </SelectItem>
+                    ))}
+                    {prefs.profileId === "custom" && (
+                      <SelectItem value="custom" disabled>
+                        {t("profiles.custom.name")}
+                      </SelectItem>
+                    )}
+                  </SelectContent>
+                </Select>
+              )}
+
+              {/* Wide desktop (>= 1280px): Inline focus switches */}
+              <div className="ml-1 hidden items-center gap-3 xl:flex">
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                  <Switch
+                    checked={prefs.autoSwitchLayer}
+                    onCheckedChange={(v) => setPrefs((p) => ({ ...p, autoSwitchLayer: v }))}
+                  />
+                  <span>{t("autoSwitchLayer")}</span>
+                </label>
+
+                <label
+                  className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+                  title={t("spotlightDimHint")}
+                >
+                  <Switch
+                    checked={prefs.spotlightDim}
+                    onCheckedChange={(v) => setPrefs((p) => ({ ...p, spotlightDim: v }))}
+                  />
+                  <span>{t("spotlightDim")}</span>
+                </label>
+              </div>
             </div>
 
-            {/* Export Report Popover */}
-            <Popover open={exportMenuOpen} onOpenChange={setExportMenuOpen}>
-              <PopoverTrigger asChild>
-                <Button size="xs" variant="outline" disabled={!summary.hasResults || running}>
-                  <IconPlaceholder
-                    lucide="Download"
-                    hugeicons="Download01Icon"
-                    remixicon="RiDownload2Line"
-                    className="size-3.5"
-                  />
-                  {t("exportReport")}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-52 space-y-1 p-1.5">
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  className="w-full justify-start text-xs"
-                  onClick={() => void handleExportReport("html")}
-                >
-                  <IconPlaceholder
-                    lucide="FileCode2"
-                    hugeicons="FileScriptIcon"
-                    remixicon="RiFileCodeLine"
-                    className="size-3.5"
-                  />
-                  {t("exportHtml")}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  className="w-full justify-start text-xs"
-                  onClick={() => void handleExportReport("markdown")}
-                >
-                  <IconPlaceholder
-                    lucide="FileText"
-                    hugeicons="File02Icon"
-                    remixicon="RiFileTextLine"
-                    className="size-3.5"
-                  />
-                  {t("exportMarkdown")}
-                </Button>
-              </PopoverContent>
-            </Popover>
-          </div>
-        </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {/* Restore View */}
+              <Button
+                size={isSplitLayout ? "sm" : "icon-sm"}
+                variant={hasSavedView ? "secondary" : "outline"}
+                disabled={!bridgeAvailable || actionBusy || !hasSavedView}
+                title={t("restoreView")}
+                onClick={() => void handleRestoreView()}
+              >
+                <IconPlaceholder
+                  lucide="RotateCcw"
+                  hugeicons="RotateLeft01Icon"
+                  remixicon="RiAnticlockwiseLine"
+                />
+                {isSplitLayout && t("restoreView")}
+              </Button>
 
-        {/* Live progress bar */}
-        {running && (
-          <div className="space-y-1 pt-0.5">
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-              <span>
-                {t("running", { current: progressCur, total: progressTotal })}{" "}
-                {runningRuleId ? `· ${t(`rules.${runningRuleId}.name`)}` : ""}
-              </span>
-              <span className="font-mono tabular-nums">{progressPct}%</span>
+              {/* View Options & RefDes Links Native DropdownMenu */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size={isSplitLayout ? "sm" : "icon-sm"}
+                    variant={refLinkSide !== "OFF" ? "secondary" : "outline"}
+                    disabled={actionBusy}
+                    title={t("viewOptionsMenu")}
+                  >
+                    <IconPlaceholder
+                      lucide="Eye"
+                      hugeicons="ViewIcon"
+                      remixicon="RiEyeLine"
+                    />
+                    {isSplitLayout && t("viewOptionsMenu")}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuLabel>{t("viewFocusGroup")}</DropdownMenuLabel>
+                  <DropdownMenuCheckboxItem
+                    checked={prefs.autoSwitchLayer}
+                    onCheckedChange={(v) =>
+                      setPrefs((p) => ({ ...p, autoSwitchLayer: v === true }))
+                    }
+                  >
+                    {t("autoSwitchLayer")}
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem
+                    checked={prefs.spotlightDim}
+                    onCheckedChange={(v) => setPrefs((p) => ({ ...p, spotlightDim: v === true }))}
+                  >
+                    {t("spotlightDim")}
+                  </DropdownMenuCheckboxItem>
+
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>{t("refLinksLabel")}</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    value={refLinkSide}
+                    onValueChange={(side) => {
+                      if (bridgeAvailable && context && !actionBusy) {
+                        void handleToggleRefDesLinks(side);
+                      }
+                    }}
+                  >
+                    {(["OFF", "TOP", "BOTTOM", "BOTH"] as const).map((side) => (
+                      <DropdownMenuRadioItem
+                        key={side}
+                        value={side}
+                        disabled={!bridgeAvailable || !context || actionBusy}
+                      >
+                        {side === "OFF"
+                          ? t("refLinksOff")
+                          : side === "TOP"
+                            ? t("refLinksTop")
+                            : side === "BOTTOM"
+                              ? t("refLinksBottom")
+                              : t("refLinksBoth")}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={!bridgeAvailable || actionBusy}
+                    onClick={() => void handleClearOverlay()}
+                  >
+                    <IconPlaceholder
+                      lucide="Eraser"
+                      hugeicons="EraserIcon"
+                      remixicon="RiEraserLine"
+                    />
+                    {t("clearOverlay")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => openConfig("artwork")}>
+                    <IconPlaceholder
+                      lucide="Layers"
+                      hugeicons="Layers01Icon"
+                      remixicon="RiStackLine"
+                    />
+                    {t("artworkBtn")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              {/* Export Report Native DropdownMenu */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size={isSplitLayout ? "sm" : "icon-sm"}
+                    variant="outline"
+                    disabled={!summary.hasResults || running}
+                    title={t("exportReport")}
+                  >
+                    <IconPlaceholder
+                      lucide="Download"
+                      hugeicons="Download01Icon"
+                      remixicon="RiDownload2Line"
+                    />
+                    {isSplitLayout && t("exportReport")}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  <DropdownMenuItem onClick={() => void handleExportReport("html")}>
+                    <IconPlaceholder
+                      lucide="FileCode2"
+                      hugeicons="FileScriptIcon"
+                      remixicon="RiFileCodeLine"
+                    />
+                    {t("exportHtml")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => void handleExportReport("markdown")}>
+                    <IconPlaceholder
+                      lucide="FileText"
+                      hugeicons="File02Icon"
+                      remixicon="RiFileTextLine"
+                    />
+                    {t("exportMarkdown")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
-            <Progress value={progressPct} className="h-1.5" />
           </div>
-        )}
 
-        {/* Compact KPI strip when results exist */}
+          {/* Live progress bar */}
+          {running && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="truncate">
+                  {t("running", { current: progressCur, total: progressTotal })}
+                  {runningRuleId ? ` · ${t(`rules.${runningRuleId}.name`)}` : ""}
+                </span>
+                <span className="shrink-0 font-mono tabular-nums">{progressPct}%</span>
+              </div>
+              <Progress value={progressPct} />
+            </div>
+          )}
+        </CardContent>
+
+        {/* Native shadcn CardFooter KPI strip */}
         {summary.hasResults && !running && (
-          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+          <CardFooter className="flex-wrap gap-1.5">
             <Badge
               variant={summary.active > 0 ? "destructive" : "secondary"}
-              className="h-5 font-mono text-[10px]"
+              className="font-mono tabular-nums"
             >
               {t("summary.activeIssues")}: {summary.active}
             </Badge>
-            <Badge variant="outline" className="h-5 font-mono text-[10px]">
+            <Badge variant="outline" className="font-mono tabular-nums">
               {t("summary.waivedIssues")}: {summary.waived}
             </Badge>
             <Badge
               variant="outline"
-              className="h-5 border-destructive/30 font-mono text-[10px] text-destructive"
+              className="border-destructive/30 font-mono tabular-nums text-destructive"
             >
               {t("summary.failRules")}: {summary.fail}
             </Badge>
             <Badge
               variant="outline"
-              className="h-5 border-amber-500/35 font-mono text-[10px] text-amber-600 dark:text-amber-300"
+              className="border-amber-500/35 font-mono tabular-nums text-amber-600 dark:text-amber-300"
             >
               {t("summary.warnRules")}: {summary.warn}
             </Badge>
             <Badge
               variant="outline"
-              className="h-5 border-emerald-500/35 font-mono text-[10px] text-emerald-600 dark:text-emerald-400"
+              className="border-emerald-500/35 font-mono tabular-nums text-emerald-600 dark:text-emerald-400"
             >
               {t("summary.passRules")}: {summary.pass}
             </Badge>
+          </CardFooter>
+        )}
+      </Card>
+
+      {/* Main Workbench: >= 768px side-by-side split | < 768px full-height native shadcn Tabs */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {isWindowResizing && (
+          <div
+            aria-hidden="true"
+            style={{ contain: "strict" }}
+            className={cn(
+              "absolute inset-0 z-20 flex gap-3 border border-border bg-card p-3",
+              SHADCN_PANEL_RADIUS
+            )}
+          >
+            {windowTransition === "expanding" ? (
+              <>
+                <div className={cn("w-60 shrink-0 animate-pulse bg-muted/60", SHADCN_PANEL_RADIUS)} />
+                <div className={cn("flex min-w-0 flex-1 items-center justify-center bg-muted/35", SHADCN_PANEL_RADIUS)}>
+                  <span className="text-xs text-muted-foreground">{t("expandingWorkbench")}</span>
+                </div>
+              </>
+            ) : (
+              <div className={cn("flex flex-1 items-center justify-center bg-muted/40", SHADCN_PANEL_RADIUS)}>
+                <span className="text-xs text-muted-foreground">{t("collapsingWorkbench")}</span>
+              </div>
+            )}
           </div>
         )}
-      </div>
 
-      {/* Main Split Workbench */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-[270px_minmax(0,1fr)]">
-        <QaRuleTree
-          enabledRuleIds={enabledRuleSet}
-          selectedRuleId={selectedRuleId}
-          runningRuleId={runningRuleId}
-          running={running}
-          resultsByRule={resultsByRule}
-          onSelectRule={setSelectedRuleId}
-          onToggleRule={handleToggleRule}
-          onToggleCategory={handleToggleCategory}
-          onRunSingleRule={(ruleId) => void runScan([ruleId])}
-        />
-        <QaIssueTable
-          selectedRuleId={selectedRuleId}
-          activeResult={activeResult}
-          allItems={allItems}
-          focusedItemId={focusedItemId}
-          busy={running || actionBusy}
-          onFocusItem={(item) => void handleFocusItem(item)}
-          onWaiveItem={handleWaiveItem}
-          onUnwaiveItem={handleUnwaiveItem}
-          onFixDangling={(ids) => void handleFixDangling(ids)}
-        />
+        <div
+          style={isWindowResizing ? { contentVisibility: "hidden", contain: "strict" } : undefined}
+          className={cn(
+            "flex min-h-0 flex-1 flex-col",
+            isWindowResizing && "pointer-events-none select-none",
+            justRevealed && "animate-in fade-in duration-150"
+          )}
+        >
+          {isSplitLayout ? (
+            <div className="grid min-h-0 flex-1 grid-cols-[248px_minmax(0,1fr)] gap-3 xl:grid-cols-[276px_minmax(0,1fr)]">
+              <QaRuleTree
+                enabledRuleIds={enabledRuleSet}
+                selectedRuleId={selectedRuleId}
+                runningRuleId={runningRuleId}
+                running={running}
+                resultsByRule={resultsByRule}
+                onSelectRule={handleSelectRule}
+                onToggleRule={handleToggleRule}
+                onToggleCategory={handleToggleCategory}
+                onRunSingleRule={(ruleId) => void runScan([ruleId])}
+              />
+              <QaIssueTable
+                selectedRuleId={selectedRuleId}
+                activeResult={activeResult}
+                allItems={allItems}
+                focusedItemId={focusedItemId}
+                busy={running || actionBusy}
+                onFocusItem={(item) => void handleFocusItem(item)}
+                onWaiveItem={handleWaiveItem}
+                onUnwaiveItem={handleUnwaiveItem}
+                onFixDangling={(ids) => void handleFixDangling(ids)}
+              />
+            </div>
+          ) : (
+            <Tabs
+              value={narrowTab}
+              onValueChange={(v) => setNarrowTab(v === "issues" ? "issues" : "rules")}
+              className="flex min-h-0 flex-1 flex-col gap-3"
+            >
+              <TabsList className="grid w-full shrink-0 grid-cols-2">
+                <TabsTrigger value="rules">
+                  <span>{t("tabs.rules")}</span>
+                  <Badge variant="secondary" className="font-mono tabular-nums">
+                    {prefs.enabledRuleIds.length}
+                  </Badge>
+                </TabsTrigger>
+                <TabsTrigger value="issues">
+                  <span>{t("tabs.issues")}</span>
+                  <Badge
+                    variant={summary.active > 0 ? "destructive" : "secondary"}
+                    className="font-mono tabular-nums"
+                  >
+                    {selectedRuleId && activeResult ? activeResult.activeCount : summary.active}
+                  </Badge>
+                </TabsTrigger>
+              </TabsList>
+
+              <div className="min-h-0 flex-1">
+                {narrowTab === "rules" ? (
+                  <QaRuleTree
+                    enabledRuleIds={enabledRuleSet}
+                    selectedRuleId={selectedRuleId}
+                    runningRuleId={runningRuleId}
+                    running={running}
+                    resultsByRule={resultsByRule}
+                    onSelectRule={handleSelectRule}
+                    onToggleRule={handleToggleRule}
+                    onToggleCategory={handleToggleCategory}
+                    onRunSingleRule={(ruleId) => void runScan([ruleId])}
+                  />
+                ) : (
+                  <QaIssueTable
+                    selectedRuleId={selectedRuleId}
+                    activeResult={activeResult}
+                    allItems={allItems}
+                    focusedItemId={focusedItemId}
+                    busy={running || actionBusy}
+                    onBackToRules={() => setNarrowTab("rules")}
+                    onFocusItem={(item) => void handleFocusItem(item)}
+                    onWaiveItem={handleWaiveItem}
+                    onUnwaiveItem={handleUnwaiveItem}
+                    onFixDangling={(ids) => void handleFixDangling(ids)}
+                  />
+                )}
+              </div>
+            </Tabs>
+          )}
+        </div>
       </div>
 
       <QaConfigDrawer
@@ -883,8 +1232,10 @@ export function DesignQaView() {
         onOpenChange={setConfigOpen}
         initialTab={configInitialTab}
         context={context}
+        profileId={prefs.profileId}
         thresholds={prefs.thresholds}
         waivers={waivers}
+        onSelectProfile={handleSelectProfile}
         onChangeThresholds={handleThresholdsChange}
         onResetDefaults={handleResetDefaults}
         onRemoveWaiver={handleUnwaiveItem}

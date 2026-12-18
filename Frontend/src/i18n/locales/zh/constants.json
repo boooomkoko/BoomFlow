@@ -72,8 +72,8 @@
     },
     "designQa": {
       "title": "Design QA 体检台",
-      "keyword": "常规 · 封装 · 设计 · 电气 · 工艺",
-      "description": "完整 28 项 PCB QA 规则引擎（常规/封装/设计/电气/工艺），支持自动切层缩放定位、位号错位连线、悬空线/孔安全清理与 HTML/MD 报告导出。"
+      "keyword": "常规 · 封装 · 设计 · 电气 · 工艺 · SI · DFA",
+      "description": "完整 40 项 PCB QA 规则引擎（常规/封装/设计/电气/工艺/高速SI/装配DFA），支持工艺分层预设、跨分割与装配体检、自动切层缩放定位与 HTML/MD 报告导出。"
     },
     "addDynShape": {
       "title": "添加动态铜皮",

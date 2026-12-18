@@ -75,7 +75,7 @@ const CORE_STEP_KEYS: Array<keyof QuickExportSteps> = [
 ];
 
 const FULL_WIDTH_SELECT_TRIGGER_CLASS =
-  "h-8 w-full min-w-0 text-left text-xs *:data-[slot=select-value]:block! *:data-[slot=select-value]:truncate";
+  "w-full min-w-0 text-left text-xs *:data-[slot=select-value]:block! *:data-[slot=select-value]:truncate";
 
 function OptionSwitchRow({
   id,
@@ -332,7 +332,7 @@ export function ExportConfigPanel({
               type="button"
               size="xs"
               variant="ghost"
-              className="h-6 px-2 text-[11px]"
+              className="px-2 text-[11px]"
               disabled={disabled}
               onClick={handleFabOnlySteps}
             >
@@ -342,7 +342,7 @@ export function ExportConfigPanel({
               type="button"
               size="xs"
               variant="ghost"
-              className="h-6 px-2 text-[11px]"
+              className="px-2 text-[11px]"
               disabled={disabled}
               onClick={handleSelectAllSteps}
             >
@@ -808,10 +808,10 @@ export function ExportConfigPanel({
         {/* Output Directory */}
         <div className="space-y-1">
           <Label className="text-[11px] text-muted-foreground">{t("delivery.outputDir")}</Label>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-stretch gap-1.5">
             <div
               className={cn(
-                "flex h-8 min-w-0 flex-1 items-center border border-input bg-muted/25 px-2.5 font-mono text-[11px] text-foreground",
+                "flex min-w-0 flex-1 items-center border border-input bg-muted/25 px-2.5 font-mono text-[11px] text-foreground",
                 SHADCN_CONTROL_RADIUS
               )}
               title={resolvedOutputPreview}
@@ -879,7 +879,7 @@ export function ExportConfigPanel({
             </Label>
             <Input
               id="qe-revision"
-              className="h-8 w-full font-mono text-xs"
+              className="w-full font-mono text-xs"
               placeholder={t("delivery.revisionPlaceholder")}
               value={config.revision}
               disabled={disabled}
@@ -1039,7 +1039,7 @@ export function ExportConfigPanel({
                   type="number"
                   step="0.5"
                   min="0.5"
-                  className="h-8 w-full font-mono text-xs"
+                  className="w-full font-mono text-xs"
                   value={config.lineWidth}
                   disabled={disabled}
                   onChange={(e) => onPatchConfig({ lineWidth: e.target.value })}
@@ -1326,7 +1326,7 @@ export function ExportConfigPanel({
                   type="button"
                   size="xs"
                   variant="ghost"
-                  className="h-6 text-[11px]"
+                  className="text-[11px]"
                   disabled={disabled}
                   onClick={() => onPatchConfig({ disabledFilms: [] })}
                 >

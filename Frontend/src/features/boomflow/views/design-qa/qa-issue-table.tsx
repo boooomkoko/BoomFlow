@@ -9,8 +9,10 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -20,8 +22,22 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle
+} from "@/components/ui/empty";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput
+} from "@/components/ui/input-group";
 import {
   Select,
   SelectContent,
@@ -30,11 +46,7 @@ import {
   SelectValue
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import {
-  SHADCN_CONTROL_RADIUS,
-  SHADCN_ITEM_RADIUS,
-  SHADCN_PANEL_RADIUS
-} from "@/features/boomflow/constants";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { DesignQaIssueItem, DesignQaRuleResult } from "@/features/boomflow/generated";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +58,7 @@ interface QaIssueTableProps {
   allItems: DesignQaIssueItem[];
   focusedItemId: string | null;
   busy: boolean;
+  onBackToRules?: () => void;
   onFocusItem: (item: DesignQaIssueItem) => void;
   onWaiveItem: (item: DesignQaIssueItem, reason: string) => void;
   onUnwaiveItem: (issueId: string) => void;
@@ -53,34 +66,26 @@ interface QaIssueTableProps {
 }
 
 const ALL_LAYERS = "__ALL__";
-const ROW_HEIGHT = 74;
+const ROW_HEIGHT = 76;
 const OVERSCAN = 6;
 
 type SeverityFilter = "all" | "fail" | "warn";
 
 function SeverityBadge({ severity, label }: { severity: string; label: string }) {
   if (severity === "fail") {
-    return (
-      <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">
-        {label}
-      </Badge>
-    );
+    return <Badge variant="destructive">{label}</Badge>;
   }
   if (severity === "warn") {
     return (
       <Badge
         variant="outline"
-        className="h-5 border-amber-500/40 bg-amber-500/10 px-1.5 text-[10px] text-amber-600 dark:text-amber-300"
+        className="border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300"
       >
         {label}
       </Badge>
     );
   }
-  return (
-    <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-      {label}
-    </Badge>
-  );
+  return <Badge variant="secondary">{label}</Badge>;
 }
 
 function RuleMetricsBar({ result }: { result: DesignQaRuleResult | null }) {
@@ -89,23 +94,48 @@ function RuleMetricsBar({ result }: { result: DesignQaRuleResult | null }) {
   const metrics = result.metrics as Record<string, unknown>;
 
   if (result.ruleId === "process_via_kind" && Array.isArray(metrics.viaTypes)) {
-    const list = metrics.viaTypes as Array<{ name: string; count: number; drill?: number }>;
+    const list = metrics.viaTypes as Array<{
+      name: string;
+      count: number;
+      drill?: number;
+      through?: boolean;
+    }>;
     if (list.length === 0) return null;
     const drillTypes = typeof metrics.drillTypeCount === "number" ? metrics.drillTypeCount : null;
+    const thrTypes =
+      typeof metrics.throughDrillTypeCount === "number" ? metrics.throughDrillTypeCount : null;
+    const bbTypes =
+      typeof metrics.bbDrillTypeCount === "number" ? metrics.bbDrillTypeCount : null;
+    const maxViaTypes = typeof metrics.maxViaTypes === "number" ? metrics.maxViaTypes : null;
     return (
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-1.5 border border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px]",
-          SHADCN_ITEM_RADIUS
-        )}
-      >
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
         <span className="font-medium text-muted-foreground">
           {t("metrics.viaDrills")}
           {drillTypes !== null ? t("metrics.viaDrillTypes", { count: drillTypes }) : ""}:
         </span>
-        {list.slice(0, 16).map((v) => (
+        {thrTypes !== null && (
+          <Badge
+            variant="secondary"
+            className={cn(
+              "h-5 font-mono text-[10px]",
+              maxViaTypes !== null && thrTypes > maxViaTypes && "text-destructive"
+            )}
+          >
+            {t("metrics.viaThroughTypes", { count: thrTypes })}
+            {maxViaTypes !== null ? ` / ${t("metrics.viaLimit", { limit: maxViaTypes })}` : ""}
+          </Badge>
+        )}
+        {bbTypes !== null && bbTypes > 0 && (
+          <Badge variant="outline" className="h-5 font-mono text-[10px]">
+            {t("metrics.viaBbTypes", { count: bbTypes })}
+          </Badge>
+        )}
+        {list.slice(0, 12).map((v) => (
           <Badge key={v.name} variant="outline" className="h-5 gap-1 font-mono text-[10px]">
             <span>{v.name}</span>
+            {v.through === false && (
+              <span className="text-[9px] text-amber-600 dark:text-amber-300">BB</span>
+            )}
             {typeof v.drill === "number" && (
               <span className="text-muted-foreground">Ø{v.drill.toFixed(2)}</span>
             )}
@@ -120,12 +150,7 @@ function RuleMetricsBar({ result }: { result: DesignQaRuleResult | null }) {
     const list = metrics.breakdown as Array<{ name: string; count: number }>;
     if (list.length === 0) return null;
     return (
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-1.5 border border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px]",
-          SHADCN_ITEM_RADIUS
-        )}
-      >
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
         <span className="font-medium text-muted-foreground">{t("metrics.drcBreakdown")}:</span>
         {list.slice(0, 10).map((b) => (
           <Badge
@@ -145,17 +170,15 @@ function RuleMetricsBar({ result }: { result: DesignQaRuleResult | null }) {
     const topRate = metrics.topRate as number;
     const bottomRate = (metrics.bottomRate as number) ?? 0;
     const outerDiff = (metrics.outerDiff as number) ?? 0;
+    const outerLimit = (metrics.outerLimit as number) ?? 0.2;
     const layerCount = (metrics.layerCount as number) ?? 2;
     const innerUpper = (metrics.innerUpperSum as number) ?? 0;
     const innerLower = (metrics.innerLowerSum as number) ?? 0;
     const innerDiff = (metrics.innerDiff as number) ?? 0;
+    const innerLimit = (metrics.innerLimit as number) ?? 0.4;
+    const areaSource = typeof metrics.areaSource === "string" ? metrics.areaSource : null;
     return (
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-1.5 border border-border/60 bg-muted/30 px-2.5 py-1.5 font-mono text-[10px]",
-          SHADCN_ITEM_RADIUS
-        )}
-      >
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
         <Badge variant="outline" className="h-5">
           {t("metrics.topRate")}: {(topRate * 100).toFixed(1)}%
         </Badge>
@@ -164,9 +187,9 @@ function RuleMetricsBar({ result }: { result: DesignQaRuleResult | null }) {
         </Badge>
         <Badge
           variant="outline"
-          className={cn("h-5", outerDiff > 0.2 && "border-destructive/40 text-destructive")}
+          className={cn("h-5", outerDiff > outerLimit && "border-destructive/40 text-destructive")}
         >
-          {t("metrics.outerDiff")}: {outerDiff.toFixed(4)}
+          {t("metrics.outerDiff")}: {outerDiff.toFixed(4)} / {outerLimit.toFixed(2)}
         </Badge>
         {layerCount > 2 && (
           <>
@@ -178,12 +201,180 @@ function RuleMetricsBar({ result }: { result: DesignQaRuleResult | null }) {
             </Badge>
             <Badge
               variant="outline"
-              className={cn("h-5", innerDiff > 0.4 && "border-destructive/40 text-destructive")}
+              className={cn(
+                "h-5",
+                innerDiff > innerLimit && "border-destructive/40 text-destructive"
+              )}
             >
-              {t("metrics.innerDiff")}: {innerDiff.toFixed(4)}
+              {t("metrics.innerDiff")}: {innerDiff.toFixed(4)} / {innerLimit.toFixed(2)}
             </Badge>
           </>
         )}
+        {areaSource && (
+          <Badge variant="secondary" className="h-5 text-[10px] text-muted-foreground">
+            {t("metrics.areaSource")}: {areaSource}
+          </Badge>
+        )}
+      </div>
+    );
+  }
+
+  if (result.ruleId === "process_aspect_ratio" && typeof metrics.boardThicknessMm === "number") {
+    const boardMm = metrics.boardThicknessMm as number;
+    const maxAr = (metrics.maxAspectRatio as number) ?? 8.0;
+    const minDrillMm = (metrics.minDrillMm as number) ?? 0;
+    const worstRatio = (metrics.worstRatio as number) ?? 0;
+    const src =
+      metrics.thicknessSource === "xsection"
+        ? t("metrics.aspectSourceAuto")
+        : t("metrics.aspectSourceCfg");
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
+        <Badge variant="outline" className="h-5">
+          {t("metrics.aspectBoardThk")}: {boardMm.toFixed(2)} mm ({src})
+        </Badge>
+        {minDrillMm > 0 && (
+          <Badge variant="outline" className="h-5">
+            {t("metrics.aspectMinDrill")}: Ø{minDrillMm.toFixed(3)} mm
+          </Badge>
+        )}
+        <Badge
+          variant="outline"
+          className={cn("h-5", worstRatio > maxAr && "border-destructive/40 text-destructive")}
+        >
+          {t("metrics.aspectWorstRatio")}: {worstRatio.toFixed(2)}:1 ({t("metrics.aspectLimit")}{" "}
+          {maxAr.toFixed(1)}:1)
+        </Badge>
+      </div>
+    );
+  }
+
+  if (result.ruleId === "process_copper_trace_cap" && typeof metrics.minWidthMil === "number") {
+    const oz = typeof metrics.outerThickness === "string" ? metrics.outerThickness : "1OZ";
+    const minCap = metrics.minWidthMil as number;
+    const minFound = (metrics.minFoundMil as number) ?? 0;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
+        <Badge variant="outline" className="h-5">
+          {t("metrics.copperWeight")}: {oz}
+        </Badge>
+        <Badge variant="outline" className="h-5">
+          {t("metrics.copperMinCap")}: ≥ {minCap.toFixed(1)} mil
+        </Badge>
+        {minFound > 0 && (
+          <Badge
+            variant="outline"
+            className={cn(
+              "h-5",
+              minFound < minCap - 0.02 && "border-destructive/40 text-destructive"
+            )}
+          >
+            {t("metrics.copperMinFound")}: {minFound.toFixed(2)} mil
+          </Badge>
+        )}
+      </div>
+    );
+  }
+
+  if (result.ruleId === "process_annular_ring" && typeof metrics.minRingMil === "number") {
+    const minRing = metrics.minRingMil as number;
+    const worstRing = (metrics.worstRingMil as number) ?? 0;
+    const checkedPs = (metrics.checkedPadstacks as number) ?? 0;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
+        <Badge variant="outline" className="h-5">
+          {t("metrics.ringMinLimit")}: ≥ {minRing.toFixed(1)} mil
+        </Badge>
+        {checkedPs > 0 && (
+          <Badge
+            variant="outline"
+            className={cn(
+              "h-5",
+              worstRing < minRing - 0.05 && "border-destructive/40 text-destructive"
+            )}
+          >
+            {t("metrics.ringWorst")}: {worstRing.toFixed(2)} mil
+          </Badge>
+        )}
+        <Badge variant="secondary" className="h-5 text-muted-foreground">
+          {t("metrics.checkedPadstacks", { count: checkedPs })}
+        </Badge>
+      </div>
+    );
+  }
+
+  if (result.ruleId === "design_antipad_clearance" && typeof metrics.minClearMil === "number") {
+    const negCnt = (metrics.negativePlanes as number) ?? 0;
+    const minClr = metrics.minClearMil as number;
+    const worstClr = (metrics.worstClearMil as number) ?? 0;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
+        <Badge variant="outline" className="h-5">
+          {t("metrics.negativePlanes", { count: negCnt })}
+        </Badge>
+        <Badge variant="outline" className="h-5">
+          {t("metrics.antipadLimit")}: ≥ {minClr.toFixed(1)} mil
+        </Badge>
+        {negCnt > 0 && worstClr > 0 && (
+          <Badge
+            variant="outline"
+            className={cn(
+              "h-5",
+              worstClr < minClr - 0.05 && "border-destructive/40 text-destructive"
+            )}
+          >
+            {t("metrics.antipadWorst")}: {worstClr.toFixed(2)} mil
+          </Badge>
+        )}
+      </div>
+    );
+  }
+
+  if (result.ruleId === "si_cross_plane" && Array.isArray(metrics.planeLayers)) {
+    const planes = metrics.planeLayers as string[];
+    const minMil = (metrics.crossPlaneMinMil as number) ?? 15.0;
+    const segs = (metrics.checkedSegs as number) ?? 0;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
+        <Badge variant="outline" className="h-5">
+          {t("metrics.refPlanes")}: {planes.length > 0 ? planes.join(" / ") : "-"}
+        </Badge>
+        <Badge variant="outline" className="h-5">
+          {t("metrics.crossPlaneMin")}: ≥ {minMil.toFixed(1)} mil
+        </Badge>
+        <Badge variant="secondary" className="h-5 text-muted-foreground">
+          {t("metrics.checkedSegs", { count: segs })}
+        </Badge>
+      </div>
+    );
+  }
+
+  if (result.ruleId === "si_testpoint_stub" && typeof metrics.maxStubMil === "number") {
+    const maxStub = metrics.maxStubMil as number;
+    const tps = (metrics.checkedTestpoints as number) ?? 0;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
+        <Badge variant="outline" className="h-5">
+          {t("metrics.stubLimit")}: ≤ {maxStub.toFixed(0)} mil
+        </Badge>
+        <Badge variant="secondary" className="h-5 text-muted-foreground">
+          {t("metrics.checkedTestpoints", { count: tps })}
+        </Badge>
+      </div>
+    );
+  }
+
+  if (result.ruleId === "dfa_bga_rework_clear" && typeof metrics.bgaCount === "number") {
+    const bgaCnt = metrics.bgaCount as number;
+    const bgaClr = (metrics.bgaClearMm as number) ?? 2.5;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
+        <Badge variant="outline" className="h-5">
+          {t("metrics.detectedBgas", { count: bgaCnt })}
+        </Badge>
+        <Badge variant="outline" className="h-5">
+          {t("metrics.bgaClearLimit")}: ≥ {bgaClr.toFixed(1)} mm
+        </Badge>
       </div>
     );
   }
@@ -233,7 +424,7 @@ const QaIssueRow = memo(function QaIssueRow({
       style={{ height: ROW_HEIGHT }}
       onClick={() => onFocus(item)}
       className={cn(
-        "group box-border flex cursor-pointer items-center gap-2.5 border-b border-border/50 px-3 text-xs transition-colors",
+        "group box-border flex cursor-pointer items-center gap-2 border-b border-border/50 px-3 text-xs transition-colors",
         isFocused ? "bg-primary/10" : "hover:bg-muted/40",
         item.waived && "opacity-55"
       )}
@@ -257,12 +448,12 @@ const QaIssueRow = memo(function QaIssueRow({
             {displayTitle}
           </span>
           {ruleLabel && (
-            <Badge variant="outline" className="h-4 shrink-0 px-1 font-mono text-[9px]">
+            <Badge variant="outline" className="h-4 shrink-0 px-1.5 font-mono text-[9px]">
               {ruleLabel}
             </Badge>
           )}
           {item.waived && (
-            <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px]">
+            <Badge variant="secondary" className="h-4 shrink-0 px-1.5 text-[9px]">
               {waivedBadgeText}
               {item.waiverReason ? `: ${item.waiverReason}` : ""}
             </Badge>
@@ -271,7 +462,7 @@ const QaIssueRow = memo(function QaIssueRow({
         <p className="truncate text-[11px] text-muted-foreground" title={displayDetail}>
           {displayDetail}
         </p>
-        <div className="flex items-center gap-x-3 overflow-hidden font-mono text-[10px] text-muted-foreground">
+        <div className="flex items-center gap-x-2.5 overflow-hidden font-mono text-[10px] text-muted-foreground">
           {item.layer && <span className="truncate">{item.layer}</span>}
           {item.refdes && <span className="shrink-0 text-foreground/80">{item.refdes}</span>}
           {displayNet && (
@@ -283,10 +474,7 @@ const QaIssueRow = memo(function QaIssueRow({
         </div>
       </div>
 
-      <div
-        className="flex shrink-0 items-center gap-1"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
         <Button
           size="icon-xs"
           variant={isFocused ? "secondary" : "ghost"}
@@ -306,7 +494,7 @@ const QaIssueRow = memo(function QaIssueRow({
             size="xs"
             variant="ghost"
             onClick={() => onUnwaive(item.id)}
-            className="h-6 px-1.5 text-[10px]"
+            className="px-1.5 text-[10px]"
           >
             {unwaiveLabel}
           </Button>
@@ -316,7 +504,7 @@ const QaIssueRow = memo(function QaIssueRow({
             variant="ghost"
             title={waiveTitle}
             onClick={() => onOpenWaive(item)}
-            className="opacity-60 group-hover:opacity-100"
+            className="opacity-65 group-hover:opacity-100"
           >
             <IconPlaceholder
               lucide="EyeOff"
@@ -337,6 +525,7 @@ export const QaIssueTable = memo(function QaIssueTable({
   allItems,
   focusedItemId,
   busy,
+  onBackToRules,
   onFocusItem,
   onWaiveItem,
   onUnwaiveItem,
@@ -351,7 +540,7 @@ export const QaIssueTable = memo(function QaIssueTable({
   const [onlyFixable, setOnlyFixable] = useState(false);
   const [selectedFixIds, setSelectedFixIds] = useState<Set<string>>(new Set());
 
-  // Single shared Waive Dialog (replaces thousands of per-row Popovers!)
+  // Single shared Waive Dialog
   const [waiveTarget, setWaiveTarget] = useState<DesignQaIssueItem | null>(null);
   const [waiveReasonDraft, setWaiveReasonDraft] = useState("");
 
@@ -430,10 +619,19 @@ export const QaIssueTable = memo(function QaIssueTable({
     });
   }, [localizedRows, deferredQuery, layerFilter, severityFilter, hideWaived, onlyFixable]);
 
+  const waivedCount = useMemo(
+    () => sourceItems.reduce((acc, item) => acc + (item.waived ? 1 : 0), 0),
+    [sourceItems]
+  );
+
   const fixableVisible = useMemo(
     () => filteredItems.filter((row) => row.item.fixable && !row.item.waived),
     [filteredItems]
   );
+
+  const showOnlyFixableToggle = fixableVisible.length > 0 || onlyFixable;
+  const hideWaivedTitle =
+    waivedCount > 0 ? `${t("table.hideWaived")} (${waivedCount})` : t("table.hideWaived");
 
   const effectiveSelectedFixIds = useMemo(() => {
     const valid = new Set(fixableVisible.map((row) => row.item.id));
@@ -444,7 +642,7 @@ export const QaIssueTable = memo(function QaIssueTable({
     return next;
   }, [fixableVisible, selectedFixIds]);
 
-  // Reset scrollTop when switching rule filter (DOM scroll fires handleScroll)
+  // Reset scrollTop when switching rule filter
   const prevRuleRef = useRef(selectedRuleId);
   useEffect(() => {
     if (prevRuleRef.current !== selectedRuleId) {
@@ -532,7 +730,7 @@ export const QaIssueTable = memo(function QaIssueTable({
     setWaiveTarget(null);
   };
 
-  // Compute virtual window slice (at most ~20–25 DOM rows ever mounted!)
+  // Compute virtual window slice
   const totalHeight = filteredItems.length * ROW_HEIGHT;
   const clampedScrollTop = Math.min(scrollTop, Math.max(0, totalHeight - viewportHeight));
   const startIdx = Math.max(0, Math.floor(clampedScrollTop / ROW_HEIGHT) - OVERSCAN);
@@ -546,270 +744,370 @@ export const QaIssueTable = memo(function QaIssueTable({
   const unwaiveLabel = t("table.unwaive");
 
   return (
-    <div
-      className={cn(
-        "flex h-full min-h-0 flex-col border border-border/75 bg-card",
-        SHADCN_PANEL_RADIUS
-      )}
-    >
-      {/* Top filter bar */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-border/60 p-2.5">
-        <div className="relative min-w-[160px] flex-1">
-          <IconPlaceholder
-            lucide="Search"
-            hugeicons="Search01Icon"
-            remixicon="RiSearchLine"
-            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("table.searchPlaceholder")}
-            className={cn("h-7 pl-8 text-xs", SHADCN_CONTROL_RADIUS)}
-          />
-        </div>
-
-        {/* Severity quick filter pills */}
-        <div className="flex items-center rounded-md border border-border/70 bg-muted/30 p-0.5 text-[10px]">
-          {(["all", "fail", "warn"] as const).map((sev) => (
-            <button
-              key={sev}
-              type="button"
-              onClick={() => setSeverityFilter(sev)}
-              className={cn(
-                "rounded px-2 py-0.5 font-medium transition-colors",
-                severityFilter === sev
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
+    <Card size="sm" className="h-full min-h-0 gap-0 pb-0">
+      {/* Top Filter Bar (Pure Native shadcn default tier on Row 1, sm tier on Row 2) */}
+      <CardHeader className="space-y-2 border-b">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {onBackToRules && (
+            <Button
+              size="icon"
+              variant="ghost"
+              title={t("tabs.backToRules")}
+              onClick={onBackToRules}
+              className="shrink-0"
             >
-              {t(`severity.${sev}`)}
-            </button>
-          ))}
-        </div>
-
-        <Select value={layerFilter} onValueChange={setLayerFilter}>
-          <SelectTrigger className={cn("h-7 w-[155px] text-xs", SHADCN_CONTROL_RADIUS)}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_LAYERS} className="text-xs">
-              {t("table.allLayers")}
-            </SelectItem>
-            {layers.map((l) => (
-              <SelectItem key={l} value={l} className="font-mono text-xs">
-                {l}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
-          <Switch checked={hideWaived} onCheckedChange={setHideWaived} />
-          <span>{t("table.hideWaived")}</span>
-        </label>
-
-        {fixableVisible.length > 0 && (
-          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
-            <Switch checked={onlyFixable} onCheckedChange={setOnlyFixable} />
-            <span>{t("table.onlyFixable")}</span>
-          </label>
-        )}
-      </div>
-
-      {/* Selected rule description / error / metrics */}
-      {selectedRuleId && (
-        <div className="space-y-1.5 border-b border-border/60 bg-muted/20 px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-foreground">
-                  {t(`rules.${selectedRuleId}.name`)}
-                </span>
-                {activeResult && (
-                  <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
-                    {t(`categories.${activeResult.category}`, {
-                      defaultValue: activeResult.category
-                    })}
-                  </Badge>
-                )}
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                {t(`rules.${selectedRuleId}.desc`)}
-              </p>
-            </div>
-            {activeResult && (
-              <span className="font-mono text-[11px] text-muted-foreground">
-                {t("summary.duration", { ms: activeResult.durationMs })}
-              </span>
-            )}
-          </div>
-
-          {activeResult?.errorMessage && (
-            <div className="rounded border border-purple-500/35 bg-purple-500/10 px-2.5 py-1.5 font-mono text-[11px] text-purple-600 dark:text-purple-300">
-              {localizeQaError(activeResult.errorMessage, t)}
-            </div>
+              <IconPlaceholder
+                lucide="ChevronLeft"
+                hugeicons="ArrowLeft01Icon"
+                remixicon="RiArrowLeftSLine"
+              />
+            </Button>
           )}
 
-          {activeResult?.truncated && (
-            <div className="rounded border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-700 dark:text-amber-300">
-              {t("table.truncatedNotice", {
-                total: activeResult.issueCount,
-                shown: activeResult.returnedCount
-              })}
-            </div>
-          )}
-
-          <RuleMetricsBar result={activeResult} />
-        </div>
-      )}
-
-      {/* Batch fix bar for dangling items */}
-      {fixableVisible.length > 0 && (
-        <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-amber-500/5 px-3 py-1.5">
-          <label className="flex cursor-pointer items-center gap-2 text-xs">
-            <Checkbox
-              checked={
-                effectiveSelectedFixIds.size === fixableVisible.length
-                  ? true
-                  : effectiveSelectedFixIds.size > 0
-                    ? "indeterminate"
-                    : false
-              }
-              onCheckedChange={(v) => toggleAllFixable(v === true)}
+          <InputGroup className="min-w-0 flex-1">
+            <InputGroupAddon align="inline-start">
+              <IconPlaceholder
+                lucide="Search"
+                hugeicons="Search01Icon"
+                remixicon="RiSearchLine"
+              />
+            </InputGroupAddon>
+            <InputGroupInput
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("table.searchPlaceholder")}
             />
-            <span>
-              {t("table.selectAllFixable")} ({fixableVisible.length})
-            </span>
-          </label>
+            {query && (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton size="icon-xs" onClick={() => setQuery("")}>
+                  <IconPlaceholder
+                    lucide="X"
+                    hugeicons="Cancel01Icon"
+                    remixicon="RiCloseLine"
+                  />
+                </InputGroupButton>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
+
+          {/* Desktop/Tablet inline severity ToggleGroup (native default size matches InputGroup) */}
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            spacing={0}
+            value={severityFilter}
+            onValueChange={(v) => {
+              if (v === "all" || v === "fail" || v === "warn") setSeverityFilter(v);
+            }}
+            className="hidden shrink-0 sm:flex"
+          >
+            {(["all", "fail", "warn"] as const).map((sev) => (
+              <ToggleGroupItem
+                key={sev}
+                value={sev}
+                className="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+              >
+                {t(`severity.${sev}`)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
+
+        <div className="flex min-w-0 items-center gap-1.5">
+          {/* Narrow screen severity ToggleGroup (native sm size matches SelectTrigger size="sm") */}
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            spacing={0}
+            value={severityFilter}
+            onValueChange={(v) => {
+              if (v === "all" || v === "fail" || v === "warn") setSeverityFilter(v);
+            }}
+            className="shrink-0 sm:hidden"
+          >
+            {(["all", "fail", "warn"] as const).map((sev) => (
+              <ToggleGroupItem
+                key={sev}
+                value={sev}
+                className="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+              >
+                {t(`severity.${sev}`)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+
+          <Select value={layerFilter} onValueChange={setLayerFilter}>
+            <SelectTrigger size="sm" className="min-w-0 flex-1 sm:w-[165px] sm:flex-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start">
+              <SelectItem value={ALL_LAYERS}>{t("table.allLayers")}</SelectItem>
+              {layers.map((l) => (
+                <SelectItem key={l} value={l} className="font-mono">
+                  {l}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {/* Narrow (< 640px): native icon-sm toggle(s) stay inline on Row 2 with zero wrap */}
           <Button
-            size="xs"
-            variant="destructive"
-            disabled={busy || effectiveSelectedFixIds.size === 0}
-            onClick={() => onFixDangling(Array.from(effectiveSelectedFixIds))}
+            type="button"
+            size="icon-sm"
+            variant={hideWaived ? "default" : "outline"}
+            aria-pressed={hideWaived}
+            aria-label={hideWaivedTitle}
+            title={hideWaivedTitle}
+            onClick={() => setHideWaived((prev) => !prev)}
+            className="shrink-0 sm:hidden"
           >
             <IconPlaceholder
-              lucide="Trash2"
-              hugeicons="Delete02Icon"
-              remixicon="RiDeleteBinLine"
-              className="size-3"
+              lucide="EyeOff"
+              hugeicons="ViewOffIcon"
+              remixicon="RiEyeOffLine"
             />
-            {t("table.fixSelectedDangling", { count: effectiveSelectedFixIds.size })}
           </Button>
-        </div>
-      )}
 
-      {/* Virtualized issue list container */}
-      <div
-        ref={viewportRef}
-        onScroll={handleScroll}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-      >
-        {filteredItems.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-1.5 px-6 py-16 text-center">
-            <IconPlaceholder
-              lucide={activeResult?.status === "pass" ? "CheckCircle2" : "FileSearch"}
-              hugeicons={
-                activeResult?.status === "pass" ? "CheckmarkCircle02Icon" : "FileSearchIcon"
-              }
-              remixicon={
-                activeResult?.status === "pass" ? "RiCheckboxCircleLine" : "RiFileSearchLine"
-              }
-              className={cn(
-                "size-8",
-                activeResult?.status === "pass" ? "text-emerald-500" : "text-muted-foreground/45"
-              )}
-            />
-            <p className="text-xs font-medium text-foreground">
-              {activeResult?.status === "pass" ? t("table.passTitle") : t("table.emptyTitle")}
-            </p>
-            <p className="max-w-sm text-[11px] text-muted-foreground">
-              {activeResult?.status === "pass" ? t("table.passHint") : t("table.emptyHint")}
-            </p>
-          </div>
-        ) : (
-          <div style={{ height: totalHeight, position: "relative" }}>
-            <div
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                transform: `translateY(${startIdx * ROW_HEIGHT}px)`
-              }}
+          {showOnlyFixableToggle && (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant={onlyFixable ? "default" : "outline"}
+              aria-pressed={onlyFixable}
+              aria-label={t("table.onlyFixable")}
+              title={t("table.onlyFixable")}
+              onClick={() => setOnlyFixable((prev) => !prev)}
+              className="shrink-0 sm:hidden"
             >
-              {visibleSlice.map(({ item, title, detail, net }) => (
-                <QaIssueRow
-                  key={item.id}
-                  item={item}
-                  displayTitle={title}
-                  displayDetail={detail}
-                  displayNet={net}
-                  severityLabel={
-                    item.severity === "fail"
-                      ? t("severity.fail")
-                      : item.severity === "warn"
-                        ? t("severity.warn")
-                        : t("severity.info")
-                  }
-                  ruleLabel={selectedRuleId ? null : t(`rules.${item.ruleId}.name`)}
-                  isFocused={focusedItemId === item.id}
-                  isChecked={effectiveSelectedFixIds.has(item.id)}
-                  waivedBadgeText={waivedBadgeText}
-                  focusTitle={focusTitle}
-                  waiveTitle={waiveTitle}
-                  unwaiveLabel={unwaiveLabel}
-                  onFocus={onFocusItem}
-                  onToggleFix={toggleFixOne}
-                  onOpenWaive={handleOpenWaive}
-                  onUnwaive={onUnwaiveItem}
-                />
-              ))}
+              <IconPlaceholder
+                lucide="Wrench"
+                hugeicons="Wrench01Icon"
+                remixicon="RiToolsLine"
+              />
+            </Button>
+          )}
+
+          {/* Wide (>= 640px): inline labeled Switch controls */}
+          <div className="ml-auto hidden shrink-0 items-center gap-3 sm:flex">
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+              <Switch checked={hideWaived} onCheckedChange={setHideWaived} />
+              <span className="whitespace-nowrap">{t("table.hideWaived")}</span>
+            </label>
+
+            {showOnlyFixableToggle && (
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                <Switch checked={onlyFixable} onCheckedChange={setOnlyFixable} />
+                <span className="whitespace-nowrap">{t("table.onlyFixable")}</span>
+              </label>
+            )}
+          </div>
+        </div>
+      </CardHeader>
+
+      <CardContent className="flex min-h-0 flex-1 flex-col px-0">
+        {/* Selected rule description / error / metrics */}
+        {selectedRuleId && (
+          <div className="space-y-1.5 border-b border-border/60 bg-muted/20 px-3 py-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-semibold text-foreground">
+                    {t(`rules.${selectedRuleId}.name`)}
+                  </span>
+                  {activeResult && (
+                    <Badge variant="outline">
+                      {t(`categories.${activeResult.category}`, {
+                        defaultValue: activeResult.category
+                      })}
+                    </Badge>
+                  )}
+                </div>
+                <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
+                  {t(`rules.${selectedRuleId}.desc`)}
+                </p>
+              </div>
+              {activeResult && (
+                <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                  {t("summary.duration", { ms: activeResult.durationMs })}
+                </span>
+              )}
             </div>
+
+            {activeResult?.errorMessage && (
+              <Alert variant="destructive">
+                <AlertDescription className="font-mono text-xs">
+                  {localizeQaError(activeResult.errorMessage, t)}
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {activeResult?.truncated && (
+              <Alert className="border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                <AlertDescription className="text-xs text-amber-700 dark:text-amber-300">
+                  {t("table.truncatedNotice", {
+                    total: activeResult.issueCount,
+                    shown: activeResult.returnedCount
+                  })}
+                </AlertDescription>
+              </Alert>
+            )}
+
+            <RuleMetricsBar result={activeResult} />
           </div>
         )}
-      </div>
 
-      {/* Bottom hint */}
-      {filteredItems.length > 0 && (
-        <div className="flex items-center justify-between border-t border-border/60 bg-muted/20 px-3 py-1 text-[10px] text-muted-foreground">
-          <span>{t("table.keyboardHint")}</span>
-          <span className="font-mono tabular-nums">{filteredItems.length}</span>
+        {/* Batch fix bar for dangling items */}
+        {fixableVisible.length > 0 && (
+          <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-amber-500/5 px-3 py-1.5">
+            <label className="flex cursor-pointer items-center gap-2 text-xs">
+              <Checkbox
+                checked={
+                  effectiveSelectedFixIds.size === fixableVisible.length
+                    ? true
+                    : effectiveSelectedFixIds.size > 0
+                      ? "indeterminate"
+                      : false
+                }
+                onCheckedChange={(v) => toggleAllFixable(v === true)}
+              />
+              <span>
+                {t("table.selectAllFixable")} ({fixableVisible.length})
+              </span>
+            </label>
+            <Button
+              size="xs"
+              variant="destructive"
+              disabled={busy || effectiveSelectedFixIds.size === 0}
+              onClick={() => onFixDangling(Array.from(effectiveSelectedFixIds))}
+            >
+              <IconPlaceholder
+                lucide="Trash2"
+                hugeicons="Delete02Icon"
+                remixicon="RiDeleteBinLine"
+              />
+              {t("table.fixSelectedDangling", { count: effectiveSelectedFixIds.size })}
+            </Button>
+          </div>
+        )}
+
+        {/* Virtualized issue list container */}
+        <div
+          ref={viewportRef}
+          onScroll={handleScroll}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        >
+          {filteredItems.length === 0 ? (
+            <Empty className="h-full border-none py-10">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <IconPlaceholder
+                    lucide={activeResult?.status === "pass" ? "CheckCircle2" : "FileSearch"}
+                    hugeicons={
+                      activeResult?.status === "pass" ? "CheckmarkCircle02Icon" : "FileSearchIcon"
+                    }
+                    remixicon={
+                      activeResult?.status === "pass" ? "RiCheckboxCircleLine" : "RiFileSearchLine"
+                    }
+                    className={cn(
+                      activeResult?.status === "pass"
+                        ? "text-emerald-500"
+                        : "text-muted-foreground"
+                    )}
+                  />
+                </EmptyMedia>
+                <EmptyTitle>
+                  {activeResult?.status === "pass" ? t("table.passTitle") : t("table.emptyTitle")}
+                </EmptyTitle>
+                <EmptyDescription>
+                  {activeResult?.status === "pass" ? t("table.passHint") : t("table.emptyHint")}
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <div style={{ height: totalHeight, position: "relative" }}>
+              <div
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  transform: `translateY(${startIdx * ROW_HEIGHT}px)`
+                }}
+              >
+                {visibleSlice.map(({ item, title, detail, net }) => (
+                  <QaIssueRow
+                    key={item.id}
+                    item={item}
+                    displayTitle={title}
+                    displayDetail={detail}
+                    displayNet={net}
+                    severityLabel={
+                      item.severity === "fail"
+                        ? t("severity.fail")
+                        : item.severity === "warn"
+                          ? t("severity.warn")
+                          : t("severity.info")
+                    }
+                    ruleLabel={selectedRuleId ? null : t(`rules.${item.ruleId}.name`)}
+                    isFocused={focusedItemId === item.id}
+                    isChecked={effectiveSelectedFixIds.has(item.id)}
+                    waivedBadgeText={waivedBadgeText}
+                    focusTitle={focusTitle}
+                    waiveTitle={waiveTitle}
+                    unwaiveLabel={unwaiveLabel}
+                    onFocus={onFocusItem}
+                    onToggleFix={toggleFixOne}
+                    onOpenWaive={handleOpenWaive}
+                    onUnwaive={onUnwaiveItem}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
+      </CardContent>
+
+      {/* Native shadcn CardFooter */}
+      {filteredItems.length > 0 && (
+        <CardFooter className="justify-between gap-2 text-xs text-muted-foreground">
+          <span className="truncate">{t("table.keyboardHint")}</span>
+          <span className="shrink-0 font-mono tabular-nums">{filteredItems.length}</span>
+        </CardFooter>
       )}
 
-      {/* Single shared Waive Dialog */}
+      {/* Single shared Waive Dialog (Pure Native shadcn Dialog + Field) */}
       <Dialog open={waiveTarget !== null} onOpenChange={(open) => !open && setWaiveTarget(null)}>
-        <DialogContent className="max-w-md gap-3 p-4">
-          <DialogHeader className="space-y-1">
-            <DialogTitle className="text-sm font-semibold">{t("table.waive")}</DialogTitle>
-            <DialogDescription className="truncate text-xs">
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("table.waive")}</DialogTitle>
+            <DialogDescription className="truncate">
               {waiveTarget ? localizeQaIssue(waiveTarget, t).title : ""}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-1.5">
-            <div className="text-xs text-muted-foreground">{t("table.waivePrompt")}</div>
-            <Input
-              autoFocus
-              value={waiveReasonDraft}
-              onChange={(e) => setWaiveReasonDraft(e.target.value)}
-              placeholder={t("table.waiveDefaultReason")}
-              className="h-8 text-xs"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleConfirmWaive();
-              }}
-            />
-          </div>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="qa-waive-reason">{t("table.waivePrompt")}</FieldLabel>
+              <Input
+                id="qa-waive-reason"
+                autoFocus
+                value={waiveReasonDraft}
+                onChange={(e) => setWaiveReasonDraft(e.target.value)}
+                placeholder={t("table.waiveDefaultReason")}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleConfirmWaive();
+                }}
+              />
+            </Field>
+          </FieldGroup>
           <DialogFooter>
-            <Button size="xs" variant="outline" onClick={() => setWaiveTarget(null)}>
+            <Button variant="outline" onClick={() => setWaiveTarget(null)}>
               {t("cancel")}
             </Button>
-            <Button size="xs" onClick={handleConfirmWaive}>
-              {t("table.waiveConfirm")}
-            </Button>
+            <Button onClick={handleConfirmWaive}>{t("table.waiveConfirm")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Card>
   );
 });

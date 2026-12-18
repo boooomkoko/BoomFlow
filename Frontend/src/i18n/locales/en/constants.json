@@ -72,8 +72,8 @@
     },
     "designQa": {
       "title": "PCB Design QA",
-      "keyword": "General · Package · Design · Elec · Process",
-      "description": "Full 28-rule PCB QA engine (General, Package, Design, Electrical, Process) with exact layer focus, RefDes misplacement links, Undo-safe dangling cleanup, and HTML/MD reports."
+      "keyword": "General · Package · Design · Elec · Process · SI · DFA",
+      "description": "Full 40-rule PCB QA engine (General, Package, Design, Electrical, Process, Signal Integrity, Assembly DFA) with process profiles, exact layer focus, RefDes misplacement links, Undo-safe dangling cleanup, and HTML/MD reports."
     },
     "addDynShape": {
       "title": "Add Dynamic Shape",

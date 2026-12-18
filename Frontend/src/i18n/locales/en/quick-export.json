@@ -52,7 +52,8 @@
     "unplacedWarn": "{{count}} unplaced component(s)",
     "unsavedWarn": "Board has unsaved edits",
     "blindBuriedWarn": "{{count}} blind/buried via(s)",
-    "quickFixShapes": "Auto-update shapes enabled"
+    "quickFixShapes": "Auto-update shapes enabled",
+    "openDesignQa": "Run Full Design QA"
   },
   "presets": {
     "title": "Fab & Delivery Presets",

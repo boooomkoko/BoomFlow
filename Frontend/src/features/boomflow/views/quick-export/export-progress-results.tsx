@@ -510,7 +510,7 @@ export function ExportProgressResults({
                                 type="button"
                                 size="xs"
                                 variant="outline"
-                                className="h-6 px-2 text-[10px]"
+                                className="px-2 text-[10px]"
                                 onClick={() => void handleOpenLog(log.path)}
                               >
                                 <IconPlaceholder
@@ -839,7 +839,7 @@ export function ExportProgressResults({
                               type="button"
                               size="xs"
                               variant="ghost"
-                              className="h-6 shrink-0 px-1.5 text-[10px]"
+                              className="shrink-0 px-1.5 text-[10px]"
                               onClick={() => void handleOpenLog(diag.logPath!)}
                             >
                               <IconPlaceholder
@@ -888,7 +888,12 @@ export function ExportProgressResults({
                   {t("results.logTruncated")}
                 </p>
               )}
-              <ScrollArea className="h-80 rounded-md border border-border bg-muted/30 p-3">
+              <ScrollArea
+                className={cn(
+                  "h-80 border border-border bg-muted/30 p-3",
+                  SHADCN_PANEL_RADIUS
+                )}
+              >
                 <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-foreground">
                   {logData?.content || ""}
                 </pre>

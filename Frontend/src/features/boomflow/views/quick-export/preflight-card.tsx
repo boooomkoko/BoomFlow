@@ -21,6 +21,7 @@ interface PreflightCardProps {
   updateShapesBeforeExport: boolean;
   onRefresh: () => void;
   onEnableUpdateShapes: () => void;
+  onOpenDesignQa?: () => void;
 }
 
 interface CheckPill {
@@ -35,7 +36,8 @@ export function PreflightCard({
   bridgeAvailable,
   updateShapesBeforeExport,
   onRefresh,
-  onEnableUpdateShapes
+  onEnableUpdateShapes,
+  onOpenDesignQa
 }: PreflightCardProps) {
   const { t } = useTranslation("quick-export");
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -301,23 +303,42 @@ export function PreflightCard({
           ))}
         </div>
 
-        {pf.outOfDateShapes > 0 && !updateShapesBeforeExport && (
-          <div className="pt-0.5">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              className="h-6 text-[11px]"
-              onClick={onEnableUpdateShapes}
-            >
-              <IconPlaceholder
-                lucide="Sparkles"
-                hugeicons="SparklesIcon"
-                remixicon="RiSparklingLine"
-                className="size-3"
-              />
-              {t("delivery.updateShapesBeforeExport")}
-            </Button>
+        {((pf.outOfDateShapes > 0 && !updateShapesBeforeExport) || onOpenDesignQa) && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {pf.outOfDateShapes > 0 && !updateShapesBeforeExport && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="text-[11px]"
+                onClick={onEnableUpdateShapes}
+              >
+                <IconPlaceholder
+                  lucide="Sparkles"
+                  hugeicons="SparklesIcon"
+                  remixicon="RiSparklingLine"
+                  className="size-3"
+                />
+                {t("delivery.updateShapesBeforeExport")}
+              </Button>
+            )}
+            {onOpenDesignQa && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="text-[11px]"
+                onClick={onOpenDesignQa}
+              >
+                <IconPlaceholder
+                  lucide="FileSearch"
+                  hugeicons="FileSearchIcon"
+                  remixicon="RiFileSearchLine"
+                  className="size-3"
+                />
+                {t("preflight.openDesignQa")}
+              </Button>
+            )}
           </div>
         )}
       </div>
