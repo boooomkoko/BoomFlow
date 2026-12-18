@@ -1,4 +1,11 @@
-//! Shared payload extraction, blocking-task orchestration, and SKILL JSON parsing helpers.
+//! Shared payload extraction, blocking-task orchestration, ASCII temp-dir resolution,
+//! and SKILL JSON parsing helpers.
+
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use serde_json::Value;
 
@@ -7,6 +14,82 @@ use crate::{
     error::{CommandError, CommandResult},
     models::BridgeCommandResult,
 };
+
+const PUBLIC_TEMP_DIR_NAME: &str = "boomflow_temp";
+const DEFAULT_PUBLIC_ROOT: &str = r"C:\Users\Public";
+
+fn strip_extended_path_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix("\\\\?\\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn resolve_public_temp_dir_from(public_env: Option<&str>) -> PathBuf {
+    if let Some(raw) = public_env {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && trimmed.is_ascii() {
+            return strip_extended_path_prefix(&PathBuf::from(trimmed).join(PUBLIC_TEMP_DIR_NAME));
+        }
+    }
+    PathBuf::from(DEFAULT_PUBLIC_ROOT).join(PUBLIC_TEMP_DIR_NAME)
+}
+
+fn choose_ascii_temp_dir(primary: PathBuf, public_env: Option<&str>) -> (PathBuf, bool) {
+    let cleaned = strip_extended_path_prefix(&primary);
+    if cleaned.to_string_lossy().is_ascii() {
+        (cleaned, false)
+    } else {
+        (resolve_public_temp_dir_from(public_env), true)
+    }
+}
+
+/// Returns the pure-ASCII Public fallback temp root (`%PUBLIC%\boomflow_temp`, defaulting to
+/// `C:\Users\Public\boomflow_temp`), used when the system temp path contains Chinese or other
+/// non-ASCII characters that Cadence Allegro / OrCAD Capture cannot load.
+pub fn public_temp_dir() -> PathBuf {
+    let public_env = env::var("PUBLIC").ok();
+    resolve_public_temp_dir_from(public_env.as_deref())
+}
+
+/// Returns a pure-ASCII temp directory suitable for passing paths to Cadence Allegro / Capture.
+///
+/// - When `std::env::temp_dir()` is already pure ASCII, returns it unchanged.
+/// - When `std::env::temp_dir()` contains Chinese or other non-ASCII characters (for example,
+///   a Chinese Windows username like `C:\Users\王哈哈\AppData\Local\Temp`), creates and returns
+///   `%PUBLIC%\boomflow_temp` (defaulting to `C:\Users\Public\boomflow_temp`).
+pub fn ascii_temp_dir() -> PathBuf {
+    let public_env = env::var("PUBLIC").ok();
+    let (chosen, used_fallback) = choose_ascii_temp_dir(env::temp_dir(), public_env.as_deref());
+    if used_fallback {
+        let _ = fs::create_dir_all(&chosen);
+    }
+    chosen
+}
+
+/// Returns `Some(public_temp_dir)` only when the inherited system temp directory contains
+/// non-ASCII characters and Cadence child processes should override `TEMP` / `TMP`.
+pub fn ascii_temp_override_dir() -> Option<PathBuf> {
+    let public_env = env::var("PUBLIC").ok();
+    let (chosen, used_fallback) = choose_ascii_temp_dir(env::temp_dir(), public_env.as_deref());
+    if used_fallback {
+        let _ = fs::create_dir_all(&chosen);
+        Some(chosen)
+    } else {
+        None
+    }
+}
+
+/// Overrides `TEMP` and `TMP` on a Cadence child process when the system temp path contains
+/// non-ASCII characters so Allegro/Capture internal scratch files also stay pure ASCII.
+pub fn apply_ascii_temp_env(cmd: &mut Command) {
+    if let Some(dir) = ascii_temp_override_dir() {
+        cmd.env("TEMP", &dir);
+        cmd.env("TMP", &dir);
+    }
+}
 
 pub async fn run_blocking_command<T, F>(task: F) -> CommandResult<T>
 where
@@ -105,4 +188,41 @@ pub fn parse_skill_json_array(result: &BridgeCommandResult) -> Vec<Value> {
         first
     };
     parsed.as_array().cloned().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ascii_temp_dir_keeps_pure_ascii_system_temp() {
+        let primary = PathBuf::from(r"C:\Users\alice\AppData\Local\Temp");
+        let (chosen, used_fallback) = choose_ascii_temp_dir(primary.clone(), Some(r"C:\Users\Public"));
+        assert!(!used_fallback);
+        assert_eq!(chosen, primary);
+    }
+
+    #[test]
+    fn ascii_temp_dir_falls_back_to_public_for_chinese_username() {
+        let primary = PathBuf::from(r"C:\Users\王哈哈\AppData\Local\Temp");
+        let (chosen, used_fallback) = choose_ascii_temp_dir(primary, Some(r"C:\Users\Public"));
+        assert!(used_fallback);
+        assert_eq!(chosen, PathBuf::from(r"C:\Users\Public\boomflow_temp"));
+    }
+
+    #[test]
+    fn ascii_temp_dir_uses_custom_ascii_public_env_and_guards_non_ascii_public() {
+        let primary = PathBuf::from(r"\\?\C:\Users\王哈哈\AppData\Local\Temp");
+        let (custom, used_custom) = choose_ascii_temp_dir(primary.clone(), Some(r"D:\Public"));
+        assert!(used_custom);
+        assert_eq!(custom, PathBuf::from(r"D:\Public\boomflow_temp"));
+
+        let (defaulted, used_default) = choose_ascii_temp_dir(primary.clone(), Some(r"D:\公共"));
+        assert!(used_default);
+        assert_eq!(defaulted, PathBuf::from(r"C:\Users\Public\boomflow_temp"));
+
+        let (missing, used_missing) = choose_ascii_temp_dir(primary, None);
+        assert!(used_missing);
+        assert_eq!(missing, PathBuf::from(r"C:\Users\Public\boomflow_temp"));
+    }
 }

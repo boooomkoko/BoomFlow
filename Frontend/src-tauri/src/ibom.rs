@@ -288,7 +288,7 @@ fn resolve_allegro_binary(app: &AppHandle) -> CommandResult<(PathBuf, Option<Pat
 }
 
 fn new_temp_work_dir(prefix: &str) -> CommandResult<PathBuf> {
-    let dir = std::env::temp_dir()
+    let dir = crate::util::ascii_temp_dir()
         .join("boomflow_ibom")
         .join(format!("{prefix}_{}", uuid::Uuid::new_v4().simple()));
     fs::create_dir_all(&dir).map_err(|e| {
@@ -811,7 +811,7 @@ pub async fn ibom_export_file(
     else
         rpt = outfile({receipt_lit} "w")
         when(rpt
-            fprintf(rpt "ERR\tAllegro 无法打开该 PCB 文件（版本不兼容或文件损坏）。\n")
+            fprintf(rpt "ERR\tIBOM_ERR_OPEN_BRD\n")
             close(rpt)
         )
     )
@@ -858,9 +858,15 @@ pub async fn ibom_export_file(
         if let Some((tag, msg, _, _)) = &receipt {
             if tag == "ERR" {
                 let _ = fs::remove_dir_all(&work_dir);
+                let display_msg = match msg.trim() {
+                    "IBOM_ERR_OPEN_BRD" => {
+                        "Allegro 无法打开该 PCB 文件（版本不兼容或文件损坏）。"
+                    }
+                    other => other,
+                };
                 return Err(CommandError::new(
                     "IBOM_EXPORT_FAILED",
-                    format!("Allegro 导出失败：{msg}"),
+                    format!("Allegro 导出失败：{display_msg}"),
                     run.failure_note,
                 ));
             }

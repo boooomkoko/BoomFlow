@@ -970,6 +970,7 @@ fn remove_capture_autoload_script(script_path: &Path) -> bool {
 
 fn cleanup_temp_artifacts(
     temp_dir: &Path,
+    public_temp_dir: Option<&Path>,
     public_bridge_dir: Option<&Path>,
     install_dir: Option<&Path>,
 ) -> usize {
@@ -979,6 +980,9 @@ fn cleanup_temp_artifacts(
         "boomflow_bridge",
         "boomflow_capture_bridge",
         "boomflow_allegro_ui_guard_pending.json",
+        "boomflow_footprint_hub",
+        "boomflow_ibom",
+        "boomflow_qte",
     ] {
         let path = temp_dir.join(name);
         if path.is_dir() {
@@ -993,7 +997,11 @@ fn cleanup_temp_artifacts(
     if let Ok(entries) = fs::read_dir(temp_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_lowercase();
-            if name.starts_with("boomflow_bfh_worker_") || name.starts_with("boomflow_lcsc_job_") {
+            if name.starts_with("boomflow_bfh_worker_")
+                || name.starts_with("boomflow_lcsc_job_")
+                || name.starts_with("boomflow_bfh_lib_")
+                || name.starts_with("bf_es_")
+            {
                 let path = entry.path();
                 let ok = if path.is_dir() {
                     fs::remove_dir_all(&path).is_ok()
@@ -1007,7 +1015,7 @@ fn cleanup_temp_artifacts(
         }
     }
 
-    if let Some(public_dir) = public_bridge_dir {
+    for public_dir in [public_temp_dir, public_bridge_dir].into_iter().flatten() {
         if public_dir.is_dir() && fs::remove_dir_all(public_dir).is_ok() {
             removed += 1;
         }
@@ -1031,6 +1039,7 @@ fn run_uninstall_cleanup_with_candidates(
     capture_autoload_files: &[String],
     app_data_dir: Option<&Path>,
     temp_dir: &Path,
+    public_temp_dir: Option<&Path>,
     public_bridge_dir: Option<&Path>,
     install_dir: Option<&Path>,
 ) -> UninstallCleanupSummary {
@@ -1048,7 +1057,8 @@ fn run_uninstall_cleanup_with_candidates(
         }
     }
 
-    summary.removed_temp_entries = cleanup_temp_artifacts(temp_dir, public_bridge_dir, install_dir);
+    summary.removed_temp_entries =
+        cleanup_temp_artifacts(temp_dir, public_temp_dir, public_bridge_dir, install_dir);
 
     if let Some(data_dir) = app_data_dir {
         let manifest_path = data_dir.join(INSTALLED_CADENCE_HOOKS_FILE);
@@ -1138,6 +1148,7 @@ pub fn run_uninstall_cleanup(install_dir: Option<&Path>) -> UninstallCleanupSumm
     }
 
     let temp_dir = env::temp_dir();
+    let public_temp_dir = crate::util::public_temp_dir();
     let public_bridge_dir = PathBuf::from(r"C:\Users\Public\boomflow_bridge");
 
     run_uninstall_cleanup_with_candidates(
@@ -1145,6 +1156,7 @@ pub fn run_uninstall_cleanup(install_dir: Option<&Path>) -> UninstallCleanupSumm
         &capture_autoload_files,
         app_data_dir.as_deref(),
         &temp_dir,
+        Some(public_temp_dir.as_path()),
         Some(public_bridge_dir.as_path()),
         effective_install_dir,
     )
@@ -1208,6 +1220,7 @@ mod tests {
         let root = unique_temp_dir("uninstall-cleanup");
         let app_data = root.join("appdata");
         let temp_dir = root.join("temp");
+        let public_temp_dir = root.join("public_temp");
         let public_dir = root.join("public_bridge");
         let install_dir = root.join("install");
         let pcbenv_shared = root.join("pcbenv_shared");
@@ -1218,6 +1231,7 @@ mod tests {
         for dir in [
             &app_data,
             &temp_dir,
+            &public_temp_dir,
             &public_dir,
             &install_dir.join("Cadence").join("capture"),
             &pcbenv_shared,
@@ -1264,6 +1278,7 @@ mod tests {
         fs::create_dir_all(temp_dir.join("boomflow_bfh_worker_abc")).unwrap();
         fs::create_dir_all(temp_dir.join("boomflow_lcsc_job_123")).unwrap();
         fs::write(temp_dir.join("unrelated.txt"), "keep").unwrap();
+        fs::write(public_temp_dir.join("job.il"), "tmp").unwrap();
         fs::write(public_dir.join("silk.bmp"), "tmp").unwrap();
         let olblck = install_dir
             .join("Cadence")
@@ -1282,13 +1297,14 @@ mod tests {
             &[normalize_path(&bf_tcl), normalize_path(&other_tcl)],
             Some(&app_data),
             &temp_dir,
+            Some(&public_temp_dir),
             Some(&public_dir),
             Some(&install_dir),
         );
 
         assert_eq!(summary.cleaned_ilinit_files, 2);
         assert_eq!(summary.removed_capture_autoload_files, 1);
-        assert_eq!(summary.removed_temp_entries, 6);
+        assert_eq!(summary.removed_temp_entries, 7);
 
         // Third-party line and CRLF preserved
         let shared_after = fs::read_to_string(&shared_ilinit).unwrap();
@@ -1308,6 +1324,7 @@ mod tests {
         assert!(!temp_dir.join("boomflow_bfh_worker_abc").exists());
         assert!(!temp_dir.join("boomflow_lcsc_job_123").exists());
         assert!(temp_dir.join("unrelated.txt").is_file());
+        assert!(!public_temp_dir.exists());
         assert!(!public_dir.exists());
         assert!(!olblck.exists());
         assert!(!manifest.exists());

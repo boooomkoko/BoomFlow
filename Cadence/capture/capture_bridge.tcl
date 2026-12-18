@@ -434,14 +434,34 @@ proc ::BoomFlowCapture::jsonEscape {value} {
     return $text
 }
 
+proc ::BoomFlowCapture::hasNonAscii {value} {
+    if {$value eq ""} {
+        return 0
+    }
+    return [regexp {[^\x00-\x7f]} $value]
+}
+
 proc ::BoomFlowCapture::getTempDir {} {
+    set candidate ""
     if {[info exists ::env(TEMP)] && $::env(TEMP) ne ""} {
-        return $::env(TEMP)
+        set candidate $::env(TEMP)
+    } elseif {[info exists ::env(TMP)] && $::env(TMP) ne ""} {
+        set candidate $::env(TMP)
+    } else {
+        set candidate "/tmp"
     }
-    if {[info exists ::env(TMP)] && $::env(TMP) ne ""} {
-        return $::env(TMP)
+    if {[::BoomFlowCapture::hasNonAscii $candidate]} {
+        set pubDir ""
+        if {[info exists ::env(PUBLIC)] && $::env(PUBLIC) ne "" && ![::BoomFlowCapture::hasNonAscii $::env(PUBLIC)]} {
+            set pubDir $::env(PUBLIC)
+        } else {
+            set pubDir "C:/Users/Public"
+        }
+        set fallback [file join $pubDir "boomflow_temp"]
+        catch {file mkdir $fallback}
+        return $fallback
     }
-    return "/tmp"
+    return $candidate
 }
 
 proc ::BoomFlowCapture::getBridgeDir {} {

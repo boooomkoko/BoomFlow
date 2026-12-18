@@ -1153,12 +1153,7 @@ fn adopt_bytes_sync(
 // ── Allegro Placement & Bridge Delivery ──────────────────────────────────────
 
 fn resolve_ascii_bridge_dir() -> CommandResult<PathBuf> {
-    let primary = std::env::temp_dir().join("boomflow_bridge");
-    let chosen = if primary.to_string_lossy().is_ascii() {
-        primary
-    } else {
-        PathBuf::from(r"C:\Users\Public\boomflow_bridge")
-    };
+    let chosen = crate::util::ascii_temp_dir().join("boomflow_bridge");
     fs::create_dir_all(&chosen).map_err(|e| {
         CommandError::new(
             "SILK_TEMP_DIR_FAILED",

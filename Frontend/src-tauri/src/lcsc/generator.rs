@@ -196,12 +196,13 @@ pub fn run_generate_job(
         }
     }
 
-    // Create isolated temp job workspace
+    // Create isolated pure-ASCII temp job workspace (falls back to %PUBLIC%\boomflow_temp when
+    // the Windows username / system TEMP contains Chinese or other non-ASCII characters).
     let job_stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let work_dir = std::env::temp_dir().join(format!("boomflow_lcsc_job_{job_stamp}"));
+    let work_dir = crate::util::ascii_temp_dir().join(format!("boomflow_lcsc_job_{job_stamp}"));
     let _ = fs::create_dir_all(&work_dir);
 
     // 3. Build OrCAD Capture .olb (via SPB tclsh + XMATIC_XML2OLB, fallback EDIF)
