@@ -7,7 +7,7 @@
 ;   - Exports active runtime funckey & alias bindings to a JSON snapshot file
 ;   - Applies single or batched funckey/alias set/unset operations immediately
 ;     in the running Allegro session via axlSetFunckey / axlSetAlias (no restart)
-;   - Compatible with Cadence SPB 16.6 - 24.1 (ASCII-only SKILL, guarded APIs)
+;   - Compatible with Cadence SPB 16.6 - 25.1 (ASCII-only SKILL, guarded APIs)
 ; ============================================================================
 
 ; -- Helpers -----------------------------------------------------------------
@@ -73,11 +73,30 @@ let((raw)
 )
 )
 
-procedure( boomflow_es_is_protected(key)
+procedure( boomflow_es_is_funckey(key)
+	if(stringp(key) && key != "" && getd('axlGetFunckey) then
+		stringp(car(errset(axlGetFunckey(key) nil)))
+	else
+		nil
+	)
+)
+
+procedure( boomflow_es_is_protected_alias(key)
 	if(getd('axlIsProtectAlias) then
 		car(errset(axlIsProtectAlias(key) nil)) != nil
 	else
 		nil
+	)
+)
+
+; In Allegro 25.1+, axlIsProtectAlias(key) returns t for every funckey (internal
+; guard preventing alias overwrite), even though axlSetFunckey can modify it freely.
+; Only trust axlIsProtectAlias when the key is not currently bound as a funckey.
+procedure( boomflow_es_is_protected(key)
+	if(boomflow_es_is_funckey(key) then
+		nil
+	else
+		boomflow_es_is_protected_alias(key)
 	)
 )
 
@@ -92,19 +111,21 @@ let((dName)
 )
 
 procedure( boomflow_es_apply_op(op key cmd)
-prog((ok errMsg ret)
+prog((ok errMsg ret isFk)
 	unless(stringp(key) && key != ""
 		return(list(nil "Shortcut key cannot be empty."))
 	)
-	when(boomflow_es_is_protected(key)
+	isFk = boomflow_es_is_funckey(key)
+	when(!isFk && boomflow_es_is_protected_alias(key)
 		return(list(nil sprintf(nil "Key '%s' is protected (read-only) in Allegro." key)))
 	)
 	ok = nil
 	errMsg = ""
 	cond(
 		(op == "SET_FUNCKEY"
-			; Clear any existing alias entry sharing the same key table slot first
-			when(getd('axlSetAlias)
+			; Clear any existing non-funckey alias entry sharing the same key table slot first.
+			; Skip when already a funckey to avoid read-only alias warnings in SPB 25.1+.
+			when(!isFk && getd('axlSetAlias)
 				errset(axlSetAlias(key nil) nil)
 			)
 			if(getd('axlSetFunckey) then
@@ -120,7 +141,7 @@ prog((ok errMsg ret)
 			)
 		)
 		(op == "SET_ALIAS"
-			when(getd('axlSetFunckey)
+			when(isFk && getd('axlSetFunckey)
 				errset(axlSetFunckey(key nil) nil)
 			)
 			if(getd('axlSetAlias) then
@@ -136,20 +157,26 @@ prog((ok errMsg ret)
 			)
 		)
 		(op == "UNSET_FUNCKEY"
-			if(getd('axlSetFunckey) then
-				errset(axlSetFunckey(key nil) nil)
-			)
-			if(getd('axlSetAlias) then
-				errset(axlSetAlias(key nil) nil)
+			if(isFk then
+				when(getd('axlSetFunckey)
+					errset(axlSetFunckey(key nil) nil)
+				)
+			else
+				when(getd('axlSetAlias)
+					errset(axlSetAlias(key nil) nil)
+				)
 			)
 			ok = t
 		)
 		(op == "UNSET_ALIAS"
-			if(getd('axlSetAlias) then
-				errset(axlSetAlias(key nil) nil)
-			)
-			if(getd('axlSetFunckey) then
-				errset(axlSetFunckey(key nil) nil)
+			if(isFk then
+				when(getd('axlSetFunckey)
+					errset(axlSetFunckey(key nil) nil)
+				)
+			else
+				when(getd('axlSetAlias)
+					errset(axlSetAlias(key nil) nil)
+				)
 			)
 			ok = t
 		)
@@ -207,7 +234,7 @@ prog((port localEnv envFile telEnv allegroSite envPcbEnv envHome designName
 	fprintf(port ",\"envHome\":")
 	boomflow_es_write_json_str(port envHome)
 
-	; Live funckeys
+	; Live funckeys (skip axlIsProtectAlias because Allegro 25.1+ returns t for all funckeys)
 	fkTable = makeTable("bf_es_fk" nil)
 	fkNames = if(getd('axlGetFunckey) then car(errset(axlGetFunckey(nil) nil)) else nil)
 	fprintf(port ",\"liveFunckeys\":[")
@@ -217,7 +244,6 @@ prog((port localEnv envFile telEnv allegroSite envPcbEnv envHome designName
 			fkTable[k] = t
 			val = car(errset(axlGetFunckey(k) nil))
 			when(stringp(val)
-				prot = boomflow_es_is_protected(k)
 				unless(firstItem
 					fprintf(port ",")
 				)
@@ -226,7 +252,7 @@ prog((port localEnv envFile telEnv allegroSite envPcbEnv envHome designName
 				boomflow_es_write_json_str(port k)
 				fprintf(port ",\"command\":")
 				boomflow_es_write_json_str(port val)
-				fprintf(port ",\"protected\":%s}" if(prot then "true" else "false"))
+				fprintf(port ",\"protected\":false}")
 			)
 		)
 	)
@@ -241,7 +267,7 @@ prog((port localEnv envFile telEnv allegroSite envPcbEnv envHome designName
 		when(stringp(k) && k != "" && !fkTable[k]
 			val = car(errset(axlGetAlias(k) nil))
 			when(stringp(val)
-				prot = boomflow_es_is_protected(k)
+				prot = boomflow_es_is_protected_alias(k)
 				unless(firstItem
 					fprintf(port ",")
 				)
