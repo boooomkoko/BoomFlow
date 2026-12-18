@@ -1,6 +1,6 @@
 # Roadmap & TODO — BoomFlow
 
-> 最后更新：2026-12-07（当前版本：`v0.3.3`）
+> 最后更新：2026-12-19（当前版本：`v0.3.16`）
 >
 > 更多早期扩展功能构想见 [docs/feature-roadmap.md](docs/feature-roadmap.md)。
 
@@ -28,6 +28,12 @@
 
 ## 🚀 近期计划（Planned）
 
+- [ ] **Design QA 体检台 Phase 3 与引擎瘦身**（Phase 1 + Phase 2 共 40 项规则已于 `v0.3.16` 落地）
+  - **高速与回流进阶校验**：差分对长度匹配/组内间距/跨分割精细校验、参考层换层回流地孔（Return Path Via）邻近度检查、高速线残桩（Stub）与背钻（Backdrill）提示
+  - **拼板与工艺边 / 装配阴影进阶**：V-Cut 与邮票孔距器件/铜皮安全边距、光学定位 Mark 点（Fiducial）阻焊/净空规范、高器件回流焊/波峰焊阴影效应进阶检查
+  - **一键自动修复扩展（Auto-Fix）**：在悬空线/悬空过孔清理基础上，扩展短折线批量清理、丝印压焊盘/过孔自动避让微调与修复前后快照回滚
+  - **团队工艺模板与豁免协同**：支持按工厂/项目导入导出自定义 QA 工艺阈值模板（JSON）与带备注的团队白名单规则
+  - **引擎计算下沉（SKILL → Rust）**：逐步将 `Cadence/allegro/tools/design_qa.il` 中与 Allegro API 低耦合的纯几何运算（多边形布尔/最小间距、角度与热焊盘统计、DFA 邻接检索）下沉至 Rust 端多核并行计算，SKILL 侧收口为轻量化几何采集与高亮定位回显
 - [ ] **自定义 SKILL 托管平台进阶（Custom SKILL Host）**
   - **独立悬浮小窗口（Pop-out Floating Window）**：支持将任意已托管的 `.il` 虚拟表单弹出为独立的 Tauri 置顶小窗（Always-on-Top），贴边悬浮在 Allegro 画布旁操作不遮挡 PCB 视口
   - **加密 SKILL 支持（`.ile` / `.eil`）**：实测目标 Allegro 版本对 `axlForm*` 写保护解除能力，探索无源码运行时全局 Hook 接管加密脚本
@@ -38,10 +44,10 @@
 - [ ] **Allegro 效率工具扩展**
   - 泪滴（Teardrops）一键添加/移除管理
   - 差分对按命名规则自动识别与创建
-  - DRC 违规报告可视化解析与定位
+  - [x] DRC 违规报告可视化解析与定位（已集成至 `Design QA 体检台`）
   - 叠层（Cross-Section）与网络走线长度报告
 - [ ] **OrCAD Capture 原理图工具扩展**
-  - 原理图元件属性批量编辑（Value / PCB Footprint / MPN 等）
+  - [x] 原理图元件属性批量编辑（Value / PCB Footprint / MPN 等，已落地 `属性管理&BOM`）
   - 原理图 BOM 与 Allegro 网表双向差异对比
   - 原理图 PDF 智能导出
 - [ ] **动态铜皮（Add Dynamic Shape）维护修复**
