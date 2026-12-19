@@ -137,6 +137,14 @@ jobs:
             Frontend/src-tauri/target/release/bundle/portable/*-portable.zip
           fail_on_unmatched_files: false
 
+      - name: Sync GitHub Release body on overwrite
+        if: steps.meta.outputs.notes_file != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit "${{ steps.meta.outputs.tag }}" --repo "${{ github.repository }}" --notes-file "${{ steps.meta.outputs.notes_file }}"
+
       - name: Sync Windows OTA release to primary server
         timeout-minutes: 40
         working-directory: Frontend

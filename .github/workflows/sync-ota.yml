@@ -16,7 +16,7 @@ on:
           - beta
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   sync-windows-ota:
@@ -71,12 +71,20 @@ jobs:
             const fs = require("fs");
             const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
             const tag = process.argv[3];
-            let body = String(data.body || "").replace(/\r\n/g, "\n").trim();
-            if (!body && fs.existsSync(`docs/releases/${tag}.md`)) {
-              body = fs.readFileSync(`docs/releases/${tag}.md`, "utf8").replace(/\r\n/g, "\n").trim();
+            const repoNotesPath = `docs/releases/${tag}.md`;
+            let body = "";
+            if (fs.existsSync(repoNotesPath)) {
+              body = fs.readFileSync(repoNotesPath, "utf8").replace(/\r\n/g, "\n").trim();
+            }
+            if (!body) {
+              body = String(data.body || "").replace(/\r\n/g, "\n").trim();
             }
             fs.writeFileSync(process.argv[2], body || `BoomFlow ${tag}`, "utf8");
           ' "$META_FILE" "$NOTES_FILE" "$TAG"
+
+          if [ -f "docs/releases/${TAG}.md" ]; then
+            gh release edit "$TAG" --repo "${{ github.repository }}" --notes-file "$NOTES_FILE"
+          fi
 
           gh release download "$TAG" \
             --repo "${{ github.repository }}" \
