@@ -813,6 +813,7 @@ proc ::BoomFlowCapture::getBomDataResultJson {paramsJson} {
                 {NextPage NextSheet NextView Next} \
                 "design-pages" \
             ]
+            set designPageObjs [::BoomFlowCapture::sortPageObjectsByName $designPageObjs]
 
             foreach pageObj $designPageObjs {
                 if {[::BoomFlowCapture::isBomCollectLimitReached [llength $uniquePartObjs] $collectTarget]} {

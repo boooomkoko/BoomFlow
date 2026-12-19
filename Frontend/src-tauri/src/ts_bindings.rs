@@ -15,6 +15,7 @@ use crate::{
     bridge_events::BridgeEventEnvelope,
     design_qa,
     error::CommandError,
+    layer_view,
     lcsc::ir,
     models,
     quick_export,
@@ -103,6 +104,25 @@ fn export_bindings() {
     export_type::<design_qa::DesignQaWaiversSnapshot>(&out_dir, &mut names);
     export_type::<design_qa::DesignQaExportReportPayload>(&out_dir, &mut names);
     export_type::<design_qa::DesignQaExportReportResult>(&out_dir, &mut names);
+
+    // Layer View & Persistent Hotkey Contracts (Tier 1)
+    export_type::<layer_view::LayerViewConductiveLayer>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewArtworkFilm>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewProcessRow>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewProcessMatrix>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewOverlays>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewSubclassItem>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewContext>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewToggleLayersPayload>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewApplyFilmPayload>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewActionPayload>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewSnapshotData>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewApplySnapshotPayload>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewQuickArtworkResult>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewHotkeyBindingInput>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewHotkeyConfigPayload>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewHotkeyStatus>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewHotkeyAppliedEvent>(&out_dir, &mut names);
 
     // Collect all generated .ts stems deterministically for barrel export
     let mut stems: Vec<String> = fs::read_dir(&out_dir)

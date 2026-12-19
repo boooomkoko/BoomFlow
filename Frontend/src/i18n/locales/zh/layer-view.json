@@ -1,0 +1,184 @@
+{
+  "header": {
+    "defaultTitle": "快速换层",
+    "layerCount": "{{count}} 层",
+    "filmCount": "{{count}} 光绘",
+    "loading": "正在读取板层与光绘...",
+    "disconnected": "等待连接 Allegro...",
+    "globalOn": "全显",
+    "globalOnTitle": "显示全部图层 (Global ON)",
+    "globalOff": "全关",
+    "globalOffTitle": "隐藏全部图层，仅保留板框 (Global OFF)",
+    "undoTitle": "撤销上一步图层切换 (支持 25 步)",
+    "refreshTitle": "重新读取当前 PCB 层叠、配色与光绘",
+    "expandWide": "展开宽屏双栏视图",
+    "collapseWide": "收起为侧边栏紧凑视图",
+    "refPlane": "+ 参考层",
+    "refPlaneTitle": "切层时自动连同显示相邻参考平面层 (GND / PWR)",
+    "shadow": "压暗",
+    "shadowTitle": "切换 Allegro 非激活层压暗模式 (Shadow Mode)",
+    "hotkeyGlobal": "热键常驻",
+    "hotkeyToolOnly": "本页热键",
+    "hotkeyOff": "热键已关",
+    "hotkeyPillTitle": "点击前往快捷键配置"
+  },
+  "colorPopover": {
+    "trigger": "配色",
+    "triggerTitle": "快速切换 PCB 配色方案，或跳转完整配色工具",
+    "title": "快速配色",
+    "description": "一键切换常用 EDA 配色方案，并实时同步色块矩阵",
+    "restore": "还原配色",
+    "openFullTool": "完整配色工具",
+    "presets": {
+      "ad": "Altium Designer (AD)",
+      "kicad": "KiCad 现代",
+      "lceda": "立创 EDA",
+      "padsGreen": "PADS 经典绿",
+      "padsRed": "PADS 经典红",
+      "allegroSoft": "Allegro 护眼柔和"
+    }
+  },
+  "disconnectedAlert": "当前未检测到运行中的 Allegro 实例，快捷键设置与跨板快照仍可预先配置；打开 PCB 后将自动同步层叠与光绘。",
+  "tabs": {
+    "stackup": "换层",
+    "films": "光绘与辅层",
+    "hotkeys": "快捷键"
+  },
+  "stackup": {
+    "title": "层叠矩阵",
+    "clickHint": "点层名独显 · 点色块开关",
+    "empty": "尚未读取到导电层，请确认 Allegro 中已打开 .brd 设计文件。",
+    "colLayer": "层名",
+    "toggleColTitle": "整列开关 {{col}}",
+    "toggleAllTitle": "全部导电层一键开关",
+    "soloLayerTitle": "独显 {{name}} 层",
+    "toggleRowTitle": "开关 {{name}} 整行",
+    "negShort": "负"
+  },
+  "quick": {
+    "top": "顶层",
+    "bottom": "底层",
+    "both": "T + B",
+    "swap": "翻转",
+    "swapTitle": "在顶层与底层之间快速切换"
+  },
+  "overlays": {
+    "title": "常用叠加层",
+    "hint": "点击即叠开 / 叠关",
+    "silk": "丝印",
+    "mask": "阻焊",
+    "place": "占位",
+    "keepout": "禁布",
+    "drc": "DRC",
+    "outline": "板框",
+    "ratsOn": "飞线开",
+    "ratsOff": "飞线关"
+  },
+  "films": {
+    "title": "光绘视图",
+    "quickSetup": "一键设光绘",
+    "quickSetupTitle": "按当前板层自动配置标准光绘 Film（仅设置，不导出文件）",
+    "openGerber": "导出 Gerber",
+    "openGerberTitle": "前往 Gerber 一键导出工具进行完整发板设置",
+    "prev": "上张",
+    "next": "下张",
+    "noActiveFilm": "点击下方光绘 1:1 预览",
+    "empty": "当前板子尚未配置 Artwork 光绘，可一键按板层自动生成。",
+    "applyFilmTitle": "1:1 切换到光绘 {{name}}（含 {{count}} 个子类）",
+    "overlayFilmTitle": "将光绘 {{name}} 叠加到当前视图"
+  },
+  "scenes": {
+    "placeTop": "顶摆件",
+    "placeBot": "底摆件",
+    "silkTop": "顶丝印",
+    "silkBot": "底丝印"
+  },
+  "process": {
+    "title": "常用辅层矩阵",
+    "colType": "辅层类型",
+    "silk": "丝印",
+    "soldermask": "阻焊",
+    "pastemask": "钢网",
+    "assembly": "装配",
+    "placeBound": "占位框"
+  },
+  "snapshots": {
+    "title": "跨板视图快照",
+    "subtitle": "按层序号跨板复用",
+    "placeholder": "输入快照名称（如：顶层查线）",
+    "save": "保存",
+    "delete": "删除快照",
+    "defaultName": "视图快照 {{n}}"
+  },
+  "subclasses": {
+    "title": "其他子类检索",
+    "placeholder": "搜索子类（如 DXF、NCROUTE、DIMENSION）...",
+    "clear": "清空搜索",
+    "empty": "未找到匹配的子类"
+  },
+  "hotkeys": {
+    "settingsTitle": "快捷键引擎",
+    "status": {
+      "active": "已生效 ({{count}} 键)",
+      "waitAllegro": "等待 Allegro",
+      "inactive": "未激活",
+      "disabled": "已停用"
+    },
+    "enableLabel": "启用快速换层快捷键",
+    "enableDesc": "仅在 Allegro 或 BoomFlow 前台时拦截，同时兼容主键盘数字键(1~9/0/-/=)与右侧小键盘，在 Allegro 输入框/弹窗或 BoomFlow 输入框内自动放行",
+    "scopeLabel": "生效范围",
+    "scopeGlobal": "全局常驻",
+    "scopeToolOnly": "仅本工具页",
+    "scopeGlobalDesc": "BoomFlow 启动即生效，切回首页或最小化也能直接按键换层",
+    "scopeToolOnlyDesc": "仅在停留在「快速换层」页面时启用快捷键监听",
+    "signalOnlyLabel": "数字键仅映射信号层",
+    "signalOnlyDesc": "多层板可跳过电源/地层直接映射信号层；全层模式下 Ctrl+1~9（或 Ctrl+小键盘）自动扩展第 10~18 层，0 始终直达底层",
+    "syncActiveLabel": "换层时联动 Allegro 工作层",
+    "syncActiveDesc": "默认关闭（纯切视图不打断布线状态）；开启后会同步切换 Active Subclass 到目标铜层",
+    "bindingsTitle": "按键映射",
+    "resetDefaults": "恢复默认",
+    "resetToast": "已恢复默认快捷键方案",
+    "recordingPrompt": "请直接按下目标快捷键（支持 ~、数字键 0~9、-/=、小键盘、F1~F12 或 Ctrl/Alt 组合键），按 Esc 取消，按 Backspace 清除。",
+    "plusTenHint": "Ctrl+1~9 = L10~L18（同步兼容小键盘）",
+    "pressKey": "按下按键...",
+    "unbound": "未绑定",
+    "clearKey": "清除绑定",
+    "recordError": {
+      "need_modifier": "字母/符号键需配合 Ctrl 或 Alt（~、0~9、-/=、小键盘与 F1~F12 可直接绑定）",
+      "reserved": "该组合键为系统保留按键，请换一个按键",
+      "unsupported": "暂不支持该按键，请尝试小键盘、F1~F12 或 Ctrl/Alt 组合键"
+    },
+    "groups": {
+      "layers": "层序直达",
+      "actions": "步进与高频动作",
+      "overlays": "叠加与光绘巡检"
+    },
+    "actions": {
+      "layerN": "第 {{n}} 层",
+      "layerBot": "底层 (Bottom)",
+      "stepPrev": "上一层",
+      "stepNext": "下一层",
+      "swap": "顶底快速翻转",
+      "undo": "撤销上一步切层",
+      "allEtch": "所有导电层全显",
+      "globalOn": "全局全显 (含所有辅层)",
+      "silk": "叠加开关丝印",
+      "filmPrev": "上一张光绘",
+      "filmNext": "下一张光绘"
+    }
+  },
+  "toast": {
+    "refreshed": "已同步 {{design}}（{{layers}} 层 · {{films}} 光绘）",
+    "loadFailed": "读取 PCB 层叠与光绘失败",
+    "designChanged": "检测到 Allegro 切换设计，已自动刷新层叠与光绘",
+    "actionFailed": "切层操作执行失败",
+    "artworkConfigured": "已按当前板层配置 {{count}} 项光绘视图",
+    "artworkFailed": "一键配置光绘失败",
+    "snapshotSaved": "已保存视图快照「{{name}}」",
+    "snapshotFailed": "保存视图快照失败",
+    "colorApplied": "已切换「{{preset}}」配色（更新 {{layers}} 个图层）",
+    "colorFailed": "切换配色失败",
+    "colorRestored": "已还原上一版配色",
+    "colorRestoreFailed": "还原配色失败（可能尚未有本次会话备份）"
+  }
+}

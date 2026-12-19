@@ -55,6 +55,11 @@
       "keyword": "mil / mm 切换",
       "description": "快速切换工作网格。"
     },
+    "layerView": {
+      "title": "快速换层",
+      "keyword": "层叠 · 光绘 · 快捷键",
+      "description": "接管并超越原生 Visibility 窗口：实时 RGB 层叠矩阵、全局常驻小键盘/自定义快捷键换层、光绘 1:1 巡检、快速配色与一键设光绘。"
+    },
     "quickExport": {
       "title": "Gerber一键导出",
       "keyword": "Gerber · 钻孔 · SMT · ZIP",

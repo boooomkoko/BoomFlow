@@ -44,13 +44,18 @@ import {
 import { Input } from "@/components/ui/input";
 import {
   Item,
+  ItemActions,
   ItemContent,
-  ItemTitle,
   ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
 } from "@/components/ui/item";
 import type { DiagnoseCheck, InstallResult, ResourceUpdateStatus } from "@/features/boomflow/types";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { CommunityDialog } from "@/features/boomflow/components/community-dialog";
 import { OtaChangelogCard } from "@/features/boomflow/components/ota-changelog-card";
+import { SupportAuthorDialog } from "@/features/boomflow/components/support-author-dialog";
 import { useAppStore } from "@/features/boomflow/store";
 import { useResourceUpdateStore } from "@/features/boomflow/stores/resource-update-store";
 import { resolveError } from "@/features/boomflow/utils";
@@ -152,6 +157,8 @@ export function SettingsView() {
   const downloadResourceUpdate = useResourceUpdateStore((s) => s.downloadResourceUpdate);
   const applyResourceUpdate = useResourceUpdateStore((s) => s.applyResourceUpdate);
   const [bridgeChecks, setBridgeChecks] = useState<DiagnoseCheck[]>([]);
+  const [supportDialogOpen, setSupportDialogOpen] = useState(false);
+  const [communityDialogOpen, setCommunityDialogOpen] = useState(false);
   const {
     setupBridge,
     pickDirectory,
@@ -294,13 +301,13 @@ export function SettingsView() {
 
                 {/* Cadence 多版本自动识别与切换 */}
                 <Field>
-                  <div className="flex items-center justify-between gap-2">
-                    <FieldLabel>{t("cadenceVersion")}</FieldLabel>
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <FieldLabel className="min-w-0 truncate">{t("cadenceVersion")}</FieldLabel>
                     <Button
                       type="button"
                       variant="ghost"
                       size="xs"
-                      className="px-2 text-xs"
+                      className="shrink-0 px-2 text-xs"
                       onClick={() => void refreshCadenceEnv()}
                       disabled={actionDisabled || cadenceEnvLoading}
                     >
@@ -333,21 +340,24 @@ export function SettingsView() {
                               ]
                                 .filter(Boolean)
                                 .join(" · ");
+                              const descText = `${inst.root}${caps ? ` (${caps})` : ""}`;
                               return (
                                 <SelectItem key={inst.root} value={inst.root}>
-                                  <Item size="xs" className="w-full min-w-0 border-0 p-0">
+                                  <Item size="xs" className="w-full min-w-0 flex-nowrap border-0 p-0 text-left">
                                     <ItemContent className="min-w-0 gap-0 overflow-hidden normal-case">
-                                      <ItemTitle className="flex items-center gap-1.5 font-sans">
-                                        <span>{inst.version}</span>
+                                      <ItemTitle className="flex max-w-full min-w-0 items-center gap-1.5 font-sans">
+                                        <span className="truncate">{inst.version}</span>
                                         {inst.isSystemDefault ? (
-                                          <Badge variant="secondary" className="h-4 px-1 text-[10px] font-normal">
+                                          <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[10px] font-normal">
                                             {t("cadenceVersionSystemDefault")}
                                           </Badge>
                                         ) : null}
                                       </ItemTitle>
-                                      <ItemDescription className="truncate font-mono text-[11px] font-normal tracking-normal">
-                                        {inst.root}
-                                        {caps ? ` (${caps})` : ""}
+                                      <ItemDescription
+                                        title={descText}
+                                        className="block w-full line-clamp-none truncate font-mono text-[11px] font-normal tracking-normal"
+                                      >
+                                        {descText}
                                       </ItemDescription>
                                     </ItemContent>
                                   </Item>
@@ -373,7 +383,7 @@ export function SettingsView() {
                 {/* Cadence 安装路径 */}
                 <Field>
                   <FieldLabel htmlFor="cadenceRoot">{t("cadenceRoot")}</FieldLabel>
-                  <div className="flex gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <Input
                       id="cadenceRoot"
                       className="flex-1 min-w-0"
@@ -537,10 +547,10 @@ export function SettingsView() {
                       <SelectGroup>
                         {PRESETS.map((presetOption) => (
                           <SelectItem key={presetOption.name} value={presetOption.name}>
-                            <Item size="xs" className="w-full min-w-0 border-0 p-0">
+                            <Item size="xs" className="w-full min-w-0 flex-nowrap border-0 p-0 text-left">
                               <ItemContent className="min-w-0 gap-0 overflow-hidden normal-case">
-                                <ItemTitle className="truncate font-sans">{presetOption.title}</ItemTitle>
-                                <ItemDescription className="truncate text-xs font-normal tracking-normal">
+                                <ItemTitle className="block w-full line-clamp-none truncate font-sans">{presetOption.title}</ItemTitle>
+                                <ItemDescription className="block w-full line-clamp-none truncate text-xs font-normal tracking-normal">
                                   {presetOption.description}
                                 </ItemDescription>
                               </ItemContent>
@@ -568,10 +578,10 @@ export function SettingsView() {
                       <SelectGroup>
                         {STYLE_OPTIONS.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
-                            <Item size="xs" className="w-full min-w-0 border-0 p-0">
+                            <Item size="xs" className="w-full min-w-0 flex-nowrap border-0 p-0 text-left">
                               <ItemContent className="min-w-0 gap-0 overflow-hidden normal-case">
-                                <ItemTitle className="truncate font-sans">{option.label}</ItemTitle>
-                                <ItemDescription className="truncate text-xs font-normal tracking-normal">
+                                <ItemTitle className="block w-full line-clamp-none truncate font-sans">{option.label}</ItemTitle>
+                                <ItemDescription className="block w-full line-clamp-none truncate text-xs font-normal tracking-normal">
                                   {option.description}
                                 </ItemDescription>
                               </ItemContent>
@@ -600,12 +610,12 @@ export function SettingsView() {
                       <SelectGroup>
                         {FONT_OPTIONS.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
-                            <Item size="xs" className="w-full min-w-0 border-0 p-0">
+                            <Item size="xs" className="w-full min-w-0 flex-nowrap border-0 p-0 text-left">
                               <ItemContent className="min-w-0 gap-0 overflow-hidden normal-case">
-                                <ItemTitle className="truncate font-sans" style={{ fontFamily: option.family }}>
+                                <ItemTitle className="block w-full line-clamp-none truncate font-sans" style={{ fontFamily: option.family }}>
                                   {option.label}
                                 </ItemTitle>
-                                <ItemDescription className="truncate text-xs font-normal tracking-normal">
+                                <ItemDescription className="block w-full line-clamp-none truncate text-xs font-normal tracking-normal">
                                   {option.family}
                                 </ItemDescription>
                               </ItemContent>
@@ -634,10 +644,10 @@ export function SettingsView() {
                       <SelectGroup>
                         {ICON_LIBRARY_OPTIONS.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
-                            <Item size="xs" className="w-full min-w-0 border-0 p-0">
+                            <Item size="xs" className="w-full min-w-0 flex-nowrap border-0 p-0 text-left">
                               <ItemContent className="min-w-0 gap-0 overflow-hidden normal-case">
-                                <ItemTitle className="truncate font-sans">{option.label}</ItemTitle>
-                                <ItemDescription className="truncate text-xs font-normal tracking-normal">
+                                <ItemTitle className="block w-full line-clamp-none truncate font-sans">{option.label}</ItemTitle>
+                                <ItemDescription className="block w-full line-clamp-none truncate text-xs font-normal tracking-normal">
                                   {option.description}
                                 </ItemDescription>
                               </ItemContent>
@@ -830,13 +840,22 @@ export function SettingsView() {
                     <span className="text-muted-foreground">{t("termsOfService")}</span>
                     <span>›</span>
                   </a>
-                  <a
-                    href="mailto:support@boooom.cn"
-                    className="flex items-center justify-between py-2 hover:underline"
+                  <button
+                    type="button"
+                    onClick={() => setCommunityDialogOpen(true)}
+                    className="flex w-full cursor-pointer items-center justify-between py-2 text-left hover:underline"
                   >
                     <span className="text-muted-foreground">{t("contactUs")}</span>
-                    <span>support@boooom.cn</span>
-                  </a>
+                    <span>{t("communityAction")} ›</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSupportDialogOpen(true)}
+                    className="flex w-full cursor-pointer items-center justify-between py-2 text-left hover:underline"
+                  >
+                    <span className="text-muted-foreground">{t("supportTitle")}</span>
+                    <span>{t("supportAction")} ›</span>
+                  </button>
                 </div>
 
                 {/* Copyright */}
@@ -849,6 +868,69 @@ export function SettingsView() {
         </AccordionItem>
 
       </Accordion>
+
+      <ItemGroup className="gap-2">
+        <Item variant="outline" size="sm" className="flex-nowrap">
+          <ItemMedia variant="icon">
+            <IconPlaceholder
+              lucide="Users"
+              hugeicons="UserGroupIcon"
+              remixicon="RiGroupLine"
+              aria-hidden="true"
+            />
+          </ItemMedia>
+          <ItemContent className="min-w-0">
+            <ItemTitle className="truncate">{t("communityTitle")}</ItemTitle>
+            <ItemDescription className="truncate text-xs">
+              {t("communityInlineDesc")}
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCommunityDialogOpen(true)}
+            >
+              {t("communityAction")}
+            </Button>
+          </ItemActions>
+        </Item>
+
+        <Item variant="outline" size="sm" className="flex-nowrap">
+          <ItemMedia variant="icon">
+            <IconPlaceholder
+              lucide="Coffee"
+              hugeicons="Coffee01Icon"
+              remixicon="RiCupLine"
+              aria-hidden="true"
+            />
+          </ItemMedia>
+          <ItemContent className="min-w-0">
+            <ItemTitle className="truncate">{t("supportTitle")}</ItemTitle>
+            <ItemDescription className="truncate text-xs">
+              {t("supportInlineDesc")}
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSupportDialogOpen(true)}
+            >
+              {t("supportAction")}
+            </Button>
+          </ItemActions>
+        </Item>
+      </ItemGroup>
+
+      <SupportAuthorDialog
+        open={supportDialogOpen}
+        onOpenChange={setSupportDialogOpen}
+      />
+      <CommunityDialog
+        open={communityDialogOpen}
+        onOpenChange={setCommunityDialogOpen}
+      />
       {/* </CardContent> */}
     </Field>
   );

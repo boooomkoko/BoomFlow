@@ -122,6 +122,17 @@ export function isUnannotatedRefdes(refdes: string): boolean {
   return extractRefdesNumber(refdes) === null;
 }
 
+const pageNameCollator = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
+export function comparePageNames(a: string, b: string, root = ""): number {
+  const keyA = root ? getShortPageName(a, root) : a;
+  const keyB = root ? getShortPageName(b, root) : b;
+  return pageNameCollator.compare(keyA, keyB) || a.localeCompare(b);
+}
+
 export function getPageOrder(items: BomItem[]): string[] {
   const pageOrder: string[] = [];
   const pageSet = new Set<string>();
@@ -141,23 +152,25 @@ export function isRootSchematicName(pageName: string, allPages: string[]): boole
 
 export function getActualPages(items: BomItem[]): string[] {
   const allPages = getPageOrder(items);
-  return allPages.filter((p) => !isRootSchematicName(p, allPages));
+  const actualPages = allPages.filter((p) => !isRootSchematicName(p, allPages));
+  const root = getSchematicRoot(actualPages);
+  return [...actualPages].sort((a, b) => comparePageNames(a, b, root));
 }
 
-export function extractPageNumberFromName(pageName: string): number | null {
-  const slashIdx = pageName.lastIndexOf("/");
-  const segment = slashIdx >= 0 ? pageName.slice(slashIdx + 1) : pageName;
+export function extractPageNumberFromName(pageName: string, root = ""): number | null {
+  const segment = getShortPageName(pageName, root);
   const match = segment.match(/(\d+)/);
   return match ? Number(match[1]) : null;
 }
 
 /** Derive default page numbers from page titles without letting fallback indices collide. */
 export function buildDefaultPageNumberMap(pages: string[]): Record<string, number> {
+  const root = getSchematicRoot(pages);
   const extractedMap = new Map<string, number>();
   const usedNumbers = new Set<number>();
 
   for (const page of pages) {
-    const extracted = extractPageNumberFromName(page);
+    const extracted = extractPageNumberFromName(page, root);
     if (extracted !== null) {
       extractedMap.set(page, extracted);
       usedNumbers.add(extracted);
@@ -213,7 +226,7 @@ export function getShortPageName(pageName: string, root: string): string {
     const shortName = pageName.slice(root.length + 1);
     return shortName.endsWith("/" + root) ? shortName.slice(0, -(root.length + 1)) : shortName;
   }
-  const slashIdx = pageName.lastIndexOf("/");
+  const slashIdx = pageName.indexOf("/");
   if (slashIdx >= 0) return pageName.slice(slashIdx + 1);
   return pageName;
 }
@@ -302,7 +315,7 @@ function compareGroups(
   sortOrder: ReannotateSortOrder
 ): number {
   if (sortOrder === "source") {
-    return a.firstSourceOrder - b.firstSourceOrder;
+    return a.pageOrder - b.pageOrder || a.firstSourceOrder - b.firstSourceOrder;
   }
 
   const numA = a.origNumber ?? Number.MAX_SAFE_INTEGER;
@@ -354,7 +367,7 @@ export function buildReannotateComputation(
   }
 
   const allPages = getPageOrder(rawItems);
-  const actualPages = allPages.filter((page) => !isRootSchematicName(page, allPages));
+  const actualPages = getActualPages(rawItems);
   const pageOrderMap = new Map<string, number>();
   const resolvedPageNumber = new Map<string, number>();
 

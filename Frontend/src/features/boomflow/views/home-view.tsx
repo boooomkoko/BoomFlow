@@ -912,8 +912,8 @@ export const HomeView = memo(function HomeView() {
               {/* 3. Pinned Quick Launch Strip (Pure Native Button size="xs" pills, monochrome icons) */}
               {pinnedTools.length > 0 ? (
                 <div className="space-y-1.5" onMouseLeave={clearHover}>
-                  <div className="flex items-center px-0.5 text-[11px] text-muted-foreground">
-                    <span className="inline-flex items-center gap-1 font-medium">
+                  <div className="flex items-center px-0.5 text-xs text-foreground/85">
+                    <span className="inline-flex items-center gap-1 font-semibold">
                       <IconPlaceholder
                         lucide="Pin"
                         hugeicons="PinIcon"
@@ -985,46 +985,26 @@ export const HomeView = memo(function HomeView() {
                       title={t("tabCapture")}
                       className="gap-1.5 px-2.5 text-xs"
                     >
-                      {captureReady ? (
-                        <span
-                          className="size-1.5 shrink-0 rounded-full bg-emerald-500"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <IconPlaceholder
-                          lucide="CodeIcon"
-                          hugeicons="CodeIcon"
-                          remixicon="RiFileImageLine"
-                          className="size-3.5"
-                        />
-                      )}
+                      <IconPlaceholder
+                        lucide="Workflow"
+                        hugeicons="FlowSquareIcon"
+                        remixicon="RiFlowChart"
+                        className="size-3.5"
+                      />
                       <span>{t("tabCaptureShort")}</span>
-                      <span className="font-mono text-[10px] opacity-65 tabular-nums">
-                        {captureTools.length}
-                      </span>
                     </TabsTrigger>
                     <TabsTrigger
                       value="allegro"
                       title={t("tabAllegro")}
                       className="gap-1.5 px-2.5 text-xs"
                     >
-                      {allegroReady ? (
-                        <span
-                          className="size-1.5 shrink-0 rounded-full bg-emerald-500"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <IconPlaceholder
-                          lucide="AppWindowIcon"
-                          hugeicons="CursorInWindowIcon"
-                          remixicon="RiFileTextLine"
-                          className="size-3.5"
-                        />
-                      )}
+                      <IconPlaceholder
+                        lucide="AppWindowIcon"
+                        hugeicons="CursorInWindowIcon"
+                        remixicon="RiFileTextLine"
+                        className="size-3.5"
+                      />
                       <span>{t("tabAllegro")}</span>
-                      <span className="font-mono text-[10px] opacity-65 tabular-nums">
-                        {allegroActiveTools.length}
-                      </span>
                     </TabsTrigger>
                   </TabsList>
 
@@ -1150,10 +1130,10 @@ export const HomeView = memo(function HomeView() {
                           <section key={groupId} className="space-y-2">
                             <div className="flex items-center justify-between gap-2 px-0.5">
                               <div className="flex items-center gap-1.5">
-                                <h3 className="text-xs font-medium text-muted-foreground">
+                                <h3 className="text-xs font-semibold text-foreground/85">
                                   {t(`groups.${groupId}`)}
                                 </h3>
-                                <span className="font-mono text-[11px] text-muted-foreground/70 tabular-nums">
+                                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                                   {count}
                                 </span>
                               </div>

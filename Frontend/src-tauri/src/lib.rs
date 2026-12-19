@@ -13,6 +13,7 @@ mod footprint;
 mod footprint_hub;
 mod ibom;
 mod install;
+mod layer_view;
 mod lcsc;
 mod models;
 mod portable;
@@ -51,6 +52,7 @@ pub fn run() {
     runtime_registry.register(session_scope::SessionScopeModule);
     runtime_registry.register(bridge_events::BridgeEventHubModule);
     runtime_registry.register(capture_hotkey::CaptureHotkeyModule);
+    runtime_registry.register(layer_view::LayerHotkeyModule);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -74,6 +76,7 @@ pub fn run() {
         .manage(ibom::IbomState::new())
         .manage(design_qa::DesignQaState::new())
         .manage(capture_hotkey::CaptureHotkeyState::new())
+        .manage(layer_view::LayerHotkeyState::new())
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -258,7 +261,15 @@ pub fn run() {
             commands::design_qa_fix_dangling,
             commands::design_qa_load_waivers,
             commands::design_qa_save_waivers,
-            commands::design_qa_export_report
+            commands::design_qa_export_report,
+            layer_view::layer_view_get_context,
+            layer_view::layer_view_toggle_layers,
+            layer_view::layer_view_apply_film,
+            layer_view::layer_view_execute_action,
+            layer_view::layer_view_capture_snapshot,
+            layer_view::layer_view_apply_snapshot,
+            layer_view::layer_view_quick_setup_artwork,
+            layer_view::layer_view_sync_hotkeys
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

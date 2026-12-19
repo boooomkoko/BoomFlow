@@ -34,7 +34,7 @@ import {
   SelectValue
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { COMPACT_WINDOW_WIDTH, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
@@ -142,6 +142,7 @@ export function DesignQaView() {
   const [windowTransition, setWindowTransition] = useState<"expanding" | "collapsing" | null>(null);
   const [justRevealed, setJustRevealed] = useState(false);
   const [narrowTab, setNarrowTab] = useState<"rules" | "issues">("rules");
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
 
   const activeRunIdRef = useRef<string | null>(null);
   const focusInFlightRef = useRef(false);
@@ -149,6 +150,18 @@ export function DesignQaView() {
   const resizingWindowRef = useRef(false);
   const windowTransitionSeqRef = useRef(0);
   const revealTimerRef = useRef<number | null>(null);
+  const ruleTreeScrollTopRef = useRef(0);
+
+  const getRuleTreeScrollTop = useCallback(() => ruleTreeScrollTopRef.current, []);
+  const saveRuleTreeScrollTop = useCallback((top: number) => {
+    ruleTreeScrollTopRef.current = top;
+  }, []);
+  const handleToggleCategoryCollapsed = useCallback((cat: QaCategoryId, collapsed: boolean) => {
+    setCollapsedCategories((prev) => ({ ...prev, [cat]: collapsed }));
+  }, []);
+  const handleRuleSummaryCollapsedChange = useCallback((collapsed: boolean) => {
+    setPrefs((p) => ({ ...p, ruleSummaryCollapsed: collapsed }));
+  }, []);
 
   useEffect(() => {
     const onResize = () => {
@@ -393,6 +406,13 @@ export function DesignQaView() {
       }
       return { ...p, enabledRuleIds: Array.from(next) };
     });
+  }, []);
+
+  const handleToggleAllRules = useCallback((enabled: boolean) => {
+    setPrefs((p) => ({
+      ...p,
+      enabledRuleIds: enabled ? FP_QA_RULES.map((r) => r.id) : []
+    }));
   }, []);
 
   const runScan = useCallback(
@@ -1153,9 +1173,15 @@ export function DesignQaView() {
                 runningRuleId={runningRuleId}
                 running={running}
                 resultsByRule={resultsByRule}
+                active={!isWindowResizing}
+                collapsedCategories={collapsedCategories}
+                onToggleCategoryCollapsed={handleToggleCategoryCollapsed}
+                getSavedScrollTop={getRuleTreeScrollTop}
+                onSaveScrollTop={saveRuleTreeScrollTop}
                 onSelectRule={handleSelectRule}
                 onToggleRule={handleToggleRule}
                 onToggleCategory={handleToggleCategory}
+                onToggleAll={handleToggleAllRules}
                 onRunSingleRule={(ruleId) => void runScan([ruleId])}
               />
               <QaIssueTable
@@ -1164,6 +1190,9 @@ export function DesignQaView() {
                 allItems={allItems}
                 focusedItemId={focusedItemId}
                 busy={running || actionBusy}
+                active={!isWindowResizing}
+                ruleSummaryCollapsed={prefs.ruleSummaryCollapsed}
+                onRuleSummaryCollapsedChange={handleRuleSummaryCollapsedChange}
                 onFocusItem={(item) => void handleFocusItem(item)}
                 onWaiveItem={handleWaiveItem}
                 onUnwaiveItem={handleUnwaiveItem}
@@ -1194,34 +1223,57 @@ export function DesignQaView() {
                 </TabsTrigger>
               </TabsList>
 
-              <div className="min-h-0 flex-1">
-                {narrowTab === "rules" ? (
-                  <QaRuleTree
-                    enabledRuleIds={enabledRuleSet}
-                    selectedRuleId={selectedRuleId}
-                    runningRuleId={runningRuleId}
-                    running={running}
-                    resultsByRule={resultsByRule}
-                    onSelectRule={handleSelectRule}
-                    onToggleRule={handleToggleRule}
-                    onToggleCategory={handleToggleCategory}
-                    onRunSingleRule={(ruleId) => void runScan([ruleId])}
-                  />
-                ) : (
-                  <QaIssueTable
-                    selectedRuleId={selectedRuleId}
-                    activeResult={activeResult}
-                    allItems={allItems}
-                    focusedItemId={focusedItemId}
-                    busy={running || actionBusy}
-                    onBackToRules={() => setNarrowTab("rules")}
-                    onFocusItem={(item) => void handleFocusItem(item)}
-                    onWaiveItem={handleWaiveItem}
-                    onUnwaiveItem={handleUnwaiveItem}
-                    onFixDangling={(ids) => void handleFixDangling(ids)}
-                  />
+              <TabsContent
+                value="rules"
+                forceMount
+                className={cn(
+                  "min-h-0 flex-1",
+                  narrowTab === "rules" ? "flex flex-col" : "hidden"
                 )}
-              </div>
+              >
+                <QaRuleTree
+                  enabledRuleIds={enabledRuleSet}
+                  selectedRuleId={selectedRuleId}
+                  runningRuleId={runningRuleId}
+                  running={running}
+                  resultsByRule={resultsByRule}
+                  active={!isWindowResizing && narrowTab === "rules"}
+                  collapsedCategories={collapsedCategories}
+                  onToggleCategoryCollapsed={handleToggleCategoryCollapsed}
+                  getSavedScrollTop={getRuleTreeScrollTop}
+                  onSaveScrollTop={saveRuleTreeScrollTop}
+                  onSelectRule={handleSelectRule}
+                  onToggleRule={handleToggleRule}
+                  onToggleCategory={handleToggleCategory}
+                  onToggleAll={handleToggleAllRules}
+                  onRunSingleRule={(ruleId) => void runScan([ruleId])}
+                />
+              </TabsContent>
+
+              <TabsContent
+                value="issues"
+                forceMount
+                className={cn(
+                  "min-h-0 flex-1",
+                  narrowTab === "issues" ? "flex flex-col" : "hidden"
+                )}
+              >
+                <QaIssueTable
+                  selectedRuleId={selectedRuleId}
+                  activeResult={activeResult}
+                  allItems={allItems}
+                  focusedItemId={focusedItemId}
+                  busy={running || actionBusy}
+                  active={!isWindowResizing && narrowTab === "issues"}
+                  ruleSummaryCollapsed={prefs.ruleSummaryCollapsed}
+                  onRuleSummaryCollapsedChange={handleRuleSummaryCollapsedChange}
+                  onBackToRules={() => setNarrowTab("rules")}
+                  onFocusItem={(item) => void handleFocusItem(item)}
+                  onWaiveItem={handleWaiveItem}
+                  onUnwaiveItem={handleUnwaiveItem}
+                  onFixDangling={(ids) => void handleFixDangling(ids)}
+                />
+              </TabsContent>
             </Tabs>
           )}
         </div>

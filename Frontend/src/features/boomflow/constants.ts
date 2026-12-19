@@ -63,6 +63,8 @@ export const SHADCN_ITEM_RADIUS =
   "rounded-md style-vega:rounded-md style-nova:rounded-lg style-lyra:rounded-none style-maia:rounded-2xl style-mira:rounded-md style-luma:rounded-2xl";
 export const SHADCN_CONTROL_RADIUS =
   "rounded-md style-vega:rounded-md style-nova:rounded-lg style-lyra:rounded-none style-maia:rounded-xl style-mira:rounded-md style-luma:rounded-xl";
+export const SHADCN_SWATCH_RADIUS =
+  "rounded-[4px] style-vega:rounded-[4px] style-nova:rounded-[4px] style-lyra:rounded-none style-maia:rounded-[6px] style-mira:rounded-[4px] style-luma:rounded-[5px]";
 
 /**
  * Read-only compatibility projection backed by `TOOL_REGISTRY`.

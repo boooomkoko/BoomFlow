@@ -11,7 +11,7 @@ function FieldSet({ className, ...props }: React.ComponentProps<"fieldset">) {
   return (
     <fieldset
       data-slot="field-set"
-      className={cn("cn-field-set flex flex-col", className)}
+      className={cn("cn-field-set flex w-full min-w-0 flex-col", className)}
       {...props}
     />
   )
@@ -37,7 +37,7 @@ function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="field-group"
       className={cn(
-        "cn-field-group group/field-group @container/field-group flex w-full flex-col",
+        "cn-field-group group/field-group @container/field-group flex w-full min-w-0 flex-col",
         className
       )}
       {...props}
@@ -45,7 +45,7 @@ function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-const fieldVariants = cva("cn-field group/field flex w-full", {
+const fieldVariants = cva("cn-field group/field flex w-full min-w-0", {
   variants: {
     orientation: {
       vertical:
@@ -82,7 +82,7 @@ function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="field-content"
       className={cn(
-        "cn-field-content group/field-content flex flex-1 flex-col leading-snug",
+        "cn-field-content group/field-content flex min-w-0 flex-1 flex-col leading-snug",
         className
       )}
       {...props}

@@ -514,6 +514,7 @@ export interface DesignQaUiPrefs {
   enabledRuleIds: string[];
   autoSwitchLayer: boolean;
   spotlightDim: boolean;
+  ruleSummaryCollapsed: boolean;
 }
 
 const STORAGE_KEY = "boomflow-design-qa-prefs-fp-v1";
@@ -539,7 +540,8 @@ export function defaultDesignQaPrefs(): DesignQaUiPrefs {
     thresholds: { ...DEFAULT_FP_QA_THRESHOLDS },
     enabledRuleIds: FP_QA_RULES.map((r) => r.id),
     autoSwitchLayer: true,
-    spotlightDim: true
+    spotlightDim: true,
+    ruleSummaryCollapsed: false
   };
 }
 
@@ -591,7 +593,9 @@ export function loadDesignQaPrefs(): DesignQaUiPrefs {
       enabledRuleIds: enabled,
       autoSwitchLayer:
         typeof parsed.autoSwitchLayer === "boolean" ? parsed.autoSwitchLayer : true,
-      spotlightDim: typeof parsed.spotlightDim === "boolean" ? parsed.spotlightDim : true
+      spotlightDim: typeof parsed.spotlightDim === "boolean" ? parsed.spotlightDim : true,
+      ruleSummaryCollapsed:
+        typeof parsed.ruleSummaryCollapsed === "boolean" ? parsed.ruleSummaryCollapsed : false
     };
   } catch {
     return fallback;

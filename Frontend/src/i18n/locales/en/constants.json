@@ -55,6 +55,11 @@
       "keyword": "mil / mm Presets",
       "description": "Quickly switch the working grid."
     },
+    "layerView": {
+      "title": "Quick Layer View",
+      "keyword": "Stackup · Films · Hotkeys",
+      "description": "Flexible Allegro Visibility replacement with live RGB stackup matrix, persistent Numpad/custom hotkeys, artwork film preview, quick color themes, and one-click artwork setup."
+    },
     "quickExport": {
       "title": "1-Click Gerber Export",
       "keyword": "Gerber · Drill · SMT · ZIP",

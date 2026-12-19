@@ -7,6 +7,7 @@ import { OtaUpdateDialog } from "@/features/boomflow/components/ota-update-dialo
 import { StartupBridgeSetupDialog } from "@/features/boomflow/components/startup-bridge-setup-dialog";
 import { AppFooter } from "@/features/boomflow/layout/app-footer";
 import { AppHeader } from "@/features/boomflow/layout/app-header";
+import { useLayerViewHotkeyHost } from "@/features/boomflow/hooks/use-layer-view-hotkey-host";
 import {
   HOME_ROUTE_PATH,
   resolveAppRouteState
@@ -36,6 +37,7 @@ export default function App() {
     [location.pathname]
   );
   const { currentView, selectedToolId, isKnownRoute } = routeState;
+  useLayerViewHotkeyHost(currentView === "tool" && selectedToolId === "layer-view");
 
   useEffect(() => {
     if (!isKnownRoute) {

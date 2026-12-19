@@ -7,6 +7,10 @@
   "noDesignLoadedHint": "Open a .brd file in Allegro PCB Editor and click Refresh.",
   "refresh": "Refresh",
   "runAll": "Run QA",
+  "selectAll": "Select All",
+  "unselectAll": "Clear",
+  "selectAllTitle": "Select all QA rules",
+  "unselectAllTitle": "Unselect all QA rules",
   "rerunSingle": "Re-run this rule",
   "runSelected": "Run Selected ({{count}})",
   "running": "Checking ({{current}}/{{total}})...",
@@ -183,6 +187,8 @@
     "waiveConfirm": "Save Waiver",
     "waiveDefaultReason": "Reviewed and accepted",
     "truncatedNotice": "{{total}} issues found; showing first {{shown}} for responsiveness.",
+    "collapseRuleSummary": "Collapse rule summary & metrics",
+    "expandRuleSummary": "Expand rule summary & metrics",
     "keyboardHint": "Tip: Select any row and use ↑ / ↓ arrow keys to fly across violations in Allegro"
   },
   "config": {

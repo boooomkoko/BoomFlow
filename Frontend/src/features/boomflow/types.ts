@@ -230,6 +230,8 @@ export interface InstallResult {
   captureAutoloadPaths?: string[];
   cadenceVersions?: string[];
   warnings?: string[];
+  allegroRunning?: boolean;
+  captureRunning?: boolean;
   [key: string]: unknown;
 }
 

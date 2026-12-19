@@ -7,6 +7,10 @@
   "noDesignLoadedHint": "请在 Allegro PCB Editor 中打开 .brd 文件后点击刷新。",
   "refresh": "刷新板信息",
   "runAll": "运行检查",
+  "selectAll": "全选",
+  "unselectAll": "全不选",
+  "selectAllTitle": "勾选全部检查项",
+  "unselectAllTitle": "取消勾选全部检查项",
   "rerunSingle": "单独重新检查此项",
   "runSelected": "检查所选 ({{count}})",
   "running": "正在检查 ({{current}}/{{total}})...",
@@ -183,6 +187,8 @@
     "waiveConfirm": "加入白名单",
     "waiveDefaultReason": "工程师确认合理",
     "truncatedNotice": "该规则共检出 {{total}} 项，界面仅展示前 {{shown}} 项以保持流畅。",
+    "collapseRuleSummary": "折叠规则说明与统计",
+    "expandRuleSummary": "展开规则说明与统计",
     "keyboardHint": "提示：选中任意行后可用 ↑ / ↓ 键连续飞到下一个问题点"
   },
   "config": {

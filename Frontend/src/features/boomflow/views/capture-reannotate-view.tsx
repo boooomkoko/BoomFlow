@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -147,6 +147,8 @@ export function CaptureReannotateView() {
   const [pageNumberMap, setPageNumberMap] = useState<Record<string, number>>({});
   const [selectedPages, setSelectedPages] = useState<Set<string>>(new Set());
   const [selectedPrefixes, setSelectedPrefixes] = useState<Set<string>>(new Set());
+  const loadedDesignRef = useRef<string>("");
+  const customPageNumbersRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     try {
@@ -345,12 +347,20 @@ export function CaptureReannotateView() {
         };
         setBomData(normalized);
 
+        const isSameDesign = loadedDesignRef.current !== "" && loadedDesignRef.current === designName;
+        const shouldPreserveState = preserveState && isSameDesign;
+        loadedDesignRef.current = designName;
+
         if (normalized.items.length) {
           const pages = getActualPages(normalized.items);
           const defaultNumbers = buildDefaultPageNumberMap(pages);
           const allPrefixes = getPrefixSummaries(normalized.items, "by-page").map((item) => item.prefix);
 
-          if (preserveState) {
+          if (shouldPreserveState) {
+            const pageSet = new Set(pages);
+            for (const key of Array.from(customPageNumbersRef.current)) {
+              if (!pageSet.has(key)) customPageNumbersRef.current.delete(key);
+            }
             setSelectedPages((prev) => {
               const kept = pages.filter((page) => prev.has(page));
               return new Set(kept.length > 0 ? kept : pages);
@@ -362,16 +372,21 @@ export function CaptureReannotateView() {
             setPageNumberMap((prev) => {
               const merged: Record<string, number> = {};
               for (const page of pages) {
-                merged[page] = typeof prev[page] === "number" ? prev[page] : defaultNumbers[page];
+                merged[page] =
+                  customPageNumbersRef.current.has(page) && typeof prev[page] === "number"
+                    ? prev[page]
+                    : defaultNumbers[page];
               }
               return merged;
             });
           } else {
+            customPageNumbersRef.current.clear();
             setSelectedPages(new Set(pages));
             setSelectedPrefixes(new Set(allPrefixes));
             setPageNumberMap(defaultNumbers);
           }
         } else {
+          customPageNumbersRef.current.clear();
           setSelectedPages(new Set());
           setSelectedPrefixes(new Set());
           setPageNumberMap({});
@@ -451,6 +466,7 @@ export function CaptureReannotateView() {
       onlyChanged: prev.onlyChanged,
       groupBy: prev.groupBy,
     }));
+    customPageNumbersRef.current.clear();
     if (pageList.length) {
       setPageNumberMap(buildDefaultPageNumberMap(pageList));
     }
@@ -488,8 +504,10 @@ export function CaptureReannotateView() {
   const handleTogglePageNumberStyle = useCallback(() => {
     if (!pageList.length) return;
     if (pagesAreSequential) {
+      customPageNumbersRef.current.clear();
       setPageNumberMap(buildDefaultPageNumberMap(pageList));
     } else {
+      customPageNumbersRef.current = new Set(displayedPageNames);
       setPageNumberMap(buildSequentialPageNumberMap(displayedPageNames));
     }
   }, [displayedPageNames, pageList, pagesAreSequential]);
@@ -966,11 +984,13 @@ export function CaptureReannotateView() {
                               onChange={(e) => {
                                 const raw = e.target.value;
                                 if (raw === "") {
+                                  customPageNumbersRef.current.add(group.pageName);
                                   setPageNumberMap((prev) => ({ ...prev, [group.pageName]: 0 }));
                                   return;
                                 }
                                 const val = Number(raw);
                                 if (!Number.isFinite(val) || val < 0) return;
+                                customPageNumbersRef.current.add(group.pageName);
                                 setPageNumberMap((prev) => ({
                                   ...prev,
                                   [group.pageName]: Math.min(99999, Math.floor(val)),

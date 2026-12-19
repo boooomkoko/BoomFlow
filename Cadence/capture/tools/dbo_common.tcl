@@ -680,6 +680,27 @@ proc ::BoomFlowCapture::collectDesignSchematicObjects {designObj status {debugLa
     return $schematicObjs
 }
 
+proc ::BoomFlowCapture::sortPageObjectsByName {pageObjs} {
+    if {[llength $pageObjs] <= 1} {
+        return $pageObjs
+    }
+    set entries {}
+    set idx 0
+    foreach pageObj $pageObjs {
+        set pageName [::BoomFlowCapture::tryGetTextByMethod $pageObj GetName]
+        if {$pageName eq ""} {
+            set pageName [::BoomFlowCapture::tryGetObjectName $pageObj]
+        }
+        lappend entries [list $pageName $idx $pageObj]
+        incr idx
+    }
+    set sorted {}
+    foreach entry [lsort -dictionary -index 0 $entries] {
+        lappend sorted [lindex $entry 2]
+    }
+    return $sorted
+}
+
 proc ::BoomFlowCapture::collectSchematicPageObjects {schematicObj status {debugLabel ""} {readAllPages 1} {maxCount 0}} {
     set normalizedSchematic [::BoomFlowCapture::normalizeSchematicObject $schematicObj $status]
     if {[::BoomFlowCapture::isNullLike $normalizedSchematic]} {
@@ -691,14 +712,21 @@ proc ::BoomFlowCapture::collectSchematicPageObjects {schematicObj status {debugL
         catch {::BoomFlowCapture::invokeMethodWithOptionalStatus $normalizedSchematic ReadAllPages $status}
     }
 
-    return [::BoomFlowCapture::collectIteratorItemsAll \
+    # NewPagesIter returns pages in internal .DSN storage order (often reversed/jumbled
+    # after edits). Sort by natural dictionary order to match Capture Project Manager.
+    set pageObjs [::BoomFlowCapture::collectIteratorItemsAll \
         $normalizedSchematic \
         $status \
         {NewPagesIter NewPageIter NewSheetsIter NewSheetIter NewViewsIter NewViewIter NewSchematicPagesIter NewSchematicPageIter} \
         {NextPage NextSheet NextView NextSchematicPage Next} \
         $debugLabel \
-        $maxCount \
+        0 \
     ]
+    set pageObjs [::BoomFlowCapture::sortPageObjectsByName $pageObjs]
+    if {$maxCount > 0 && [llength $pageObjs] > $maxCount} {
+        set pageObjs [lrange $pageObjs 0 [expr {$maxCount - 1}]]
+    }
+    return $pageObjs
 }
 
 proc ::BoomFlowCapture::getPartObjectsFromPage {pageObj status {debugLabel ""} {maxCount 0} {skipCount 0}} {
@@ -1662,6 +1690,7 @@ proc ::BoomFlowCapture::collectDesignPageInfoMap {designObj status} {
             {NextPage NextSheet NextView Next} \
             "design-pages" \
         ]
+        set designPageObjs [::BoomFlowCapture::sortPageObjectsByName $designPageObjs]
         foreach pageObj $designPageObjs {
             set pageName [::BoomFlowCapture::tryGetObjectName $pageObj]
             if {$pageName eq ""} {

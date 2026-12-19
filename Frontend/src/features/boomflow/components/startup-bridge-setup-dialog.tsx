@@ -2,6 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogMedia,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,6 +43,18 @@ import { resolveError } from "@/features/boomflow/utils";
 interface StartupBridgeSetupDialogProps {
   ready: boolean;
 }
+
+type BridgeSetupNotice =
+  | {
+      kind: "success";
+      allegroRunning: boolean;
+      captureRunning: boolean;
+      warningSummary?: string;
+    }
+  | {
+      kind: "error";
+      errorSummary: string;
+    };
 
 const STARTUP_BRIDGE_PROMPT_DISMISSED_KEY = "boomflow-startup-bridge-prompt-dismissed";
 const STARTUP_BRIDGE_CHECKED_VERSION_KEY = "boomflow-startup-bridge-checked-version";
@@ -84,6 +107,46 @@ function formatInstallResult(result: InstallResult, t: (key: string) => string):
   return parts.join(" ");
 }
 
+function formatConciseInstallError(error: unknown, t: (key: string) => string): string {
+  const resolved = resolveError(error, "STARTUP_BRIDGE_SETUP_ERROR");
+  switch (resolved.code) {
+    case "BRIDGE_INSTALL_TARGET_NOT_FOUND":
+      return t("settings:installErrTargetNotFound");
+    case "SKILL_MAIN_MISSING":
+      return t("settings:installErrSkillMissing");
+    case "CAPTURE_BRIDGE_SCRIPT_MISSING":
+      return t("settings:installErrCaptureMissing");
+    case "ILINIT_WRITE_FAILED":
+    case "ILINIT_READ_FAILED":
+    case "CAPAUTOLOAD_WRITE_FAILED":
+    case "CAPAUTOLOAD_READ_FAILED":
+      return t("settings:installErrWriteFailed");
+    default: {
+      const firstLine = resolved.message
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find(Boolean);
+      if (!firstLine) {
+        return t("settings:installErrUnknown");
+      }
+      return firstLine.length > 120 ? `${firstLine.slice(0, 117)}...` : firstLine;
+    }
+  }
+}
+
+function summarizeInstallWarning(warnings: string[] | undefined): string | undefined {
+  if (!Array.isArray(warnings) || warnings.length === 0) {
+    return undefined;
+  }
+  const first = warnings
+    .map((item) => String(item ?? "").trim())
+    .find(Boolean);
+  if (!first) {
+    return undefined;
+  }
+  return first.length > 120 ? `${first.slice(0, 117)}...` : first;
+}
+
 function bridgeNeedsSetup(diagnose: DiagnoseResult | null): boolean {
   if (!diagnose || !Array.isArray(diagnose.checks)) {
     return true;
@@ -92,6 +155,16 @@ function bridgeNeedsSetup(diagnose: DiagnoseResult | null): boolean {
     check.key === "boomflowMainIl" || check.key === "captureBridgeTcl"
   );
   return bridgeChecks.length === 0 || bridgeChecks.some((check) => !check.ok);
+}
+
+function hasAnyConfiguredBridge(diagnose: DiagnoseResult | null): boolean {
+  if (!diagnose || !Array.isArray(diagnose.checks)) {
+    return false;
+  }
+  return diagnose.checks.some(
+    (check) =>
+      (check.key === "boomflowMainIl" || check.key === "captureBridgeTcl") && check.ok
+  );
 }
 
 export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProps) {
@@ -107,6 +180,7 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
   const appendLog = useAppStore((s) => s.appendLog);
   const checkedRef = useRef(false);
   const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState<BridgeSetupNotice | null>(null);
   const [manualPath, setManualPath] = useState("");
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -149,6 +223,16 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
           return;
         }
 
+        if (isBridgeCheckedForVersion() && hasAnyConfiguredBridge(diagnose)) {
+          appendLog("[setup] Available Cadence bridge is already configured for this version.");
+          return;
+        }
+
+        if (isPromptDismissedForVersion()) {
+          appendLog("[setup] First launch bridge setup prompt is dismissed for this version.");
+          return;
+        }
+
         const [allegroResult, captureResult] = await Promise.all([
           autoDetectAllegro({ silent: true, persist: false }),
           autoDetectCapture({ silent: true, persist: false }),
@@ -167,15 +251,13 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
           if (!cancelled && result) {
             rememberBridgeChecked();
             forgetPromptDismissed();
-            toast.success(t("settings:installCompleted"), {
-              description: formatInstallResult(result, t),
+            setNotice({
+              kind: "success",
+              allegroRunning: Boolean(result.allegroRunning),
+              captureRunning: Boolean(result.captureRunning),
+              warningSummary: summarizeInstallWarning(result.warnings),
             });
           }
-          return;
-        }
-
-        if (isPromptDismissedForVersion()) {
-          appendLog("[setup] First launch bridge setup prompt is dismissed for this version.");
           return;
         }
 
@@ -188,9 +270,10 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
         }
         const resolved = resolveError(error, "STARTUP_BRIDGE_SETUP_ERROR");
         appendLog(`[setup] First launch bridge setup failed: ${resolved.message}`);
-        setErrorMessage(resolved.message);
-        setManualPath(form.cadenceRoot.trim());
-        setOpen(true);
+        setNotice({
+          kind: "error",
+          errorSummary: formatConciseInstallError(error, t),
+        });
       } finally {
         if (!cancelled) {
           setChecking(false);
@@ -240,102 +323,228 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
       const result = await setupBridge({ cadenceRoot });
       if (result) {
         rememberBridgeChecked();
-        toast.success(t("settings:installCompleted"), {
-          description: formatInstallResult(result, t),
+        forgetPromptDismissed();
+        setOpen(false);
+        setNotice({
+          kind: "success",
+          allegroRunning: Boolean(result.allegroRunning),
+          captureRunning: Boolean(result.captureRunning),
+          warningSummary: summarizeInstallWarning(result.warnings),
         });
+        return;
       }
       forgetPromptDismissed();
       setOpen(false);
     } catch (error) {
-      const resolved = resolveError(error, "STARTUP_BRIDGE_SETUP_ERROR");
-      setErrorMessage(resolved.message || t("settings:checkProcessLog"));
-      toast.error(t("settings:installFailed"), {
-        description: resolved.message || t("settings:checkProcessLog"),
-      });
+      const conciseError = formatConciseInstallError(error, t);
+      setErrorMessage(conciseError);
     } finally {
       setInstalling(false);
     }
   }
 
+  function handleAcknowledgeNotice() {
+    if (notice?.kind === "error") {
+      rememberPromptDismissed();
+    }
+    setNotice(null);
+  }
+
+  const needsRestart =
+    notice?.kind === "success" && (notice.allegroRunning || notice.captureRunning);
+  const restartTitle =
+    notice?.kind === "success"
+      ? notice.captureRunning && notice.allegroRunning
+        ? t("settings:firstLaunchBridgeRestartBothTitle")
+        : notice.captureRunning
+          ? t("settings:firstLaunchBridgeRestartCaptureTitle")
+          : t("settings:firstLaunchBridgeRestartAllegroTitle")
+      : "";
+  const restartDescription =
+    notice?.kind === "success"
+      ? notice.captureRunning && notice.allegroRunning
+        ? t("settings:firstLaunchBridgeRestartBothDesc")
+        : notice.captureRunning
+          ? t("settings:firstLaunchBridgeRestartCaptureDesc")
+          : t("settings:firstLaunchBridgeRestartAllegroDesc")
+      : "";
+
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (!installing) {
-          if (!nextOpen) {
-            rememberPromptDismissed();
-          }
-          setOpen(nextOpen);
-        }
-      }}
-    >
-      <DialogContent className="max-w-lg" showCloseButton={!installing}>
-        <DialogHeader>
-          <DialogTitle>{t("settings:firstLaunchBridgeTitle")}</DialogTitle>
-          <DialogDescription>
-            {checking
-              ? t("settings:firstLaunchBridgeChecking")
-              : t("settings:firstLaunchBridgeDesc")}
-          </DialogDescription>
-        </DialogHeader>
-
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="startup-cadence-root">
-              {t("settings:cadenceRoot")}
-            </FieldLabel>
-            <div className="flex gap-2">
-              <Input
-                id="startup-cadence-root"
-                className="flex-1"
-                value={manualPath}
-                onChange={(event) => {
-                  setManualPath(event.target.value);
-                  setErrorMessage("");
-                }}
-                placeholder={t("settings:cadenceRootPlaceholder")}
-                disabled={installing}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                className="shrink-0"
-                onClick={() => void handleBrowse()}
-                disabled={installing}
-              >
-                <IconPlaceholder lucide="FolderOpen" hugeicons="FolderOpenIcon" remixicon="RiFolderOpenLine" />
-                {t("common:browse")}
-              </Button>
-            </div>
-            <FieldDescription>
-              {t("settings:firstLaunchBridgePathHelp")}
-            </FieldDescription>
-            {errorMessage ? <FieldError>{errorMessage}</FieldError> : null}
-          </Field>
-        </FieldGroup>
-
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!installing) {
+            if (!nextOpen) {
               rememberPromptDismissed();
-              setOpen(false);
-            }}
-            disabled={installing}
-          >
-            {t("settings:firstLaunchBridgeLater")}
-          </Button>
-          <Button
-            type="button"
-            onClick={() => void handleInstall()}
-            disabled={busy || installing}
-          >
-            <IconPlaceholder lucide="Wrench" hugeicons="Wrench01Icon" remixicon="RiToolsLine" />
-            {installing ? t("common:applying") : t("settings:fixBridge")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+            }
+            setOpen(nextOpen);
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg" showCloseButton={!installing}>
+          <DialogHeader>
+            <DialogTitle>{t("settings:firstLaunchBridgeTitle")}</DialogTitle>
+            <DialogDescription>
+              {checking
+                ? t("settings:firstLaunchBridgeChecking")
+                : t("settings:firstLaunchBridgeDesc")}
+            </DialogDescription>
+          </DialogHeader>
+
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="startup-cadence-root">
+                {t("settings:cadenceRoot")}
+              </FieldLabel>
+              <div className="flex gap-2">
+                <Input
+                  id="startup-cadence-root"
+                  className="flex-1"
+                  value={manualPath}
+                  onChange={(event) => {
+                    setManualPath(event.target.value);
+                    setErrorMessage("");
+                  }}
+                  placeholder={t("settings:cadenceRootPlaceholder")}
+                  disabled={installing}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="shrink-0"
+                  onClick={() => void handleBrowse()}
+                  disabled={installing}
+                >
+                  <IconPlaceholder lucide="FolderOpen" hugeicons="FolderOpenIcon" remixicon="RiFolderOpenLine" />
+                  {t("common:browse")}
+                </Button>
+              </div>
+              <FieldDescription>
+                {t("settings:firstLaunchBridgePathHelp")}
+              </FieldDescription>
+              {errorMessage ? <FieldError>{errorMessage}</FieldError> : null}
+            </Field>
+          </FieldGroup>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                rememberPromptDismissed();
+                setOpen(false);
+              }}
+              disabled={installing}
+            >
+              {t("settings:firstLaunchBridgeLater")}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void handleInstall()}
+              disabled={busy || installing}
+            >
+              <IconPlaceholder lucide="Wrench" hugeicons="Wrench01Icon" remixicon="RiToolsLine" />
+              {installing ? t("common:applying") : t("settings:fixBridge")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog
+        open={Boolean(notice)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            handleAcknowledgeNotice();
+          }
+        }}
+      >
+        <AlertDialogContent size="sm" className="w-[calc(100vw-2rem)] max-w-[348px]">
+          <AlertDialogHeader>
+            <AlertDialogMedia
+              className={
+                notice?.kind === "error"
+                  ? "bg-destructive/10 text-destructive"
+                  : "bg-emerald-500/10 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
+              }
+            >
+              {notice?.kind === "error" ? (
+                <IconPlaceholder
+                  lucide="AlertCircle"
+                  hugeicons="AlertCircleIcon"
+                  remixicon="RiAlertLine"
+                />
+              ) : (
+                <IconPlaceholder
+                  lucide="CheckCircle2"
+                  hugeicons="CheckmarkCircle01Icon"
+                  remixicon="RiCheckboxCircleLine"
+                />
+              )}
+            </AlertDialogMedia>
+            <AlertDialogTitle>
+              {notice?.kind === "error"
+                ? t("settings:firstLaunchBridgeErrorTitle")
+                : t("settings:firstLaunchBridgeSuccessTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {notice?.kind === "error"
+                ? t("settings:firstLaunchBridgeErrorDesc")
+                : needsRestart
+                  ? t("settings:firstLaunchBridgeSuccessRestartDesc")
+                  : t("settings:firstLaunchBridgeSuccessDesc")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          {needsRestart ? (
+            <Alert className="border-amber-500/30 bg-amber-500/5 text-amber-700 dark:text-amber-300">
+              <IconPlaceholder
+                lucide="RefreshCw"
+                hugeicons="RefreshIcon"
+                remixicon="RiRefreshLine"
+              />
+              <AlertTitle>{restartTitle}</AlertTitle>
+              <AlertDescription className="text-amber-700/90 dark:text-amber-300/90">
+                {restartDescription}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {notice?.kind === "success" && notice.warningSummary ? (
+            <Alert>
+              <IconPlaceholder
+                lucide="AlertCircle"
+                hugeicons="AlertCircleIcon"
+                remixicon="RiAlertLine"
+              />
+              <AlertTitle>{t("settings:firstLaunchBridgePartialWarningTitle")}</AlertTitle>
+              <AlertDescription className="line-clamp-3 break-words">
+                {notice.warningSummary}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {notice?.kind === "error" ? (
+            <Alert variant="destructive">
+              <IconPlaceholder
+                lucide="AlertCircle"
+                hugeicons="AlertCircleIcon"
+                remixicon="RiAlertLine"
+              />
+              <AlertTitle>{t("settings:firstLaunchBridgeErrorReason")}</AlertTitle>
+              <AlertDescription className="line-clamp-3 break-words">
+                {notice.errorSummary}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          <AlertDialogFooter>
+            <AlertDialogAction className="col-span-2" onClick={handleAcknowledgeNotice}>
+              {t("settings:firstLaunchBridgeAcknowledge")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

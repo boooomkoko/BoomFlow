@@ -367,4 +367,6 @@ pub struct InstallResult {
     pub cadence_versions: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    pub allegro_running: bool,
+    pub capture_running: bool,
 }

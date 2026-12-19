@@ -149,6 +149,27 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
 
   // 3. Routing, Vias & Copper
   defineTool({
+    id: "layer-view",
+    title: "Quick Layer View",
+    titleKey: "constants:tools.layerView.title",
+    keyword: "Stackup · Films · Hotkeys",
+    keywordKey: "constants:tools.layerView.keyword",
+    description:
+      "Flexible Allegro Visibility replacement with live RGB stackup matrix, persistent Numpad/custom hotkeys, artwork film preview, one-click color & artwork setup, and 25-step undo.",
+    descriptionKey: "constants:tools.layerView.description",
+    tags: ["graphics", "utility", "automation"],
+    category: "allegro",
+    workflowGroup: "route",
+    searchAliases: "layer view visibility hc qc huanceng qieceng cengdie guanghui film solo 换层 切层 层叠 光绘 视图 快捷键",
+    icon: { lucide: "Eye", hugeicons: "ViewIcon", remixicon: "RiEyeLine" },
+    requiresBridge: "allegro",
+    layout: { flexFill: true, fullWidth: true },
+    loader: () =>
+      import("@/features/boomflow/views/layer-view/layer-view").then((m) => ({
+        default: m.LayerView
+      }))
+  }),
+  defineTool({
     id: "diff-via-keepout",
     title: "Diff Via Keepout",
     titleKey: "constants:tools.diffViaKeepout.title",

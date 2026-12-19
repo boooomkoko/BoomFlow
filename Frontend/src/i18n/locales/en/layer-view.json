@@ -1,0 +1,184 @@
+{
+  "header": {
+    "defaultTitle": "Quick Layer View",
+    "layerCount": "{{count}}L",
+    "filmCount": "{{count}} films",
+    "loading": "Reading stackup & films...",
+    "disconnected": "Waiting for Allegro...",
+    "globalOn": "All ON",
+    "globalOnTitle": "Show all layers (Global ON)",
+    "globalOff": "All OFF",
+    "globalOffTitle": "Hide all layers except board outline (Global OFF)",
+    "undoTitle": "Undo last visibility change (up to 25 steps)",
+    "refreshTitle": "Refresh stackup, RGB colors & artwork films",
+    "expandWide": "Expand to wide dual-pane view",
+    "collapseWide": "Collapse to compact sidebar view",
+    "refPlane": "+ Ref Plane",
+    "refPlaneTitle": "Automatically include adjacent reference plane (GND / PWR) when soloing a layer",
+    "shadow": "Dim",
+    "shadowTitle": "Toggle Allegro Shadow Mode (dim inactive layers)",
+    "hotkeyGlobal": "Global HK",
+    "hotkeyToolOnly": "Page HK",
+    "hotkeyOff": "HK Off",
+    "hotkeyPillTitle": "Click to configure layer hotkeys"
+  },
+  "colorPopover": {
+    "trigger": "Colors",
+    "triggerTitle": "Quickly switch PCB color themes or open full Color Tool",
+    "title": "Quick Color Presets",
+    "description": "Apply a calibrated EDA color theme and refresh layer swatches live",
+    "restore": "Restore",
+    "openFullTool": "Full Color Tool",
+    "presets": {
+      "ad": "Altium Designer (AD)",
+      "kicad": "KiCad Modern",
+      "lceda": "EasyEDA / LCEDA",
+      "padsGreen": "PADS Classic Green",
+      "padsRed": "PADS Classic Red",
+      "allegroSoft": "Allegro Soft Eye-Care"
+    }
+  },
+  "disconnectedAlert": "No bridged Allegro instance detected. You can still configure hotkeys and snapshots; stackup & artwork films load automatically once a .brd is open.",
+  "tabs": {
+    "stackup": "Layers",
+    "films": "Films & Aux",
+    "hotkeys": "Hotkeys"
+  },
+  "stackup": {
+    "title": "Stack-Up Matrix",
+    "clickHint": "Click name to Solo · Click swatch to toggle",
+    "empty": "No conductive layers loaded. Open a .brd file in Allegro.",
+    "colLayer": "Layer",
+    "toggleColTitle": "Toggle entire {{col}} column",
+    "toggleAllTitle": "Toggle all conductive layers",
+    "soloLayerTitle": "Solo {{name}}",
+    "toggleRowTitle": "Toggle all cells on {{name}}",
+    "negShort": "N"
+  },
+  "quick": {
+    "top": "Top",
+    "bottom": "Bottom",
+    "both": "T + B",
+    "swap": "Flip",
+    "swapTitle": "Quickly flip between TOP and BOTTOM"
+  },
+  "overlays": {
+    "title": "Sticky Overlays",
+    "hint": "Click to overlay ON / OFF",
+    "silk": "Silk",
+    "mask": "Mask",
+    "place": "Place",
+    "keepout": "Keepout",
+    "drc": "DRC",
+    "outline": "Outline",
+    "ratsOn": "Rats ON",
+    "ratsOff": "Rats OFF"
+  },
+  "films": {
+    "title": "Artwork Films",
+    "quickSetup": "Auto Setup",
+    "quickSetupTitle": "Auto-configure standard artwork films for the current stackup (no Gerber files written)",
+    "openGerber": "Export Gerber",
+    "openGerberTitle": "Open 1-Click Gerber Export for full manufacturing settings",
+    "prev": "Prev",
+    "next": "Next",
+    "noActiveFilm": "Click a film below for 1:1 view",
+    "empty": "No artwork films defined in this board yet. Click Auto Setup to configure them.",
+    "applyFilmTitle": "Switch 1:1 to film {{name}} ({{count}} subclasses)",
+    "overlayFilmTitle": "Overlay film {{name}} onto current visibility"
+  },
+  "scenes": {
+    "placeTop": "Place Top",
+    "placeBot": "Place Bot",
+    "silkTop": "Silk Top",
+    "silkBot": "Silk Bot"
+  },
+  "process": {
+    "title": "Top / Bottom Aux Matrix",
+    "colType": "Layer Group",
+    "silk": "Silkscreen",
+    "soldermask": "Soldermask",
+    "pastemask": "Pastemask",
+    "assembly": "Assembly",
+    "placeBound": "Place Bound"
+  },
+  "snapshots": {
+    "title": "Cross-Board Snapshots",
+    "subtitle": "Indexed by layer order",
+    "placeholder": "Snapshot name (e.g. Top Routing)",
+    "save": "Save",
+    "delete": "Delete snapshot",
+    "defaultName": "Snapshot {{n}}"
+  },
+  "subclasses": {
+    "title": "Other Subclasses",
+    "placeholder": "Search subclasses (e.g. DXF, NCROUTE, DIMENSION)...",
+    "clear": "Clear search",
+    "empty": "No matching subclasses"
+  },
+  "hotkeys": {
+    "settingsTitle": "Hotkey Engine",
+    "status": {
+      "active": "Active ({{count}})",
+      "waitAllegro": "Wait Allegro",
+      "inactive": "Inactive",
+      "disabled": "Disabled"
+    },
+    "enableLabel": "Enable quick layer hotkeys",
+    "enableDesc": "Intercepts only when Allegro or BoomFlow is foreground; supports both top-row (1-9/0/-/=) and Numpad keys, auto-bypassing Allegro edit fields/dialogs and BoomFlow inputs",
+    "scopeLabel": "Active Scope",
+    "scopeGlobal": "Persistent",
+    "scopeToolOnly": "This Page Only",
+    "scopeGlobalDesc": "Active immediately on BoomFlow startup, even on Home or minimized",
+    "scopeToolOnlyDesc": "Active only while viewing the Quick Layer View page",
+    "signalOnlyLabel": "Map numeric keys to signal layers only",
+    "signalOnlyDesc": "Skips GND/PWR planes on high-layer boards; in full mode Ctrl+1-9 (or Ctrl+Num1-9) maps L10-L18 and 0 always jumps to BOTTOM",
+    "syncActiveLabel": "Sync Allegro Active Layer on switch",
+    "syncActiveDesc": "Off by default (pure visibility switch without changing active routing layer); enable to also set Active Subclass",
+    "bindingsTitle": "Key Bindings",
+    "resetDefaults": "Reset Defaults",
+    "resetToast": "Restored default layer hotkeys",
+    "recordingPrompt": "Press a shortcut key (~, 0-9, -/=, Numpad, F1-F12, or Ctrl/Alt combo). Esc cancels, Backspace clears.",
+    "plusTenHint": "Ctrl+1-9 = L10-L18 (Numpad mirrored)",
+    "pressKey": "Press key...",
+    "unbound": "Unbound",
+    "clearKey": "Clear binding",
+    "recordError": {
+      "need_modifier": "Letter/symbol keys require Ctrl or Alt (~, 0-9, -/=, Numpad, and F1-F12 can be bound directly)",
+      "reserved": "This shortcut is reserved by Windows",
+      "unsupported": "Unsupported key; try Numpad, F1-F12, or a Ctrl/Alt combination"
+    },
+    "groups": {
+      "layers": "Direct Layer Jump",
+      "actions": "Step & Quick Actions",
+      "overlays": "Overlays & Artwork Slide"
+    },
+    "actions": {
+      "layerN": "Layer {{n}}",
+      "layerBot": "Bottom Layer",
+      "stepPrev": "Previous Layer",
+      "stepNext": "Next Layer",
+      "swap": "Flip Top / Bottom",
+      "undo": "Undo Layer Switch",
+      "allEtch": "Show All Conductive Layers",
+      "globalOn": "Global ON (All Layers & Aux)",
+      "silk": "Toggle Silkscreen Overlay",
+      "filmPrev": "Previous Artwork Film",
+      "filmNext": "Next Artwork Film"
+    }
+  },
+  "toast": {
+    "refreshed": "Synced {{design}} ({{layers}}L · {{films}} films)",
+    "loadFailed": "Failed to read board stackup & films",
+    "designChanged": "Allegro design changed — stackup & films refreshed",
+    "actionFailed": "Layer visibility action failed",
+    "artworkConfigured": "Configured {{count}} standard artwork films",
+    "artworkFailed": "Auto artwork setup failed",
+    "snapshotSaved": "Saved snapshot \"{{name}}\"",
+    "snapshotFailed": "Failed to save visibility snapshot",
+    "colorApplied": "Applied \"{{preset}}\" theme ({{layers}} layers updated)",
+    "colorFailed": "Failed to apply color preset",
+    "colorRestored": "Restored previous color theme",
+    "colorRestoreFailed": "Failed to restore color theme (no session backup)"
+  }
+}

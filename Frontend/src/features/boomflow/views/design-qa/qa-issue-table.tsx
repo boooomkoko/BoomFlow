@@ -3,6 +3,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -14,6 +15,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger
+} from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -58,6 +64,9 @@ interface QaIssueTableProps {
   allItems: DesignQaIssueItem[];
   focusedItemId: string | null;
   busy: boolean;
+  active?: boolean;
+  ruleSummaryCollapsed?: boolean;
+  onRuleSummaryCollapsedChange?: (collapsed: boolean) => void;
   onBackToRules?: () => void;
   onFocusItem: (item: DesignQaIssueItem) => void;
   onWaiveItem: (item: DesignQaIssueItem, reason: string) => void;
@@ -525,6 +534,9 @@ export const QaIssueTable = memo(function QaIssueTable({
   allItems,
   focusedItemId,
   busy,
+  active = true,
+  ruleSummaryCollapsed = false,
+  onRuleSummaryCollapsedChange,
   onBackToRules,
   onFocusItem,
   onWaiveItem,
@@ -547,6 +559,7 @@ export const QaIssueTable = memo(function QaIssueTable({
   // Virtualizer viewport state
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
+  const savedScrollTopRef = useRef(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(420);
 
@@ -565,13 +578,19 @@ export const QaIssueTable = memo(function QaIssueTable({
   }, []);
 
   const handleScroll = useCallback(() => {
+    const el = viewportRef.current;
+    if (!active || !el || el.clientHeight <= 0) return;
+    savedScrollTopRef.current = el.scrollTop;
     if (rafRef.current !== null) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
-      const el = viewportRef.current;
-      if (el) setScrollTop(el.scrollTop);
+      const cur = viewportRef.current;
+      if (cur && cur.clientHeight > 0) {
+        savedScrollTopRef.current = cur.scrollTop;
+        setScrollTop(cur.scrollTop);
+      }
     });
-  }, []);
+  }, [active]);
 
   const sourceItems = useMemo(() => {
     if (selectedRuleId && activeResult) {
@@ -642,16 +661,37 @@ export const QaIssueTable = memo(function QaIssueTable({
     return next;
   }, [fixableVisible, selectedFixIds]);
 
-  // Reset scrollTop when switching rule filter
+  // Reset scrollTop when switching rule filter, or restore saved scrollTop when returning to the active tab
   const prevRuleRef = useRef(selectedRuleId);
-  useEffect(() => {
-    if (prevRuleRef.current !== selectedRuleId) {
+  useLayoutEffect(() => {
+    const el = viewportRef.current;
+    const ruleChanged = prevRuleRef.current !== selectedRuleId;
+    if (ruleChanged) {
       prevRuleRef.current = selectedRuleId;
-      if (viewportRef.current) {
-        viewportRef.current.scrollTop = 0;
+      savedScrollTopRef.current = 0;
+      if (el) {
+        el.scrollTop = 0;
       }
+    } else if (active && el && savedScrollTopRef.current > 0) {
+      el.scrollTop = savedScrollTopRef.current;
     }
-  }, [selectedRuleId]);
+
+    if (!active) return;
+    const raf = window.requestAnimationFrame(() => {
+      const cur = viewportRef.current;
+      if (!cur || cur.clientHeight <= 0) return;
+      if (
+        !ruleChanged &&
+        savedScrollTopRef.current > 0 &&
+        Math.abs(cur.scrollTop - savedScrollTopRef.current) > 1
+      ) {
+        cur.scrollTop = savedScrollTopRef.current;
+      }
+      setViewportHeight(cur.clientHeight);
+      setScrollTop(cur.scrollTop);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [active, selectedRuleId]);
 
   const scrollToIndex = useCallback(
     (idx: number) => {
@@ -664,12 +704,14 @@ export const QaIssueTable = memo(function QaIssueTable({
       } else if (bottom > el.scrollTop + viewportHeight) {
         el.scrollTop = Math.max(0, bottom - viewportHeight);
       }
+      savedScrollTopRef.current = el.scrollTop;
     },
     [viewportHeight]
   );
 
   // Keyboard ↑ / ↓ rapid fly-through across filtered issues
   useEffect(() => {
+    if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       if (waiveTarget) return;
@@ -697,7 +739,7 @@ export const QaIssueTable = memo(function QaIssueTable({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [filteredItems, focusedItemId, waiveTarget, onFocusItem, scrollToIndex]);
+  }, [active, filteredItems, focusedItemId, waiveTarget, onFocusItem, scrollToIndex]);
 
   const toggleAllFixable = useCallback(
     (checked: boolean) => {
@@ -906,55 +948,113 @@ export const QaIssueTable = memo(function QaIssueTable({
       </CardHeader>
 
       <CardContent className="flex min-h-0 flex-1 flex-col px-0">
-        {/* Selected rule description / error / metrics */}
+        {/* Selected rule description / error / metrics (collapsible to show more issues) */}
         {selectedRuleId && (
-          <div className="space-y-1.5 border-b border-border/60 bg-muted/20 px-3 py-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-semibold text-foreground">
+          <Collapsible
+            open={!ruleSummaryCollapsed}
+            onOpenChange={(open) => onRuleSummaryCollapsedChange?.(!open)}
+            className="shrink-0 border-b border-border/60 bg-muted/20"
+          >
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                title={
+                  ruleSummaryCollapsed
+                    ? t("table.expandRuleSummary")
+                    : t("table.collapseRuleSummary")
+                }
+                className="group flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <span className="truncate text-xs font-semibold text-foreground">
                     {t(`rules.${selectedRuleId}.name`)}
                   </span>
                   {activeResult && (
-                    <Badge variant="outline">
+                    <Badge variant="outline" className="shrink-0">
                       {t(`categories.${activeResult.category}`, {
                         defaultValue: activeResult.category
                       })}
                     </Badge>
                   )}
+                  {ruleSummaryCollapsed && activeResult?.errorMessage && (
+                    <span
+                      title={localizeQaError(activeResult.errorMessage, t)}
+                      className="inline-flex shrink-0"
+                    >
+                      <IconPlaceholder
+                        lucide="AlertCircle"
+                        hugeicons="AlertCircleIcon"
+                        remixicon="RiErrorWarningLine"
+                        className="size-3.5 text-destructive"
+                      />
+                    </span>
+                  )}
+                  {ruleSummaryCollapsed &&
+                    !activeResult?.errorMessage &&
+                    activeResult?.truncated && (
+                      <span
+                        title={t("table.truncatedNotice", {
+                          total: activeResult.issueCount,
+                          shown: activeResult.returnedCount
+                        })}
+                        className="inline-flex shrink-0"
+                      >
+                        <IconPlaceholder
+                          lucide="AlertTriangle"
+                          hugeicons="Alert02Icon"
+                          remixicon="RiAlertLine"
+                          className="size-3.5 text-amber-500"
+                        />
+                      </span>
+                    )}
                 </div>
-                <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
-                  {t(`rules.${selectedRuleId}.desc`)}
-                </p>
-              </div>
-              {activeResult && (
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                  {t("summary.duration", { ms: activeResult.durationMs })}
-                </span>
+
+                <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                  {activeResult && (
+                    <span className="font-mono text-xs tabular-nums">
+                      {t("summary.duration", { ms: activeResult.durationMs })}
+                    </span>
+                  )}
+                  <IconPlaceholder
+                    lucide="ChevronDown"
+                    hugeicons="ArrowDown01Icon"
+                    remixicon="RiArrowDownSLine"
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform duration-150 group-hover:text-foreground",
+                      !ruleSummaryCollapsed && "rotate-180"
+                    )}
+                  />
+                </div>
+              </button>
+            </CollapsibleTrigger>
+
+            <CollapsibleContent className="space-y-1.5 px-3 pb-2">
+              <p className="line-clamp-2 text-xs text-muted-foreground">
+                {t(`rules.${selectedRuleId}.desc`)}
+              </p>
+
+              {activeResult?.errorMessage && (
+                <Alert variant="destructive">
+                  <AlertDescription className="font-mono text-xs">
+                    {localizeQaError(activeResult.errorMessage, t)}
+                  </AlertDescription>
+                </Alert>
               )}
-            </div>
 
-            {activeResult?.errorMessage && (
-              <Alert variant="destructive">
-                <AlertDescription className="font-mono text-xs">
-                  {localizeQaError(activeResult.errorMessage, t)}
-                </AlertDescription>
-              </Alert>
-            )}
+              {activeResult?.truncated && (
+                <Alert className="border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                  <AlertDescription className="text-xs text-amber-700 dark:text-amber-300">
+                    {t("table.truncatedNotice", {
+                      total: activeResult.issueCount,
+                      shown: activeResult.returnedCount
+                    })}
+                  </AlertDescription>
+                </Alert>
+              )}
 
-            {activeResult?.truncated && (
-              <Alert className="border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300">
-                <AlertDescription className="text-xs text-amber-700 dark:text-amber-300">
-                  {t("table.truncatedNotice", {
-                    total: activeResult.issueCount,
-                    shown: activeResult.returnedCount
-                  })}
-                </AlertDescription>
-              </Alert>
-            )}
-
-            <RuleMetricsBar result={activeResult} />
-          </div>
+              <RuleMetricsBar result={activeResult} />
+            </CollapsibleContent>
+          </Collapsible>
         )}
 
         {/* Batch fix bar for dangling items */}

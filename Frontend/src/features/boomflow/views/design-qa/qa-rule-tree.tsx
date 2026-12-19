@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
@@ -24,9 +24,15 @@ interface QaRuleTreeProps {
   runningRuleId: string | null;
   running: boolean;
   resultsByRule: Record<string, DesignQaRuleResult>;
+  active?: boolean;
+  collapsedCategories?: Record<string, boolean>;
+  onToggleCategoryCollapsed?: (cat: QaCategoryId, collapsed: boolean) => void;
+  getSavedScrollTop?: () => number;
+  onSaveScrollTop?: (scrollTop: number) => void;
   onSelectRule: (ruleId: string | null) => void;
   onToggleRule: (ruleId: string, enabled: boolean) => void;
   onToggleCategory: (cat: QaCategoryId, enabled: boolean) => void;
+  onToggleAll: (enabled: boolean) => void;
   onRunSingleRule: (ruleId: string) => void;
 }
 
@@ -91,46 +97,125 @@ export const QaRuleTree = memo(function QaRuleTree({
   runningRuleId,
   running,
   resultsByRule,
+  active = true,
+  collapsedCategories,
+  onToggleCategoryCollapsed,
+  getSavedScrollTop,
+  onSaveScrollTop,
   onSelectRule,
   onToggleRule,
   onToggleCategory,
+  onToggleAll,
   onRunSingleRule
 }: QaRuleTreeProps) {
   const { t } = useTranslation("design-qa");
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [localCollapsed, setLocalCollapsed] = useState<Record<string, boolean>>({});
+  const collapsed = collapsedCategories ?? localCollapsed;
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+
+  const captureScrollTop = useCallback(() => {
+    const el = viewportRef.current;
+    if (el && el.clientHeight > 0) {
+      onSaveScrollTop?.(el.scrollTop);
+    }
+  }, [onSaveScrollTop]);
+
+  const handleViewportScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (!active) return;
+      const el = e.currentTarget;
+      if (el.clientHeight <= 0) return;
+      onSaveScrollTop?.(el.scrollTop);
+    },
+    [active, onSaveScrollTop]
+  );
+
+  useLayoutEffect(() => {
+    if (!active || !getSavedScrollTop) return;
+    const el = viewportRef.current;
+    if (!el) return;
+    const target = getSavedScrollTop();
+    if (target <= 0) return;
+    el.scrollTop = target;
+    const raf = window.requestAnimationFrame(() => {
+      if (viewportRef.current && Math.abs(viewportRef.current.scrollTop - target) > 1) {
+        viewportRef.current.scrollTop = target;
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [active, getSavedScrollTop]);
+
+  const handleSelectWithScrollSave = useCallback(
+    (ruleId: string | null) => {
+      captureScrollTop();
+      onSelectRule(ruleId);
+    },
+    [captureScrollTop, onSelectRule]
+  );
+
+  const setCategoryCollapsed = useCallback(
+    (cat: QaCategoryId, nextCollapsed: boolean) => {
+      if (onToggleCategoryCollapsed) {
+        onToggleCategoryCollapsed(cat, nextCollapsed);
+      } else {
+        setLocalCollapsed((prev) => ({ ...prev, [cat]: nextCollapsed }));
+      }
+    },
+    [onToggleCategoryCollapsed]
+  );
 
   const totalActive = Object.values(resultsByRule).reduce((acc, r) => acc + r.activeCount, 0);
+  const allEnabled = FP_QA_RULES.every((r) => enabledRuleIds.has(r.id));
 
   return (
     <Card size="sm" className="h-full min-h-0 gap-0 pb-0">
       <CardHeader className="border-b">
-        <Button
-          type="button"
-          size="sm"
-          variant={selectedRuleId === null ? "secondary" : "ghost"}
-          onClick={() => onSelectRule(null)}
-          className="w-full justify-between"
-        >
-          <span className="flex items-center gap-2">
-            <IconPlaceholder
-              lucide="Layers"
-              hugeicons="Layers01Icon"
-              remixicon="RiStackLine"
-              className="size-3.5"
-            />
-            {t("categories.all")}
-          </span>
-          <Badge
-            variant={totalActive > 0 ? "destructive" : "secondary"}
-            className="font-mono tabular-nums"
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant={selectedRuleId === null ? "secondary" : "ghost"}
+            onClick={() => handleSelectWithScrollSave(null)}
+            className="min-w-0 flex-1 justify-between"
           >
-            {totalActive}
-          </Badge>
-        </Button>
+            <span className="flex min-w-0 items-center gap-2">
+              <IconPlaceholder
+                lucide="Layers"
+                hugeicons="Layers01Icon"
+                remixicon="RiStackLine"
+                className="size-3.5 shrink-0"
+              />
+              <span className="truncate">{t("categories.all")}</span>
+            </span>
+            <Badge
+              variant={totalActive > 0 ? "destructive" : "secondary"}
+              className="shrink-0 font-mono tabular-nums"
+            >
+              {totalActive}
+            </Badge>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={running}
+            onClick={() => onToggleAll(!allEnabled)}
+            title={allEnabled ? t("unselectAllTitle") : t("selectAllTitle")}
+            className="shrink-0"
+          >
+            {allEnabled ? t("unselectAll") : t("selectAll")}
+          </Button>
+        </div>
       </CardHeader>
 
       <CardContent className="flex min-h-0 flex-1 flex-col px-0">
-        <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block">
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportRef={viewportRef}
+          onViewportScroll={handleViewportScroll}
+          viewportClassName="[&>div]:!block"
+        >
           <div className="space-y-3 p-3">
             {CATEGORIES.map((cat) => {
               const catRules = FP_QA_RULES.filter((r) => r.category === cat);
@@ -146,9 +231,7 @@ export const QaRuleTree = memo(function QaRuleTree({
                 <Collapsible
                   key={cat}
                   open={isOpen}
-                  onOpenChange={(nextOpen) =>
-                    setCollapsed((prev) => ({ ...prev, [cat]: !nextOpen }))
-                  }
+                  onOpenChange={(nextOpen) => setCategoryCollapsed(cat, !nextOpen)}
                   className="space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2 px-1">
@@ -209,7 +292,7 @@ export const QaRuleTree = memo(function QaRuleTree({
                           />
                           <button
                             type="button"
-                            onClick={() => onSelectRule(rule.id)}
+                            onClick={() => handleSelectWithScrollSave(rule.id)}
                             title={t(`rules.${rule.id}.desc`)}
                             className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                           >
