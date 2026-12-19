@@ -170,15 +170,14 @@ function hasAnyConfiguredBridge(diagnose: DiagnoseResult | null): boolean {
 export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProps) {
   const { t } = useTranslation(["settings", "common"]);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
-  const form = useAppStore((s) => s.form);
   const busy = useAppStore((s) => s.busy);
-  const autoDetectAllegro = useAppStore((s) => s.autoDetectAllegro);
-  const autoDetectCapture = useAppStore((s) => s.autoDetectCapture);
   const setupBridge = useAppStore((s) => s.setupBridge);
   const pickDirectory = useAppStore((s) => s.pickDirectory);
   const setForm = useAppStore((s) => s.setForm);
-  const appendLog = useAppStore((s) => s.appendLog);
+  const mountedRef = useRef(true);
   const checkedRef = useRef(false);
+  const tRef = useRef(t);
+  tRef.current = t;
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState<BridgeSetupNotice | null>(null);
   const [manualPath, setManualPath] = useState("");
@@ -187,20 +186,32 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
   const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!ready || !bridgeAvailable || checkedRef.current) {
       return;
     }
     checkedRef.current = true;
 
-    let cancelled = false;
-
     async function runStartupSetup() {
+      const {
+        autoDetectAllegro,
+        autoDetectCapture,
+        setupBridge: runSetupBridge,
+        appendLog,
+      } = useAppStore.getState();
+
       setChecking(true);
       appendLog("[setup] First launch bridge setup check started.");
       try {
         const diagnose = await boomflowApi.diagnose();
 
-        if (cancelled) {
+        if (!mountedRef.current) {
           return;
         }
 
@@ -212,12 +223,12 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
           }
 
           appendLog("[setup] Bridge is configured; refreshing bridge entries for this app version.");
-          const result = await setupBridge();
-          if (!cancelled && result) {
+          const result = await runSetupBridge();
+          if (mountedRef.current && result) {
             rememberBridgeChecked();
             forgetPromptDismissed();
-            toast.success(t("settings:installCompleted"), {
-              description: formatInstallResult(result, t),
+            toast.success(tRef.current("settings:installCompleted"), {
+              description: formatInstallResult(result, tRef.current),
             });
           }
           return;
@@ -238,23 +249,28 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
           autoDetectCapture({ silent: true, persist: false }),
         ]);
 
-        if (cancelled) {
+        if (!mountedRef.current) {
           return;
         }
 
         if (detectFound(allegroResult) || detectFound(captureResult)) {
           appendLog("[setup] Cadence detected on first launch; installing bridge.");
-          const result = await setupBridge({
+          const result = await runSetupBridge({
             allegroExe: allegroResult?.path,
             captureExe: captureResult?.path,
           });
-          if (!cancelled && result) {
+          if (mountedRef.current && result) {
+            const allegroRunning = Boolean(result.allegroRunning);
+            const captureRunning = Boolean(result.captureRunning);
             rememberBridgeChecked();
             forgetPromptDismissed();
+            appendLog(
+              `[setup] First launch bridge installed (allegroRunning=${allegroRunning}, captureRunning=${captureRunning}).`
+            );
             setNotice({
               kind: "success",
-              allegroRunning: Boolean(result.allegroRunning),
-              captureRunning: Boolean(result.captureRunning),
+              allegroRunning,
+              captureRunning,
               warningSummary: summarizeInstallWarning(result.warnings),
             });
           }
@@ -262,40 +278,27 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
         }
 
         appendLog("[setup] Cadence auto-detect failed on first launch.");
-        setManualPath(form.cadenceRoot.trim());
+        setManualPath(useAppStore.getState().form.cadenceRoot.trim());
         setOpen(true);
       } catch (error) {
-        if (cancelled) {
+        if (!mountedRef.current) {
           return;
         }
         const resolved = resolveError(error, "STARTUP_BRIDGE_SETUP_ERROR");
         appendLog(`[setup] First launch bridge setup failed: ${resolved.message}`);
         setNotice({
           kind: "error",
-          errorSummary: formatConciseInstallError(error, t),
+          errorSummary: formatConciseInstallError(error, tRef.current),
         });
       } finally {
-        if (!cancelled) {
+        if (mountedRef.current) {
           setChecking(false);
         }
       }
     }
 
     void runStartupSetup();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    appendLog,
-    autoDetectAllegro,
-    autoDetectCapture,
-    bridgeAvailable,
-    form,
-    ready,
-    setupBridge,
-    t,
-  ]);
+  }, [bridgeAvailable, ready]);
 
   async function handleBrowse() {
     const selected = await pickDirectory();

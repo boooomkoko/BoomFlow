@@ -364,7 +364,7 @@ BoomFlow/
 <details>
 <summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.17）</strong></summary>
 
-- [v0.3.17 完整更新日志](docs/releases/v0.3.17.md)（全新「快速换层」工具：接管 Visibility + 全局常驻主/小键盘镜像快捷键 + `Ctrl+1..9` 18+ 层扩展 + 配色/光绘联动 / 根治 `allegro.ilinit` 自动安装误写 `share\pcb\text` 缺陷 + GBK/去 BOM 兼容 + 首次安装结果与运行中重启提醒弹窗 / Design QA 规则树全选全不选与明细折叠 / Capture 原理图自然页序排序与重标注记忆 / 设置页用户交流群与赞赏入口 + 首页图标与对比度微调）
+- [v0.3.17 完整更新日志](docs/releases/v0.3.17.md)（全新「快速换层」工具：接管 Visibility + 全局常驻主/小键盘镜像快捷键 + `Ctrl+1..9` 18+ 层扩展 + 配色/光绘联动 / 根治 `allegro.ilinit` 自动安装误写 `share\pcb\text` 缺陷 + GBK/去 BOM 兼容 + 首次安装结果与运行中重启提醒弹窗 / 立创「放入 Capture」彻底解耦仅秒编 `.olb` 不碰 PCB 与 3D / Design QA 规则树全选全不选与明细折叠 / Capture 原理图自然页序排序与重标注记忆 / 设置页用户交流群与赞赏入口 + 首页图标与对比度微调）
 - [v0.3.16 完整更新日志](docs/releases/v0.3.16.md)（Design QA 体检台 40 项 DFM/DFA/SI 规则与三档量产规范 + Shadow Mode 聚光灯压暗聚焦 / Gerber 预检联动与 5 分钟时间戳校验 / 首页 4+1 工作流分组与原生 `<Card>` 网格·`<Item>` 紧凑模式重构 + 跨 Tab 缩写检索 / 全站 6 主题纯官方 shadcn 规范治理与 AST 门禁 + 设置页切角修复 / SPB 25.1 切板 DBID 失效与 `funckey` 只读误判修复）
 - [v0.3.15 完整更新日志](docs/releases/v0.3.15.md)（安装包中文路径自动规避与标红拦截 / 中文用户名临时目录全链路自动回退 `%PUBLIC%\boomflow_temp` / Capture NC 标记窗口作用域快捷键绑定 / 修复 Allegro SPB 16.6 非 ASCII SKILL 字符报错 `\346` / 自动过孔转维护中且首页维护工具自动置底）
 - [v0.3.14 完整更新日志](docs/releases/v0.3.14.md)（自定义 SKILL 托管 v3「虚拟 Allegro」：原生支持加密 `.il/.ile/.cxt` 与 DPAPI 记住密码、零配置命令发现、`axlUIWPrint`/布尔规范化、`fprintf` 静态展开与关闭自动清理 Allegro 残留 / Gerber 整改：修复 SPB 16.6 缺 `.rou` 槽孔、严格遵守工艺图勾选、移除自动保存 `.brd`、诊断悬浮弹窗 + 折叠面板与宽屏下拉修复）

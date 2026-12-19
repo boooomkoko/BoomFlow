@@ -1527,12 +1527,16 @@ pub fn run_uninstall_cleanup(install_dir: Option<&Path>) -> UninstallCleanupSumm
     }
 
     // 4) 环境变量、常见路径与 Windows 注册表全版本 Cadence 扫描
+    let env_snap = AllegroEnvSnapshot::from_system();
+    let active_user_ilinit = resolve_active_user_ilinit_path(&env_snap);
+    if !active_user_ilinit.is_empty() {
+        ilinit_candidates.push(active_user_ilinit);
+    }
     for env_key in ["ALLEGRO_PCBENV", "HOME", "CDSROOT", "CDSHOME"] {
-        if let Ok(val) = env::var(env_key) {
-            if !val.trim().is_empty() {
-                add_pcbenv_ilinit_candidates(&val, &mut ilinit_candidates);
-                discovery_paths.push(val);
-            }
+        let val = read_env_or_registry(env_key);
+        if !val.trim().is_empty() {
+            add_pcbenv_ilinit_candidates(&val, &mut ilinit_candidates);
+            discovery_paths.push(val);
         }
     }
     add_pcbenv_ilinit_candidates(&user_home_dir(), &mut ilinit_candidates);

@@ -88,7 +88,9 @@ pub fn run_generate_job(
         let bundle = client::fetch_component_raw(app, &code, false)?;
         let mut ir = parser_std::parse_standard_component(&code, &bundle)?;
         fixer::normalize_and_repair(&mut ir);
-        super::calibrate_step_model(app, &mut ir);
+        if payload.options.generate_allegro || payload.options.download_step {
+            super::calibrate_step_model(app, &mut ir);
+        }
         if payload.options.name_compat_31 {
             fixer::apply_compat_naming(&mut ir, true);
         }

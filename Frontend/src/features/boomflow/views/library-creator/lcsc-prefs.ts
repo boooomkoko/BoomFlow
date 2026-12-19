@@ -115,20 +115,33 @@ export function resolveDatasheetDir(prefs: LcscPersistedPrefs): string | null {
 }
 
 /**
- * Build a safe payload for 1-click "Generate & Place in OrCAD Capture".
- * When prefs.mode is "new", targets today's library folder in append mode so
- * placing multiple parts on the same day accumulates into the same library
- * rather than wiping earlier symbols (and re-placing an existing part skips rebuild).
+ * Build a fast, Capture-only payload for 1-click "Place in OrCAD Capture".
+ * Strictly decoupled from Allegro PCB footprints, 3D STEP models, datasheets, and devices/*.txt
+ * so placing symbols into Capture only compiles the .olb and enters placement immediately.
  */
 export function buildQuickPlaceGeneratePayload(
   lcscCode: string,
-  prefs: LcscPersistedPrefs
+  prefs: LcscPersistedPrefs,
+  cadenceRoot?: string
 ): LcscGeneratePayload {
   const libName = defaultLcscLibName();
+  const captureOnlyOptions: Partial<LcscGeneratePayload["options"]> = {
+    generateOlb: true,
+    generateAllegro: false,
+    downloadStep: false,
+    bindStep3d: false,
+    stripLcedaLogo: false,
+    downloadDatasheet: false,
+    generateDevicesTxt: false,
+  };
   if (prefs.mode === "append") {
-    return buildLcscGeneratePayload([lcscCode], libName, prefs, {
-      generateOlb: true,
-    });
+    return buildLcscGeneratePayload(
+      [lcscCode],
+      libName,
+      prefs,
+      captureOnlyOptions,
+      cadenceRoot
+    );
   }
   const rootDir = joinWinPath(prefs.outputDir.trim(), libName);
   const cadenceDir = joinWinPath(rootDir, "Cadence");
@@ -144,16 +157,17 @@ export function buildQuickPlaceGeneratePayload(
       devicesDir: joinWinPath(cadenceDir, "devices"),
     },
     duplicatePolicy: "skip",
+    ...(cadenceRoot?.trim() ? { cadenceRoot: cadenceRoot.trim() } : {}),
     options: {
       generateOlb: true,
       olbMode: prefs.olbMode,
-      generateAllegro: prefs.generateAllegro,
-      downloadStep: prefs.downloadStep,
-      bindStep3d: prefs.bindStep3d,
-      stripLcedaLogo: prefs.stripLcedaLogo,
+      generateAllegro: false,
+      downloadStep: false,
+      bindStep3d: false,
+      stripLcedaLogo: false,
       thermalPasteWindowing: prefs.thermalPasteWindowing,
-      downloadDatasheet: prefs.downloadDatasheet,
-      generateDevicesTxt: prefs.generateDevicesTxt,
+      downloadDatasheet: false,
+      generateDevicesTxt: false,
       nameCompat31: prefs.nameCompat31,
       encryptedEnvMode: prefs.encryptedEnvMode,
     },

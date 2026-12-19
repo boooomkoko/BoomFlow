@@ -317,9 +317,9 @@ export function SearchFlow() {
     async (code: string, prefs: LcscPersistedPrefs) => {
       if (quickPlacing) return;
       setQuickPlacing(true);
-      const toastId = toast.loading(`正在生成 ${code} 并准备放置到 Capture...`);
+      const toastId = toast.loading(`正在生成 ${code} 原理图符号 (.olb) 并准备放入 Capture...`);
       try {
-        const payload = buildQuickPlaceGeneratePayload(code, prefs);
+        const payload = buildQuickPlaceGeneratePayload(code, prefs, cadenceEnv?.root);
         const res = await boomflowApi.lcscGenerateCadenceLib(payload);
         const first = res.components[0];
         const resolvedOlbPath = first?.olbPath || res.olbPath;
@@ -370,7 +370,7 @@ export function SearchFlow() {
         setQuickPlacing(false);
       }
     },
-    [quickPlacing]
+    [quickPlacing, cadenceEnv?.root]
   );
 
   const handleQuickGenerateAndPlace = useCallback(async () => {
@@ -828,7 +828,7 @@ export function SearchFlow() {
                     !quickPlaceCode
                       ? "请先选择器件"
                       : captureBridgeReady
-                        ? `一键生成 ${quickPlaceCode} 并直接放入当前 OrCAD 原理图`
+                        ? `仅生成 ${quickPlaceCode} 原理图符号 (.olb) 并直接放入当前 OrCAD 原理图（不编译 PCB 封装与 3D）`
                         : "请先启动 OrCAD Capture 并打开原理图页面"
                   }
                   onClick={() => void handleQuickGenerateAndPlace()}
@@ -1310,8 +1310,8 @@ export function SearchFlow() {
             </DialogTitle>
             <DialogDescription>
               {quickPlacePathMode === "append"
-                ? `当前为追加到已有库模式，确认后将保存路径并把 ${quickPlaceTargetCode ?? "所选器件"} 放入 OrCAD Capture。`
-                : `保存后将生成 ${quickPlaceTargetCode ?? "所选器件"} 并直接放入 OrCAD Capture，后续默认沿用此路径。`}
+                ? `当前为追加到已有库模式，确认后将保存路径并仅生成 ${quickPlaceTargetCode ?? "所选器件"} 的 .olb 符号放入 OrCAD Capture。`
+                : `保存后将仅生成 ${quickPlaceTargetCode ?? "所选器件"} 的 .olb 符号并直接放入 OrCAD Capture（不编译 PCB 封装与 3D），后续默认沿用此路径。`}
             </DialogDescription>
           </DialogHeader>
           <form
