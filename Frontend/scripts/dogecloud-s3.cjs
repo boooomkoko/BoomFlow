@@ -461,6 +461,63 @@ async function fetchDogeCloudTmpToken({
   };
 }
 
+async function refreshDogeCloudCdnUrls({
+  accessKey,
+  secretKey,
+  urls,
+  rtype = "url",
+  timeoutMs = 30000
+}) {
+  const cleanUrls = Array.from(
+    new Set(
+      (Array.isArray(urls) ? urls : [])
+        .map((item) => trim(item))
+        .filter((item) => /^https?:\/\//i.test(item))
+    )
+  );
+  if (cleanUrls.length === 0) {
+    return { skipped: true, urls: [] };
+  }
+
+  const apiPath = "/cdn/refresh/add.json";
+  const params = new URLSearchParams();
+  params.set("rtype", rtype);
+  params.set("urls", JSON.stringify(cleanUrls));
+  const bodyStr = params.toString();
+  const signStr = `${apiPath}\n${bodyStr}`;
+  const sign = crypto.createHmac("sha1", secretKey).update(signStr).digest("hex");
+
+  const response = await fetch(`${DOGECLOUD_API_ORIGIN}${apiPath}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Authorization: `TOKEN ${accessKey}:${sign}`
+    },
+    body: bodyStr,
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+
+  const text = await response.text();
+  let payload;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error(
+      `DogeCloud CDN refresh returned non-JSON (HTTP ${response.status}): ${text.slice(0, 300)}`
+    );
+  }
+  if (!response.ok || payload.code !== 200) {
+    throw new Error(
+      `DogeCloud CDN refresh failed (HTTP ${response.status}, code=${payload?.code}): ${payload?.msg || text.slice(0, 300)}`
+    );
+  }
+  return {
+    skipped: false,
+    taskId: payload?.data?.task_id ?? null,
+    urls: cleanUrls
+  };
+}
+
 async function s3PutSingle({
   s3Endpoint,
   s3Bucket,
@@ -1042,5 +1099,6 @@ module.exports = {
   isTencentCosEndpoint,
   signS3Request,
   fetchDogeCloudTmpToken,
+  refreshDogeCloudCdnUrls,
   uploadFileToDogeCloudS3
 };

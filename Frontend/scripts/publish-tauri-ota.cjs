@@ -2,7 +2,11 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { trim, assertDesktopVersionsAligned } = require("./desktop-version.cjs");
-const { fetchDogeCloudTmpToken, uploadFileToDogeCloudS3 } = require("./dogecloud-s3.cjs");
+const {
+  fetchDogeCloudTmpToken,
+  refreshDogeCloudCdnUrls,
+  uploadFileToDogeCloudS3
+} = require("./dogecloud-s3.cjs");
 
 function parseArgs(argv) {
   const args = {};
@@ -309,10 +313,34 @@ async function uploadOneFile(context, filename) {
   return uploadID;
 }
 
-async function verifyCdnArtifactReachable(url, expectedSize) {
+function buildContentHashedArtifactName(fileName, sha8) {
+  const hashTag = trim(sha8).slice(0, 8).toLowerCase();
+  if (!hashTag) return fileName;
+  const suffixPatterns = [
+    /(\.nsis\.zip\.sig)$/i,
+    /(\.msi\.zip\.sig)$/i,
+    /(\.exe\.sig)$/i,
+    /(\.zip\.sig)$/i,
+    /(\.nsis\.zip)$/i,
+    /(\.msi\.zip)$/i,
+    /(\.exe)$/i,
+    /(\.zip)$/i,
+    /(\.sig)$/i
+  ];
+  for (const pattern of suffixPatterns) {
+    if (pattern.test(fileName)) {
+      return fileName.replace(pattern, `.${hashTag}$1`);
+    }
+  }
+  return `${fileName}.${hashTag}`;
+}
+
+async function verifyCdnArtifactReachable(url, expectedSize, maxAttempts = 4) {
   let lastStatus = 0;
   let lastErr = "";
-  for (let attempt = 1; attempt <= 4; attempt += 1) {
+  let sawSizeMismatch = false;
+  let lastActualSize = 0;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       const resp = await fetch(url, {
         method: "HEAD",
@@ -322,6 +350,8 @@ async function verifyCdnArtifactReachable(url, expectedSize) {
       if (resp.ok) {
         const lenHeader = Number(resp.headers.get("content-length"));
         if (Number.isFinite(lenHeader) && lenHeader > 0 && lenHeader !== expectedSize) {
+          sawSizeMismatch = true;
+          lastActualSize = lenHeader;
           throw new Error(
             `CDN Content-Length mismatch for ${url}: expected=${expectedSize}, actual=${lenHeader}`
           );
@@ -335,14 +365,17 @@ async function verifyCdnArtifactReachable(url, expectedSize) {
     } catch (error) {
       lastErr = formatError(error);
     }
-    if (attempt < 4) {
+    if (attempt < maxAttempts) {
       await sleep(attempt * 1500);
     }
   }
-  throw new Error(
+  const err = new Error(
     `Uploaded artifact is not reachable via CDN URL ${url} after retries (last=${lastErr || lastStatus}). ` +
       "Check DogeCloud bucket binding, CDN HTTPS, and CNAME settings."
   );
+  err.staleCacheMismatch = sawSizeMismatch;
+  err.actualSize = lastActualSize;
+  throw err;
 }
 
 async function publishViaDogeCloudCDN(context, updaterArtifacts, filesToUpload, notes) {
@@ -359,12 +392,13 @@ async function publishViaDogeCloudCDN(context, updaterArtifacts, filesToUpload, 
     `[doge-cdn] Acquired temp S3 credentials (s3Bucket=${tmpToken.s3Bucket}, endpoint=${tmpToken.s3Endpoint})\n`
   );
 
-  const externalArtifacts = [];
+  const objectPrefix = `ota/${context.channel}/${context.platform}/${context.arch}`;
+  const uploadedMeta = [];
   for (const fileName of filesToUpload) {
     const filePath = path.join(context.artifactDir, fileName);
     const stat = fs.statSync(filePath);
     const fileSHA = await fileSHA256Hex(filePath);
-    const objectKey = `ota/${context.channel}/${context.platform}/${context.arch}/${fileName}`;
+    const objectKey = `${objectPrefix}/${fileName}`;
     const contentType = fileName.toLowerCase().endsWith(".sig")
       ? "text/plain; charset=utf-8"
       : "application/octet-stream";
@@ -376,17 +410,82 @@ async function publishViaDogeCloudCDN(context, updaterArtifacts, filesToUpload, 
       contentType,
       timeoutMs: Math.max(180000, context.chunkTimeoutMs)
     });
-    externalArtifacts.push({
-      filename: fileName,
+    uploadedMeta.push({
+      fileName,
+      filePath,
+      contentType,
       size: stat.size,
       sha256: fileSHA
     });
   }
 
+  const installerMeta = uploadedMeta.find((m) => m.fileName === updaterArtifacts.artifactName);
   const installerPath = path.join(context.artifactDir, updaterArtifacts.artifactName);
-  const installerSize = fs.statSync(installerPath).size;
-  const cdnInstallerUrl = `${context.downloadBaseUrl}/ota/${context.channel}/${context.platform}/${context.arch}/${encodeURIComponent(updaterArtifacts.artifactName)}`;
-  await verifyCdnArtifactReachable(cdnInstallerUrl, installerSize);
+  const installerSize = installerMeta ? installerMeta.size : fs.statSync(installerPath).size;
+  const installerSha8 = (installerMeta ? installerMeta.sha256 : await fileSHA256Hex(installerPath)).slice(0, 8);
+  let publishedArtifactName = updaterArtifacts.artifactName;
+  let externalArtifacts = uploadedMeta.map((m) => ({
+    filename: m.fileName,
+    size: m.size,
+    sha256: m.sha256
+  }));
+
+  const cdnInstallerUrl = `${context.downloadBaseUrl}/${objectPrefix}/${encodeURIComponent(updaterArtifacts.artifactName)}`;
+  try {
+    await verifyCdnArtifactReachable(cdnInstallerUrl, installerSize, 3);
+  } catch (verifyErr) {
+    if (!verifyErr?.staleCacheMismatch) {
+      throw verifyErr;
+    }
+
+    process.stdout.write(
+      `[doge-cdn] Detected stale CDN cache on overwritten release (${updaterArtifacts.artifactName}: ` +
+        `expected=${installerSize}, cached=${verifyErr.actualSize}). Triggering CDN URL refresh...\n`
+    );
+
+    const canonicalUrls = uploadedMeta.map(
+      (m) => `${context.downloadBaseUrl}/${objectPrefix}/${encodeURIComponent(m.fileName)}`
+    );
+    try {
+      const refreshRes = await refreshDogeCloudCdnUrls({
+        accessKey: context.dogeAccessKey,
+        secretKey: context.dogeSecretKey,
+        urls: canonicalUrls
+      });
+      process.stdout.write(
+        `[doge-cdn] CDN refresh submitted (taskId=${refreshRes.taskId ?? "n/a"}, urls=${refreshRes.urls.length})\n`
+      );
+    } catch (refreshErr) {
+      process.stdout.write(
+        `[doge-cdn] WARNING: CDN refresh API failed (${formatError(refreshErr)}); will use content-hashed CDN alias.\n`
+      );
+    }
+
+    // Use a content-hashed filename alias so no CDN edge node can ever serve stale immutable bytes
+    // with a mismatched signature during cache purge propagation.
+    const hashedArtifacts = [];
+    for (const item of uploadedMeta) {
+      const hashedName = buildContentHashedArtifactName(item.fileName, installerSha8);
+      await uploadFileToDogeCloudS3({
+        tmpToken,
+        filePath: item.filePath,
+        objectKey: `${objectPrefix}/${hashedName}`,
+        contentType: item.contentType,
+        timeoutMs: Math.max(180000, context.chunkTimeoutMs)
+      });
+      hashedArtifacts.push({
+        filename: hashedName,
+        size: item.size,
+        sha256: item.sha256
+      });
+    }
+
+    publishedArtifactName = buildContentHashedArtifactName(updaterArtifacts.artifactName, installerSha8);
+    externalArtifacts = hashedArtifacts;
+    const hashedCdnUrl = `${context.downloadBaseUrl}/${objectPrefix}/${encodeURIComponent(publishedArtifactName)}`;
+    process.stdout.write(`[doge-cdn] Verifying cache-busted CDN artifact ${hashedCdnUrl}\n`);
+    await verifyCdnArtifactReachable(hashedCdnUrl, installerSize, 4);
+  }
 
   const sigPath = path.join(context.artifactDir, updaterArtifacts.signatureName);
   const updaterSignature = fs.readFileSync(sigPath, "utf8").trim();
@@ -409,7 +508,7 @@ async function publishViaDogeCloudCDN(context, updaterArtifacts, filesToUpload, 
         version: context.version,
         notes,
         downloadBaseUrl: context.downloadBaseUrl,
-        updaterArtifact: updaterArtifacts.artifactName,
+        updaterArtifact: publishedArtifactName,
         updaterSignature,
         externalArtifacts
       })
