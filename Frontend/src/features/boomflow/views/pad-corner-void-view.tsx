@@ -842,9 +842,14 @@ export function PadCornerVoidView() {
                       key={item.id}
                       type="button"
                       size="sm"
-                      variant={voidMethod === item.id ? "default" : "ghost"}
+                      variant="ghost"
                       title={item.hint}
-                      className="min-w-0 truncate text-xs"
+                      className={cn(
+                        "min-w-0 truncate text-xs",
+                        voidMethod === item.id
+                          ? "bg-background text-foreground shadow-xs hover:bg-background"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
                       onClick={() => setVoidMethod(item.id)}
                       disabled={isInteractionLocked}
                     >
@@ -868,9 +873,14 @@ export function PadCornerVoidView() {
                       <Button
                         key={u}
                         type="button"
-                        variant={unit === u ? "default" : "ghost"}
+                        variant="ghost"
                         size="xs"
-                        className="px-2 text-xs"
+                        className={cn(
+                          "px-2 text-xs",
+                          unit === u
+                            ? "bg-background text-foreground shadow-xs hover:bg-background"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
                         onClick={() => handleUnitChange(u)}
                         disabled={isInteractionLocked}
                       >
@@ -1040,9 +1050,14 @@ export function PadCornerVoidView() {
                       key={item.id}
                       type="button"
                       size="sm"
-                      variant={alignMode === item.id ? "default" : "ghost"}
+                      variant="ghost"
                       title={item.hint}
-                      className="min-w-0 truncate px-1.5 text-xs"
+                      className={cn(
+                        "min-w-0 truncate px-1.5 text-xs",
+                        alignMode === item.id
+                          ? "bg-background text-foreground shadow-xs hover:bg-background"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
                       onClick={() => setAlignMode(item.id)}
                       disabled={isInteractionLocked}
                     >
@@ -1126,8 +1141,13 @@ export function PadCornerVoidView() {
                       key={item.id}
                       type="button"
                       size="sm"
-                      variant={layerMode === item.id ? "default" : "ghost"}
-                      className="min-w-0 truncate text-xs"
+                      variant="ghost"
+                      className={cn(
+                        "min-w-0 truncate text-xs",
+                        layerMode === item.id
+                          ? "bg-background text-foreground shadow-xs hover:bg-background"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
                       onClick={() => setLayerMode(item.id)}
                       disabled={isInteractionLocked}
                     >
@@ -1227,7 +1247,7 @@ export function PadCornerVoidView() {
                                   "inline-flex items-center gap-1 border px-2 py-1 text-xs font-medium transition-colors",
                                   SHADCN_CONTROL_RADIUS,
                                   checked
-                                    ? "border-primary bg-primary text-primary-foreground"
+                                    ? "border-primary bg-primary/12 text-primary"
                                     : "border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
                                   isInteractionLocked && "pointer-events-none opacity-50"
                                 )}
@@ -1238,7 +1258,7 @@ export function PadCornerVoidView() {
                                     className={cn(
                                       "text-[10px]",
                                       checked
-                                        ? "text-primary-foreground/80"
+                                        ? "text-primary/80"
                                         : "text-muted-foreground"
                                     )}
                                   >
@@ -1263,7 +1283,7 @@ export function PadCornerVoidView() {
                                   "inline-flex items-center gap-1 border px-2 py-1 text-xs font-medium transition-colors",
                                   SHADCN_CONTROL_RADIUS,
                                   checked
-                                    ? "border-primary bg-primary text-primary-foreground"
+                                    ? "border-primary bg-primary/12 text-primary"
                                     : "border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
                                   isInteractionLocked && "pointer-events-none opacity-50"
                                 )}
@@ -1274,7 +1294,7 @@ export function PadCornerVoidView() {
                                     className={cn(
                                       "font-mono text-[10px]",
                                       checked
-                                        ? "text-primary-foreground/80"
+                                        ? "text-primary/80"
                                         : "text-muted-foreground"
                                     )}
                                   >
@@ -1309,8 +1329,13 @@ export function PadCornerVoidView() {
                         key={item.id}
                         type="button"
                         size="sm"
-                        variant={netScope === item.id ? "default" : "ghost"}
-                        className="min-w-0 truncate text-xs"
+                        variant="ghost"
+                        className={cn(
+                          "min-w-0 truncate text-xs",
+                          netScope === item.id
+                            ? "bg-background text-foreground shadow-xs hover:bg-background"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
                         onClick={() => setNetScope(item.id)}
                         disabled={isInteractionLocked}
                       >
@@ -1435,11 +1460,28 @@ export function PadCornerVoidView() {
                     ? t("selectedInfo", { count: context.selectedPinCount })
                     : t("selectedRefreshTip")}
                 </span>
-                {context && (
-                  <Badge variant="outline" className="shrink-0 font-mono">
-                    {context.selectedPinCount}
-                  </Badge>
-                )}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {context && (
+                    <Badge variant="outline" className="font-mono">
+                      {context.selectedPinCount}
+                    </Badge>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    title={loadingContext ? t("refreshing") : t("refreshBoard")}
+                    onClick={() => void handleLoadContext(false)}
+                    disabled={isInteractionLocked || loadingContext}
+                  >
+                    <IconPlaceholder
+                      lucide="RefreshCw"
+                      hugeicons="RefreshIcon"
+                      remixicon="RiRefreshLine"
+                      className={cn("size-3", loadingContext && "animate-spin")}
+                    />
+                  </Button>
+                </div>
               </div>
 
               <Button

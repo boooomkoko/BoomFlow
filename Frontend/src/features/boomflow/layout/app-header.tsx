@@ -119,7 +119,6 @@ export function AppHeader() {
                 type="button"
                 variant="outline"
                 size="icon"
-                disabled={busy}
                 onClick={() => void minimizeWindow()}
                 title={t("minimize")}
               >
@@ -129,7 +128,6 @@ export function AppHeader() {
                 type="button"
                 variant="destructive"
                 size="icon"
-                disabled={busy}
                 onClick={() => void closeWindow()}
                 title={t("close")}
               >

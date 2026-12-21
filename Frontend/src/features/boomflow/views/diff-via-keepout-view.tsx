@@ -590,8 +590,13 @@ export function DiffViaKeepoutView() {
                       <Button
                         key={u}
                         type="button"
-                        variant={unit === u ? "default" : "ghost"}
+                        variant="ghost"
                         size="sm"
+                        className={cn(
+                          unit === u
+                            ? "bg-background text-foreground shadow-xs hover:bg-background"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
                         onClick={() => handleUnitChange(u)}
                         disabled={isInteractionLocked}
                       >
@@ -632,11 +637,11 @@ export function DiffViaKeepoutView() {
                       {selectedLayers.length}
                     </Badge>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-0.5">
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       onClick={() => setSelectedLayers(["ALL"])}
                       disabled={isInteractionLocked}
                     >
@@ -645,7 +650,7 @@ export function DiffViaKeepoutView() {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       onClick={selectInnerLayers}
                       disabled={isInteractionLocked}
                     >
@@ -654,7 +659,7 @@ export function DiffViaKeepoutView() {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       onClick={selectPlaneLayers}
                       disabled={isInteractionLocked}
                     >
@@ -663,7 +668,7 @@ export function DiffViaKeepoutView() {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       className="text-muted-foreground"
                       onClick={() => setSelectedLayers([])}
                       disabled={isInteractionLocked}
@@ -691,7 +696,7 @@ export function DiffViaKeepoutView() {
                           "inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs font-medium transition-colors",
                           SHADCN_CONTROL_RADIUS,
                           checked
-                            ? "border-primary bg-primary text-primary-foreground"
+                            ? "border-primary bg-primary/12 text-primary"
                             : "border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
                           isInteractionLocked && "pointer-events-none opacity-50"
                         )}
@@ -702,7 +707,7 @@ export function DiffViaKeepoutView() {
                             className={cn(
                               "text-[10px]",
                               checked
-                                ? "text-primary-foreground/80"
+                                ? "text-primary/80"
                                 : "text-muted-foreground"
                             )}
                           >
@@ -885,35 +890,44 @@ export function DiffViaKeepoutView() {
                         SHADCN_PANEL_RADIUS
                       )}
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="space-y-1.5">
                         <Input
                           placeholder={t("searchDiffPairs")}
                           value={diffPairSearch}
                           onChange={(e) => setDiffPairSearch(e.target.value)}
-                          className="min-w-0"
+                          className="w-full min-w-0"
                           disabled={isInteractionLocked}
                         />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          onClick={() =>
-                            setSelectedDiffPairs(
-                              filteredDiffPairs.map((dp) => dp.name)
-                            )
-                          }
-                          disabled={isInteractionLocked}
-                        >
-                          {t("selectAllPairs")}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="text-muted-foreground"
-                          onClick={() => setSelectedDiffPairs([])}
-                          disabled={isInteractionLocked}
-                        >
-                          {t("clearPairs")}
-                        </Button>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                            {selectedDiffPairs.length} / {filteredDiffPairs.length}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              onClick={() =>
+                                setSelectedDiffPairs(
+                                  filteredDiffPairs.map((dp) => dp.name)
+                                )
+                              }
+                              disabled={isInteractionLocked}
+                            >
+                              {t("selectAllPairs")}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              className="text-muted-foreground"
+                              onClick={() => setSelectedDiffPairs([])}
+                              disabled={isInteractionLocked}
+                            >
+                              {t("clearPairs")}
+                            </Button>
+                          </div>
+                        </div>
                       </div>
 
                       <ScrollArea className="h-[clamp(144px,26vh,360px)] pr-2">

@@ -5,6 +5,12 @@ import { useTheme } from "@/components/theme-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from "@/components/ui/dropdown-menu";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -994,7 +1000,7 @@ export function IbomView() {
                   <Button
                     type="button"
                     size="icon"
-                    variant={hasBomFilter ? "default" : "outline"}
+                    variant={hasBomFilter ? "secondary" : "outline"}
                     className="shrink-0"
                     title="BOM 筛选与分组选项"
                   >
@@ -1036,7 +1042,7 @@ export function IbomView() {
                             key={val}
                             type="button"
                             size="xs"
-                            variant={sideFilter === val ? "default" : "outline"}
+                            variant={sideFilter === val ? "secondary" : "outline"}
                             className="px-1 text-[11px]"
                             onClick={() => setSideFilter(val)}
                           >
@@ -1058,7 +1064,7 @@ export function IbomView() {
                             key={val}
                             type="button"
                             size="xs"
-                            variant={sortKey === val ? "default" : "outline"}
+                            variant={sortKey === val ? "secondary" : "outline"}
                             className="px-1 text-[11px]"
                             onClick={() => setSortKey(val)}
                           >
@@ -1125,7 +1131,7 @@ export function IbomView() {
                   <Button
                     type="button"
                     size="sm"
-                    variant="default"
+                    variant="secondary"
                     className="text-xs"
                     disabled={exporting || !context?.bridgeReady}
                     onClick={() => void handleExportBridged()}
@@ -1320,6 +1326,7 @@ export function IbomView() {
                       <Button
                         type="button"
                         size="xs"
+                        variant="secondary"
                         className="shrink-0 px-2 text-[11px]"
                         disabled={exporting}
                         onClick={() => void handleExportBridged(sess.port)}
@@ -1644,7 +1651,7 @@ export function IbomView() {
                       key={opt.value}
                       type="button"
                       size="sm"
-                      variant={boardTheme === opt.value ? "default" : "outline"}
+                      variant={boardTheme === opt.value ? "secondary" : "outline"}
                       className="justify-center gap-1 px-1.5 text-[11px]"
                       onClick={() => setBoardTheme(opt.value)}
                     >
@@ -1673,7 +1680,7 @@ export function IbomView() {
                       key={deg}
                       type="button"
                       size="xs"
-                      variant={rotationDeg === deg ? "default" : "outline"}
+                      variant={rotationDeg === deg ? "secondary" : "outline"}
                       className="px-1 font-mono text-[11px]"
                       onClick={() => setRotationDeg(deg)}
                     >
@@ -1879,7 +1886,7 @@ export function IbomView() {
                     <Button
                       type="button"
                       size="sm"
-                      variant={placedRefs.has(selectedComp.ref) ? "default" : "outline"}
+                      variant={placedRefs.has(selectedComp.ref) ? "secondary" : "outline"}
                       className="flex-1 text-[11px]"
                       onClick={() => toggleRefsPlaced([selectedComp.ref])}
                     >
@@ -1982,7 +1989,7 @@ export function IbomView() {
               <Button
                 key={val}
                 type="button"
-                variant={sideFilter === val ? "default" : "outline"}
+                variant={sideFilter === val ? "secondary" : "outline"}
                 className="shrink-0 px-2.5 text-xs"
                 onClick={() => setSideFilter(val)}
               >
@@ -2302,27 +2309,50 @@ export function IbomView() {
                 </PopoverContent>
               </Popover>
 
-              {/* Export Standalone HTML */}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className={cn(
-                  "border-primary/40 bg-primary/8 text-primary hover:bg-primary/15 hover:text-primary",
-                  isWide ? "px-2 text-xs" : "px-1.5 text-[11px]"
-                )}
-                disabled={!board || exporting}
-                onClick={() => void handleExportHtml()}
-                title="导出单文件离线交互式位号图 (.html)，可直接发给贴片厂或浏览器打开"
-              >
-                <IconPlaceholder
-                  lucide="Download"
-                  hugeicons="Download01Icon"
-                  remixicon="RiDownload2Line"
-                  className="mr-1 size-3.5 shrink-0"
-                />
-                {isWide ? "导出 HTML" : "HTML"}
-              </Button>
+              {/* Unified Export Menu (HTML + Spec v1 JSON, reachable from both Interactive & Full BOM tabs) */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className={cn(
+                      "border-primary/40 bg-primary/8 text-primary hover:bg-primary/15 hover:text-primary",
+                      isWide ? "px-2 text-xs" : "px-1.5 text-[11px]"
+                    )}
+                    disabled={!board || exporting}
+                    title="导出离线交互位号图 (.html) 或 iBOM Spec v1 (.json)"
+                  >
+                    <IconPlaceholder
+                      lucide="Download"
+                      hugeicons="Download01Icon"
+                      remixicon="RiDownload2Line"
+                      className="mr-1 size-3.5 shrink-0"
+                    />
+                    导出
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuItem onClick={() => void handleExportHtml()}>
+                    <IconPlaceholder
+                      lucide="Download"
+                      hugeicons="Download01Icon"
+                      remixicon="RiDownload2Line"
+                      className="size-3.5"
+                    />
+                    <span>离线交互位号图 (.html)</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => void handleExportJson()}>
+                    <IconPlaceholder
+                      lucide="FileDown"
+                      hugeicons="FileExportIcon"
+                      remixicon="RiFileDownloadLine"
+                      className="size-3.5"
+                    />
+                    <span>iBOM Spec v1 数据 (.json)</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
 
               {/* Config Dialog */}
               <Button
@@ -2443,28 +2473,25 @@ export function IbomView() {
             fullBomTableSection
           ) : (
             <>
-              {/* Narrow 400px pane switcher */}
+              {/* Narrow 400px pane switcher (official shadcn Tabs) */}
               {!isWide && (
-                <div className="grid shrink-0 grid-cols-3 gap-1">
-                  {(
-                    [
-                      ["list", leftTab === "bom" ? `BOM (${bomRows.length})` : `目录 (${pcbFiles.length})`],
-                      ["canvas", "PCB 画布"],
-                      ["inspector", "图层 / 属性"]
-                    ] as const
-                  ).map(([id, label]) => (
-                    <Button
-                      key={id}
-                      type="button"
-                      size="sm"
-                      variant={narrowPane === id ? "default" : "outline"}
-                      className="min-w-0 px-2 text-xs"
-                      onClick={() => setNarrowPane(id)}
-                    >
-                      <span className="min-w-0 truncate">{label}</span>
-                    </Button>
-                  ))}
-                </div>
+                <Tabs
+                  value={narrowPane}
+                  onValueChange={(v) => setNarrowPane(v as NarrowPane)}
+                  className="shrink-0"
+                >
+                  <TabsList className="grid w-full grid-cols-3">
+                    <TabsTrigger value="list" className="min-w-0 truncate text-xs">
+                      {leftTab === "bom" ? `BOM (${bomRows.length})` : `目录 (${pcbFiles.length})`}
+                    </TabsTrigger>
+                    <TabsTrigger value="canvas" className="min-w-0 truncate text-xs">
+                      PCB 画布
+                    </TabsTrigger>
+                    <TabsTrigger value="inspector" className="min-w-0 truncate text-xs">
+                      图层 / 属性
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
               )}
 
               <div
@@ -2542,7 +2569,7 @@ export function IbomView() {
                                 "inline-flex h-5.5 cursor-pointer items-center justify-center px-1.5 font-mono text-[11px] font-medium transition-colors",
                                 SHADCN_CONTROL_RADIUS,
                                 viewSide === s
-                                  ? "bg-primary text-primary-foreground shadow-2xs"
+                                  ? "bg-background text-foreground shadow-2xs"
                                   : "text-muted-foreground hover:bg-background/80 hover:text-foreground"
                               )}
                             >
@@ -2622,22 +2649,6 @@ export function IbomView() {
                                 />
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => void handleExportJson()}
-                              title="导出 iBOM Spec v1 JSON"
-                              className={cn(
-                                "inline-flex h-5.5 w-6 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-background/80 hover:text-foreground",
-                                SHADCN_CONTROL_RADIUS
-                              )}
-                            >
-                              <IconPlaceholder
-                                lucide="FileDown"
-                                hugeicons="FileExportIcon"
-                                remixicon="RiFileDownloadLine"
-                                className="size-3.5"
-                              />
-                            </button>
                             {exportMeta?.sourcePath && (
                               <button
                                 type="button"

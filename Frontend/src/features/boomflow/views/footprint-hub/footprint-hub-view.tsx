@@ -1352,7 +1352,7 @@ export function FootprintHubView() {
               <Button
                 type="button"
                 size="icon"
-                variant={hasExtraFilter ? "default" : "outline"}
+                variant={hasExtraFilter ? "secondary" : "outline"}
                 className="shrink-0"
                 title="按尺寸 / 引脚 / 间距筛选"
               >
@@ -1631,7 +1631,7 @@ export function FootprintHubView() {
                   <Button
                     type="button"
                     size="sm"
-                    variant={calibration.stage !== "idle" ? "default" : "secondary"}
+                    variant={calibration.stage !== "idle" ? "outline" : "secondary"}
                     className="w-full text-xs"
                     onClick={() =>
                       setCalibration(
@@ -1716,7 +1716,7 @@ export function FootprintHubView() {
                   <Button
                     type="button"
                     size="sm"
-                    variant={overlay.flipH ? "default" : "outline"}
+                    variant={overlay.flipH ? "secondary" : "outline"}
                     className="text-[11px]"
                     onClick={() => setOverlay((p) => (p ? { ...p, flipH: !p.flipH } : null))}
                   >
@@ -1725,7 +1725,7 @@ export function FootprintHubView() {
                   <Button
                     type="button"
                     size="sm"
-                    variant={overlay.flipV ? "default" : "outline"}
+                    variant={overlay.flipV ? "secondary" : "outline"}
                     className="text-[11px]"
                     onClick={() => setOverlay((p) => (p ? { ...p, flipV: !p.flipV } : null))}
                   >
@@ -2252,7 +2252,7 @@ export function FootprintHubView() {
         )}
 
         <div className={cn("flex shrink-0 items-center gap-1", !isWindowResizing && "flex-wrap")}>
-          {!isWindowResizing && unindexedCount > 0 && (
+          {!isWindowResizing && mainTab !== "audit" && unindexedCount > 0 && (
             <Button
               type="button"
               size="sm"
@@ -2588,33 +2588,37 @@ export function FootprintHubView() {
             </div>
           ) : (
             <>
-              {/* Compact switcher for narrow 400px sidebar */}
+              {/* Compact switcher for narrow 400px sidebar (official shadcn Tabs) */}
               {!isWide && (
-                <div className="grid shrink-0 grid-cols-3 gap-1">
-                  {(
-                    [
-                      ["list", `封装库 (${filteredItems.length})`, `封装库 (${filteredItems.length})`],
-                      ["canvas", "画布", activeItem ? `画布 · ${activeItem.name}` : "画布"],
-                      [
-                        "inspector",
-                        mainTab === "overlay" ? "叠图" : mainTab === "diff" ? "差异" : "属性/编辑",
-                        mainTab === "overlay" ? "叠图核对" : mainTab === "diff" ? "差异对比" : "属性与编辑"
-                      ]
-                    ] as const
-                  ).map(([id, label, tip]) => (
-                    <Button
-                      key={id}
-                      type="button"
-                      size="sm"
-                      variant={narrowPane === id ? "default" : "outline"}
-                      className="min-w-0 px-2 text-xs"
-                      title={tip}
-                      onClick={() => setNarrowPane(id)}
+                <Tabs
+                  value={narrowPane}
+                  onValueChange={(v) => setNarrowPane(v as NarrowPane)}
+                  className="shrink-0"
+                >
+                  <TabsList className="grid w-full grid-cols-3">
+                    <TabsTrigger
+                      value="list"
+                      title={`封装库 (${filteredItems.length})`}
+                      className="min-w-0 truncate text-xs"
                     >
-                      <span className="min-w-0 truncate">{label}</span>
-                    </Button>
-                  ))}
-                </div>
+                      封装库 ({filteredItems.length})
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="canvas"
+                      title={activeItem ? `画布 · ${activeItem.name}` : "画布"}
+                      className="min-w-0 truncate text-xs"
+                    >
+                      画布
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="inspector"
+                      title={mainTab === "overlay" ? "叠图核对" : mainTab === "diff" ? "差异对比" : "属性与编辑"}
+                      className="min-w-0 truncate text-xs"
+                    >
+                      {mainTab === "overlay" ? "叠图" : mainTab === "diff" ? "差异" : "属性/编辑"}
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
               )}
 
               <div className={cn("flex min-h-0 flex-1 overflow-hidden border border-border bg-background", SHADCN_PANEL_RADIUS)}>

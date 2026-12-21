@@ -5,7 +5,7 @@
   "loadingContext": "正在读取当前 PCB 层叠与 DFM 信息...",
   "refreshContext": "刷新板卡状态",
   "noDesignLoaded": "尚未读取到打开的 PCB 设计",
-  "noDesignLoadedHint": "请在 Allegro 中打开 .brd 设计文件，然后点击右上角刷新按钮。",
+  "noDesignLoadedHint": "请在 Allegro 中打开 .brd 设计文件，然后点击刷新按钮重新读取。",
   "expandWide": "宽屏工作台",
   "collapseCompact": "窄屏模式",
   "tabs": {
@@ -245,7 +245,7 @@
   "pipeline": {
     "title": "实时导出管线",
     "idleTitle": "准备就绪，等待执行",
-    "idleHint": "确认左侧板卡预检与交付参数后，点击「一键导出制造包」开始分步执行。",
+    "idleHint": "确认板卡预检与交付参数后，点击「一键导出制造包」开始分步执行。",
     "running": "正在执行：{{step}}",
     "completedOk": "全部导出与核验完成",
     "completedWarn": "导出完成，检测到 {{count}} 项提醒请核对",

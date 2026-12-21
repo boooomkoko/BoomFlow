@@ -601,11 +601,10 @@ export function EnvShortcutView() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="icon-sm"
                   title={`${t("undo")} (${snapshot.undoDepth})`}
                   onClick={() => void handleUndo()}
                   disabled={isInteractionLocked}
-                  className="px-2"
                 >
                   <IconPlaceholder
                     lucide="Undo2"
@@ -613,7 +612,6 @@ export function EnvShortcutView() {
                     remixicon="RiArrowGoBackLine"
                     className="size-3.5"
                   />
-                  <span className="hidden sm:inline">{t("undo")}</span>
                 </Button>
               ) : null}
               <Button
@@ -681,7 +679,7 @@ export function EnvShortcutView() {
               {/* Scope switcher */}
               <div
                 className={cn(
-                  "inline-flex shrink-0 items-center border border-input bg-background p-0.5",
+                  "inline-flex shrink-0 items-center border border-input bg-muted/40 p-0.5",
                   SHADCN_CONTROL_RADIUS
                 )}
               >
@@ -693,7 +691,7 @@ export function EnvShortcutView() {
                     "cursor-pointer px-1.5 py-0.5 text-[10px] font-medium transition-colors",
                     SHADCN_CONTROL_RADIUS,
                     scope === "env"
-                      ? "bg-primary text-primary-foreground"
+                      ? "bg-background text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
@@ -712,7 +710,7 @@ export function EnvShortcutView() {
                     "cursor-pointer px-1.5 py-0.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
                     SHADCN_CONTROL_RADIUS,
                     scope === "session"
-                      ? "bg-primary text-primary-foreground"
+                      ? "bg-background text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
@@ -739,17 +737,17 @@ export function EnvShortcutView() {
 
               <div className="flex shrink-0 items-center gap-0.5">
                 {allegroOnline ? (
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon-xs"
                     title={syncing ? t("syncing") : t("syncLive")}
                     disabled={isInteractionLocked || syncing}
                     onClick={() => void handleSyncAllLive()}
                     className={cn(
-                      "inline-flex size-6 cursor-pointer items-center justify-center transition-colors disabled:pointer-events-none disabled:opacity-40",
-                      SHADCN_CONTROL_RADIUS,
                       (snapshot?.outOfSyncCount ?? 0) > 0
-                        ? "bg-primary/15 text-primary hover:bg-primary/25"
-                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                        ? "bg-primary/15 text-primary hover:bg-primary/25 hover:text-primary"
+                        : "text-muted-foreground hover:text-foreground"
                     )}
                   >
                     <IconPlaceholder
@@ -758,18 +756,17 @@ export function EnvShortcutView() {
                       remixicon="RiFlashlightLine"
                       className={cn("size-3.5", syncing && "animate-pulse")}
                     />
-                  </button>
+                  </Button>
                 ) : null}
 
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   title={t("templates")}
                   disabled={isInteractionLocked}
                   onClick={() => setTemplateOpen(true)}
-                  className={cn(
-                    "inline-flex size-6 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
-                    SHADCN_CONTROL_RADIUS
-                  )}
+                  className="text-muted-foreground hover:text-foreground"
                 >
                   <IconPlaceholder
                     lucide="Sparkles"
@@ -777,17 +774,16 @@ export function EnvShortcutView() {
                     remixicon="RiSparklingLine"
                     className="size-3.5"
                   />
-                </button>
+                </Button>
 
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   title={t("rawEditor")}
                   disabled={isInteractionLocked}
                   onClick={() => void handleOpenRawDialog()}
-                  className={cn(
-                    "inline-flex size-6 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
-                    SHADCN_CONTROL_RADIUS
-                  )}
+                  className="text-muted-foreground hover:text-foreground"
                 >
                   <IconPlaceholder
                     lucide="FileCode2"
@@ -795,18 +791,17 @@ export function EnvShortcutView() {
                     remixicon="RiFileCodeLine"
                     className="size-3.5"
                   />
-                </button>
+                </Button>
 
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-xs"
                       title={t("browseEnv")}
                       disabled={isInteractionLocked}
-                      className={cn(
-                        "inline-flex size-6 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
-                        SHADCN_CONTROL_RADIUS
-                      )}
+                      className="text-muted-foreground hover:text-foreground"
                     >
                       <IconPlaceholder
                         lucide="FolderOpen"
@@ -814,7 +809,7 @@ export function EnvShortcutView() {
                         remixicon="RiFolderOpenLine"
                         className="size-3.5"
                       />
-                    </button>
+                    </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-72">
                     <DropdownMenuLabel className="text-[11px]">
@@ -962,6 +957,7 @@ export function EnvShortcutView() {
               </span>
               <Button
                 type="button"
+                variant="secondary"
                 size="xs"
                 onClick={() => void handleSyncAllLive()}
                 disabled={isInteractionLocked || syncing}

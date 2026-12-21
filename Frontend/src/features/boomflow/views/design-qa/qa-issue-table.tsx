@@ -844,11 +844,7 @@ export const QaIssueTable = memo(function QaIssueTable({
             className="hidden shrink-0 sm:flex"
           >
             {(["all", "fail", "warn"] as const).map((sev) => (
-              <ToggleGroupItem
-                key={sev}
-                value={sev}
-                className="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-              >
+              <ToggleGroupItem key={sev} value={sev}>
                 {t(`severity.${sev}`)}
               </ToggleGroupItem>
             ))}
@@ -869,11 +865,7 @@ export const QaIssueTable = memo(function QaIssueTable({
             className="shrink-0 sm:hidden"
           >
             {(["all", "fail", "warn"] as const).map((sev) => (
-              <ToggleGroupItem
-                key={sev}
-                value={sev}
-                className="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-              >
+              <ToggleGroupItem key={sev} value={sev}>
                 {t(`severity.${sev}`)}
               </ToggleGroupItem>
             ))}
@@ -897,7 +889,7 @@ export const QaIssueTable = memo(function QaIssueTable({
           <Button
             type="button"
             size="icon-sm"
-            variant={hideWaived ? "default" : "outline"}
+            variant={hideWaived ? "secondary" : "outline"}
             aria-pressed={hideWaived}
             aria-label={hideWaivedTitle}
             title={hideWaivedTitle}
@@ -915,7 +907,7 @@ export const QaIssueTable = memo(function QaIssueTable({
             <Button
               type="button"
               size="icon-sm"
-              variant={onlyFixable ? "default" : "outline"}
+              variant={onlyFixable ? "secondary" : "outline"}
               aria-pressed={onlyFixable}
               aria-label={t("table.onlyFixable")}
               title={t("table.onlyFixable")}

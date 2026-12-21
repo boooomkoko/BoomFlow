@@ -347,23 +347,6 @@ export function ColorPresetView() {
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
             <CardTitle className="truncate">{t("title")}</CardTitle>
             <div className="flex shrink-0 items-center gap-1.5">
-              {hasBackup ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handleRestoreBackup()}
-                  disabled={isInteractionLocked}
-                >
-                  <IconPlaceholder
-                    lucide="Undo2"
-                    hugeicons="UndoIcon"
-                    remixicon="RiArrowGoBackLine"
-                    className="size-3.5"
-                  />
-                  {t("restoreButton")}
-                </Button>
-              ) : null}
               <Button
                 type="button"
                 variant="outline"
@@ -545,19 +528,37 @@ export function ColorPresetView() {
               </div>
 
               <div className="space-y-2">
-                <Button
-                  type="button"
-                  className="w-full"
-                  onClick={() => void handleApplyPreset()}
-                  disabled={isInteractionLocked}
-                >
-                  <IconPlaceholder
-                    lucide="Palette"
-                    hugeicons="PaintBoardIcon"
-                    remixicon="RiPaletteLine"
-                  />
-                  {t("applyButton")}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    className="flex-1"
+                    onClick={() => void handleApplyPreset()}
+                    disabled={isInteractionLocked}
+                  >
+                    <IconPlaceholder
+                      lucide="Palette"
+                      hugeicons="PaintBoardIcon"
+                      remixicon="RiPaletteLine"
+                    />
+                    {t("applyButton")}
+                  </Button>
+                  {hasBackup ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void handleRestoreBackup()}
+                      disabled={isInteractionLocked}
+                    >
+                      <IconPlaceholder
+                        lucide="Undo2"
+                        hugeicons="UndoIcon"
+                        remixicon="RiArrowGoBackLine"
+                        className="size-4"
+                      />
+                      {t("restoreButton")}
+                    </Button>
+                  ) : null}
+                </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {t("lastBackupNote")}
                 </p>
@@ -641,6 +642,7 @@ export function ColorPresetView() {
                         </Button>
                         <Button
                           type="button"
+                          variant="secondary"
                           size="sm"
                           onClick={() => void handleApplyCustom(preset)}
                           disabled={isInteractionLocked}
@@ -652,6 +654,23 @@ export function ColorPresetView() {
                   ))}
                 </div>
               )}
+              {hasBackup ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => void handleRestoreBackup()}
+                  disabled={isInteractionLocked}
+                >
+                  <IconPlaceholder
+                    lucide="Undo2"
+                    hugeicons="UndoIcon"
+                    remixicon="RiArrowGoBackLine"
+                    className="size-4"
+                  />
+                  {t("restoreButton")}
+                </Button>
+              ) : null}
             </TabsContent>
           </Tabs>
         </CardContent>

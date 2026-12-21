@@ -774,7 +774,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                   <Button
                     type="button"
                     size="xs"
-                    variant={liveTextDraft?.sourceIdx === null ? "default" : "outline"}
+                    variant="outline"
                     className="px-2 text-[11px]"
                     onClick={() => {
                       if (liveTextDraft?.sourceIdx === null) {
@@ -998,7 +998,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                       <Button
                         type="button"
                         size="sm"
-                        variant={liveTextDraft.mirrored ? "default" : "outline"}
+                        variant={liveTextDraft.mirrored ? "secondary" : "outline"}
                         className="shrink-0 px-2 text-[10px]"
                         onClick={() => patchLiveText({ mirrored: !liveTextDraft.mirrored })}
                         title="切换字符水平镜像（通常用于底层丝印/装配文字）"
@@ -1260,6 +1260,9 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                   <span>保存后同步编译 .psm</span>
                   <Switch checked={compilePsm} onCheckedChange={setCompilePsm} />
                 </label>
+              </div>
+
+              <div className="sticky bottom-0 z-10 -mx-3 -mb-3 space-y-1.5 border-t border-border bg-card/95 px-3 pt-2.5 pb-3 backdrop-blur-xs">
                 <Button type="button" className="w-full text-xs" disabled={busy || pendingCount === 0} onClick={() => void handleSaveSingle()}>
                   <IconPlaceholder lucide="Save" hugeicons="FloppyDiskIcon" remixicon="RiSaveLine" className="mr-1.5 size-3.5" />
                   {busy ? "Allegro 写入中..." : `写入保存 .dra (${pendingCount})`}

@@ -522,6 +522,7 @@ export function SearchFlow() {
         </InputGroup>
         <Button
           type="button"
+          variant={targetGenerateCodes.length > 0 ? "secondary" : "default"}
           onClick={() => void handleSearch()}
           disabled={loading}
           className="shrink-0"
@@ -810,7 +811,7 @@ export function SearchFlow() {
             </CardContent>
 
             {/* Unified Primary Action Footer */}
-            <CardFooter className="flex-wrap items-center justify-between gap-2 border-t bg-muted/30">
+            <CardFooter className="flex-col items-stretch gap-2 border-t bg-muted/30 sm:flex-row sm:items-center sm:justify-between">
               <span className="min-w-0 truncate text-xs text-muted-foreground">
                 {checkedCodes.length > 0
                   ? `已选队列 ${checkedCodes.length} 个`
@@ -818,11 +819,12 @@ export function SearchFlow() {
                     ? activePreviewCode
                     : "选择器件后一键生成"}
               </span>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex w-full shrink-0 items-center justify-end gap-1.5 sm:w-auto">
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
+                  className="flex-1 sm:flex-none"
                   disabled={!quickPlaceCode || !captureBridgeReady || quickPlacing}
                   title={
                     !quickPlaceCode
@@ -852,6 +854,7 @@ export function SearchFlow() {
                 <Button
                   type="button"
                   size="sm"
+                  className="flex-1 sm:flex-none"
                   disabled={targetGenerateCodes.length === 0 || quickPlacing}
                   onClick={() => {
                     setGenerateDialogOpen(true);

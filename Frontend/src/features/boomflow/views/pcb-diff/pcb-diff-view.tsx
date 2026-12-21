@@ -1040,7 +1040,7 @@ export function PcbDiffView() {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {/* Canvas Mode & Tool Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-2.5 py-1.5">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {/* 4 Visual Diff Modes (Official shadcn ToggleGroup matching Button size="sm" across all 6 themes) */}
           <ToggleGroup
             type="single"
@@ -1069,7 +1069,7 @@ export function PcbDiffView() {
             <Button
               type="button"
               size="sm"
-              variant={!showUnchanged ? "default" : "outline"}
+              variant={!showUnchanged ? "secondary" : "outline"}
               className="px-2 text-[11px]"
               onClick={() => setShowUnchanged((p) => !p)}
             >
@@ -1078,11 +1078,11 @@ export function PcbDiffView() {
           )}
 
           {viewMode === "blink" && (
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               <Button
                 type="button"
                 size="sm"
-                variant={blinkPlaying && !blinkForceSide ? "default" : "outline"}
+                variant={blinkPlaying && !blinkForceSide ? "secondary" : "outline"}
                 className="px-2 text-[11px]"
                 onClick={() => {
                   setBlinkForceSide(null);
@@ -1115,7 +1115,7 @@ export function PcbDiffView() {
               <Button
                 type="button"
                 size="sm"
-                variant={blinkForceSide === "A" ? "default" : "outline"}
+                variant={blinkForceSide === "A" ? "secondary" : "outline"}
                 className="px-1.5 font-mono text-[10px]"
                 onClick={() => setBlinkForceSide((p) => (p === "A" ? null : "A"))}
               >
@@ -1124,7 +1124,7 @@ export function PcbDiffView() {
               <Button
                 type="button"
                 size="sm"
-                variant={blinkForceSide === "B" ? "default" : "outline"}
+                variant={blinkForceSide === "B" ? "secondary" : "outline"}
                 className="px-1.5 font-mono text-[10px]"
                 onClick={() => setBlinkForceSide((p) => (p === "B" ? null : "B"))}
               >
@@ -1474,7 +1474,7 @@ export function PcbDiffView() {
                 key={m}
                 type="button"
                 size="xs"
-                variant={alignMode === m ? "default" : "outline"}
+                variant={alignMode === m ? "secondary" : "outline"}
                 className="px-1 text-[10.5px]"
                 onClick={() => setAlignMode(m)}
               >
@@ -1494,7 +1494,9 @@ export function PcbDiffView() {
                     onClick={() => setNudgeStepMm(st)}
                     className={cn(
                       "cursor-pointer rounded-xs px-1 font-mono text-[10px] style-lyra:rounded-none",
-                      nudgeStepMm === st ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
+                      nudgeStepMm === st
+                        ? "border border-primary/50 bg-primary/12 text-primary font-semibold"
+                        : "bg-muted text-muted-foreground"
                     )}
                   >
                     {st}
@@ -1652,9 +1654,14 @@ export function PcbDiffView() {
           </div>
         )}
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div
+          className={cn(
+            "flex shrink-0 items-center gap-1.5",
+            !isWide && !isWindowResizing && "w-full justify-between"
+          )}
+        >
           {!isWindowResizing && (
-            <>
+            <div className="flex items-center gap-1.5">
               <Button
                 type="button"
                 variant="outline"
@@ -1685,7 +1692,7 @@ export function PcbDiffView() {
                   className="size-3.5"
                 />
               </Button>
-            </>
+            </div>
           )}
           <Button
             type="button"

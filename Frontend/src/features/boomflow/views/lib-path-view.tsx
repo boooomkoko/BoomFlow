@@ -299,7 +299,7 @@ export function LibPathView() {
             </span>
             <div
               className={cn(
-                "inline-flex shrink-0 items-center border border-input bg-background p-0.5",
+                "inline-flex shrink-0 items-center border border-input bg-muted/40 p-0.5",
                 SHADCN_CONTROL_RADIUS
               )}
             >
@@ -311,7 +311,7 @@ export function LibPathView() {
                   "cursor-pointer px-2 py-0.5 text-[11px] font-medium transition-colors",
                   SHADCN_CONTROL_RADIUS,
                   persistEnv
-                    ? "bg-primary text-primary-foreground"
+                    ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -325,7 +325,7 @@ export function LibPathView() {
                   "cursor-pointer px-2 py-0.5 text-[11px] font-medium transition-colors",
                   SHADCN_CONTROL_RADIUS,
                   !persistEnv
-                    ? "bg-primary text-primary-foreground"
+                    ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -359,7 +359,6 @@ export function LibPathView() {
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 onClick={() => void handleBrowse()}
                 disabled={isInteractionLocked}
               >
@@ -373,7 +372,7 @@ export function LibPathView() {
               </Button>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-1">
                 <Label className="mr-1 text-xs text-muted-foreground">
                   {t("targetLabel")}
@@ -390,7 +389,7 @@ export function LibPathView() {
                         "cursor-pointer border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors",
                         SHADCN_CONTROL_RADIUS,
                         checked
-                          ? "border-primary bg-primary text-primary-foreground"
+                          ? "border-primary bg-primary/12 text-primary"
                           : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
                         isInteractionLocked && "pointer-events-none opacity-50"
                       )}
@@ -403,7 +402,7 @@ export function LibPathView() {
               <Button
                 type="button"
                 size="sm"
-                className="ml-auto"
+                className="w-full"
                 onClick={() => void handleAdd()}
                 disabled={
                   isInteractionLocked ||

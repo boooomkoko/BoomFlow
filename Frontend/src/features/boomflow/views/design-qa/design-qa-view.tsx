@@ -880,7 +880,6 @@ export function DesignQaView() {
                         key={pid}
                         value={pid}
                         title={t(`profiles.${pid}.desc`)}
-                        className="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
                       >
                         {t(`profiles.${pid}.short`)}
                       </ToggleGroupItem>

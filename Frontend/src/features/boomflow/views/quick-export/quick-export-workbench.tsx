@@ -738,6 +738,7 @@ export function QuickExportWorkbench() {
                     updateShapesBeforeExport={config.updateShapesBeforeExport}
                     onRefresh={() => void refreshContext(false)}
                     onEnableUpdateShapes={() => patchConfig({ updateShapesBeforeExport: true })}
+                    onOpenDesignQa={handleOpenDesignQa}
                   />
                   <ExportConfigPanel
                     config={config}

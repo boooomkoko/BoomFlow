@@ -147,6 +147,7 @@ export function SettingsView() {
   const form = useAppStore((s) => s.form);
   const setForm = useAppStore((s) => s.setForm);
   const busy = useAppStore((s) => s.busy);
+  const bridgeSetupBusy = useAppStore((s) => s.bridgeSetupBusy);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const cadenceEnv = useAppStore((s) => s.cadenceEnv);
   const cadenceEnvLoading = useAppStore((s) => s.cadenceEnvLoading);
@@ -169,7 +170,7 @@ export function SettingsView() {
 
   const { t, i18n } = useTranslation(["settings", "common"]);
 
-  const actionDisabled = busy || !bridgeAvailable;
+  const actionDisabled = busy || bridgeSetupBusy || !bridgeAvailable;
   const {
     style,
     setStyle,
@@ -732,10 +733,18 @@ export function SettingsView() {
                   />
                 ) : null}
 
-                <div className="flex flex-wrap gap-2">
+                <div className="flex items-center gap-2">
                   <Button
                     type="button"
-                    variant="outline"
+                    variant={
+                      resourceUpdateStatus?.canApply ||
+                      resourceUpdateStatus?.canDownload ||
+                      (resourceUpdateStatus?.portableMode &&
+                        Boolean(resourceUpdateStatus.availableVersion && resourceUpdateStatus.releaseUrl))
+                        ? "outline"
+                        : "default"
+                    }
+                    className="flex-1"
                     onClick={() => void checkForResourceUpdates()}
                     disabled={resourceUpdateBusy || !bridgeAvailable || !resourceUpdateStatus?.canCheck}
                   >
@@ -745,6 +754,7 @@ export function SettingsView() {
                     resourceUpdateStatus.availableVersion && resourceUpdateStatus.releaseUrl ? (
                       <Button
                         type="button"
+                        className="flex-1"
                         onClick={() => {
                           const url = resourceUpdateStatus.releaseUrl;
                           if (!url) return;
@@ -756,25 +766,25 @@ export function SettingsView() {
                         {t("downloadPortablePackage")}
                       </Button>
                     ) : null
-                  ) : (
-                    <>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => void downloadResourceUpdate()}
-                        disabled={resourceUpdateBusy || !bridgeAvailable || !resourceUpdateStatus?.canDownload}
-                      >
-                        {t("downloadUpdate")}
-                      </Button>
-                      <Button
-                        type="button"
-                        onClick={() => void applyResourceUpdate()}
-                        disabled={resourceUpdateBusy || !bridgeAvailable || !resourceUpdateStatus?.canApply}
-                      >
-                        {t("applyRestart")}
-                      </Button>
-                    </>
-                  )}
+                  ) : resourceUpdateStatus?.canApply ? (
+                    <Button
+                      type="button"
+                      className="flex-1"
+                      onClick={() => void applyResourceUpdate()}
+                      disabled={resourceUpdateBusy || !bridgeAvailable}
+                    >
+                      {t("applyRestart")}
+                    </Button>
+                  ) : resourceUpdateStatus?.canDownload ? (
+                    <Button
+                      type="button"
+                      className="flex-1"
+                      onClick={() => void downloadResourceUpdate()}
+                      disabled={resourceUpdateBusy || !bridgeAvailable}
+                    >
+                      {t("downloadUpdate")}
+                    </Button>
+                  ) : null}
                 </div>
               </FieldSet>
             </FieldGroup>

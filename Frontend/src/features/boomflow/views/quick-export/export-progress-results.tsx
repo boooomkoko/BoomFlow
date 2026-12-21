@@ -582,7 +582,7 @@ export function ExportProgressResults({
             <Button
               type="button"
               size="sm"
-              variant="default"
+              variant="secondary"
               onClick={() => onRevealPath(result.outputRoot)}
             >
               <IconPlaceholder
@@ -598,7 +598,7 @@ export function ExportProgressResults({
               <Button
                 type="button"
                 size="sm"
-                variant="secondary"
+                variant="outline"
                 onClick={() => onRevealPath(result.gerberZipPath!)}
               >
                 <IconPlaceholder
@@ -632,7 +632,7 @@ export function ExportProgressResults({
               <Button
                 type="button"
                 size="sm"
-                variant="secondary"
+                variant="outline"
                 onClick={() => onRevealPath(result.fabDrawingPdfPath!)}
               >
                 <IconPlaceholder

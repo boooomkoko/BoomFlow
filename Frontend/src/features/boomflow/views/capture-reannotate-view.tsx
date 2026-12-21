@@ -706,10 +706,25 @@ export function CaptureReannotateView() {
               <span>{loading ? t("loading") : t("loadSchematicData")}</span>
             </Button>
           ) : (
-            <div className="space-y-2">
+            <div className="flex items-center gap-2">
               <Button
                 type="button"
-                className="w-full"
+                variant="outline"
+                className="shrink-0 gap-1.5"
+                onClick={() => void handleLoad({ preserveState: true })}
+                disabled={isInteractionLocked || !bridgeReady}
+              >
+                <IconPlaceholder
+                  lucide="RefreshCw"
+                  hugeicons="Refresh01Icon"
+                  remixicon="RiRefreshLine"
+                  className={cn("size-4", loading && "animate-spin")}
+                />
+                <span>{loading ? t("loading") : t("reloadData")}</span>
+              </Button>
+              <Button
+                type="button"
+                className="flex-1"
                 onClick={() => void handleApply()}
                 disabled={isInteractionLocked || !bridgeReady || applyCount === 0 || hasConflicts}
               >
@@ -727,42 +742,6 @@ export function CaptureReannotateView() {
                       : t("applyReannotation")}
                 </span>
               </Button>
-
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="w-full gap-1.5"
-                  onClick={() => void handleLoad({ preserveState: true })}
-                  disabled={isInteractionLocked || !bridgeReady}
-                >
-                  <IconPlaceholder
-                    lucide="RefreshCw"
-                    hugeicons="Refresh01Icon"
-                    remixicon="RiRefreshLine"
-                    className={cn("size-3.5", loading && "animate-spin")}
-                  />
-                  <span>{loading ? t("loading") : t("reloadData")}</span>
-                </Button>
-
-                <Button
-                  type="button"
-                  variant={prefs.onlyChanged ? "secondary" : "outline"}
-                  size="sm"
-                  className="w-full gap-1.5"
-                  onClick={() => updatePref("onlyChanged", !prefs.onlyChanged)}
-                  disabled={isInteractionLocked}
-                >
-                  <IconPlaceholder
-                    lucide="ListFilter"
-                    hugeicons="FilterHorizontalIcon"
-                    remixicon="RiFilter3Line"
-                    className="size-3.5"
-                  />
-                  <span>{t("onlyChanged")}</span>
-                </Button>
-              </div>
             </div>
           )}
 
@@ -836,8 +815,8 @@ export function CaptureReannotateView() {
           {/* Preview Section */}
           {pageList.length > 0 ? (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   {prefs.groupBy === "page" ? (
                     <>
                       <Button
@@ -883,25 +862,43 @@ export function CaptureReannotateView() {
                   )}
                 </div>
 
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
-                  size="sm"
-                  value={prefs.groupBy}
-                  onValueChange={(value) => {
-                    if (value === "page" || value === "prefix") {
-                      updatePref("groupBy", value);
-                    }
-                  }}
-                  className="shrink-0"
-                >
-                  <ToggleGroupItem value="page" className="text-xs" disabled={isInteractionLocked}>
-                    {t("groupByPage")}
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="prefix" className="text-xs" disabled={isInteractionLocked}>
-                    {t("groupByPrefix")}
-                  </ToggleGroupItem>
-                </ToggleGroup>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant={prefs.onlyChanged ? "secondary" : "outline"}
+                    size="sm"
+                    className="gap-1 px-2 text-xs"
+                    onClick={() => updatePref("onlyChanged", !prefs.onlyChanged)}
+                    disabled={isInteractionLocked}
+                  >
+                    <IconPlaceholder
+                      lucide="ListFilter"
+                      hugeicons="FilterHorizontalIcon"
+                      remixicon="RiFilter3Line"
+                      className="size-3.5"
+                    />
+                    <span>{t("onlyChanged")}</span>
+                  </Button>
+                  <ToggleGroup
+                    type="single"
+                    variant="outline"
+                    size="sm"
+                    value={prefs.groupBy}
+                    onValueChange={(value) => {
+                      if (value === "page" || value === "prefix") {
+                        updatePref("groupBy", value);
+                      }
+                    }}
+                    className="shrink-0"
+                  >
+                    <ToggleGroupItem value="page" className="text-xs" disabled={isInteractionLocked}>
+                      {t("groupByPage")}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="prefix" className="text-xs" disabled={isInteractionLocked}>
+                      {t("groupByPrefix")}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">

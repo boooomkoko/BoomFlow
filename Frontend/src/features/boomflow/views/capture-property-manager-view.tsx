@@ -1721,31 +1721,23 @@ export function CapturePropertyManagerView() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {bridgeAvailable ? (
+            {!isWindowResizing ? (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 className="gap-1 px-2 text-xs"
-                onClick={() => void handleToggleWindowWidth()}
-                title={showCollapseLabel ? t("collapseWidth") : t("expandWidth")}
+                disabled={!data || data.items.length === 0}
+                onClick={() => setBomDialogOpen(true)}
+                title={t("bomExportBtn")}
               >
-                {showCollapseLabel ? (
-                  <IconPlaceholder
-                    lucide="Minimize2"
-                    hugeicons="ArrowShrink01Icon"
-                    remixicon="RiFullscreenExitLine"
-                    className="size-3.5"
-                  />
-                ) : (
-                  <IconPlaceholder
-                    lucide="Maximize2"
-                    hugeicons="ArrowExpand01Icon"
-                    remixicon="RiFullscreenLine"
-                    className="size-3.5"
-                  />
-                )}
-                <span>{showCollapseLabel ? t("collapseWidth") : t("expandWidth")}</span>
+                <IconPlaceholder
+                  lucide="FileSpreadsheet"
+                  hugeicons="Invoice01Icon"
+                  remixicon="RiFileExcel2Line"
+                  className="size-3.5"
+                />
+                <span>{t("bomExportBtn")}</span>
               </Button>
             ) : null}
             {!isWindowResizing ? (
@@ -1764,6 +1756,33 @@ export function CapturePropertyManagerView() {
                   className={cn("size-3.5", loading && "animate-spin")}
                 />
                 <span>{loading ? t("refreshing") : t("refresh")}</span>
+              </Button>
+            ) : null}
+            {bridgeAvailable ? (
+              <Button
+                type="button"
+                variant="outline"
+                size={showCollapseLabel ? "sm" : "icon-sm"}
+                className={cn(showCollapseLabel && "gap-1 px-2 text-xs")}
+                onClick={() => void handleToggleWindowWidth()}
+                title={showCollapseLabel ? t("collapseWidth") : t("expandWidth")}
+              >
+                {showCollapseLabel ? (
+                  <IconPlaceholder
+                    lucide="Minimize2"
+                    hugeicons="ArrowShrink01Icon"
+                    remixicon="RiFullscreenExitLine"
+                    className="size-3.5"
+                  />
+                ) : (
+                  <IconPlaceholder
+                    lucide="Maximize2"
+                    hugeicons="ArrowExpand01Icon"
+                    remixicon="RiFullscreenLine"
+                    className="size-3.5"
+                  />
+                )}
+                {showCollapseLabel ? <span>{t("collapseWidth")}</span> : null}
               </Button>
             ) : null}
           </div>
@@ -2214,23 +2233,6 @@ export function CapturePropertyManagerView() {
                 className="size-3.5"
               />
               <span>{t("toggleInspector")}</span>
-            </Button>
-
-            {/* Integrated BOM Export dialog trigger */}
-            <Button
-              type="button"
-              variant="default"
-              className="gap-1 px-2.5 text-xs font-medium"
-              disabled={!data || data.items.length === 0}
-              onClick={() => setBomDialogOpen(true)}
-            >
-              <IconPlaceholder
-                lucide="FileSpreadsheet"
-                hugeicons="Invoice01Icon"
-                remixicon="RiFileExcel2Line"
-                className="size-3.5"
-              />
-              <span>{t("bomExportBtn")}</span>
             </Button>
           </div>
         </div>

@@ -514,7 +514,7 @@ export function ExportConfigPanel({
               <Button
                 type="button"
                 size="sm"
-                variant="default"
+                variant="secondary"
                 className="flex-1"
                 disabled={disabled || !anyFabModuleSelected}
                 onClick={onPlaceFabDrawing}

@@ -844,7 +844,7 @@ export function CustomSkillView() {
                   key={cmd.command}
                   type="button"
                   size="sm"
-                  variant={isCurrent ? "default" : "outline"}
+                  variant={isCurrent ? "secondary" : "outline"}
                   disabled={working}
                   className="px-2.5 font-mono text-xs"
                   onClick={() => void launchSkill(currentSkill, { command: cmd.command })}
@@ -1089,7 +1089,7 @@ export function CustomSkillView() {
                 key={f.formId}
                 type="button"
                 size="sm"
-                variant={f.formId === activeForm?.formId ? "default" : "outline"}
+                variant={f.formId === activeForm?.formId ? "secondary" : "outline"}
                 className="text-xs"
                 onClick={() => setActiveFormId(f.formId)}
               >
@@ -1437,37 +1437,39 @@ export function CustomSkillView() {
               </div>
               <CardDescription>{t("description")}</CardDescription>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={working}
-                onClick={() => void handleImportDemo()}
-              >
-                <IconPlaceholder
-                  lucide="Zap"
-                  hugeicons="ZapIcon"
-                  remixicon="RiFlashlightLine"
-                  className="size-4"
-                />
-                {t("importDemoButton")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={working}
-                onClick={() => void handleUploadFromPicker()}
-              >
-                <IconPlaceholder
-                  lucide="FolderOpen"
-                  hugeicons="FolderOpenIcon"
-                  remixicon="RiFolderOpenLine"
-                  className="size-4"
-                />
-                {t("uploadSkillButton")}
-              </Button>
-            </div>
+            {skills.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={working}
+                  onClick={() => void handleImportDemo()}
+                >
+                  <IconPlaceholder
+                    lucide="Zap"
+                    hugeicons="ZapIcon"
+                    remixicon="RiFlashlightLine"
+                    className="size-4"
+                  />
+                  {t("importDemoButton")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={working}
+                  onClick={() => void handleUploadFromPicker()}
+                >
+                  <IconPlaceholder
+                    lucide="FolderOpen"
+                    hugeicons="FolderOpenIcon"
+                    remixicon="RiFolderOpenLine"
+                    className="size-4"
+                  />
+                  {t("uploadSkillButton")}
+                </Button>
+              </div>
+            ) : null}
           </div>
         </CardHeader>
 

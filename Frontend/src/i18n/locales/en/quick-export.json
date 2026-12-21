@@ -5,7 +5,7 @@
   "loadingContext": "Inspecting active PCB stackup and DFM health...",
   "refreshContext": "Refresh board state",
   "noDesignLoaded": "No open PCB design detected",
-  "noDesignLoadedHint": "Open a .brd board in Allegro, then click Refresh above.",
+  "noDesignLoadedHint": "Open a .brd board in Allegro, then click Refresh to inspect it.",
   "expandWide": "Wide Workbench",
   "collapseCompact": "Compact Mode",
   "tabs": {

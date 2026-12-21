@@ -121,39 +121,49 @@ export function ExportSymbolView() {
     <div className="flex min-h-0 w-full flex-1 flex-col gap-4">
       <Card className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
         <CardHeader className="shrink-0">
-          <CardTitle>{t("symbolList")}</CardTitle>
-          <CardDescription>
-            {t("symbolListDescription")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex min-h-0 flex-1 flex-col gap-4">
-          <div className="flex shrink-0 flex-wrap gap-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-1">
+              <CardTitle>{t("symbolList")}</CardTitle>
+              <CardDescription>{t("symbolListDescription")}</CardDescription>
+            </div>
             <Button
               variant="outline"
               size="sm"
-              onClick={handleSelectAll}
-              disabled={isInteractionLocked || symbols.length === 0}
-            >
-              {t("selectAll")}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleDeselectAll}
-              disabled={isInteractionLocked || selectedSymbols.size === 0}
-            >
-              {t("deselectAll")}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
+              className="shrink-0"
               onClick={loadSymbols}
               disabled={isInteractionLocked || loading}
             >
-              <IconPlaceholder lucide="RefreshCw" hugeicons="RefreshIcon" remixicon="RiRefreshLine" />
+              <IconPlaceholder
+                lucide="RefreshCw"
+                hugeicons="RefreshIcon"
+                remixicon="RiRefreshLine"
+                className={cn("size-3.5", loading && "animate-spin")}
+              />
               {symbols.length ? t("refresh") : t("loadSymbols")}
             </Button>
           </div>
+        </CardHeader>
+        <CardContent className="flex min-h-0 flex-1 flex-col gap-4">
+          {symbols.length > 0 && (
+            <div className="flex shrink-0 flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleSelectAll}
+                disabled={isInteractionLocked}
+              >
+                {t("selectAll")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleDeselectAll}
+                disabled={isInteractionLocked || selectedSymbols.size === 0}
+              >
+                {t("deselectAll")}
+              </Button>
+            </div>
+          )}
 
           <div className={cn("flex min-h-[240px] flex-1 flex-col overflow-hidden border", SHADCN_PANEL_RADIUS)}>
             <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
@@ -162,10 +172,25 @@ export function ExportSymbolView() {
                   <p>{t("loadingSymbols")}</p>
                 </div>
               ) : symbols.length === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-muted-foreground">
+                <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-muted-foreground">
                   <IconPlaceholder lucide="Package" hugeicons="PackageIcon" remixicon="RiArchiveLine" />
                   <p>{t("clickLoadSymbols")}</p>
                   <p className="text-sm">{t("queryCurrentDesign")}</p>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="mt-1"
+                    onClick={loadSymbols}
+                    disabled={isInteractionLocked || loading}
+                  >
+                    <IconPlaceholder
+                      lucide="RefreshCw"
+                      hugeicons="RefreshIcon"
+                      remixicon="RiRefreshLine"
+                      className={cn("size-3.5", loading && "animate-spin")}
+                    />
+                    {t("loadSymbols")}
+                  </Button>
                 </div>
               ) : (
                 <div className="space-y-1 p-4">
