@@ -1,30 +1,81 @@
 import { iconLibraries, type IconLibraryName as ShadcnIconLibraryName } from "shadcn/icons"
 
-export const STYLE_NAMES = ["nova", "vega", "lyra", "maia", "mira", "luma"] as const
+import type {
+  BaseColorName,
+  ChartColorName,
+  ThemeName,
+} from "@/components/design-system/themes"
+import type {
+  DesignSystemTokens,
+  MenuAccentName,
+  MenuColorName,
+  RadiusName,
+} from "@/components/design-system/theme-builder"
+
+export const STYLE_NAMES = ["nova", "vega", "maia", "lyra", "mira", "luma", "rhea"] as const
 export type StyleName = (typeof STYLE_NAMES)[number]
 
 export const FONT_OPTIONS = [
   {
+    value: "geist",
+    label: "Geist",
+    type: "sans" as const,
+    family:
+      '"Geist Variable", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
+  },
+  {
     value: "inter",
     label: "Inter",
+    type: "sans" as const,
     family:
       '"Inter", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
   },
   {
+    value: "ibm-plex-sans",
+    label: "IBM Plex Sans",
+    type: "sans" as const,
+    family:
+      '"IBM Plex Sans Variable", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
+  },
+  {
     value: "figtree",
     label: "Figtree",
+    type: "sans" as const,
     family:
       '"Figtree", "Segoe UI", "DengXian", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
   },
   {
+    value: "dm-sans",
+    label: "DM Sans",
+    type: "sans" as const,
+    family:
+      '"DM Sans Variable", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
+  },
+  {
+    value: "space-grotesk",
+    label: "Space Grotesk",
+    type: "sans" as const,
+    family:
+      '"Space Grotesk Variable", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
+  },
+  {
     value: "jetbrains-mono",
     label: "JetBrains Mono",
+    type: "mono" as const,
     family:
       '"JetBrains Mono", "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace',
+  },
+  {
+    value: "geist-mono",
+    label: "Geist Mono",
+    type: "mono" as const,
+    family:
+      '"Geist Mono Variable", "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace',
   },
 ] as const
 
 export type FontName = (typeof FONT_OPTIONS)[number]["value"]
+export type FontHeadingName = "inherit" | FontName
 
 export type IconLibraryName = Extract<
   ShadcnIconLibraryName,
@@ -42,14 +93,14 @@ export const ICON_LIBRARY_OPTIONS: Array<{
     description: "Clean open-source icons with a familiar line style.",
   },
   {
-    value: "remixicon",
-    label: iconLibraries.remixicon.title,
-    description: "Product-focused icon language with broad coverage.",
-  },
-  {
     value: "hugeicons",
     label: iconLibraries.hugeicons.title,
     description: "Dense and expressive icon set used by official presets.",
+  },
+  {
+    value: "remixicon",
+    label: iconLibraries.remixicon.title,
+    description: "Product-focused icon language with broad coverage.",
   },
 ]
 
@@ -58,8 +109,28 @@ export interface StylePreset {
   title: string
   description: string
   style: StyleName
+  baseColor: BaseColorName
+  theme: ThemeName
+  chartColor: ChartColorName
   font: FontName
+  fontHeading: FontHeadingName
   iconLibrary: IconLibraryName
+  radius: RadiusName
+  menuColor: MenuColorName
+  menuAccent: MenuAccentName
+}
+
+export const DEFAULT_DESIGN_SYSTEM: DesignSystemTokens = {
+  style: "nova",
+  baseColor: "neutral",
+  theme: "neutral",
+  chartColor: "neutral",
+  font: "inter",
+  fontHeading: "inherit",
+  iconLibrary: "hugeicons",
+  radius: "default",
+  menuColor: "default",
+  menuAccent: "subtle",
 }
 
 export const PRESETS = [
@@ -68,48 +139,105 @@ export const PRESETS = [
     title: "Vega",
     description: "Vega / Lucide / Inter",
     style: "vega",
+    baseColor: "neutral",
+    theme: "neutral",
+    chartColor: "neutral",
     font: "inter",
+    fontHeading: "inherit",
     iconLibrary: "lucide",
+    radius: "default",
+    menuColor: "default",
+    menuAccent: "subtle",
   },
   {
     name: "radix-nova",
     title: "Nova",
     description: "Nova / HugeIcons / Inter",
     style: "nova",
+    baseColor: "neutral",
+    theme: "neutral",
+    chartColor: "neutral",
     font: "inter",
+    fontHeading: "inherit",
     iconLibrary: "hugeicons",
+    radius: "default",
+    menuColor: "default",
+    menuAccent: "subtle",
   },
   {
     name: "radix-maia",
     title: "Maia",
     description: "Maia / HugeIcons / Figtree",
     style: "maia",
+    baseColor: "neutral",
+    theme: "neutral",
+    chartColor: "neutral",
     font: "figtree",
+    fontHeading: "inherit",
     iconLibrary: "hugeicons",
-  },
-  {
-    name: "radix-luma",
-    title: "Luma",
-    description: "Luma / HugeIcons / Figtree",
-    style: "luma",
-    font: "figtree",
-    iconLibrary: "hugeicons",
+    radius: "default",
+    menuColor: "default",
+    menuAccent: "subtle",
   },
   {
     name: "radix-lyra",
     title: "Lyra",
     description: "Lyra / Remixicon / JetBrains Mono",
     style: "lyra",
+    baseColor: "neutral",
+    theme: "neutral",
+    chartColor: "neutral",
     font: "jetbrains-mono",
+    fontHeading: "inherit",
     iconLibrary: "remixicon",
+    radius: "none",
+    menuColor: "default",
+    menuAccent: "subtle",
   },
   {
     name: "radix-mira",
     title: "Mira",
     description: "Mira / HugeIcons / Inter",
     style: "mira",
+    baseColor: "neutral",
+    theme: "neutral",
+    chartColor: "neutral",
     font: "inter",
+    fontHeading: "inherit",
     iconLibrary: "hugeicons",
+    radius: "default",
+    menuColor: "default",
+    menuAccent: "subtle",
+  },
+  {
+    name: "radix-luma",
+    title: "Luma",
+    description: "Luma / HugeIcons / Figtree",
+    style: "luma",
+    baseColor: "neutral",
+    theme: "neutral",
+    chartColor: "neutral",
+    font: "figtree",
+    fontHeading: "inherit",
+    iconLibrary: "hugeicons",
+    radius: "default",
+    menuColor: "default",
+    menuAccent: "subtle",
+  },
+  {
+    name: "radix-rhea",
+    title: "Rhea",
+    description: "Rhea / Lucide / Inter",
+    style: "rhea",
+    baseColor: "neutral",
+    theme: "neutral",
+    chartColor: "neutral",
+    font: "inter",
+    fontHeading: "inherit",
+    iconLibrary: "lucide",
+    radius: "default",
+    menuColor: "default",
+    menuAccent: "subtle",
   },
 ] as const satisfies readonly StylePreset[]
 

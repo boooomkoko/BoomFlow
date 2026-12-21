@@ -2,12 +2,13 @@
 
 use std::{
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         LazyLock, Mutex,
     },
     time::{Duration, Instant},
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{window::Color, WebviewWindow, Window};
 
@@ -26,6 +27,7 @@ struct WindowExpandAnchor {
 }
 
 static WINDOW_RESIZE_SEQ: AtomicU64 = AtomicU64::new(0);
+static MAIN_SHADOW_FRAME_APPLIED: AtomicBool = AtomicBool::new(false);
 static WINDOW_EXPAND_ANCHOR: LazyLock<Mutex<Option<WindowExpandAnchor>>> =
     LazyLock::new(|| Mutex::new(None));
 
@@ -74,6 +76,256 @@ pub fn close_window(window: Window) -> CommandResult<()> {
             error.to_string(),
         )
     })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowAppearancePayload {
+    pub style: String,
+    pub is_dark: bool,
+    #[serde(default)]
+    pub radius: Option<String>,
+    #[serde(default)]
+    pub border_hex: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowAppearanceResult {
+    pub native_shadow: bool,
+    pub native_corners: bool,
+    pub native_border: bool,
+    pub corner_radius_px: u8,
+}
+
+#[cfg(windows)]
+fn parse_hex_colorref(hex_str: &str) -> Option<u32> {
+    let raw = hex_str.trim().trim_start_matches('#');
+    let (r, g, b) = match raw.len() {
+        6 => (
+            u8::from_str_radix(&raw[0..2], 16).ok()?,
+            u8::from_str_radix(&raw[2..4], 16).ok()?,
+            u8::from_str_radix(&raw[4..6], 16).ok()?,
+        ),
+        3 => (
+            u8::from_str_radix(&raw[0..1], 16).ok()? * 17,
+            u8::from_str_radix(&raw[1..2], 16).ok()? * 17,
+            u8::from_str_radix(&raw[2..3], 16).ok()? * 17,
+        ),
+        _ => return None,
+    };
+    Some(((b as u32) << 16) | ((g as u32) << 8) | (r as u32))
+}
+
+#[cfg(windows)]
+fn default_border_colorref(is_dark: bool) -> u32 {
+    if is_dark {
+        // Subtle dark neutral frame (~#343436) matching shadcn dark borders
+        0x0036_3434
+    } else {
+        // Subtle light neutral frame (~#DCDFE4) matching shadcn light borders
+        0x00E4_DFDC
+    }
+}
+
+#[cfg(windows)]
+fn apply_native_window_chrome(
+    window: &WebviewWindow,
+    style: &str,
+    is_dark: bool,
+    radius: Option<&str>,
+    border_hex: Option<&str>,
+    extend_shadow_frame: bool,
+) -> WindowAppearanceResult {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Margins {
+        cx_left_width: i32,
+        cx_right_width: i32,
+        cy_top_height: i32,
+        cy_bottom_height: i32,
+    }
+
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWCP_ROUND: u32 = 2;
+    const DWMWCP_ROUNDSMALL: u32 = 3;
+
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
+    extern "system" {
+        fn SetWindowPos(
+            hwnd: *mut c_void,
+            hwnd_insert_after: *mut c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmExtendFrameIntoClientArea(hwnd: *mut c_void, p_mar_inset: *const Margins) -> i32;
+        fn DwmSetWindowAttribute(
+            hwnd: *mut c_void,
+            dw_attribute: u32,
+            pv_attribute: *const c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    let normalized_style = style.trim().to_ascii_lowercase();
+    let normalized_radius = radius
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_else(|| "default".to_string());
+
+    let (corner_pref, expected_radius_px): (u32, u8) =
+        if normalized_style == "lyra" || normalized_radius == "none" {
+            (DWMWCP_DONOTROUND, 0)
+        } else if normalized_radius == "small"
+            || (normalized_radius == "default" && normalized_style == "mira")
+        {
+            (DWMWCP_ROUNDSMALL, 4)
+        } else {
+            (DWMWCP_ROUND, 8)
+        };
+
+    let Ok(hwnd) = window.hwnd() else {
+        return WindowAppearanceResult {
+            native_shadow: false,
+            native_corners: false,
+            native_border: false,
+            corner_radius_px: 0,
+        };
+    };
+
+    let raw = hwnd.0 as *mut c_void;
+    let dark_val: i32 = if is_dark { 1 } else { 0 };
+    let border_colorref: u32 = border_hex
+        .and_then(parse_hex_colorref)
+        .unwrap_or_else(|| default_border_colorref(is_dark));
+
+    let _ = window.set_theme(Some(if is_dark {
+        tauri::Theme::Dark
+    } else {
+        tauri::Theme::Light
+    }));
+
+    unsafe {
+        let mut frame_changed = false;
+        let native_shadow = if extend_shadow_frame {
+            if MAIN_SHADOW_FRAME_APPLIED.load(Ordering::Acquire) {
+                true
+            } else {
+                let margins = Margins {
+                    cx_left_width: 1,
+                    cx_right_width: 1,
+                    cy_top_height: 1,
+                    cy_bottom_height: 1,
+                };
+                let ok = DwmExtendFrameIntoClientArea(raw, &margins) == 0;
+                if ok {
+                    MAIN_SHADOW_FRAME_APPLIED.store(true, Ordering::Release);
+                    frame_changed = true;
+                }
+                ok
+            }
+        } else {
+            true
+        };
+
+        let _ = DwmSetWindowAttribute(
+            raw,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark_val as *const i32) as *const c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+
+        let native_corners = DwmSetWindowAttribute(
+            raw,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner_pref as *const u32) as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        ) == 0;
+
+        let native_border = DwmSetWindowAttribute(
+            raw,
+            DWMWA_BORDER_COLOR,
+            (&border_colorref as *const u32) as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        ) == 0;
+
+        if frame_changed {
+            let _ = SetWindowPos(
+                raw,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+
+        WindowAppearanceResult {
+            native_shadow,
+            native_corners,
+            native_border,
+            corner_radius_px: if native_corners {
+                expected_radius_px
+            } else {
+                0
+            },
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_native_window_chrome(
+    _window: &WebviewWindow,
+    _style: &str,
+    _is_dark: bool,
+    _radius: Option<&str>,
+    _border_hex: Option<&str>,
+    _extend_shadow_frame: bool,
+) -> WindowAppearanceResult {
+    WindowAppearanceResult {
+        native_shadow: false,
+        native_corners: false,
+        native_border: false,
+        corner_radius_px: 0,
+    }
+}
+
+/// Initializes native DWM shadow, rounded corners, and border color for the frameless main window
+/// before it becomes visible on startup.
+pub fn init_main_window_chrome(window: &WebviewWindow) {
+    let _ = apply_native_window_chrome(window, "nova", false, Some("default"), None, true);
+}
+
+#[tauri::command]
+pub fn set_window_appearance(
+    window: WebviewWindow,
+    payload: WindowAppearancePayload,
+) -> CommandResult<WindowAppearanceResult> {
+    let extend_shadow_frame = window.label() == "main";
+    Ok(apply_native_window_chrome(
+        &window,
+        &payload.style,
+        payload.is_dark,
+        payload.radius.as_deref(),
+        payload.border_hex.as_deref(),
+        extend_shadow_frame,
+    ))
 }
 
 #[tauri::command]

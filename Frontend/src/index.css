@@ -1,15 +1,4 @@
-@import "@fontsource/inter/latin-400.css";
-@import "@fontsource/inter/latin-500.css";
-@import "@fontsource/inter/latin-600.css";
-@import "@fontsource/inter/latin-700.css";
-@import "@fontsource/figtree/latin-400.css";
-@import "@fontsource/figtree/latin-500.css";
-@import "@fontsource/figtree/latin-600.css";
-@import "@fontsource/figtree/latin-700.css";
-@import "@fontsource/jetbrains-mono/latin-400.css";
-@import "@fontsource/jetbrains-mono/latin-500.css";
-@import "@fontsource/jetbrains-mono/latin-600.css";
-@import "@fontsource/jetbrains-mono/latin-700.css";
+@import "./styles/fonts-variable.css";
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -21,6 +10,7 @@
 @import "./styles/style-maia.css" layer(base);
 @import "./styles/style-mira.css" layer(base);
 @import "./styles/style-luma.css" layer(base);
+@import "./styles/style-rhea.css" layer(base);
 
 @custom-variant style-nova (&:where(.style-nova *));
 @custom-variant style-vega (&:where(.style-vega *));
@@ -28,6 +18,7 @@
 @custom-variant style-maia (&:where(.style-maia *));
 @custom-variant style-mira (&:where(.style-mira *));
 @custom-variant style-luma (&:where(.style-luma *));
+@custom-variant style-rhea (&:where(.style-rhea *));
 
 /* 主题切换按钮新增 */
 ::view-transition-old(root),
@@ -39,13 +30,16 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --radius-sm: calc(var(--radius) - 4px);
-    --radius-md: calc(var(--radius) - 2px);
+    --font-sans: var(--font-sans);
+    --font-heading: var(--font-heading);
+    --font-mono: var(--font-mono);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) + 4px);
-    --radius-2xl: calc(var(--radius) + 8px);
-    --radius-3xl: calc(var(--radius) + 12px);
-    --radius-4xl: calc(var(--radius) + 16px);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
     --color-background: var(--background);
     --color-foreground: var(--foreground);
     --color-card: var(--card);
@@ -81,6 +75,7 @@
 
 :root {
     --font-sans: "Inter", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+    --font-heading: var(--font-sans);
     --font-mono: "JetBrains Mono", "Consolas", "Microsoft YaHei UI", "Noto Sans SC", monospace;
     --radius: 0.625rem;
     --background: oklch(1 0 0);
@@ -159,6 +154,10 @@
     font-family: var(--font-sans);
     }
 
+  .cn-font-heading {
+    font-family: var(--font-heading, var(--font-sans));
+  }
+
   /* 新增的内容 */
   body,
   body * {
@@ -178,6 +177,7 @@
 
 @layer utilities {
   .app-window-frame {
+    border-radius: var(--window-corner-radius, 0px);
     box-shadow:
       inset 0 0 0 1px rgba(15, 23, 42, 0.1),
       inset 0 1px 0 rgba(255, 255, 255, 0.72);
@@ -187,6 +187,10 @@
     box-shadow:
       inset 0 0 0 1px rgba(255, 255, 255, 0.12),
       inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  [data-native-window-border="true"] .app-window-frame {
+    display: none;
   }
 }
 

@@ -53,7 +53,7 @@ function SelectTrigger({
       <SelectPrimitive.Icon asChild>
         <IconPlaceholder
           lucide="ChevronDownIcon"
-          hugeicons="ArrowDown01Icon"
+          hugeicons="UnfoldMoreIcon"
           remixicon="RiArrowDownSLine"
           className="cn-select-trigger-icon pointer-events-none"
         />

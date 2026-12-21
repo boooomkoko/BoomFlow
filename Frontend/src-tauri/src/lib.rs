@@ -3,6 +3,7 @@ mod auto_refdes;
 mod bridge;
 mod bridge_events;
 mod capture_hotkey;
+mod capture_tooltip;
 mod commands;
 mod custom_skill;
 mod design_qa;
@@ -55,6 +56,7 @@ pub fn run() {
     runtime_registry.register(session_scope::SessionScopeModule);
     runtime_registry.register(bridge_events::BridgeEventHubModule);
     runtime_registry.register(capture_hotkey::CaptureHotkeyModule);
+    runtime_registry.register(capture_tooltip::CaptureTooltipModule);
     runtime_registry.register(layer_view::LayerHotkeyModule);
 
     tauri::Builder::default()
@@ -82,6 +84,7 @@ pub fn run() {
         .manage(auto_refdes::AutoRefDesState::new())
         .manage(route_copy::RouteCopyState::new())
         .manage(capture_hotkey::CaptureHotkeyState::new())
+        .manage(capture_tooltip::CaptureTooltipState::new())
         .manage(layer_view::LayerHotkeyState::new())
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -99,7 +102,10 @@ pub fn run() {
                     if let Some(ref data_dir) = webview_data_dir {
                         builder = builder.data_directory(data_dir.clone());
                     }
-                    let _ = builder.build()?;
+                    let window = builder.build()?;
+                    if window_config.label == "main" {
+                        commands::init_main_window_chrome(&window);
+                    }
                 }
             }
             app.state::<runtime::RuntimeRegistry>()
@@ -126,6 +132,7 @@ pub fn run() {
             commands::close_window,
             commands::set_window_size,
             commands::set_window_zoom,
+            commands::set_window_appearance,
             resource_update::get_resource_update_status,
             resource_update::check_for_resource_updates,
             resource_update::download_resource_update,
@@ -142,6 +149,15 @@ pub fn run() {
             commands::annotate_capture_parts,
             commands::inspect_capture_selected_parts,
             capture_hotkey::sync_capture_nc_hotkeys,
+            capture_tooltip::get_capture_hover_tooltip_status,
+            capture_tooltip::save_capture_hover_tooltip_config,
+            capture_tooltip::scan_capture_hover_tooltip_props,
+            capture_tooltip::get_capture_hover_card_state,
+            capture_tooltip::set_capture_hover_card_interaction,
+            capture_tooltip::resize_capture_hover_card,
+            capture_tooltip::hide_capture_hover_card,
+            capture_tooltip::preview_capture_hover_card,
+            capture_tooltip::update_capture_hover_part_property,
             commands::capture_reannotate,
             commands::create_capture_offpage,
             commands::inspect_capture_offpage_selection,

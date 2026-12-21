@@ -11,7 +11,7 @@ export function IconPlaceholder({
 }: {
   [K in IconLibraryName]?: string
 } & React.ComponentProps<"svg">) {
-  const { iconLibrary } = useStyle()
+  const { effectiveIconLibrary: iconLibrary } = useStyle()
   const iconName = props[iconLibrary]
 
   if (!iconName) {

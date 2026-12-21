@@ -16,9 +16,11 @@ import type {
   LcscCadenceEnv,
   ResourceUpdateStatus,
   SaveTempSilkBmpResult,
+  SetWindowAppearancePayload,
   SetWindowSizePayload,
   SettingsState,
   SystemFontFamiliesResult,
+  WindowAppearanceResult,
   WindowState
 } from "@/features/boomflow/types";
 
@@ -317,6 +319,20 @@ export const coreApi = {
     useFallback: true,
     fallbackValue: undefined
   }),
+  setWindowAppearance: bindApiMethod<[SetWindowAppearancePayload], WindowAppearanceResult>(
+    "setWindowAppearance",
+    {
+      command: "set_window_appearance",
+      argKey: "payload",
+      useFallback: true,
+      fallbackValue: {
+        nativeShadow: false,
+        nativeCorners: false,
+        nativeBorder: false,
+        cornerRadiusPx: 0
+      }
+    }
+  ),
   getResourceUpdateStatus: bindApiMethod<[], ResourceUpdateStatus>("getResourceUpdateStatus", {
     command: "get_resource_update_status",
     useFallback: true,

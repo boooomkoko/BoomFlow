@@ -854,12 +854,114 @@ export interface CaptureBatchApplyPropertyEditsResult {
   failures: Array<{ objectId: string; refdes: string; propName: string; message: string }>;
 }
 
+export type CaptureHoverTooltipHeaderStyle = "banner" | "default" | "none";
+export type CaptureHoverTooltipDisplayMode = "native" | "popup";
+
+export interface CaptureHoverTooltipConfig {
+  enabled: boolean;
+  displayMode: CaptureHoverTooltipDisplayMode;
+  headerStyle: CaptureHoverTooltipHeaderStyle;
+  fields: string[];
+  skipEmpty: boolean;
+  emptyPlaceholder: string;
+  maxValueLength: number;
+  maxLines: number;
+  showAllProperties: boolean;
+}
+
+export interface CaptureHoverTooltipStatus {
+  config: CaptureHoverTooltipConfig;
+  configPath: string;
+  persisted: boolean;
+  bridgeSynced: boolean;
+  registered: boolean;
+  registerActionAvailable: boolean;
+  popupHostActive: boolean;
+  warning?: string | null;
+}
+
+export interface CaptureHoverTooltipSamplePart {
+  refdes: string;
+  value: string;
+  defaultHeader: string;
+  properties: Record<string, string>;
+}
+
+export interface CaptureHoverTooltipPropsResult {
+  scope: "page" | "design";
+  designName: string;
+  activePageName: string;
+  scannedParts: number;
+  propertyNames: string[];
+  samplePart: CaptureHoverTooltipSamplePart | null;
+}
+
+export interface CaptureHoverPartSnapshot {
+  objectId: string;
+  refdes: string;
+  value: string;
+  pageName: string;
+  defaultHeader: string;
+  hasOccurrence: boolean;
+  occurrenceCount?: number;
+  properties: Record<string, string>;
+  readOnlyProps: string[];
+}
+
+export interface CaptureHoverCardStatePayload {
+  part: CaptureHoverPartSnapshot | null;
+  config: CaptureHoverTooltipConfig;
+  pinned: boolean;
+  preview: boolean;
+}
+
+export interface CaptureHoverCardInteractionPayload {
+  pinned?: boolean;
+  editing?: boolean;
+}
+
+export interface CaptureHoverCardResizePayload {
+  height: number;
+  width?: number;
+}
+
+export interface CaptureHoverUpdatePropertyPayload {
+  objectId?: string;
+  refdes?: string;
+  pageName?: string;
+  propName: string;
+  propValue?: string;
+  delete?: boolean;
+}
+
+export interface CaptureHoverUpdatePropertyResult {
+  updated: boolean;
+  deleted: boolean;
+  propName: string;
+  propValue: string;
+  part: CaptureHoverPartSnapshot;
+}
+
 export interface SetWindowSizePayload {
   width: number;
   height?: number;
   animate?: boolean;
   durationMs?: number;
   backgroundHex?: string;
+}
+
+export interface SetWindowAppearancePayload {
+  style: string;
+  isDark: boolean;
+  radius?: string;
+  borderHex?: string;
+}
+
+export interface WindowAppearanceResult {
+  nativeShadow: boolean;
+  nativeCorners: boolean;
+  nativeBorder: boolean;
+  cornerRadiusPx: number;
 }
 
 export interface PackageInfo {
