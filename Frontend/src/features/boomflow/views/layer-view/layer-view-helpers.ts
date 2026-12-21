@@ -1,5 +1,6 @@
 import type {
   LayerViewConductiveLayer,
+  LayerViewContext,
   LayerViewProcessMatrix
 } from "@/features/boomflow/generated";
 import type { LayerViewPrefs } from "@/features/boomflow/stores/layer-view-store";
@@ -50,6 +51,45 @@ export const QUICK_COLOR_PRESETS: readonly QuickColorPresetItem[] = [
     defaultGndIndex: 34
   }
 ];
+
+export type OverlaySideScope = "top" | "bottom" | "both";
+
+/**
+ * Mirrors `boomflow_lv_active_side_scope` in `Cadence/allegro/tools/layer_view.il`
+ * so the UI accurately displays which side sticky overlays will target.
+ */
+export function resolveOverlaySideScope(context: LayerViewContext | null): OverlaySideScope {
+  if (!context || context.layers.length === 0) return "both";
+  const layers = context.layers;
+  const topLayer = layers[0];
+  const botLayer = layers.length > 1 ? layers[layers.length - 1] : null;
+  const isCondVis = (l: LayerViewConductiveLayer | null | undefined) =>
+    Boolean(l && (l.etch || l.pin || l.via));
+
+  const topVis = isCondVis(topLayer);
+  const botVis = isCondVis(botLayer);
+  if (topVis && !botVis) return "top";
+  if (botVis && !topVis) return "bottom";
+  if (topVis && botVis) return "both";
+
+  const anyInnerVis = layers.slice(1, -1).some((l) => isCondVis(l));
+  if (anyInnerVis) return "both";
+
+  const pm = context.processMatrix;
+  const topProc = Boolean(
+    pm?.silk.top || pm?.soldermask.top || pm?.pastemask.top || pm?.assembly.top || pm?.placeBound.top
+  );
+  const botProc = Boolean(
+    pm?.silk.bottom ||
+      pm?.soldermask.bottom ||
+      pm?.pastemask.bottom ||
+      pm?.assembly.bottom ||
+      pm?.placeBound.bottom
+  );
+  if (topProc && !botProc) return "top";
+  if (botProc && !topProc) return "bottom";
+  return "both";
+}
 
 export type ProcessRowKind = keyof LayerViewProcessMatrix;
 
@@ -214,37 +254,122 @@ export function resolveHotkeyLayerName(
   return "";
 }
 
+export type LayerShortcutReservedReason =
+  | "reserved_system"
+  | "reserved_ime"
+  | "reserved_edit"
+  | "reserved_webview";
+
 export type LayerShortcutCaptureResult =
   | { kind: "ignore" }
   | { kind: "cancel" }
   | { kind: "clear" }
-  | { kind: "error"; reason: "need_modifier" | "reserved" | "unsupported" }
+  | { kind: "error"; reason: LayerShortcutReservedReason | "unsupported"; shortcut?: string }
   | { kind: "ok"; shortcut: string };
 
-const CODE_TO_TOKEN: Record<string, { label: string; allowUnmodified?: boolean }> = {
-  NumpadAdd: { label: "Num+", allowUnmodified: true },
-  NumpadSubtract: { label: "Num-", allowUnmodified: true },
-  NumpadMultiply: { label: "Num*", allowUnmodified: true },
-  NumpadDivide: { label: "Num/", allowUnmodified: true },
-  NumpadDecimal: { label: "Num.", allowUnmodified: true },
-  PageUp: { label: "PageUp" },
-  PageDown: { label: "PageDown" },
-  Minus: { label: "-", allowUnmodified: true },
-  Equal: { label: "=", allowUnmodified: true },
-  BracketLeft: { label: "[" },
-  BracketRight: { label: "]" },
-  Semicolon: { label: ";" },
-  Quote: { label: "'" },
-  Comma: { label: "," },
-  Period: { label: "." },
-  Slash: { label: "/" },
-  Backquote: { label: "~", allowUnmodified: true },
-  Backslash: { label: "\\" }
+const RESERVED_CTRL_EDIT_KEYS = new Set([
+  "C",
+  "V",
+  "X",
+  "A",
+  "Z",
+  "Y",
+  "S",
+  "O",
+  "N",
+  "P",
+  "W",
+  "F"
+]);
+
+/**
+ * Mirrors `reserved_layer_shortcut_reason` in `Frontend/src-tauri/src/layer_view.rs`:
+ * hard-blocks Windows OS, Chinese IME, core editing, and BoomFlow/WebView2 shortcuts.
+ */
+export function getReservedLayerShortcutReason(
+  ctrl: boolean,
+  alt: boolean,
+  shift: boolean,
+  keyLabel: string
+): LayerShortcutReservedReason | null {
+  // 1. Windows OS / system-level
+  if (alt && !ctrl && !shift && keyLabel === "F4") return "reserved_system";
+  if (ctrl && !alt && !shift && keyLabel === "F4") return "reserved_system";
+  if (alt && keyLabel === "Tab") return "reserved_system";
+  if (alt && !ctrl && !shift && keyLabel === "Space") return "reserved_system";
+  if (ctrl && alt && keyLabel === "Delete") return "reserved_system";
+  if (shift && !ctrl && !alt && keyLabel === "F10") return "reserved_system";
+  if ((ctrl || alt) && keyLabel === "Esc") return "reserved_system";
+
+  // 2. Chinese IME / Input Method
+  if (ctrl && !alt && !shift && keyLabel === "Space") return "reserved_ime";
+  if (shift && !ctrl && !alt && keyLabel === "Space") return "reserved_ime";
+  if (ctrl && !alt && !shift && keyLabel === ".") return "reserved_ime";
+
+  // 3. Core cross-app editing & file shortcuts
+  if (ctrl && !alt && !shift && RESERVED_CTRL_EDIT_KEYS.has(keyLabel)) {
+    return "reserved_edit";
+  }
+  if (ctrl && shift && !alt && keyLabel === "Z") {
+    return "reserved_edit";
+  }
+
+  // 4. BoomFlow & WebView2 built-ins (search, reload, zoom, devtools)
+  if (ctrl && !alt && !shift && (keyLabel === "K" || keyLabel === "R" || keyLabel === "=" || keyLabel === "-" || keyLabel === "0")) {
+    return "reserved_webview";
+  }
+  if (ctrl && shift && !alt && (keyLabel === "R" || keyLabel === "I")) {
+    return "reserved_webview";
+  }
+  if (!ctrl && !alt && !shift && (keyLabel === "F5" || keyLabel === "F12")) {
+    return "reserved_webview";
+  }
+
+  return null;
+}
+
+const CODE_TO_TOKEN: Record<string, string> = {
+  NumpadAdd: "Num+",
+  NumpadSubtract: "Num-",
+  NumpadMultiply: "Num*",
+  NumpadDivide: "Num/",
+  NumpadDecimal: "Num.",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  Home: "Home",
+  End: "End",
+  Insert: "Insert",
+  Delete: "Delete",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  Space: "Space",
+  Tab: "Tab",
+  Minus: "-",
+  Equal: "=",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Backquote: "~",
+  Backslash: "\\"
 };
 
 export function keyboardEventToLayerShortcut(event: KeyboardEvent): LayerShortcutCaptureResult {
   const code = event.code || "";
   if (code === "Escape") {
+    if (event.ctrlKey || event.altKey) {
+      const escParts: string[] = [];
+      if (event.ctrlKey) escParts.push("Ctrl");
+      if (event.altKey) escParts.push("Alt");
+      if (event.shiftKey) escParts.push("Shift");
+      escParts.push("Esc");
+      return { kind: "error", reason: "reserved_system", shortcut: escParts.join("+") };
+    }
     return { kind: "cancel" };
   }
   if (code === "Backspace" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
@@ -263,38 +388,25 @@ export function keyboardEventToLayerShortcut(event: KeyboardEvent): LayerShortcu
     return { kind: "ignore" };
   }
   if (event.metaKey) {
-    return { kind: "error", reason: "reserved" };
+    return { kind: "error", reason: "reserved_system", shortcut: "Win" };
   }
 
   let keyLabel: string | null = null;
-  let allowUnmodified = false;
 
   if (/^Key[A-Z]$/.test(code)) {
     keyLabel = code.slice(3);
   } else if (/^Digit[0-9]$/.test(code)) {
     keyLabel = code.slice(5);
-    allowUnmodified = true;
   } else if (/^F([1-9]|1[0-2])$/.test(code)) {
     keyLabel = code;
-    allowUnmodified = true;
   } else if (/^Numpad[0-9]$/.test(code)) {
     keyLabel = `Num${code.slice(6)}`;
-    allowUnmodified = true;
   } else if (CODE_TO_TOKEN[code]) {
-    keyLabel = CODE_TO_TOKEN[code].label;
-    allowUnmodified = Boolean(CODE_TO_TOKEN[code].allowUnmodified);
+    keyLabel = CODE_TO_TOKEN[code];
   }
 
   if (!keyLabel) {
     return { kind: "error", reason: "unsupported" };
-  }
-
-  if (!allowUnmodified && !event.ctrlKey && !event.altKey) {
-    return { kind: "error", reason: "need_modifier" };
-  }
-
-  if (event.altKey && !event.ctrlKey && !event.shiftKey && keyLabel === "F4") {
-    return { kind: "error", reason: "reserved" };
   }
 
   const parts: string[] = [];
@@ -302,6 +414,17 @@ export function keyboardEventToLayerShortcut(event: KeyboardEvent): LayerShortcu
   if (event.altKey) parts.push("Alt");
   if (event.shiftKey) parts.push("Shift");
   parts.push(keyLabel);
+  const shortcut = parts.join("+");
 
-  return { kind: "ok", shortcut: parts.join("+") };
+  const reservedReason = getReservedLayerShortcutReason(
+    event.ctrlKey,
+    event.altKey,
+    event.shiftKey,
+    keyLabel
+  );
+  if (reservedReason) {
+    return { kind: "error", reason: reservedReason, shortcut };
+  }
+
+  return { kind: "ok", shortcut };
 }

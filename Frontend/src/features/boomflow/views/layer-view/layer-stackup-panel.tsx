@@ -17,7 +17,7 @@ import type {
 import type { LayerViewPrefs } from "@/features/boomflow/stores/layer-view-store";
 import { cn } from "@/lib/utils";
 
-import { getLayerHotkeyBadge } from "./layer-view-helpers";
+import { getLayerHotkeyBadge, resolveOverlaySideScope } from "./layer-view-helpers";
 
 interface LayerStackupPanelProps {
   context: LayerViewContext | null;
@@ -96,18 +96,82 @@ export function LayerStackupPanel({
     onToggleLayers([path], layer[col] ? "off" : "on", `${layer.name} ${col.toUpperCase()}`);
   };
 
+  const overlayScope = resolveOverlaySideScope(context);
+  const overlayScopeHint =
+    layers.length === 0
+      ? t("overlays.hint")
+      : overlayScope === "top"
+        ? t("overlays.hintTop")
+        : overlayScope === "bottom"
+          ? t("overlays.hintBottom")
+          : t("overlays.hintBoth");
+
+  const sideAwareTooltip = (label: string, active: boolean) => {
+    if (active) {
+      return t("overlays.tooltipOff", { label });
+    }
+    const scopeText =
+      overlayScope === "top"
+        ? t("overlays.scopeTop")
+        : overlayScope === "bottom"
+          ? t("overlays.scopeBottom")
+          : t("overlays.scopeBoth");
+    return t("overlays.tooltipOnScoped", { scope: scopeText, label });
+  };
+
   const overlayItems: {
     key: "silk" | "mask" | "place" | "keepout" | "drc" | "outline";
     action: string;
     label: string;
+    title: string;
     active: boolean;
   }[] = [
-    { key: "silk", action: "overlay:silk", label: t("overlays.silk"), active: Boolean(overlays?.silk) },
-    { key: "mask", action: "overlay:mask", label: t("overlays.mask"), active: Boolean(overlays?.mask) },
-    { key: "place", action: "overlay:place", label: t("overlays.place"), active: Boolean(overlays?.place) },
-    { key: "keepout", action: "overlay:keepout", label: t("overlays.keepout"), active: Boolean(overlays?.keepout) },
-    { key: "drc", action: "overlay:drc", label: t("overlays.drc"), active: Boolean(overlays?.drc) },
-    { key: "outline", action: "overlay:outline", label: t("overlays.outline"), active: Boolean(overlays?.outline) }
+    {
+      key: "silk",
+      action: "overlay:silk",
+      label: t("overlays.silk"),
+      title: sideAwareTooltip(t("overlays.silk"), Boolean(overlays?.silk)),
+      active: Boolean(overlays?.silk)
+    },
+    {
+      key: "mask",
+      action: "overlay:mask",
+      label: t("overlays.mask"),
+      title: sideAwareTooltip(t("overlays.mask"), Boolean(overlays?.mask)),
+      active: Boolean(overlays?.mask)
+    },
+    {
+      key: "place",
+      action: "overlay:place",
+      label: t("overlays.place"),
+      title: sideAwareTooltip(t("overlays.place"), Boolean(overlays?.place)),
+      active: Boolean(overlays?.place)
+    },
+    {
+      key: "keepout",
+      action: "overlay:keepout",
+      label: t("overlays.keepout"),
+      title: sideAwareTooltip(t("overlays.keepout"), Boolean(overlays?.keepout)),
+      active: Boolean(overlays?.keepout)
+    },
+    {
+      key: "drc",
+      action: "overlay:drc",
+      label: t("overlays.drc"),
+      title: overlays?.drc
+        ? t("overlays.tooltipOff", { label: t("overlays.drc") })
+        : t("overlays.tooltipOnCurrent", { label: t("overlays.drc") }),
+      active: Boolean(overlays?.drc)
+    },
+    {
+      key: "outline",
+      action: "overlay:outline",
+      label: t("overlays.outline"),
+      title: overlays?.outline
+        ? t("overlays.tooltipOff", { label: t("overlays.outline") })
+        : t("overlays.tooltipOnSimple", { label: t("overlays.outline") }),
+      active: Boolean(overlays?.outline)
+    }
   ];
 
   const colAllState = (col: SwatchCol) => {
@@ -361,7 +425,7 @@ export function LayerStackupPanel({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px] text-muted-foreground">
               <span>{t("overlays.title")}</span>
-              <span>{t("overlays.hint")}</span>
+              <span>{overlayScopeHint}</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {overlayItems.map((ov) => (
@@ -372,6 +436,7 @@ export function LayerStackupPanel({
                   variant={ov.active ? "secondary" : "outline"}
                   disabled={disabled}
                   onClick={() => onExecuteAction(ov.action, false)}
+                  title={ov.title}
                   className={cn(ov.active && "ring-1 ring-primary/40")}
                 >
                   <span

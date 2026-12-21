@@ -124,6 +124,7 @@ fn export_bindings() {
     export_type::<layer_view::LayerViewQuickArtworkResult>(&out_dir, &mut names);
     export_type::<layer_view::LayerViewHotkeyBindingInput>(&out_dir, &mut names);
     export_type::<layer_view::LayerViewHotkeyConfigPayload>(&out_dir, &mut names);
+    export_type::<layer_view::LayerViewEnvConflict>(&out_dir, &mut names);
     export_type::<layer_view::LayerViewHotkeyStatus>(&out_dir, &mut names);
     export_type::<layer_view::LayerViewHotkeyAppliedEvent>(&out_dir, &mut names);
 

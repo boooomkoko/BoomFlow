@@ -182,6 +182,17 @@ export function useLayerViewHotkeyHost(isOnLayerViewTool: boolean): void {
     };
   }, [bridgeAvailable, setContext]);
 
+  // Subscribe to async Allegro env profile status refreshes (live env conflict hints)
+  useEffect(() => {
+    if (!bridgeAvailable) return;
+    const dispose = boomflowApi.onLayerViewHotkeyStatus((status) => {
+      setHotkeyStatus(status);
+    });
+    return () => {
+      dispose();
+    };
+  }, [bridgeAvailable, setHotkeyStatus]);
+
   const scopeAllows = prefs.hotkeyScope === "global" || isOnLayerViewTool;
   const shouldEnable = bridgeAvailable && prefs.hotkeyEnabled && scopeAllows && allegroReady;
   const hookPaused = Boolean(recordingAction) || (windowFocused && inputFocused);

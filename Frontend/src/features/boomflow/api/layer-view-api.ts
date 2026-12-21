@@ -63,5 +63,9 @@ export const layerViewApi = {
   onLayerViewApplied: bindSubscriptionMethod<LayerViewHotkeyAppliedEvent>(
     "onLayerViewApplied",
     "allegro-layer:applied"
+  ),
+  onLayerViewHotkeyStatus: bindSubscriptionMethod<LayerViewHotkeyStatus>(
+    "onLayerViewHotkeyStatus",
+    "allegro-layer:status"
   )
 };

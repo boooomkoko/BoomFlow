@@ -69,6 +69,16 @@
   "overlays": {
     "title": "Sticky Overlays",
     "hint": "Click to overlay ON / OFF",
+    "hintTop": "Follows Top · ON / OFF",
+    "hintBottom": "Follows Bottom · ON / OFF",
+    "hintBoth": "Both sides · ON / OFF",
+    "scopeTop": "Top",
+    "scopeBottom": "Bottom",
+    "scopeBoth": "Top & Bottom",
+    "tooltipOnScoped": "Overlay {{scope}} {{label}}",
+    "tooltipOnCurrent": "Overlay {{label}} for visible layers",
+    "tooltipOnSimple": "Show {{label}}",
+    "tooltipOff": "Hide {{label}}",
     "silk": "Silk",
     "mask": "Mask",
     "place": "Place",
@@ -167,7 +177,7 @@
     "bindingsTitle": "Key Bindings",
     "resetDefaults": "Reset Defaults",
     "resetToast": "Restored default layer hotkeys",
-    "recordingPrompt": "Press a shortcut key (~, 0-9, -/=, Numpad, F1-F12, or Ctrl/Alt combo). Esc cancels, Backspace clears.",
+    "recordingPrompt": "Press any single key or combo (letters, digits, symbols, arrows/nav, Numpad, F1-F12, or Ctrl/Alt/Shift combos). Esc cancels, Backspace clears.",
     "plusTenHint": "Alt+1-9 / Ctrl+1-9 = L10-L18 (respects env ~1-9)",
     "plusTenHintAltSafe": "Alt+Shift+1-9 = L10-L18 (zero conflict with Ctrl+1-9)",
     "plusTenHintNumpad": "Alt+Num1-9 / Ctrl+Num1-9 = L10-L18 (top row untouched)",
@@ -175,10 +185,14 @@
     "unbound": "Unbound",
     "clearKey": "Clear binding",
     "recordError": {
-      "need_modifier": "Letter/symbol keys require Ctrl or Alt (~, 0-9, -/=, Numpad, and F1-F12 can be bound directly)",
-      "reserved": "This shortcut is reserved by Windows",
-      "unsupported": "Unsupported key; try Numpad, F1-F12, or a Ctrl/Alt combination"
+      "reserved_system": "{{shortcut}} is reserved by Windows and cannot be bound",
+      "reserved_ime": "{{shortcut}} conflicts with IME shortcuts (mode / width / punctuation) and is blocked",
+      "reserved_edit": "{{shortcut}} is reserved for core edit/file shortcuts (copy/paste/undo/save) and is blocked",
+      "reserved_webview": "{{shortcut}} is reserved by BoomFlow / WebView (search/reload/zoom/devtools) and is blocked",
+      "unsupported": "Unsupported key; try another key or modifier combo"
     },
+    "envConflictToast": "Bound {{shortcut}}, which overlaps Allegro env \"{{detail}}\" (fires when idle; yields while routing/typing)",
+    "envConflictTooltip": "Overlaps Allegro env \"{{detail}}\": triggers when idle and yields during routing/commands; pick another key or use Alt Safe for zero overlap",
     "groups": {
       "layers": "Direct Layer Jump",
       "actions": "Step & Quick Actions",

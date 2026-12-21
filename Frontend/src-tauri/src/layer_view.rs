@@ -29,6 +29,7 @@ use crate::{
 };
 
 pub const LAYER_VIEW_APPLIED_EVENT: &str = "allegro-layer:applied";
+pub const LAYER_VIEW_STATUS_EVENT: &str = "allegro-layer:status";
 const SKILL_TOOL_NAME: &str = "layer_view";
 const QUICK_EXPORT_SKILL_TOOL: &str = "quick_export";
 
@@ -244,6 +245,17 @@ fn default_true() -> bool {
     true
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct LayerViewEnvConflict {
+    pub action: String,
+    pub shortcut: String,
+    pub allegro_key: String,
+    pub allegro_kind: String,
+    pub allegro_cmd: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -253,6 +265,8 @@ pub struct LayerViewHotkeyStatus {
     pub only_allegro_or_boomflow: bool,
     pub bound_count: usize,
     pub warning: Option<String>,
+    #[serde(default)]
+    pub env_conflicts: Vec<LayerViewEnvConflict>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -561,6 +575,13 @@ pub enum FunckeyCmdKind {
     InstantNonInteractive,
 }
 
+#[derive(Debug, Clone)]
+pub struct AllegroEnvShortcutInfo {
+    pub allegro_key: String,
+    pub allegro_kind: &'static str,
+    pub allegro_cmd: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AllegroEnvProfile {
     pub loaded: bool,
@@ -568,6 +589,7 @@ pub struct AllegroEnvProfile {
     pub multi_char_funckeys: HashMap<String, FunckeyCmdKind>,
     pub multi_char_funckey_prefixes: HashSet<String>,
     pub ctrl_bound_vks: HashSet<u32>,
+    pub env_bindings: HashMap<(u8, u32), AllegroEnvShortcutInfo>,
     pub has_minus_funckey: bool,
     pub has_plus_funckey: bool,
 }
@@ -595,6 +617,7 @@ struct LayerHookSharedConfig {
     env_profile: AllegroEnvProfile,
     typing_state: AllegroTypingState,
     bindings: Vec<ActiveLayerBinding>,
+    last_warning: Option<String>,
     held_vks: HashSet<u32>,
     last_trigger: Option<(String, Instant)>,
 }
@@ -655,7 +678,7 @@ pub fn is_valid_layer_action(raw: &str) -> bool {
     false
 }
 
-fn vk_from_layer_key_token(raw: &str) -> Option<(u32, &'static str, bool, Option<u8>)> {
+fn vk_from_layer_key_token(raw: &str) -> Option<(u32, &'static str, Option<u8>)> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -668,62 +691,151 @@ fn vk_from_layer_key_token(raw: &str) -> Option<(u32, &'static str, bool, Option
                 "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P",
                 "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
             ];
-            return Some((b as u32, LETTERS[(b - b'A') as usize], false, None));
+            return Some((b as u32, LETTERS[(b - b'A') as usize], None));
         }
         if b.is_ascii_digit() {
             const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
             let d = b - b'0';
-            return Some((b as u32, DIGITS[d as usize], true, Some(d)));
+            return Some((b as u32, DIGITS[d as usize], Some(d)));
         }
     }
 
     match upper.as_str() {
-        "F1" => Some((0x70, "F1", true, None)),
-        "F2" => Some((0x71, "F2", true, None)),
-        "F3" => Some((0x72, "F3", true, None)),
-        "F4" => Some((0x73, "F4", true, None)),
-        "F5" => Some((0x74, "F5", true, None)),
-        "F6" => Some((0x75, "F6", true, None)),
-        "F7" => Some((0x76, "F7", true, None)),
-        "F8" => Some((0x77, "F8", true, None)),
-        "F9" => Some((0x78, "F9", true, None)),
-        "F10" => Some((0x79, "F10", true, None)),
-        "F11" => Some((0x7A, "F11", true, None)),
-        "F12" => Some((0x7B, "F12", true, None)),
-        // Pure Numpad keys are allowed without modifiers for ergonomic layer switching.
-        "NUM0" | "NUMPAD0" => Some((0x60, "Num0", true, Some(0))),
-        "NUM1" | "NUMPAD1" => Some((0x61, "Num1", true, Some(1))),
-        "NUM2" | "NUMPAD2" => Some((0x62, "Num2", true, Some(2))),
-        "NUM3" | "NUMPAD3" => Some((0x63, "Num3", true, Some(3))),
-        "NUM4" | "NUMPAD4" => Some((0x64, "Num4", true, Some(4))),
-        "NUM5" | "NUMPAD5" => Some((0x65, "Num5", true, Some(5))),
-        "NUM6" | "NUMPAD6" => Some((0x66, "Num6", true, Some(6))),
-        "NUM7" | "NUMPAD7" => Some((0x67, "Num7", true, Some(7))),
-        "NUM8" | "NUMPAD8" => Some((0x68, "Num8", true, Some(8))),
-        "NUM9" | "NUMPAD9" => Some((0x69, "Num9", true, Some(9))),
-        "NUM+" | "NUMADD" | "NUMPADADD" => Some((0x6B, "Num+", true, None)),
-        "NUM-" | "NUMSUB" | "NUMSUBTRACT" | "NUMPADSUBTRACT" => Some((0x6D, "Num-", true, None)),
-        "NUM*" | "NUMMUL" | "NUMPADMULTIPLY" => Some((0x6A, "Num*", true, None)),
-        "NUM/" | "NUMDIV" | "NUMPADDIVIDE" => Some((0x6F, "Num/", true, None)),
-        "NUM." | "NUMDECIMAL" | "NUMPADDECIMAL" => Some((0x6E, "Num.", true, None)),
-        "PAGEUP" | "PGUP" => Some((0x21, "PageUp", false, None)),
-        "PAGEDOWN" | "PGDN" => Some((0x22, "PageDown", false, None)),
-        "-" | "MINUS" => Some((0xBD, "-", true, None)),
-        "=" | "EQUAL" | "PLUS" => Some((0xBB, "=", true, None)),
-        "[" | "BRACKETLEFT" => Some((0xDB, "[", false, None)),
-        "]" | "BRACKETRIGHT" => Some((0xDD, "]", false, None)),
-        ";" | "SEMICOLON" => Some((0xBA, ";", false, None)),
-        "'" | "QUOTE" => Some((0xDE, "'", false, None)),
-        "," | "COMMA" => Some((0xBC, ",", false, None)),
-        "." | "PERIOD" => Some((0xBE, ".", false, None)),
-        "/" | "SLASH" => Some((0xBF, "/", false, None)),
-        "`" | "~" | "BACKQUOTE" | "TILDE" => Some((0xC0, "~", true, None)),
-        "\\" | "BACKSLASH" => Some((0xDC, "\\", false, None)),
+        "F1" => Some((0x70, "F1", None)),
+        "F2" => Some((0x71, "F2", None)),
+        "F3" => Some((0x72, "F3", None)),
+        "F4" => Some((0x73, "F4", None)),
+        "F5" => Some((0x74, "F5", None)),
+        "F6" => Some((0x75, "F6", None)),
+        "F7" => Some((0x76, "F7", None)),
+        "F8" => Some((0x77, "F8", None)),
+        "F9" => Some((0x78, "F9", None)),
+        "F10" => Some((0x79, "F10", None)),
+        "F11" => Some((0x7A, "F11", None)),
+        "F12" => Some((0x7B, "F12", None)),
+        "NUM0" | "NUMPAD0" => Some((0x60, "Num0", Some(0))),
+        "NUM1" | "NUMPAD1" => Some((0x61, "Num1", Some(1))),
+        "NUM2" | "NUMPAD2" => Some((0x62, "Num2", Some(2))),
+        "NUM3" | "NUMPAD3" => Some((0x63, "Num3", Some(3))),
+        "NUM4" | "NUMPAD4" => Some((0x64, "Num4", Some(4))),
+        "NUM5" | "NUMPAD5" => Some((0x65, "Num5", Some(5))),
+        "NUM6" | "NUMPAD6" => Some((0x66, "Num6", Some(6))),
+        "NUM7" | "NUMPAD7" => Some((0x67, "Num7", Some(7))),
+        "NUM8" | "NUMPAD8" => Some((0x68, "Num8", Some(8))),
+        "NUM9" | "NUMPAD9" => Some((0x69, "Num9", Some(9))),
+        "NUM+" | "NUMADD" | "NUMPADADD" => Some((0x6B, "Num+", None)),
+        "NUM-" | "NUMSUB" | "NUMSUBTRACT" | "NUMPADSUBTRACT" => Some((0x6D, "Num-", None)),
+        "NUM*" | "NUMMUL" | "NUMPADMULTIPLY" => Some((0x6A, "Num*", None)),
+        "NUM/" | "NUMDIV" | "NUMPADDIVIDE" => Some((0x6F, "Num/", None)),
+        "NUM." | "NUMDECIMAL" | "NUMPADDECIMAL" => Some((0x6E, "Num.", None)),
+        "PAGEUP" | "PGUP" => Some((0x21, "PageUp", None)),
+        "PAGEDOWN" | "PGDN" => Some((0x22, "PageDown", None)),
+        "HOME" => Some((0x24, "Home", None)),
+        "END" => Some((0x23, "End", None)),
+        "INSERT" | "INS" => Some((0x2D, "Insert", None)),
+        "DELETE" | "DEL" => Some((0x2E, "Delete", None)),
+        "UP" | "ARROWUP" => Some((0x26, "Up", None)),
+        "DOWN" | "ARROWDOWN" => Some((0x28, "Down", None)),
+        "LEFT" | "ARROWLEFT" => Some((0x25, "Left", None)),
+        "RIGHT" | "ARROWRIGHT" => Some((0x27, "Right", None)),
+        "SPACE" => Some((0x20, "Space", None)),
+        "TAB" => Some((0x09, "Tab", None)),
+        "-" | "MINUS" => Some((0xBD, "-", None)),
+        "=" | "EQUAL" | "PLUS" => Some((0xBB, "=", None)),
+        "[" | "BRACKETLEFT" => Some((0xDB, "[", None)),
+        "]" | "BRACKETRIGHT" => Some((0xDD, "]", None)),
+        ";" | "SEMICOLON" => Some((0xBA, ";", None)),
+        "'" | "QUOTE" => Some((0xDE, "'", None)),
+        "," | "COMMA" => Some((0xBC, ",", None)),
+        "." | "PERIOD" => Some((0xBE, ".", None)),
+        "/" | "SLASH" => Some((0xBF, "/", None)),
+        "`" | "~" | "BACKQUOTE" | "TILDE" => Some((0xC0, "~", None)),
+        "\\" | "BACKSLASH" => Some((0xDC, "\\", None)),
         _ => None,
     }
 }
 
-/// Parses and validates a layer-view shortcut such as `"Num1"`, `"Num+"`, `"Ctrl+Num1"`, `"Alt+Q"`, `"F8"`.
+/// Returns a rejection reason if `(modifiers, vk)` is a hard-reserved Windows OS, Chinese IME,
+/// core editing, or BoomFlow/WebView2 shortcut that easily triggers unwanted behavior.
+pub fn reserved_layer_shortcut_reason(modifiers: u8, vk: u32) -> Option<&'static str> {
+    let has_ctrl = (modifiers & MOD_CTRL) != 0;
+    let has_alt = (modifiers & MOD_ALT) != 0;
+    let has_shift = (modifiers & MOD_SHIFT) != 0;
+
+    // 1. Windows OS / system-level reserved shortcuts
+    if has_alt && !has_ctrl && !has_shift && vk == 0x73 {
+        return Some("Alt+F4 is reserved by Windows.");
+    }
+    if has_ctrl && !has_alt && !has_shift && vk == 0x73 {
+        return Some("Ctrl+F4 is reserved by Windows.");
+    }
+    if has_alt && vk == 0x09 {
+        return Some("Alt+Tab is reserved by Windows.");
+    }
+    if has_alt && !has_ctrl && !has_shift && vk == 0x20 {
+        return Some("Alt+Space is reserved by Windows.");
+    }
+    if has_ctrl && has_alt && vk == 0x2E {
+        return Some("Ctrl+Alt+Delete is reserved by Windows.");
+    }
+    if has_shift && !has_ctrl && !has_alt && vk == 0x79 {
+        return Some("Shift+F10 is reserved by Windows.");
+    }
+    if (has_ctrl || has_alt) && vk == 0x1B {
+        return Some("Ctrl/Alt+Esc is reserved by Windows.");
+    }
+
+    // 2. Chinese IME / Input Method global hotkeys
+    if has_ctrl && !has_alt && !has_shift && vk == 0x20 {
+        return Some("Ctrl+Space is reserved by the input method (IME).");
+    }
+    if has_shift && !has_ctrl && !has_alt && vk == 0x20 {
+        return Some("Shift+Space is reserved by the input method (full/half-width toggle).");
+    }
+    if has_ctrl && !has_alt && !has_shift && vk == 0xBE {
+        return Some("Ctrl+. is reserved by the input method / Windows emoji panel.");
+    }
+
+    // 3. Core cross-app editing, BoomFlow & WebView2 shortcuts
+    if has_ctrl && !has_alt && !has_shift {
+        match vk {
+            0x43 | 0x56 | 0x58 | 0x41 => {
+                return Some("Ctrl+C/V/X/A is reserved for clipboard and selection.");
+            }
+            0x5A | 0x59 => {
+                return Some("Ctrl+Z/Y is reserved for undo/redo.");
+            }
+            0x53 | 0x4F | 0x4E | 0x50 | 0x57 | 0x46 => {
+                return Some("Ctrl+S/O/N/P/W/F is reserved for standard file/search actions.");
+            }
+            0x4B => {
+                return Some("Ctrl+K is reserved by BoomFlow command search.");
+            }
+            0x52 => {
+                return Some("Ctrl+R is reserved for page reload.");
+            }
+            0xBB | 0xBD | 0x30 => {
+                return Some("Ctrl+=/-/0 is reserved for window zoom.");
+            }
+            _ => {}
+        }
+    }
+    if has_ctrl && has_shift && !has_alt {
+        match vk {
+            0x5A => return Some("Ctrl+Shift+Z is reserved for redo."),
+            0x52 => return Some("Ctrl+Shift+R is reserved for hard page reload."),
+            0x49 => return Some("Ctrl+Shift+I is reserved for developer tools."),
+            _ => {}
+        }
+    }
+    if modifiers == 0 && matches!(vk, 0x74 | 0x7B) {
+        return Some("F5/F12 is reserved for WebView refresh/developer tools.");
+    }
+
+    None
+}
+
+/// Parses and validates a layer-view shortcut such as `"Num1"`, `","`, `"Q"`, `"Alt+Q"`, `"F8"`.
 pub fn parse_layer_shortcut(raw: &str) -> Result<ParsedLayerShortcut, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -737,7 +849,7 @@ pub fn parse_layer_shortcut(raw: &str) -> Result<ParsedLayerShortcut, String> {
         .replace("num+", "NumAdd");
 
     let mut modifiers = 0u8;
-    let mut main_key: Option<(u32, &'static str, bool, Option<u8>)> = None;
+    let mut main_key: Option<(u32, &'static str, Option<u8>)> = None;
 
     for token in normalized
         .split('+')
@@ -751,6 +863,9 @@ pub fn parse_layer_shortcut(raw: &str) -> Result<ParsedLayerShortcut, String> {
             "win" | "meta" | "super" | "cmd" => {
                 return Err("Windows/Meta key shortcuts are not supported.".into());
             }
+            "esc" | "escape" => {
+                return Err("Esc shortcuts are reserved.".into());
+            }
             _ => {
                 if main_key.is_some() {
                     return Err(format!("Shortcut contains multiple primary keys: {trimmed}"));
@@ -762,17 +877,11 @@ pub fn parse_layer_shortcut(raw: &str) -> Result<ParsedLayerShortcut, String> {
         }
     }
 
-    let (vk, key_label, allow_unmodified, is_numpad_digit) =
+    let (vk, key_label, is_numpad_digit) =
         main_key.ok_or_else(|| "Shortcut must include a primary key.".to_string())?;
 
-    if !allow_unmodified && (modifiers & (MOD_CTRL | MOD_ALT)) == 0 {
-        return Err(
-            "Letter/symbol keys require Ctrl or Alt (0-9, -, =, Numpad, and F1-F12 can be bound directly).".into(),
-        );
-    }
-
-    if modifiers == MOD_ALT && vk == 0x73 {
-        return Err("Alt+F4 is reserved by Windows.".into());
+    if let Some(reason) = reserved_layer_shortcut_reason(modifiers, vk) {
+        return Err(reason.into());
     }
 
     let mut parts: Vec<&str> = Vec::with_capacity(4);
@@ -852,10 +961,12 @@ pub fn is_allegro_command_bar_title(title: &str) -> bool {
     lower == "commandbar" || lower == "command"
 }
 
-/// Returns true for unmodified virtual keys that produce printable characters in Allegro commands,
-/// coordinates, trace-width aliases, or silkscreen text.
+/// Returns true for unmodified/Shift-only virtual keys that produce printable characters in Allegro
+/// commands, funckeys, coordinates, trace-width aliases, or silkscreen text.
 pub fn is_printable_bare_vk(vk: u32) -> bool {
-    (0x30..=0x39).contains(&vk)
+    vk == 0x20
+        || (0x30..=0x39).contains(&vk)
+        || (0x41..=0x5A).contains(&vk)
         || (0x60..=0x6F).contains(&vk)
         || matches!(vk, 0xBA..=0xC0 | 0xDB..=0xDF)
 }
@@ -1039,6 +1150,167 @@ fn parse_allegro_ctrl_tilde_vk(key: &str) -> Option<u32> {
     }
 }
 
+/// Maps an immediate-firing Allegro `env` `funckey` or special-key `alias` notation into a
+/// Windows `(modifiers, vk)` pair for live conflict detection. Plain alphanumeric `alias`
+/// tokens (e.g. `1`, `5`, `g5`, `x`) require Enter in Allegro and therefore return `None`.
+pub fn parse_allegro_env_key_combo(key: &str, is_funckey: bool) -> Option<(u8, u32)> {
+    if key.is_empty() {
+        return None;
+    }
+
+    // 1. Ctrl prefix (`~1`, `~a`, `~A`, `~Sa`, `~SZ`)
+    if let Some(rest) = key.strip_prefix('~') {
+        let chars: Vec<char> = rest.chars().collect();
+        match chars.as_slice() {
+            [ch] if ch.is_ascii_digit() => return Some((MOD_CTRL, *ch as u32)),
+            [ch] if ch.is_ascii_alphabetic() => {
+                return Some((MOD_CTRL, ch.to_ascii_uppercase() as u32));
+            }
+            [s, ch] if matches!(s, 's' | 'S') && ch.is_ascii_alphabetic() => {
+                return Some((MOD_CTRL | MOD_SHIFT, ch.to_ascii_uppercase() as u32));
+            }
+            _ => return None,
+        }
+    }
+
+    // 2. Named special / function / nav keys with optional C/A/S modifier prefixes
+    //    (e.g. `F1`, `SF2`, `CF5`, `CSF5`, `Pgup`, `SUp`, `Del`, `tab`, `\t`, `S\t`, `C\t`, `CS\t`)
+    if let Some((mods, base)) = split_allegro_special_key(key) {
+        let vk = match base {
+            "f1" => Some(0x70),
+            "f2" => Some(0x71),
+            "f3" => Some(0x72),
+            "f4" => Some(0x73),
+            "f5" => Some(0x74),
+            "f6" => Some(0x75),
+            "f7" => Some(0x76),
+            "f8" => Some(0x77),
+            "f9" => Some(0x78),
+            "f10" => Some(0x79),
+            "f11" => Some(0x7A),
+            "f12" => Some(0x7B),
+            "up" => Some(0x26),
+            "down" => Some(0x28),
+            "left" => Some(0x25),
+            "right" => Some(0x27),
+            "pgup" => Some(0x21),
+            "pgdown" => Some(0x22),
+            "home" => Some(0x24),
+            "end" => Some(0x23),
+            "insert" | "ins" => Some(0x2D),
+            "del" | "delete" => Some(0x2E),
+            "tab" | "\t" => Some(0x09),
+            "space" => Some(0x20),
+            _ => None,
+        };
+        if let Some(vk) = vk {
+            return Some((mods, vk));
+        }
+    }
+
+    // 3. Single printable character (only immediate for `funckey`, never command-line `alias`)
+    if !is_funckey {
+        return None;
+    }
+    let mut chars = key.chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    match ch {
+        ' ' => Some((0, 0x20)),
+        '\t' => Some((0, 0x09)),
+        'a'..='z' => Some((0, ch.to_ascii_uppercase() as u32)),
+        'A'..='Z' => Some((MOD_SHIFT, ch as u32)),
+        '0'..='9' => Some((0, ch as u32)),
+        '-' => Some((0, 0xBD)),
+        '_' => Some((MOD_SHIFT, 0xBD)),
+        '=' => Some((0, 0xBB)),
+        '+' => Some((MOD_SHIFT, 0xBB)),
+        '[' => Some((0, 0xDB)),
+        '{' => Some((MOD_SHIFT, 0xDB)),
+        ']' => Some((0, 0xDD)),
+        '}' => Some((MOD_SHIFT, 0xDD)),
+        ';' => Some((0, 0xBA)),
+        ':' => Some((MOD_SHIFT, 0xBA)),
+        '\'' => Some((0, 0xDE)),
+        '"' => Some((MOD_SHIFT, 0xDE)),
+        ',' => Some((0, 0xBC)),
+        '<' => Some((MOD_SHIFT, 0xBC)),
+        '.' => Some((0, 0xBE)),
+        '>' => Some((MOD_SHIFT, 0xBE)),
+        '/' => Some((0, 0xBF)),
+        '?' => Some((MOD_SHIFT, 0xBF)),
+        '`' => Some((0, 0xC0)),
+        '\\' => Some((0, 0xDC)),
+        '|' => Some((MOD_SHIFT, 0xDC)),
+        _ => None,
+    }
+}
+
+fn split_allegro_special_key(key: &str) -> Option<(u8, &str)> {
+    const BASES: &[&str] = &[
+        "f12", "f11", "f10", "f9", "f8", "f7", "f6", "f5", "f4", "f3", "f2", "f1", "pgdown",
+        "pgup", "insert", "delete", "right", "space", "down", "left", "home", "ins", "del",
+        "end", "tab", "up", "\t",
+    ];
+    let lower = key.to_ascii_lowercase();
+    for &base in BASES {
+        if let Some(prefix) = lower.strip_suffix(base) {
+            let mut mods = 0u8;
+            let mut valid = true;
+            for ch in prefix.chars() {
+                match ch {
+                    'c' => mods |= MOD_CTRL,
+                    'a' => mods |= MOD_ALT,
+                    's' => mods |= MOD_SHIFT,
+                    _ => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if valid {
+                return Some((mods, base));
+            }
+        }
+    }
+    None
+}
+
+fn format_allegro_env_key_display(key: &str) -> String {
+    match key {
+        " " => "Space".to_string(),
+        "\t" => "Tab".to_string(),
+        "S\t" => "Shift+Tab".to_string(),
+        "C\t" => "Ctrl+Tab".to_string(),
+        "CS\t" => "Ctrl+Shift+Tab".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn collect_env_conflicts(
+    bindings: &[ActiveLayerBinding],
+    profile: &AllegroEnvProfile,
+) -> Vec<LayerViewEnvConflict> {
+    if !profile.loaded {
+        return Vec::new();
+    }
+    let mut conflicts = Vec::new();
+    for b in bindings {
+        if let Some(info) = profile.env_bindings.get(&(b.parsed.modifiers, b.parsed.vk)) {
+            conflicts.push(LayerViewEnvConflict {
+                action: b.action.clone(),
+                shortcut: b.parsed.canonical.clone(),
+                allegro_key: info.allegro_key.clone(),
+                allegro_kind: info.allegro_kind.to_string(),
+                allegro_cmd: info.allegro_cmd.clone(),
+            });
+        }
+    }
+    conflicts
+}
+
 pub fn parse_allegro_env_profile_value(val: &Value) -> (u32, AllegroEnvProfile) {
     let layer_count = val
         .get("layerCount")
@@ -1057,6 +1329,24 @@ pub fn parse_allegro_env_profile_value(val: &Value) -> (u32, AllegroEnvProfile) 
             let cmd = item.get("cmd").and_then(Value::as_str).unwrap_or("");
             if key.is_empty() {
                 continue;
+            }
+            if let Some(combo) = parse_allegro_env_key_combo(key, true) {
+                let trimmed_cmd = cmd.trim();
+                let is_builtin_tab_cmd = matches!(
+                    trimmed_cmd.to_ascii_lowercase().as_str(),
+                    "tab" | "stab" | "ctab" | "sctab"
+                );
+                let should_insert = !is_builtin_tab_cmd || !profile.env_bindings.contains_key(&combo);
+                if should_insert {
+                    profile.env_bindings.insert(
+                        combo,
+                        AllegroEnvShortcutInfo {
+                            allegro_key: format_allegro_env_key_display(key),
+                            allegro_kind: "funckey",
+                            allegro_cmd: trimmed_cmd.to_string(),
+                        },
+                    );
+                }
             }
             if key == "-" {
                 profile.has_minus_funckey = true;
@@ -1089,6 +1379,24 @@ pub fn parse_allegro_env_profile_value(val: &Value) -> (u32, AllegroEnvProfile) 
         }
     }
 
+    if let Some(alias_items) = val.get("aliasItems").and_then(Value::as_array) {
+        for item in alias_items {
+            let Some(key) = item.get("key").and_then(Value::as_str) else {
+                continue;
+            };
+            let cmd = item.get("cmd").and_then(Value::as_str).unwrap_or("");
+            if let Some(combo) = parse_allegro_env_key_combo(key, false) {
+                profile.env_bindings.entry(combo).or_insert_with(|| {
+                    AllegroEnvShortcutInfo {
+                        allegro_key: format_allegro_env_key_display(key),
+                        allegro_kind: "alias",
+                        allegro_cmd: cmd.trim().to_string(),
+                    }
+                });
+            }
+        }
+    }
+
     if let Some(aliases) = val.get("aliases").and_then(Value::as_array) {
         for item in aliases {
             let Some(key) = item.as_str() else {
@@ -1096,6 +1404,15 @@ pub fn parse_allegro_env_profile_value(val: &Value) -> (u32, AllegroEnvProfile) 
             };
             if let Some(ctrl_vk) = parse_allegro_ctrl_tilde_vk(key) {
                 profile.ctrl_bound_vks.insert(ctrl_vk);
+            }
+            if let Some(combo) = parse_allegro_env_key_combo(key, false) {
+                profile.env_bindings.entry(combo).or_insert_with(|| {
+                    AllegroEnvShortcutInfo {
+                        allegro_key: format_allegro_env_key_display(key),
+                        allegro_kind: "alias",
+                        allegro_cmd: String::new(),
+                    }
+                });
             }
         }
     }
@@ -1128,10 +1445,16 @@ pub fn vk_to_command_char(vk: u32, shift: bool, caps_lock: bool) -> Option<char>
         0x6D => Some('-'),
         0xBB => Some(if shift { '+' } else { '=' }),
         0x6B => Some('+'),
-        0xBE | 0x6E if !shift => Some('.'),
+        0xBC => Some(if shift { '<' } else { ',' }),
+        0xBE => Some(if shift { '>' } else { '.' }),
+        0x6E => Some('.'),
         0xBF | 0x6F if !shift => Some('/'),
         0xBA => Some(if shift { ':' } else { ';' }),
         0xC0 => Some(if shift { '~' } else { '`' }),
+        0xDB => Some(if shift { '{' } else { '[' }),
+        0xDD => Some(if shift { '}' } else { ']' }),
+        0xDC => Some(if shift { '|' } else { '\\' }),
+        0xDE => Some(if shift { '"' } else { '\'' }),
         _ => None,
     }
 }
@@ -1484,11 +1807,42 @@ pub fn refresh_env_profile_async(app: AppHandle) {
                     let fk_cnt =
                         profile.single_char_funckeys.len() + profile.multi_char_funckeys.len();
                     let ctrl_cnt = profile.ctrl_bound_vks.len();
-                    if let Ok(mut cfg) = LAYER_HOOK_CONFIG.lock() {
+                    let status_snapshot = if let Ok(mut cfg) = LAYER_HOOK_CONFIG.lock() {
                         if layer_count > 0 {
                             cfg.board_layer_count = layer_count;
                         }
                         cfg.env_profile = profile;
+                        let bound_count = cfg.bindings.len();
+                        if bound_count > 0 {
+                            let env_conflicts =
+                                collect_env_conflicts(&cfg.bindings, &cfg.env_profile);
+                            Some((
+                                cfg.only_allegro_or_boomflow,
+                                bound_count,
+                                cfg.last_warning.clone(),
+                                env_conflicts,
+                            ))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some((only_scoped, bound_count, warning, env_conflicts)) =
+                        status_snapshot
+                    {
+                        let active = !LAYER_HOOK_PAUSED.load(Ordering::Relaxed);
+                        let _ = app.emit(
+                            LAYER_VIEW_STATUS_EVENT,
+                            LayerViewHotkeyStatus {
+                                active,
+                                supported: true,
+                                only_allegro_or_boomflow: only_scoped,
+                                bound_count,
+                                warning,
+                                env_conflicts,
+                            },
+                        );
                     }
                     bridge::emit_log(
                         &app,
@@ -2120,14 +2474,13 @@ mod win_layer_hook {
             match fg_info {
                 Some((src, hwnd_fg, fg_tid)) => {
                     if src == "allegro" {
+                        let no_ctrl_alt = (resolved.modifiers & (MOD_CTRL | MOD_ALT)) == 0;
                         let pass_through = if is_owned_modal_or_dialog(hwnd_fg) {
                             true
-                        } else if resolved.modifiers == 0
-                            && is_allegro_text_input_focused(hwnd_fg, fg_tid)
-                        {
+                        } else if no_ctrl_alt && is_allegro_text_input_focused(hwnd_fg, fg_tid) {
                             true
                         } else if respect_env
-                            && ((resolved.modifiers == 0 && is_printable_bare_vk(kb.vk_code))
+                            && ((no_ctrl_alt && is_printable_bare_vk(kb.vk_code))
                                 || (resolved.is_implicit_plus_ten
                                     && resolved.modifiers == MOD_CTRL))
                         {
@@ -2328,6 +2681,7 @@ impl LayerHotkeyState {
                 only_allegro_or_boomflow: true,
                 bound_count: 0,
                 warning: Some("Layer hotkeys are only supported on Windows.".into()),
+                env_conflicts: Vec::new(),
             });
         }
 
@@ -2379,10 +2733,17 @@ impl LayerHotkeyState {
                     } else {
                         Some(warnings.join("; "))
                     },
+                    env_conflicts: Vec::new(),
                 });
             }
 
-            let need_env_refresh = {
+            let warning_str = if warnings.is_empty() {
+                None
+            } else {
+                Some(warnings.join("; "))
+            };
+
+            let (need_env_refresh, env_conflicts) = {
                 let mut cfg = LAYER_HOOK_CONFIG.lock().map_err(|_| {
                     CommandError::new(
                         "LAYER_HOTKEY_LOCK_ERR",
@@ -2396,13 +2757,16 @@ impl LayerHotkeyState {
                 cfg.signal_only = payload.signal_only;
                 cfg.numpad_plus_ten = payload.numpad_plus_ten;
                 cfg.respect_allegro_env = payload.respect_allegro_env;
-                cfg.has_bare_printable_binding = active_bindings
-                    .iter()
-                    .any(|b| b.parsed.modifiers == 0 && is_printable_bare_vk(b.parsed.vk));
+                cfg.has_bare_printable_binding = active_bindings.iter().any(|b| {
+                    (b.parsed.modifiers & (MOD_CTRL | MOD_ALT)) == 0
+                        && is_printable_bare_vk(b.parsed.vk)
+                });
+                let conflicts = collect_env_conflicts(&active_bindings, &cfg.env_profile);
                 cfg.bindings = active_bindings;
+                cfg.last_warning = warning_str.clone();
                 cfg.held_vks.clear();
                 cfg.typing_state.reset_command_buffer();
-                payload.respect_allegro_env && !cfg.env_profile.loaded
+                (!cfg.env_profile.loaded, conflicts)
             };
 
             LAYER_HOOK_PAUSED.store(payload.paused, Ordering::SeqCst);
@@ -2501,12 +2865,13 @@ impl LayerHotkeyState {
                             only_allegro_or_boomflow: payload.only_allegro_or_boomflow,
                             bound_count,
                             warning: Some(err),
+                            env_conflicts,
                         });
                     }
                 }
             }
 
-            if payload.respect_allegro_env && (need_env_refresh || was_hook_inactive) {
+            if need_env_refresh || was_hook_inactive {
                 refresh_env_profile_async(app.clone());
             }
 
@@ -2515,11 +2880,8 @@ impl LayerHotkeyState {
                 supported: true,
                 only_allegro_or_boomflow: payload.only_allegro_or_boomflow,
                 bound_count,
-                warning: if warnings.is_empty() {
-                    None
-                } else {
-                    Some(warnings.join("; "))
-                },
+                warning: warning_str,
+                env_conflicts,
             })
         }
     }
@@ -2596,8 +2958,149 @@ mod tests {
         assert_eq!(altq.modifiers, MOD_ALT);
         assert_eq!(altq.canonical, "Alt+Q");
 
-        assert!(parse_layer_shortcut("Q").is_err());
+        let comma = parse_layer_shortcut(",").expect(",");
+        assert_eq!(comma.vk, 0xBC);
+        assert_eq!(comma.modifiers, 0);
+        assert_eq!(comma.canonical, ",");
+
+        let period = parse_layer_shortcut(".").expect(".");
+        assert_eq!(period.vk, 0xBE);
+        assert_eq!(period.modifiers, 0);
+        assert_eq!(period.canonical, ".");
+
+        let shift_comma = parse_layer_shortcut("Shift+,").expect("Shift+,");
+        assert_eq!(shift_comma.vk, 0xBC);
+        assert_eq!(shift_comma.modifiers, MOD_SHIFT);
+        assert_eq!(shift_comma.canonical, "Shift+,");
+
+        let shift_period = parse_layer_shortcut("Shift+.").expect("Shift+.");
+        assert_eq!(shift_period.vk, 0xBE);
+        assert_eq!(shift_period.modifiers, MOD_SHIFT);
+        assert_eq!(shift_period.canonical, "Shift+.");
+
+        let lbracket = parse_layer_shortcut("[").expect("[");
+        assert_eq!(lbracket.vk, 0xDB);
+        assert_eq!(lbracket.modifiers, 0);
+
+        let rbracket = parse_layer_shortcut("]").expect("]");
+        assert_eq!(rbracket.vk, 0xDD);
+        assert_eq!(rbracket.modifiers, 0);
+
+        let pgup = parse_layer_shortcut("PageUp").expect("PageUp");
+        assert_eq!(pgup.vk, 0x21);
+        assert_eq!(pgup.modifiers, 0);
+
+        let pgdn = parse_layer_shortcut("PageDown").expect("PageDown");
+        assert_eq!(pgdn.vk, 0x22);
+        assert_eq!(pgdn.modifiers, 0);
+
+        let bare_q = parse_layer_shortcut("Q").expect("bare Q");
+        assert_eq!(bare_q.vk, b'Q' as u32);
+        assert_eq!(bare_q.modifiers, 0);
+        assert_eq!(bare_q.canonical, "Q");
+        assert!(is_printable_bare_vk(bare_q.vk));
+
+        let semi = parse_layer_shortcut(";").expect(";");
+        assert_eq!(semi.vk, 0xBA);
+        assert_eq!(semi.modifiers, 0);
+
+        let slash = parse_layer_shortcut("/").expect("/");
+        assert_eq!(slash.vk, 0xBF);
+        assert_eq!(slash.modifiers, 0);
+
+        let space = parse_layer_shortcut("Space").expect("Space");
+        assert_eq!(space.vk, 0x20);
+        assert_eq!(space.modifiers, 0);
+        assert!(is_printable_bare_vk(space.vk));
+
+        let up = parse_layer_shortcut("Up").expect("Up");
+        assert_eq!(up.vk, 0x26);
+        assert_eq!(up.modifiers, 0);
+        assert!(!is_printable_bare_vk(up.vk));
+
+        assert!(parse_layer_shortcut("Win+1").is_err());
         assert!(parse_layer_shortcut("Alt+F4").is_err());
+        assert!(parse_layer_shortcut("Ctrl+F4").is_err());
+        assert!(parse_layer_shortcut("Alt+Tab").is_err());
+        assert!(parse_layer_shortcut("Alt+Shift+Tab").is_err());
+        assert!(parse_layer_shortcut("Alt+Space").is_err());
+        assert!(parse_layer_shortcut("Ctrl+Alt+Delete").is_err());
+        assert!(parse_layer_shortcut("Shift+F10").is_err());
+        assert!(parse_layer_shortcut("Ctrl+Space").is_err());
+        assert!(parse_layer_shortcut("Shift+Space").is_err());
+        assert!(parse_layer_shortcut("Ctrl+.").is_err());
+        assert!(parse_layer_shortcut("Ctrl+C").is_err());
+        assert!(parse_layer_shortcut("Ctrl+V").is_err());
+        assert!(parse_layer_shortcut("Ctrl+S").is_err());
+        assert!(parse_layer_shortcut("Ctrl+Z").is_err());
+        assert!(parse_layer_shortcut("Ctrl+Shift+Z").is_err());
+        assert!(parse_layer_shortcut("Ctrl+K").is_err());
+        assert!(parse_layer_shortcut("Ctrl+R").is_err());
+        assert!(parse_layer_shortcut("Ctrl+Shift+I").is_err());
+        assert!(parse_layer_shortcut("Ctrl+=").is_err());
+        assert!(parse_layer_shortcut("Ctrl+-").is_err());
+        assert!(parse_layer_shortcut("Ctrl+0").is_err());
+        assert!(parse_layer_shortcut("F5").is_err());
+        assert!(parse_layer_shortcut("F12").is_err());
+    }
+
+    #[test]
+    fn allegro_env_conflict_detection_flags_immediate_keys_only() {
+        let env_json = json!({
+            "ok": true,
+            "layerCount": 6,
+            "funckeys": [
+                { "key": "w", "cmd": "add connect" },
+                { "key": " ", "cmd": "iangle 90" },
+                { "key": "F1", "cmd": "help" },
+                { "key": "~1", "cmd": "pop bbdrill;pop swap;subclass top" },
+                { "key": "-", "cmd": "subclass --" }
+            ],
+            "aliases": ["1", "5", "x", "Pgup", "F9"],
+            "aliasItems": [
+                { "key": "1", "cmd": "replay w1.scr" },
+                { "key": "Pgup", "cmd": "zoom in" },
+                { "key": "F9", "cmd": "zoom fit" }
+            ]
+        });
+        let (_, profile) = parse_allegro_env_profile_value(&env_json);
+        let bindings = vec![
+            ActiveLayerBinding {
+                action: "layer:0".into(),
+                parsed: parse_layer_shortcut("1").unwrap(),
+            },
+            ActiveLayerBinding {
+                action: "step:prev".into(),
+                parsed: parse_layer_shortcut(",").unwrap(),
+            },
+            ActiveLayerBinding {
+                action: "preset:swap".into(),
+                parsed: parse_layer_shortcut("W").unwrap(),
+            },
+            ActiveLayerBinding {
+                action: "overlay:silk".into(),
+                parsed: parse_layer_shortcut("Space").unwrap(),
+            },
+            ActiveLayerBinding {
+                action: "film:prev".into(),
+                parsed: parse_layer_shortcut("PageUp").unwrap(),
+            },
+            ActiveLayerBinding {
+                action: "film:next".into(),
+                parsed: parse_layer_shortcut("F1").unwrap(),
+            },
+        ];
+        let conflicts = collect_env_conflicts(&bindings, &profile);
+        let conflict_actions: Vec<&str> = conflicts.iter().map(|c| c.action.as_str()).collect();
+        // Plain numeric `alias 1` requires Enter in Allegro so `1` must NOT trigger false warning; `,` has no conflict.
+        assert_eq!(
+            conflict_actions,
+            vec!["preset:swap", "overlay:silk", "film:prev", "film:next"]
+        );
+        assert_eq!(conflicts[0].allegro_cmd, "add connect");
+        assert_eq!(conflicts[1].allegro_key, "Space");
+        assert_eq!(conflicts[2].allegro_cmd, "zoom in");
+        assert_eq!(conflicts[3].allegro_cmd, "help");
     }
 
     #[test]
@@ -3004,6 +3507,24 @@ mod tests {
         assert_eq!(st.cmd_buf, "ix -");
         assert!(st.is_command_typing(t0 + Duration::from_millis(900), &profile));
         assert!(!st.is_command_typing(t0 + Duration::from_secs(5), &profile));
+
+        // 5. Typing `x 10,2.5` preserves command_typing across `,` (0xBC) and `.` (0xBE)
+        st.observe_passthrough_key(b'X' as u32, 0, false, t0 + Duration::from_secs(6), &profile, AllegroCommandState::Idle);
+        st.observe_passthrough_key(0x20, 0, false, t0 + Duration::from_millis(6050), &profile, AllegroCommandState::Idle);
+        st.observe_passthrough_key(b'1' as u32, 0, false, t0 + Duration::from_millis(6100), &profile, AllegroCommandState::Idle);
+        st.observe_passthrough_key(0xBC, 0, false, t0 + Duration::from_millis(6150), &profile, AllegroCommandState::Idle);
+        st.observe_passthrough_key(b'2' as u32, 0, false, t0 + Duration::from_millis(6200), &profile, AllegroCommandState::Idle);
+        st.observe_passthrough_key(0xBE, 0, false, t0 + Duration::from_millis(6250), &profile, AllegroCommandState::Idle);
+        st.observe_passthrough_key(b'5' as u32, 0, false, t0 + Duration::from_millis(6300), &profile, AllegroCommandState::Idle);
+        assert_eq!(st.cmd_buf, "x 1,2.5");
+        assert!(st.is_command_typing(t0 + Duration::from_millis(6350), &profile));
+        st.observe_passthrough_key(0x0D, 0, false, t0 + Duration::from_millis(6400), &profile, AllegroCommandState::Idle);
+        assert!(!st.is_command_typing(t0 + Duration::from_millis(6450), &profile));
+
+        // Bare `,` / `.` when idle must NOT accidentally start command-typing mode
+        st.observe_passthrough_key(0xBC, 0, false, t0 + Duration::from_millis(6500), &profile, AllegroCommandState::Idle);
+        st.observe_passthrough_key(0xBE, 0, false, t0 + Duration::from_millis(6550), &profile, AllegroCommandState::Idle);
+        assert!(st.cmd_buf.is_empty());
     }
 
     #[test]
@@ -3043,6 +3564,11 @@ mod tests {
         assert!(
             content.is_ascii(),
             "layer_view.il must stay strictly pure ASCII for Allegro SPB 16.6 compatibility"
+        );
+        assert!(
+            content.contains("boomflow_lv_active_side_scope")
+                && content.contains("boomflow_lv_toggle_process_overlay(\"soldermask\""),
+            "layer_view.il sticky process overlays must be side-aware (e.g. bottom-only soldermask when viewing BOTTOM)"
         );
     }
 

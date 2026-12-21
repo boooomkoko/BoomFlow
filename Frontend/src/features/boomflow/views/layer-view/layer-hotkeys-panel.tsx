@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -13,6 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type {
   LayerViewConductiveLayer,
+  LayerViewEnvConflict,
   LayerViewHotkeyStatus
 } from "@/features/boomflow/generated";
 import {
@@ -55,6 +56,34 @@ export function LayerHotkeysPanel({
   onSetRecordingAction
 }: LayerHotkeysPanelProps) {
   const { t } = useTranslation("layer-view");
+  const lastRecordedRef = useRef<{ action: string; shortcut: string } | null>(null);
+
+  const envConflictByAction = useMemo(() => {
+    const map = new Map<string, LayerViewEnvConflict>();
+    for (const item of hotkeyStatus?.envConflicts ?? []) {
+      map.set(item.action, item);
+    }
+    return map;
+  }, [hotkeyStatus?.envConflicts]);
+
+  // Soft warning toast when a freshly recorded shortcut overlaps an immediate Allegro env binding
+  useEffect(() => {
+    const recent = lastRecordedRef.current;
+    if (!recent) return;
+    const hit = envConflictByAction.get(recent.action);
+    if (hit && hit.shortcut.toLowerCase() === recent.shortcut.toLowerCase()) {
+      lastRecordedRef.current = null;
+      const detail = hit.allegroCmd
+        ? `${hit.allegroKey} -> ${hit.allegroCmd}`
+        : `${hit.allegroKind} ${hit.allegroKey}`;
+      toast.warning(
+        t("hotkeys.envConflictToast", {
+          shortcut: hit.shortcut,
+          detail
+        })
+      );
+    }
+  }, [envConflictByAction, t]);
 
   // Capture key press while recording a shortcut (Windows hook is auto-paused via store)
   useEffect(() => {
@@ -71,14 +100,20 @@ export function LayerHotkeysPanel({
         return;
       }
       if (parsed.kind === "clear") {
+        lastRecordedRef.current = null;
         onSetBinding(recordingAction, "");
         onSetRecordingAction(null);
         return;
       }
       if (parsed.kind === "error") {
-        toast.warning(t(`hotkeys.recordError.${parsed.reason}`));
+        toast.warning(
+          t(`hotkeys.recordError.${parsed.reason}`, {
+            shortcut: parsed.shortcut ?? ""
+          })
+        );
         return;
       }
+      lastRecordedRef.current = { action: recordingAction, shortcut: parsed.shortcut };
       onSetBinding(recordingAction, parsed.shortcut);
       onSetRecordingAction(null);
     };
@@ -413,6 +448,12 @@ export function LayerHotkeysPanel({
                     ? Number.parseInt(action.slice(6), 10) + 1
                     : 0;
                   const label = t(actionLabelKey(action), { n: idxNum });
+                  const envConflict = envConflictByAction.get(action);
+                  const envConflictDetail = envConflict
+                    ? envConflict.allegroCmd
+                      ? `${envConflict.allegroKey} -> ${envConflict.allegroCmd}`
+                      : `${envConflict.allegroKind} ${envConflict.allegroKey}`
+                    : "";
 
                   return (
                     <div
@@ -429,6 +470,21 @@ export function LayerHotkeysPanel({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">
+                        {envConflict && !isRecording && (
+                          <span
+                            className="inline-flex items-center text-amber-500"
+                            title={t("hotkeys.envConflictTooltip", {
+                              detail: envConflictDetail
+                            })}
+                          >
+                            <IconPlaceholder
+                              lucide="AlertTriangle"
+                              hugeicons="Alert02Icon"
+                              remixicon="RiAlertLine"
+                              className="size-3.5"
+                            />
+                          </span>
+                        )}
                         <Button
                           type="button"
                           size="xs"
@@ -438,7 +494,8 @@ export function LayerHotkeysPanel({
                           }
                           className={cn(
                             "min-w-16 font-mono",
-                            !shortcut && !isRecording && "text-muted-foreground"
+                            !shortcut && !isRecording && "text-muted-foreground",
+                            envConflict && !isRecording && "border-amber-500/50"
                           )}
                         >
                           {isRecording

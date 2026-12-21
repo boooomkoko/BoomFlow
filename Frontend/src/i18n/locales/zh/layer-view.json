@@ -69,6 +69,16 @@
   "overlays": {
     "title": "常用叠加层",
     "hint": "点击即叠开 / 叠关",
+    "hintTop": "随顶层叠开 / 关",
+    "hintBottom": "随底层叠开 / 关",
+    "hintBoth": "双面叠开 / 关",
+    "scopeTop": "顶层",
+    "scopeBottom": "底层",
+    "scopeBoth": "双面",
+    "tooltipOnScoped": "叠加{{scope}}{{label}}",
+    "tooltipOnCurrent": "叠加当前显示层的 {{label}}",
+    "tooltipOnSimple": "显示{{label}}",
+    "tooltipOff": "关闭{{label}}",
     "silk": "丝印",
     "mask": "阻焊",
     "place": "占位",
@@ -167,7 +177,7 @@
     "bindingsTitle": "按键映射",
     "resetDefaults": "恢复默认",
     "resetToast": "已恢复默认快捷键方案",
-    "recordingPrompt": "请直接按下目标快捷键（支持 ~、数字键 0~9、-/=、小键盘、F1~F12 或 Ctrl/Alt 组合键），按 Esc 取消，按 Backspace 清除。",
+    "recordingPrompt": "请直接按下任意单键或组合键（支持字母、数字、符号、方向/翻页键、小键盘、F1~F12 及 Ctrl/Alt/Shift 组合），按 Esc 取消，按 Backspace 清除。",
     "plusTenHint": "Alt+1~9 / Ctrl+1~9 = L10~L18（自动避让 env ~1~9）",
     "plusTenHintAltSafe": "Alt+Shift+1~9 = L10~L18（零冲突，不碰 Ctrl+1~9）",
     "plusTenHintNumpad": "Alt+Num1~9 / Ctrl+Num1~9 = L10~L18（主键盘不拦截）",
@@ -175,10 +185,14 @@
     "unbound": "未绑定",
     "clearKey": "清除绑定",
     "recordError": {
-      "need_modifier": "字母/符号键需配合 Ctrl 或 Alt（~、0~9、-/=、小键盘与 F1~F12 可直接绑定）",
-      "reserved": "该组合键为系统保留按键，请换一个按键",
-      "unsupported": "暂不支持该按键，请尝试小键盘、F1~F12 或 Ctrl/Alt 组合键"
+      "reserved_system": "{{shortcut}} 为 Windows 系统保留键，已禁止绑定",
+      "reserved_ime": "{{shortcut}} 易触发中文输入法切换（中英文/全半角/标点），已禁止绑定",
+      "reserved_edit": "{{shortcut}} 为常用编辑/文件快捷键（复制/粘贴/撤销/保存等），已禁止绑定",
+      "reserved_webview": "{{shortcut}} 为 BoomFlow / 界面内置快捷键（搜索/刷新/缩放/调试），已禁止绑定",
+      "unsupported": "暂不支持该按键，请尝试其他键盘按键或组合键"
     },
+    "envConflictToast": "已绑定 {{shortcut}}，注意与 Allegro env「{{detail}}」重叠（空闲时生效，走线/命令输入时自动避让）",
+    "envConflictTooltip": "与 Allegro env「{{detail}}」重叠：空闲时触发快速换层，走线或输入命令时自动避让；如需零冲突可更换按键或切至 Alt 零冲突模式",
     "groups": {
       "layers": "层序直达",
       "actions": "步进与高频动作",

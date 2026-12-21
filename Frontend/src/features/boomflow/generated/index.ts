@@ -79,6 +79,7 @@ export type { LayerViewApplySnapshotPayload } from "./LayerViewApplySnapshotPayl
 export type { LayerViewArtworkFilm } from "./LayerViewArtworkFilm";
 export type { LayerViewConductiveLayer } from "./LayerViewConductiveLayer";
 export type { LayerViewContext } from "./LayerViewContext";
+export type { LayerViewEnvConflict } from "./LayerViewEnvConflict";
 export type { LayerViewHotkeyAppliedEvent } from "./LayerViewHotkeyAppliedEvent";
 export type { LayerViewHotkeyBindingInput } from "./LayerViewHotkeyBindingInput";
 export type { LayerViewHotkeyConfigPayload } from "./LayerViewHotkeyConfigPayload";

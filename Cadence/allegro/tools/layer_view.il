@@ -279,7 +279,7 @@ let((s)
 )
 )
 
-procedure( boomflow_lv_keepout_layers()
+procedure( boomflow_lv_keepout_layers(members)
 let((res)
 	res = list(
 		"ROUTE KEEPOUT/ALL"
@@ -287,10 +287,210 @@ let((res)
 		"PACKAGE KEEPOUT/ALL"
 		"PACKAGE KEEPOUT/TOP"
 		"PACKAGE KEEPOUT/BOTTOM"
-		"ROUTE KEEPOUT/TOP"
-		"ROUTE KEEPOUT/BOTTOM"
+	)
+	if(listp(members) && length(members) > 0 then
+		foreach(m members
+			res = append1(res strcat("ROUTE KEEPOUT/" m))
+			res = append1(res strcat("VIA KEEPOUT/" m))
+		)
+	else
+		res = append(res list(
+			"ROUTE KEEPOUT/TOP"
+			"ROUTE KEEPOUT/BOTTOM"
+			"VIA KEEPOUT/TOP"
+			"VIA KEEPOUT/BOTTOM"
+		))
 	)
 	res
+)
+)
+
+procedure( boomflow_lv_conductive_visible(subName)
+	and(stringp(subName)
+		boomflow_lv_any_visible(list(
+			strcat("ETCH/" subName)
+			strcat("PIN/" subName)
+			strcat("VIA CLASS/" subName)
+		))
+	)
+)
+
+procedure( boomflow_lv_visible_conductive_layers(members)
+let((res)
+	res = nil
+	foreach(m members
+		when(boomflow_lv_conductive_visible(m)
+			res = append1(res m)
+		)
+	)
+	res
+)
+)
+
+procedure( boomflow_lv_side_has_process_visible(side)
+prog((found)
+	found = nil
+	foreach(kind '("silk" "soldermask" "pastemask" "assembly" "placeBound")
+		when(boomflow_lv_any_visible(boomflow_lv_process_layers(kind side))
+			found = t
+			return(t)
+		)
+	)
+	return(found)
+)
+)
+
+procedure( boomflow_lv_active_side_scope(members)
+prog((cnt topName botName topVis botVis anyInnerVis i topProc botProc)
+	cnt = length(members)
+	when(cnt == 0
+		return("BOTH")
+	)
+	topName = nth(0 members)
+	botName = if(cnt > 1 then nth(cnt - 1 members) else nil)
+	topVis = boomflow_lv_conductive_visible(topName)
+	botVis = if(botName then boomflow_lv_conductive_visible(botName) else nil)
+
+	when(topVis && !botVis
+		return("TOP")
+	)
+	when(botVis && !topVis
+		return("BOTTOM")
+	)
+	when(topVis && botVis
+		return("BOTH")
+	)
+
+	; Neither outer conductive layer is visible: keep inner-layer overlays dual-sided.
+	anyInnerVis = nil
+	i = 0
+	foreach(m members
+		when(i > 0 && i < cnt - 1 && boomflow_lv_conductive_visible(m)
+			anyInnerVis = t
+		)
+		i = i + 1
+	)
+	when(anyInnerVis
+		return("BOTH")
+	)
+
+	; No conductive layer visible (e.g. viewing a single-sided Artwork film):
+	; infer side from currently visible TOP/BOTTOM process layers.
+	topProc = boomflow_lv_side_has_process_visible("TOP")
+	botProc = boomflow_lv_side_has_process_visible("BOTTOM")
+	when(topProc && !botProc
+		return("TOP")
+	)
+	when(botProc && !topProc
+		return("BOTTOM")
+	)
+	return("BOTH")
+)
+)
+
+procedure( boomflow_lv_process_layers_for_scope(kind scope)
+	cond(
+		(scope == "TOP" boomflow_lv_process_layers(kind "TOP"))
+		(scope == "BOTTOM" boomflow_lv_process_layers(kind "BOTTOM"))
+		(t append(boomflow_lv_process_layers(kind "TOP") boomflow_lv_process_layers(kind "BOTTOM")))
+	)
+)
+
+procedure( boomflow_lv_toggle_process_overlay(kind members baseLabel)
+let((allPaths scope targetPaths label)
+	allPaths = append(boomflow_lv_process_layers(kind "TOP") boomflow_lv_process_layers(kind "BOTTOM"))
+	if(boomflow_lv_any_visible(allPaths) then
+		boomflow_LV_ToggleLayers(buildString(allPaths "|") "off" strcat(baseLabel " OFF"))
+	else
+		scope = boomflow_lv_active_side_scope(members)
+		targetPaths = boomflow_lv_process_layers_for_scope(kind scope)
+		label = cond(
+			(scope == "TOP" strcat(baseLabel " TOP"))
+			(scope == "BOTTOM" strcat(baseLabel " BOTTOM"))
+			(t baseLabel)
+		)
+		boomflow_LV_ToggleLayers(buildString(targetPaths "|") "on" label)
+	)
+)
+)
+
+procedure( boomflow_lv_toggle_keepout_overlay(members)
+let((allPaths visMembers scope targetPaths label)
+	allPaths = boomflow_lv_keepout_layers(members)
+	if(boomflow_lv_any_visible(allPaths) then
+		boomflow_LV_ToggleLayers(buildString(allPaths "|") "off" "Keepout OFF")
+	else
+		visMembers = boomflow_lv_visible_conductive_layers(members)
+		scope = boomflow_lv_active_side_scope(members)
+		targetPaths = list(
+			"ROUTE KEEPOUT/ALL"
+			"VIA KEEPOUT/ALL"
+			"PACKAGE KEEPOUT/ALL"
+		)
+		if(visMembers then
+			foreach(m visMembers
+				targetPaths = append1(targetPaths strcat("ROUTE KEEPOUT/" m))
+				targetPaths = append1(targetPaths strcat("VIA KEEPOUT/" m))
+			)
+			cond(
+				(scope == "TOP"
+					targetPaths = append1(targetPaths "PACKAGE KEEPOUT/TOP")
+				)
+				(scope == "BOTTOM"
+					targetPaths = append1(targetPaths "PACKAGE KEEPOUT/BOTTOM")
+				)
+				(t
+					when(length(members) > 0 && boomflow_lv_conductive_visible(nth(0 members))
+						targetPaths = append1(targetPaths "PACKAGE KEEPOUT/TOP")
+					)
+					when(length(members) > 1 && boomflow_lv_conductive_visible(nth(length(members) - 1 members))
+						targetPaths = append1(targetPaths "PACKAGE KEEPOUT/BOTTOM")
+					)
+				)
+			)
+		else
+			cond(
+				(scope == "TOP"
+					targetPaths = append(targetPaths list("ROUTE KEEPOUT/TOP" "VIA KEEPOUT/TOP" "PACKAGE KEEPOUT/TOP"))
+				)
+				(scope == "BOTTOM"
+					targetPaths = append(targetPaths list("ROUTE KEEPOUT/BOTTOM" "VIA KEEPOUT/BOTTOM" "PACKAGE KEEPOUT/BOTTOM"))
+				)
+				(t
+					targetPaths = allPaths
+				)
+			)
+		)
+		label = cond(
+			(scope == "TOP" "Keepout TOP")
+			(scope == "BOTTOM" "Keepout BOTTOM")
+			(t "Keepout")
+		)
+		boomflow_LV_ToggleLayers(buildString(targetPaths "|") "on" label)
+	)
+)
+)
+
+procedure( boomflow_lv_toggle_drc_overlay(members)
+let((allPaths visMembers targetPaths)
+	allPaths = list("DRC ERROR CLASS/ALL")
+	foreach(m members
+		allPaths = cons(strcat("DRC ERROR CLASS/" m) allPaths)
+	)
+	if(boomflow_lv_any_visible(allPaths) then
+		boomflow_LV_ToggleLayers(buildString(allPaths "|") "off" "DRC OFF")
+	else
+		visMembers = boomflow_lv_visible_conductive_layers(members)
+		if(visMembers then
+			targetPaths = list("DRC ERROR CLASS/ALL")
+			foreach(m visMembers
+				targetPaths = append1(targetPaths strcat("DRC ERROR CLASS/" m))
+			)
+			boomflow_LV_ToggleLayers(buildString(targetPaths "|") "on" "DRC")
+		else
+			boomflow_LV_ToggleLayers(buildString(allPaths "|") "on" "DRC")
+		)
+	)
 )
 )
 
@@ -525,7 +725,7 @@ prog((dsn designName designPath unitsPair designUnits members idx
 	allSilkOn = silkTop || silkBot
 	allMaskOn = smTop || smBot
 	allPlaceOn = pbTop || pbBot
-	allKoOn = boomflow_lv_any_visible(boomflow_lv_keepout_layers())
+	allKoOn = boomflow_lv_any_visible(boomflow_lv_keepout_layers(members))
 	allDrcOn = boomflow_lv_any_visible(drcLayers)
 	outlineOn = boomflow_lv_any_visible(boomflow_lv_outline_layers())
 
@@ -879,7 +1079,7 @@ prog((dsn members cnt sigIndices act incRef syncAct sigOnly
 			foreach(lp boomflow_lv_process_layers(kind "TOP") boomflow_lv_set_layer_safe(lp t))
 			foreach(lp boomflow_lv_process_layers(kind "BOTTOM") boomflow_lv_set_layer_safe(lp t))
 		)
-		foreach(ko boomflow_lv_keepout_layers() boomflow_lv_set_layer_safe(ko t))
+		foreach(ko boomflow_lv_keepout_layers(members) boomflow_lv_set_layer_safe(ko t))
 		boomflow_lv_state->currentFilmName = ""
 		boomflow_lv_state->lastActionLabel = "Global ON"
 		errset(axlVisibleUpdate(t) nil)
@@ -932,41 +1132,21 @@ prog((dsn members cnt sigIndices act incRef syncAct sigOnly
 		return(boomflow_LV_GetContext())
 	)
 
-	; 7. Sticky Overlays
+	; 7. Sticky Overlays (side-aware: follow currently displayed TOP/BOTTOM side)
 	when(act == "overlay:silk"
-		return(boomflow_LV_ToggleLayers(
-			buildString(append(boomflow_lv_process_layers("silk" "TOP") boomflow_lv_process_layers("silk" "BOTTOM")) "|")
-			"toggle"
-			"Silkscreen"
-		))
+		return(boomflow_lv_toggle_process_overlay("silk" members "Silkscreen"))
 	)
 	when(act == "overlay:mask"
-		return(boomflow_LV_ToggleLayers(
-			buildString(append(boomflow_lv_process_layers("soldermask" "TOP") boomflow_lv_process_layers("soldermask" "BOTTOM")) "|")
-			"toggle"
-			"Soldermask"
-		))
+		return(boomflow_lv_toggle_process_overlay("soldermask" members "Soldermask"))
 	)
 	when(act == "overlay:place"
-		return(boomflow_LV_ToggleLayers(
-			buildString(append(boomflow_lv_process_layers("placeBound" "TOP") boomflow_lv_process_layers("placeBound" "BOTTOM")) "|")
-			"toggle"
-			"PlaceBound"
-		))
+		return(boomflow_lv_toggle_process_overlay("placeBound" members "PlaceBound"))
 	)
 	when(act == "overlay:keepout"
-		return(boomflow_LV_ToggleLayers(
-			buildString(boomflow_lv_keepout_layers() "|")
-			"toggle"
-			"Keepout"
-		))
+		return(boomflow_lv_toggle_keepout_overlay(members))
 	)
 	when(act == "overlay:drc"
-		let((drcList)
-			drcList = list("DRC ERROR CLASS/ALL")
-			foreach(m members drcList = cons(strcat("DRC ERROR CLASS/" m) drcList))
-			return(boomflow_LV_ToggleLayers(buildString(drcList "|") "toggle" "DRC"))
-		)
+		return(boomflow_lv_toggle_drc_overlay(members))
 	)
 	when(act == "overlay:outline"
 		return(boomflow_LV_ToggleLayers(buildString(boomflow_lv_outline_layers() "|") "toggle" "Outline"))
@@ -1084,7 +1264,7 @@ let((s)
 )
 
 procedure( boomflow_LV_GetEnvKeyProfile()
-prog((members fkTable fkNames aliasNames fkParts aliasParts val)
+prog((members fkTable fkNames aliasNames fkParts aliasParts aliasItemParts val)
 	members = boomflow_lv_get_etch_members()
 	fkTable = makeTable("bf_lv_env_fk" nil)
 	fkParts = nil
@@ -1104,10 +1284,19 @@ prog((members fkTable fkNames aliasNames fkParts aliasParts val)
 	)
 
 	aliasParts = nil
+	aliasItemParts = nil
 	aliasNames = if(getd('axlGetAlias) then car(errset(axlGetAlias(nil) nil)) else nil)
 	foreach(k aliasNames
 		when(stringp(k) && k != "" && !fkTable[k]
 			aliasParts = append1(aliasParts boomflow_lv_json_str(k))
+			val = car(errset(axlGetAlias(k) nil))
+			when(stringp(val) && val != ""
+				aliasItemParts = append1(aliasItemParts strcat(
+					"{\"key\":" boomflow_lv_json_str(k)
+					",\"cmd\":" boomflow_lv_json_str(boomflow_lv_trim_cmd_preview(val))
+					"}"
+				))
+			)
 		)
 	)
 
@@ -1115,7 +1304,8 @@ prog((members fkTable fkNames aliasNames fkParts aliasParts val)
 		"{\"ok\":true,"
 		"\"layerCount\":" sprintf(nil "%d" length(members)) ","
 		"\"funckeys\":[" buildString(fkParts ",") "],"
-		"\"aliases\":[" buildString(aliasParts ",") "]"
+		"\"aliases\":[" buildString(aliasParts ",") "],"
+		"\"aliasItems\":[" buildString(aliasItemParts ",") "]"
 		"}"
 	))
 )
