@@ -1,5 +1,15 @@
 {
   "tools": {
+    "autoRefdes": {
+      "title": "Auto RefDes Placement",
+      "keyword": "Avoid · Preview · Undo",
+      "description": "Millisecond Rust spatial-hash silkscreen & assembly RefDes placement avoiding pads, untented vias, bodies & crossings with interactive preview and 1-click Undo."
+    },
+    "routeCopy": {
+      "title": "Cross-Board Route Copy",
+      "keyword": "DDR · Stackup · Dual PCB",
+      "description": "Live dual-Allegro route transfer for DDR & high-speed buses: 2D overlay drag alignment, heterogeneous stackup & impedance width remapping, 5-level net inference, and 1-click Undo."
+    },
     "silk": {
       "title": "Vector Silkscreen",
       "keyword": "Text · SVG · Marks",
@@ -114,6 +124,11 @@
       "title": "Property Manager & BOM",
       "keyword": "Edit · Locate · BOM",
       "description": "Batch edit Capture part properties in an Excel-like table, click to locate, and export grouped BOM."
+    },
+    "schDiff": {
+      "title": "Schematic Diff",
+      "keyword": ".DSN · XOR · Netlist",
+      "description": "Zero-OrCAD binary .DSN schematic diff with multi-page visual comparison (XOR overlay, swipe, blink, side-by-side), electrical BOM & net rename/N-drift detection, CIS variants, Capture live locate, and offline HTML reports."
     }
   },
   "filters": {

@@ -1,4 +1,5 @@
 mod ai_recognizer;
+mod auto_refdes;
 mod bridge;
 mod bridge_events;
 mod capture_hotkey;
@@ -19,7 +20,9 @@ mod models;
 mod portable;
 mod quick_export;
 mod resource_update;
+mod route_copy;
 mod runtime;
+mod sch_diff;
 mod session_scope;
 mod settings;
 mod silk;
@@ -74,7 +77,10 @@ pub fn run() {
         .manage(silk::SilkEngineState::new())
         .manage(footprint_hub::FootprintHubState::new())
         .manage(ibom::IbomState::new())
+        .manage(sch_diff::SchDiffState::new())
         .manage(design_qa::DesignQaState::new())
+        .manage(auto_refdes::AutoRefDesState::new())
+        .manage(route_copy::RouteCopyState::new())
         .manage(capture_hotkey::CaptureHotkeyState::new())
         .manage(layer_view::LayerHotkeyState::new())
         .setup(|app| {
@@ -251,6 +257,10 @@ pub fn run() {
             ibom::ibom_locate_in_allegro,
             ibom::ibom_clear_cache,
             ibom::ibom_reveal_in_explorer,
+            sch_diff::sch_diff_scan_dirs,
+            sch_diff::sch_diff_load_design,
+            sch_diff::sch_diff_compare,
+            sch_diff::sch_diff_clear_cache,
             commands::design_qa_get_context,
             commands::design_qa_run,
             commands::design_qa_cancel,
@@ -262,6 +272,23 @@ pub fn run() {
             commands::design_qa_load_waivers,
             commands::design_qa_save_waivers,
             commands::design_qa_export_report,
+            commands::auto_refdes_scan,
+            commands::auto_refdes_solve,
+            commands::auto_refdes_pick,
+            commands::auto_refdes_apply,
+            commands::auto_refdes_apply_font_only,
+            commands::auto_refdes_upsert_text_block,
+            commands::auto_refdes_compact_text_blocks,
+            commands::auto_refdes_undo,
+            commands::auto_refdes_focus,
+            commands::auto_refdes_toggle_links,
+            commands::auto_refdes_clear_overlay,
+            commands::auto_refdes_dljl_change_layer,
+            commands::auto_refdes_dljl_auto_place,
+            commands::auto_refdes_dljl_locate_place,
+            commands::auto_refdes_dljl_update_unplaced,
+            commands::auto_refdes_dljl_open_text_setup,
+            commands::auto_refdes_dljl_exit,
             layer_view::layer_view_get_context,
             layer_view::layer_view_toggle_layers,
             layer_view::layer_view_apply_film,
@@ -269,7 +296,13 @@ pub fn run() {
             layer_view::layer_view_capture_snapshot,
             layer_view::layer_view_apply_snapshot,
             layer_view::layer_view_quick_setup_artwork,
-            layer_view::layer_view_sync_hotkeys
+            layer_view::layer_view_sync_hotkeys,
+            commands::route_copy_get_sessions,
+            commands::route_copy_extract,
+            commands::route_copy_preview,
+            commands::route_copy_commit,
+            commands::route_copy_undo,
+            commands::route_copy_focus_bbox
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

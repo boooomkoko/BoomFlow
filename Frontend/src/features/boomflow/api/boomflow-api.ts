@@ -1,4 +1,5 @@
 import { allegroApi } from "@/features/boomflow/api/allegro-api";
+import { autoRefdesApi } from "@/features/boomflow/api/auto-refdes-api";
 import { captureApi } from "@/features/boomflow/api/capture-api";
 import { coreApi } from "@/features/boomflow/api/core-api";
 import { customSkillApi } from "@/features/boomflow/api/custom-skill-api";
@@ -7,6 +8,8 @@ import { footprintHubApi } from "@/features/boomflow/api/footprint-hub-api";
 import { ibomApi } from "@/features/boomflow/api/ibom-api";
 import { layerViewApi } from "@/features/boomflow/api/layer-view-api";
 import { lcscApi } from "@/features/boomflow/api/lcsc-api";
+import { routeCopyApi } from "@/features/boomflow/api/route-copy-api";
+import { schDiffApi } from "@/features/boomflow/api/sch-diff-api";
 import { silkApi } from "@/features/boomflow/api/silk-api";
 
 export {
@@ -15,6 +18,7 @@ export {
 } from "@/features/boomflow/api/transport";
 export {
   allegroApi,
+  autoRefdesApi,
   captureApi,
   coreApi,
   customSkillApi,
@@ -23,6 +27,8 @@ export {
   ibomApi,
   layerViewApi,
   lcscApi,
+  routeCopyApi,
+  schDiffApi,
   silkApi
 };
 
@@ -31,12 +37,15 @@ export const boomflowApi = {
   ...captureApi,
   ...silkApi,
   ...allegroApi,
+  ...autoRefdesApi,
   ...lcscApi,
   ...customSkillApi,
   ...designQaApi,
   ...footprintHubApi,
   ...ibomApi,
-  ...layerViewApi
+  ...layerViewApi,
+  ...routeCopyApi,
+  ...schDiffApi
 };
 
 export type BoomFlowApi = typeof boomflowApi;

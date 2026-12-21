@@ -63,6 +63,7 @@ export {
   RiFolderAddLine,
   RiFolderOpenLine,
   RiFolderSettingsLine,
+  RiFontSize2,
   RiFullscreenExitLine,
   RiFullscreenLine,
   RiGitBranchLine,

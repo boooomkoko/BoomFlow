@@ -119,6 +119,7 @@ export {
   Terminal,
   Trash2,
   TriangleAlertIcon,
+  Type,
   Underline,
   Undo2,
   Unlink2,

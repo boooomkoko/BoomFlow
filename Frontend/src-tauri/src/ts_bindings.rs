@@ -12,6 +12,7 @@ use std::{fs, path::Path};
 use ts_rs::TS;
 
 use crate::{
+    auto_refdes,
     bridge_events::BridgeEventEnvelope,
     design_qa,
     error::CommandError,
@@ -19,6 +20,8 @@ use crate::{
     lcsc::ir,
     models,
     quick_export,
+    route_copy,
+    sch_diff,
 };
 
 fn export_type<T: TS + 'static>(out_dir: &Path, exported_files: &mut Vec<String>) {
@@ -123,6 +126,97 @@ fn export_bindings() {
     export_type::<layer_view::LayerViewHotkeyConfigPayload>(&out_dir, &mut names);
     export_type::<layer_view::LayerViewHotkeyStatus>(&out_dir, &mut names);
     export_type::<layer_view::LayerViewHotkeyAppliedEvent>(&out_dir, &mut names);
+
+    // Auto RefDes Silkscreen Placement Contracts (Tier 1)
+    export_type::<auto_refdes::AutoRefDesTextBlockInfo>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesContext>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesOptions>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesItemResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesStats>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesPreviewScene>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesSolveResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesPickResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesApplyResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesUndoResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesFocusPayload>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesFocusResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesLinksPayload>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesLinksResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesClearOverlayPayload>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesClearOverlayResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesUpsertTextBlockPayload>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesUpsertTextBlockResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesCompactTextBlocksResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesDljlChangeLayerPayload>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesDljlLayerInfo>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesDljlAutoPlacePayload>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesDljlAutoPlaceResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesDljlLocatePayload>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesDljlLocateResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesDljlUpdateUnplacedPayload>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesDljlUpdateUnplacedResult>(&out_dir, &mut names);
+
+    // OrCAD Schematic Diff Contracts (Tier 1)
+    export_type::<sch_diff::SchPrimitive>(&out_dir, &mut names);
+    export_type::<sch_diff::SchTextLabel>(&out_dir, &mut names);
+    export_type::<sch_diff::SchSymbolDef>(&out_dir, &mut names);
+    export_type::<sch_diff::SchPlacedPin>(&out_dir, &mut names);
+    export_type::<sch_diff::SchPagePart>(&out_dir, &mut names);
+    export_type::<sch_diff::SchWire>(&out_dir, &mut names);
+    export_type::<sch_diff::SchConnector>(&out_dir, &mut names);
+    export_type::<sch_diff::SchBlockPin>(&out_dir, &mut names);
+    export_type::<sch_diff::SchBlock>(&out_dir, &mut names);
+    export_type::<sch_diff::SchTitleBlock>(&out_dir, &mut names);
+    export_type::<sch_diff::SchPage>(&out_dir, &mut names);
+    export_type::<sch_diff::SchCompPin>(&out_dir, &mut names);
+    export_type::<sch_diff::SchComponent>(&out_dir, &mut names);
+    export_type::<sch_diff::SchNetPin>(&out_dir, &mut names);
+    export_type::<sch_diff::SchNet>(&out_dir, &mut names);
+    export_type::<sch_diff::SchDesignDocument>(&out_dir, &mut names);
+    export_type::<sch_diff::SchFieldDelta>(&out_dir, &mut names);
+    export_type::<sch_diff::SchPinNetDelta>(&out_dir, &mut names);
+    export_type::<sch_diff::SchComponentDiff>(&out_dir, &mut names);
+    export_type::<sch_diff::SchRenameEvidence>(&out_dir, &mut names);
+    export_type::<sch_diff::SchNetDiff>(&out_dir, &mut names);
+    export_type::<sch_diff::SchPageDiff>(&out_dir, &mut names);
+    export_type::<sch_diff::SchDiffCounts>(&out_dir, &mut names);
+    export_type::<sch_diff::SchDiffResult>(&out_dir, &mut names);
+    export_type::<sch_diff::SchDiffFileItem>(&out_dir, &mut names);
+    export_type::<sch_diff::SchDiffScanDirsPayload>(&out_dir, &mut names);
+    export_type::<sch_diff::SchDiffScanDirsResult>(&out_dir, &mut names);
+    export_type::<sch_diff::SchDiffLoadPayload>(&out_dir, &mut names);
+    export_type::<sch_diff::SchDiffComparePayload>(&out_dir, &mut names);
+
+    // Cross-Board Route Copy Contracts (Tier 1)
+    export_type::<route_copy::RouteCopyLayerInfo>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyDiffPair>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyPadstackInfo>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyComponentSummary>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopySelectionSummary>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyBoardSummary>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopySessionsPayload>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopySessionsResult>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyExtractPayload>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyAlignTransform>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyLayerMappingRule>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyWidthBucketRule>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyViaMappingRule>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyNetMappingRule>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyCommitOptions>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyPreviewPayload>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyPreviewPad>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyPreviewCompBox>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyPreviewRefTrack>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyPreviewSegment>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyPreviewVia>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyEffectiveTransform>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyPreviewStats>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyPreviewResult>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyExtractResult>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyCommitResult>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyUndoPayload>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyUndoResult>(&out_dir, &mut names);
+    export_type::<route_copy::RouteCopyFocusPayload>(&out_dir, &mut names);
 
     // Collect all generated .ts stems deterministically for barrel export
     let mut stems: Vec<String> = fs::read_dir(&out_dir)

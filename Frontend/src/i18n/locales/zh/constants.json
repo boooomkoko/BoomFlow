@@ -1,5 +1,15 @@
 {
   "tools": {
+    "autoRefdes": {
+      "title": "位号丝印自动摆放",
+      "keyword": "避让 · 预览 · 一键撤销",
+      "description": "Rust 空间哈希毫秒级自动摆放丝印/装配位号：精准避让焊盘、开窗过孔、实体与交叉，支持可视化预演、框选与单事务撤销。"
+    },
+    "routeCopy": {
+      "title": "跨板走线复用",
+      "keyword": "DDR · 异构叠层 · 双窗口",
+      "description": "双 Allegro 实时跨板复制 DDR/高速走线与回流过孔：支持 2D 叠加拖拽对齐、异构叠层与阻抗线宽重设、5 级智能改网与一键撤销。"
+    },
     "silk": {
       "title": "矢量丝印工具",
       "keyword": "文字 · SVG · 标牌",
@@ -114,6 +124,11 @@
       "title": "属性管理&BOM",
       "keyword": "编辑 · 定位 · BOM",
       "description": "类 Excel 批量编辑 Capture 器件属性、点击定位原理图，并支持同类合并导出 BOM。"
+    },
+    "schDiff": {
+      "title": "原理图对比",
+      "keyword": ".DSN · 视觉 · 网表",
+      "description": "免装 OrCAD 直读二进制 .DSN 进行原理图多页视觉对比（红绿叠图/卷帘/闪烁/并排同步）、电气 BOM 与网络改名/N号漂移分析、CIS 变体切换、Capture 联动定位及离线 HTML 报告导出。"
     }
   },
   "filters": {

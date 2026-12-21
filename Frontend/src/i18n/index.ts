@@ -8,6 +8,8 @@ import enConstants from "./locales/en/constants.json";
 import enHeaderFooter from "./locales/en/header-footer.json";
 import enHome from "./locales/en/home.json";
 import enSilkTool from "./locales/en/silk-tool.json";
+import enAutoRefdes from "./locales/en/auto-refdes.json";
+import enRouteCopy from "./locales/en/route-copy.json";
 import enCalculator from "./locales/en/calculator.json";
 import enAutoVia from "./locales/en/auto-via.json";
 import enDiffViaKeepout from "./locales/en/diff-via-keepout.json";
@@ -37,6 +39,8 @@ import zhConstants from "./locales/zh/constants.json";
 import zhHeaderFooter from "./locales/zh/header-footer.json";
 import zhHome from "./locales/zh/home.json";
 import zhSilkTool from "./locales/zh/silk-tool.json";
+import zhAutoRefdes from "./locales/zh/auto-refdes.json";
+import zhRouteCopy from "./locales/zh/route-copy.json";
 import zhCalculator from "./locales/zh/calculator.json";
 import zhAutoVia from "./locales/zh/auto-via.json";
 import zhDiffViaKeepout from "./locales/zh/diff-via-keepout.json";
@@ -91,6 +95,8 @@ i18n.use(initReactI18next).init({
       "header-footer": enHeaderFooter,
       home: enHome,
       "silk-tool": enSilkTool,
+      "auto-refdes": enAutoRefdes,
+      "route-copy": enRouteCopy,
       calculator: enCalculator,
       "auto-via": enAutoVia,
       "diff-via-keepout": enDiffViaKeepout,
@@ -121,6 +127,8 @@ i18n.use(initReactI18next).init({
       "header-footer": zhHeaderFooter,
       home: zhHome,
       "silk-tool": zhSilkTool,
+      "auto-refdes": zhAutoRefdes,
+      "route-copy": zhRouteCopy,
       calculator: zhCalculator,
       "auto-via": zhAutoVia,
       "diff-via-keepout": zhDiffViaKeepout,

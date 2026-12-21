@@ -212,6 +212,52 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
 
   // 4. Silkscreen & Finishing
   defineTool({
+    id: "route-copy",
+    title: "Cross-Board Route Copy",
+    titleKey: "constants:tools.routeCopy.title",
+    keyword: "DDR · Stackup · Dual PCB",
+    keywordKey: "constants:tools.routeCopy.keyword",
+    description:
+      "Live dual-Allegro route transfer for DDR & high-speed buses: 2D overlay drag alignment, heterogeneous stackup & impedance width remapping, 5-level net inference, and 1-click Undo.",
+    descriptionKey: "constants:tools.routeCopy.description",
+    tags: ["automation", "graphics", "management"],
+    category: "allegro",
+    workflowGroup: "route",
+    searchAliases: "route copy cross board ddr fz zx 跨板 复制走线 复用 高速 差分 叠层",
+    icon: {
+      lucide: "ArrowLeftRight",
+      hugeicons: "ArrowLeftRightIcon",
+      remixicon: "RiArrowLeftRightLine"
+    },
+    requiresBridge: "allegro",
+    layout: { flexFill: true, fullWidth: true },
+    loader: () =>
+      import("@/features/boomflow/views/route-copy/route-copy-view").then((m) => ({
+        default: m.RouteCopyView
+      }))
+  }),
+  defineTool({
+    id: "auto-refdes",
+    title: "Auto RefDes Placement",
+    titleKey: "constants:tools.autoRefdes.title",
+    keyword: "RefDes · Avoid · Preview",
+    keywordKey: "constants:tools.autoRefdes.keyword",
+    description:
+      "Fast Rust spatial-hash auto silkscreen RefDes placement avoiding pads, untented vias, bodies & crossings with interactive preview and 1-click Undo.",
+    descriptionKey: "constants:tools.autoRefdes.description",
+    tags: ["automation", "graphics", "manufacturing"],
+    category: "allegro",
+    workflowGroup: "route",
+    searchAliases: "auto refdes silk wh sy zdbf 位号 丝印 自动摆放 避让 旋转 居中",
+    icon: { lucide: "Sparkles", hugeicons: "SparklesIcon", remixicon: "RiSparklingLine" },
+    requiresBridge: "allegro",
+    layout: { flexFill: true, fullWidth: true },
+    loader: () =>
+      import("@/features/boomflow/views/auto-refdes/auto-refdes-view").then((m) => ({
+        default: m.AutoRefDesView
+      }))
+  }),
+  defineTool({
     id: "silk",
     title: "Silk Import Tool",
     titleKey: "constants:tools.silk.title",
@@ -474,6 +520,26 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     loader: () =>
       import("@/features/boomflow/views/capture-property-manager-view").then((m) => ({
         default: m.CapturePropertyManagerView
+      }))
+  }),
+  defineTool({
+    id: "sch-diff",
+    title: "Schematic Diff",
+    titleKey: "constants:tools.schDiff.title",
+    keyword: ".DSN · XOR · Netlist",
+    keywordKey: "constants:tools.schDiff.keyword",
+    description:
+      "Offline native OrCAD .DSN schematic diff combining visual page comparison (XOR, swipe, blink, side-by-side), electrical BOM & netlist rename/N-drift detection, CIS variants, Capture live locate, and standalone HTML reports.",
+    descriptionKey: "constants:tools.schDiff.description",
+    tags: ["schematic", "management", "graphics"],
+    category: "capture",
+    searchAliases: "sch diff schematic dsn db xor netlist 原理图 对比 差异 改版 网表 变体",
+    icon: { lucide: "GitCompareArrows", hugeicons: "GitCompareIcon", remixicon: "RiGitBranchLine" },
+    requiresBridge: "none",
+    layout: { flexFill: true, fullWidth: true },
+    loader: () =>
+      import("@/features/boomflow/views/sch-diff/sch-diff-view").then((m) => ({
+        default: m.SchDiffView
       }))
   })
 ];
