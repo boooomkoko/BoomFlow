@@ -43,6 +43,8 @@
     <symbol id="ic-external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
     <symbol id="ic-zap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
     <symbol id="ic-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="ic-qrcode" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></symbol>
+    <symbol id="ic-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
   </svg>
 
   <!-- Auth Gate -->
@@ -143,6 +145,11 @@
         <button type="button" class="nav-item" data-nav="telemetry">
           <svg class="ic"><use href="#ic-activity"/></svg>
           <span class="nav-text">遥测统计</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="community">
+          <svg class="ic"><use href="#ic-qrcode"/></svg>
+          <span class="nav-text">微信群码</span>
+          <span class="nav-badge mono hidden" id="navCommunityBadge"></span>
         </button>
       </nav>
 
@@ -478,6 +485,120 @@
         <!-- View: Telemetry -->
         <section id="view-telemetry" class="view hidden">
           <div id="telemetryContent"></div>
+        </section>
+
+        <!-- View: Community WeChat Group QR -->
+        <section id="view-community" class="view hidden">
+          <div class="kpi-grid kpi-grid-4" id="communityKpis"></div>
+
+          <div id="communityStatusAlert" class="inline-alert hidden" role="status"></div>
+
+          <div class="community-layout">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>上传 / 更新微信群二维码</h2>
+                  <p>支持点击选择、拖拽或直接 Ctrl+V 粘贴微信群码截图，上传后 BoomFlow 客户端与官网即时同步</p>
+                </div>
+                <span class="chip mono">PNG / JPG / WebP · ≤10MB</span>
+              </div>
+              <div class="panel-body stack-lg">
+                <div class="field">
+                  <div class="field-head">
+                    <label>新二维码图片</label>
+                    <button type="button" class="link-btn hidden" id="communityClearFileBtn">清除待上传图片</button>
+                  </div>
+                  <div id="communityDropzone" class="dropzone community-dropzone" tabindex="0" role="button" aria-label="选择、拖拽或粘贴微信群二维码图片">
+                    <div class="dropzone-icon">
+                      <svg class="ic"><use href="#ic-image"/></svg>
+                    </div>
+                    <div class="dropzone-title">拖拽二维码图片到此处，<span>点击浏览</span>，或直接 <code>Ctrl+V</code> 粘贴</div>
+                    <div class="dropzone-hint">建议从微信直接保存最新 7 天有效群二维码原图，上传将自动覆盖旧图并刷新缓存版本</div>
+                    <input type="file" id="communityFileInput" accept="image/png,image/jpeg,image/webp,image/gif" class="sr-only">
+                  </div>
+                  <div id="communityPendingCard" class="community-pending-card hidden">
+                    <div class="qr-stage qr-stage-sm">
+                      <img id="communityPendingImg" alt="待上传微信群二维码预览">
+                    </div>
+                    <div class="community-pending-meta">
+                      <div class="community-pending-name truncate" id="communityPendingName"></div>
+                      <div class="muted text-xs mono" id="communityPendingInfo"></div>
+                      <div class="btn-group" style="margin-top:8px">
+                        <button type="button" class="btn btn-outline btn-xs" id="communityReselectBtn">重新选择</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>有效期设置 <span class="muted">（微信群二维码默认 7 天后过期）</span></label>
+                  <div class="segmented" id="communityValidSeg" role="tablist" aria-label="有效期预设">
+                    <button type="button" class="seg-btn active" data-valid-mode="7">7 天</button>
+                    <button type="button" class="seg-btn" data-valid-mode="6">6 天</button>
+                    <button type="button" class="seg-btn" data-valid-mode="5">5 天</button>
+                    <button type="button" class="seg-btn" data-valid-mode="3">3 天</button>
+                    <button type="button" class="seg-btn" data-valid-mode="custom">自定义日期</button>
+                  </div>
+                  <div id="communityCustomDateRow" class="community-date-row hidden">
+                    <input type="date" id="communityExpireDate" class="input mono">
+                    <span class="muted text-xs">按当天 23:59:59 视为截止时间</span>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="communityNoteInput">展示备注 <span class="muted">（可选，显示在二维码下方）</span></label>
+                  <input id="communityNoteInput" class="input" maxlength="120" placeholder="留空则默认显示有效期提示，例如：BoomFlow 微信技术交流群（7 天内扫码有效）">
+                </div>
+
+                <div class="form-footer">
+                  <span class="muted text-xs">更新后无需重新发版桌面端或静态网站</span>
+                  <div class="btn-group">
+                    <button type="button" class="btn btn-outline hidden" id="communitySaveMetaBtn">仅保存备注与有效期</button>
+                    <button type="button" class="btn btn-primary" id="communityUploadBtn" disabled>
+                      <svg class="ic"><use href="#ic-upload"/></svg>
+                      <span>上传并立即生效</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="stack-md">
+              <div class="panel">
+                <div class="panel-head">
+                  <div>
+                    <h2>当前线上生效群码</h2>
+                    <p>桌面端与官网实时从此服务端读取</p>
+                  </div>
+                  <div class="btn-group">
+                    <a id="communityOpenImgLink" class="btn btn-outline btn-xs hidden" target="_blank" rel="noopener noreferrer">
+                      <svg class="ic"><use href="#ic-external"/></svg>
+                      <span>原图</span>
+                    </a>
+                    <button type="button" class="btn btn-danger-ghost btn-xs hidden" id="communityDeleteBtn">
+                      <svg class="ic"><use href="#ic-trash"/></svg>
+                      <span>清除</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="panel-body">
+                  <div id="communityLivePreview"></div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <div>
+                    <h2>公开接口地址</h2>
+                    <p>已启用 CORS 与自动版本防缓存</p>
+                  </div>
+                </div>
+                <div class="panel-body">
+                  <div class="endpoint-stack" id="communityEndpoints"></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
       </main>
     </div>

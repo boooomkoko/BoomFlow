@@ -74,6 +74,10 @@ func newServerWithRouter(cfg config.Config, otaService *ota.Service) (*Server, h
 		router.Get("/github/sync/status", server.handleGitHubSyncStatus)
 		router.Post("/github/sync/cancel", server.handleCancelGitHubSync)
 		router.Get("/telemetry/summary", server.handleTelemetrySummary)
+		router.Get("/community/wechat-group", server.handleAdminGetWeChatGroupQR)
+		router.Post("/community/wechat-group", server.handleAdminUploadWeChatGroupQR)
+		router.Patch("/community/wechat-group", server.handleAdminUpdateWeChatGroupQRMeta)
+		router.Delete("/community/wechat-group", server.handleAdminDeleteWeChatGroupQR)
 	})
 
 	router.Group(func(router chi.Router) {
@@ -82,6 +86,11 @@ func newServerWithRouter(cfg config.Config, otaService *ota.Service) (*Server, h
 		router.Options("/api/public/releases/latest", handleCORSPreflight)
 		router.Post("/api/public/telemetry/startup", server.handlePublicStartupTelemetry)
 		router.Options("/api/public/telemetry/startup", handleCORSPreflight)
+		router.Get("/api/public/community/wechat-group", server.handlePublicWeChatGroupQR)
+		router.Options("/api/public/community/wechat-group", handleCORSPreflight)
+		router.Get("/api/public/community/wechat-group/image", server.handlePublicWeChatGroupQRImage)
+		router.Head("/api/public/community/wechat-group/image", server.handlePublicWeChatGroupQRImage)
+		router.Options("/api/public/community/wechat-group/image", handleCORSPreflight)
 		router.Get("/ota/{channel}/{platform}/{arch}/latest.yml", server.handlePublicLatestYML)
 		router.Options("/ota/{channel}/{platform}/{arch}/latest.yml", handleCORSPreflight)
 		router.Get("/ota/{channel}/{platform}/{arch}/{artifact}", server.handlePublicArtifact)
@@ -90,11 +99,34 @@ func newServerWithRouter(cfg config.Config, otaService *ota.Service) (*Server, h
 	return server, router
 }
 
+func isAllowedPublicCORSOrigin(origin string) bool {
+	trimmed := strings.TrimSpace(origin)
+	if trimmed == "" {
+		return false
+	}
+	if trimmed == allowedPublicCORSOrigin ||
+		trimmed == "http://tauri.localhost" ||
+		trimmed == "https://tauri.localhost" ||
+		trimmed == "tauri://localhost" {
+		return true
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	return host == "localhost" || host == "127.0.0.1"
+}
+
 func publicCORSMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Header.Get("Origin") == allowedPublicCORSOrigin {
-			writer.Header().Set("Access-Control-Allow-Origin", allowedPublicCORSOrigin)
-			writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		origin := strings.TrimSpace(request.Header.Get("Origin"))
+		if isAllowedPublicCORSOrigin(origin) {
+			writer.Header().Set("Access-Control-Allow-Origin", origin)
+			writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
 			writer.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 			writer.Header().Set("Access-Control-Max-Age", "86400")
 			writer.Header().Add("Vary", "Origin")

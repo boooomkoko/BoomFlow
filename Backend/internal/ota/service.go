@@ -75,6 +75,7 @@ type Service struct {
 	uploadsByID   map[string]*UploadRecord
 	releasesByKey map[string]*ReleaseRecord
 	telemetryByID map[string]*TelemetryClientRecord
+	wechatGroupQR *WeChatGroupQRRecord
 }
 
 func NewService(cfg ServiceConfig) (*Service, error) {
@@ -1116,6 +1117,7 @@ func (s *Service) ensureLayout() error {
 		s.stagingDir(),
 		s.liveRoot(),
 		s.metaDir(),
+		s.communityDir(),
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -1160,6 +1162,9 @@ func (s *Service) loadState() error {
 			record.BuildMode = "unknown"
 		}
 		s.telemetryByID[record.IDHash] = &record
+	}
+	if err := s.loadCommunityState(); err != nil {
+		return err
 	}
 	return nil
 }

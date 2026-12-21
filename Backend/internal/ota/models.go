@@ -241,3 +241,48 @@ type TelemetrySummary struct {
 	DailyNew           []TelemetryDailyPoint    `json:"dailyNew"`
 	RecentClients      []TelemetryClientSummary `json:"recentClients"`
 }
+
+const (
+	MaxCommunityQRBytes         = 10 * 1024 * 1024 // 10 MiB
+	DefaultWeChatGroupValidDays = 7
+	MaxWeChatGroupValidDays     = 30
+)
+
+type WeChatGroupQRRecord struct {
+	Filename    string    `json:"filename"`
+	ContentType string    `json:"contentType"`
+	Size        int64     `json:"size"`
+	SHA256      string    `json:"sha256"`
+	Note        string    `json:"note,omitempty"`
+	UploadedAt  time.Time `json:"uploadedAt"`
+	ExpiresAt   time.Time `json:"expiresAt"`
+}
+
+type WeChatGroupQRStatus struct {
+	Configured       bool       `json:"configured"`
+	ImageURL         string     `json:"imageUrl,omitempty"`
+	ImagePath        string     `json:"imagePath,omitempty"`
+	Filename         string     `json:"filename,omitempty"`
+	ContentType      string     `json:"contentType,omitempty"`
+	Size             int64      `json:"size,omitempty"`
+	SHA256           string     `json:"sha256,omitempty"`
+	MetaTag          string     `json:"metaTag,omitempty"`
+	Note             string     `json:"note,omitempty"`
+	UploadedAt       *time.Time `json:"uploadedAt,omitempty"`
+	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
+	Expired          bool       `json:"expired"`
+	RemainingSeconds int64      `json:"remainingSeconds"`
+}
+
+type SaveWeChatGroupQRRequest struct {
+	Data      []byte
+	ValidDays int
+	ExpiresAt *time.Time
+	Note      string
+}
+
+type UpdateWeChatGroupQRMetaRequest struct {
+	ValidDays int
+	ExpiresAt *time.Time
+	Note      *string
+}

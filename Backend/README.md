@@ -57,7 +57,7 @@ OTA_ADMIN_TOKEN=your-token \
 
 - 内置 Web 管理页: `/admin`
 - 管理页使用 `OTA_ADMIN_TOKEN` 进行鉴权
-- 可以直接在浏览器里上传产物、发布版本、修改资源 OTA 版本号、删除发布记录
+- 可以直接在浏览器里上传产物、发布版本、修改资源 OTA 版本号、删除发布记录，以及上传维护 7 天有效期的微信群二维码图片
 
 ## APIs
 
@@ -83,11 +83,17 @@ Authorization: Bearer <OTA_ADMIN_TOKEN>
 - `GET /api/admin/github/sync/status`
 - `POST /api/admin/github/sync/cancel`
 - `GET /api/admin/telemetry/summary`
+- `GET /api/admin/community/wechat-group`
+- `POST /api/admin/community/wechat-group`（`multipart/form-data`，字段 `file`、可选 `validDays` / `expiresAt` / `note`）
+- `PATCH /api/admin/community/wechat-group`
+- `DELETE /api/admin/community/wechat-group`
 
 公开接口：
 
 - `GET /healthz`
 - `GET /api/public/releases/latest?channel=stable&platform=win32&arch=x64`
+- `GET /api/public/community/wechat-group`（微信群二维码元数据与 7 天有效期状态；传入 `?tag=<metaTag>` 且未变更未过期时返回 `204 No Content`）
+- `GET /api/public/community/wechat-group/image`（微信群二维码图片文件）
 - `GET /ota/stable/win32/x64/latest.yml`
 - `GET /ota/stable/win32/x64/{artifact}`
 - `GET /ota/stable/windows/x86_64/{currentVersion}`，用于 Tauri 动态 updater，或返回 `204 No Content`

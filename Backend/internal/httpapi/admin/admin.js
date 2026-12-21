@@ -27,6 +27,10 @@
       title: "遥测统计",
       desc: "查看客户端版本分布、Cadence 环境与近期启动记录",
     },
+    community: {
+      title: "微信群码",
+      desc: "上传并维护 7 天有效期的微信用户交流群二维码，桌面端与官网实时同步",
+    },
   };
 
   const state = {
@@ -77,6 +81,14 @@
     ghJob: null,
     ghPollTimer: null,
     ghLastFinishedJobId: "",
+    communityQr: null,
+    communityPendingFile: null,
+    communityPendingPreviewUrl: "",
+    communityPendingDims: "",
+    communityValidMode: "7",
+    communityUploading: false,
+    communitySavingMeta: false,
+    communityNoteDirty: false,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -616,6 +628,9 @@
     state.ghJob = null;
     state.ghWarning = "";
     state.ghError = "";
+    state.communityQr = null;
+    clearPendingCommunityFile();
+    state.communityNoteDirty = false;
     localStorage.removeItem(STORAGE_TOKEN_KEY);
     sessionStorage.removeItem(SESSION_TOKEN_KEY);
     $("releasesContainer").innerHTML = "";
@@ -650,7 +665,13 @@
     if (token) headers.Authorization = `Bearer ${token}`;
 
     let body = opts.body;
-    if (body && typeof body === "object" && !(body instanceof ArrayBuffer) && !(body instanceof Blob)) {
+    if (
+      body &&
+      typeof body === "object" &&
+      !(body instanceof ArrayBuffer) &&
+      !(body instanceof Blob) &&
+      !(body instanceof FormData)
+    ) {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(body);
     }
@@ -727,10 +748,11 @@
     $("refreshIcon").classList.add("spin");
     try {
       const reqOpts = tokenOverride !== undefined ? { token: tokenOverride, skipAuthReset: true } : {};
-      const [info, relData, telData] = await Promise.all([
+      const [info, relData, telData, communityQrData] = await Promise.all([
         api("/api/admin/info", reqOpts),
         api("/api/admin/releases", reqOpts),
         api("/api/admin/telemetry/summary", reqOpts),
+        api("/api/admin/community/wechat-group", reqOpts).catch(() => null),
       ]);
       state.info = info;
       state.releases = Array.isArray(relData?.releases) ? relData.releases : [];
@@ -744,6 +766,10 @@
           ? info.cdnDomains
           : [];
       state.telemetry = telData || null;
+      state.communityQr = communityQrData || { configured: false, expired: false, remainingSeconds: 0 };
+      if (!state.communityNoteDirty && $("communityNoteInput")) {
+        $("communityNoteInput").value = state.communityQr?.note || "";
+      }
       state.lastSyncedAt = new Date().toISOString();
 
       // Drop stale CDN check results for removed channels
@@ -799,6 +825,7 @@
     renderInspectorInfo();
     updateProbePreview();
     renderTelemetry();
+    renderCommunityView();
   }
 
   /* ── Navigation ── */
@@ -827,6 +854,8 @@
     } else if (view === "inspector") {
       updateProbePreview();
       renderInspectorInfo();
+    } else if (view === "community") {
+      renderCommunityView();
     }
   }
 
@@ -2807,6 +2836,470 @@
       `</div>`;
   }
 
+  /* ── Community WeChat Group QR View ── */
+  const MAX_COMMUNITY_QR_BYTES = 10 * 1024 * 1024;
+  const ALLOWED_COMMUNITY_QR_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+  function formatRemainingDuration(remainingSeconds, expired, expiresAtIso) {
+    if (expired) {
+      if (expiresAtIso) {
+        const elapsedSec = Math.max(0, Math.floor((Date.now() - new Date(expiresAtIso).getTime()) / 1000));
+        if (elapsedSec >= 86400) return `已过期 ${Math.floor(elapsedSec / 86400)} 天`;
+        if (elapsedSec >= 3600) return `已过期 ${Math.floor(elapsedSec / 3600)} 小时`;
+      }
+      return "已过期";
+    }
+    const sec = Math.max(0, Number(remainingSeconds || 0));
+    if (sec === 0) return "即将过期";
+    const days = Math.floor(sec / 86400);
+    const hours = Math.floor((sec % 86400) / 3600);
+    const mins = Math.max(1, Math.floor((sec % 3600) / 60));
+    if (days > 0) return hours > 0 ? `${days} 天 ${hours} 小时` : `${days} 天`;
+    if (hours > 0) return `${hours} 小时 ${mins} 分钟`;
+    return `${mins} 分钟`;
+  }
+
+  function defaultCustomExpireDateValue(days = 7) {
+    const d = new Date(Date.now() + days * 24 * 3600 * 1000);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function mimeShortLabel(contentType) {
+    switch (String(contentType || "").toLowerCase()) {
+      case "image/png":
+        return "PNG";
+      case "image/jpeg":
+        return "JPG";
+      case "image/webp":
+        return "WebP";
+      case "image/gif":
+        return "GIF";
+      default:
+        return "IMG";
+    }
+  }
+
+  function clearPendingCommunityFile() {
+    if (state.communityPendingPreviewUrl) {
+      URL.revokeObjectURL(state.communityPendingPreviewUrl);
+      state.communityPendingPreviewUrl = "";
+    }
+    state.communityPendingFile = null;
+    state.communityPendingDims = "";
+    const input = $("communityFileInput");
+    if (input) input.value = "";
+    renderCommunityPending();
+  }
+
+  function selectCommunityFile(file) {
+    if (!file) return;
+    if (file.type && !ALLOWED_COMMUNITY_QR_TYPES.has(file.type.toLowerCase())) {
+      toast("仅支持 PNG / JPG / WebP / GIF 格式图片", "error");
+      return;
+    }
+    if (file.size <= 0) {
+      toast("图片文件为空，请重新选择", "error");
+      return;
+    }
+    if (file.size > MAX_COMMUNITY_QR_BYTES) {
+      toast(`图片大小不能超过 ${fmtBytes(MAX_COMMUNITY_QR_BYTES)}`, "error");
+      return;
+    }
+    if (state.communityPendingPreviewUrl) {
+      URL.revokeObjectURL(state.communityPendingPreviewUrl);
+    }
+    const previewUrl = URL.createObjectURL(file);
+    state.communityPendingFile = file;
+    state.communityPendingPreviewUrl = previewUrl;
+    state.communityPendingDims = "";
+
+    const probeImg = new Image();
+    probeImg.onload = () => {
+      if (state.communityPendingPreviewUrl === previewUrl) {
+        state.communityPendingDims = `${probeImg.naturalWidth} × ${probeImg.naturalHeight}`;
+        renderCommunityPending();
+      }
+    };
+    probeImg.src = previewUrl;
+    renderCommunityPending();
+  }
+
+  function renderCommunityPending() {
+    const dropzone = $("communityDropzone");
+    const card = $("communityPendingCard");
+    const clearBtn = $("communityClearFileBtn");
+    const uploadBtn = $("communityUploadBtn");
+    const saveMetaBtn = $("communitySaveMetaBtn");
+    if (!dropzone || !card || !uploadBtn) return;
+
+    const file = state.communityPendingFile;
+    if (file) {
+      dropzone.classList.add("hidden");
+      card.classList.remove("hidden");
+      clearBtn.classList.remove("hidden");
+      $("communityPendingImg").src = state.communityPendingPreviewUrl;
+      $("communityPendingName").textContent = file.name || "clipboard-image.png";
+      const parts = [mimeShortLabel(file.type), fmtBytes(file.size)];
+      if (state.communityPendingDims) parts.push(state.communityPendingDims);
+      $("communityPendingInfo").textContent = parts.join(" · ");
+      uploadBtn.disabled = state.communityUploading;
+    } else {
+      dropzone.classList.remove("hidden");
+      card.classList.add("hidden");
+      clearBtn.classList.add("hidden");
+      $("communityPendingImg").removeAttribute("src");
+      uploadBtn.disabled = true;
+    }
+
+    if (saveMetaBtn) {
+      const canSaveMeta = Boolean(state.communityQr?.configured) && !file;
+      saveMetaBtn.classList.toggle("hidden", !canSaveMeta);
+      saveMetaBtn.disabled = state.communitySavingMeta || state.communityUploading;
+    }
+  }
+
+  function setCommunityValidMode(mode) {
+    state.communityValidMode = mode;
+    document.querySelectorAll("#communityValidSeg .seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.validMode === mode);
+    });
+    const customRow = $("communityCustomDateRow");
+    const dateInput = $("communityExpireDate");
+    if (customRow) {
+      const isCustom = mode === "custom";
+      customRow.classList.toggle("hidden", !isCustom);
+      if (isCustom && dateInput && !dateInput.value) {
+        dateInput.value = defaultCustomExpireDateValue(7);
+      }
+    }
+  }
+
+  function resolveCommunityValidityInput() {
+    if (state.communityValidMode === "custom") {
+      const rawDate = ($("communityExpireDate")?.value || "").trim();
+      if (!rawDate) {
+        throw new Error("请选择有效期截止日期");
+      }
+      const target = new Date(`${rawDate}T23:59:59`);
+      if (Number.isNaN(target.getTime())) {
+        throw new Error("有效期截止日期格式无效");
+      }
+      if (target.getTime() <= Date.now()) {
+        throw new Error("截止日期必须晚于当前时间");
+      }
+      return { expiresAt: target.toISOString() };
+    }
+    const days = Number(state.communityValidMode) || 7;
+    return { validDays: days };
+  }
+
+  function renderCommunityNavBadge() {
+    const badge = $("navCommunityBadge");
+    if (!badge) return;
+    const qr = state.communityQr;
+    badge.classList.remove("hidden", "has-err", "has-warn", "has-ok");
+    if (!qr || !qr.configured) {
+      badge.textContent = "未配置";
+      return;
+    }
+    const remaining = Number(qr.remainingSeconds || 0);
+    if (qr.expired || remaining <= 0) {
+      badge.textContent = "已过期";
+      badge.classList.add("has-err");
+      return;
+    }
+    if (remaining <= 48 * 3600) {
+      const hours = Math.max(1, Math.ceil(remaining / 3600));
+      badge.textContent = hours >= 24 ? `剩 ${Math.ceil(remaining / 86400)} 天` : `剩 ${hours} 时`;
+      badge.classList.add("has-warn");
+      return;
+    }
+    badge.textContent = `剩 ${Math.ceil(remaining / 86400)} 天`;
+    badge.classList.add("has-ok");
+  }
+
+  function renderCommunityView() {
+    renderCommunityNavBadge();
+    renderCommunityPending();
+
+    const kpiRoot = $("communityKpis");
+    const alertEl = $("communityStatusAlert");
+    const previewRoot = $("communityLivePreview");
+    const endpointsRoot = $("communityEndpoints");
+    const openLink = $("communityOpenImgLink");
+    const deleteBtn = $("communityDeleteBtn");
+    if (!kpiRoot || !previewRoot || !endpointsRoot) return;
+
+    const qr = state.communityQr || { configured: false, expired: false, remainingSeconds: 0 };
+    const configured = Boolean(qr.configured);
+    const remaining = Number(qr.remainingSeconds || 0);
+    const expired = configured && (Boolean(qr.expired) || remaining <= 0);
+    const expiringSoon = configured && !expired && remaining <= 48 * 3600;
+
+    let statusText = "未上传";
+    let statusDot = "";
+    let statusSub = "请上传微信群二维码图片";
+    if (configured) {
+      if (expired) {
+        statusText = "已过期";
+        statusDot = "err";
+        statusSub = "客户端与官网已暂停展示，请尽快更新";
+      } else if (expiringSoon) {
+        statusText = "即将过期";
+        statusDot = "warn";
+        statusSub = "剩余不足 48 小时，建议提前替换";
+      } else {
+        statusText = "有效中";
+        statusDot = "ok";
+        statusSub = "BoomFlow 客户端与官网正常拉取中";
+      }
+    }
+
+    const shortSha = qr.sha256 ? String(qr.sha256).slice(0, 12) : "";
+    kpiRoot.innerHTML = [
+      {
+        label: "群码状态",
+        value: statusText,
+        dotClass: statusDot,
+        sub: statusSub,
+      },
+      {
+        label: "剩余有效期",
+        value: configured ? formatRemainingDuration(remaining, expired, qr.expiresAt) : "—",
+        sub: configured && qr.expiresAt ? `截止 ${fmtDateTime(qr.expiresAt)}` : "微信群码默认 7 天有效",
+        mono: true,
+      },
+      {
+        label: "上次更新",
+        value: configured && qr.uploadedAt ? fmtRelativeTime(qr.uploadedAt) : "从未",
+        sub: configured && qr.uploadedAt ? fmtDateTime(qr.uploadedAt) : "尚无上传记录",
+      },
+      {
+        label: "图片规格",
+        value: configured ? `${mimeShortLabel(qr.contentType)} · ${fmtBytes(qr.size)}` : "—",
+        sub: shortSha ? `SHA-256 ${shortSha}` : "支持 PNG / JPG / WebP / GIF",
+        mono: true,
+      },
+    ]
+      .map(
+        (k) =>
+          `<div class="kpi-card">` +
+          `<div class="kpi-label">${esc(k.label)}</div>` +
+          `<div class="kpi-value${k.mono ? " mono" : ""}">` +
+          (k.dotClass !== undefined && k.dotClass !== ""
+            ? `<span class="kpi-value-status"><span class="status-dot ${k.dotClass}"></span><span class="truncate">${esc(k.value)}</span></span>`
+            : esc(k.value)) +
+          `</div>` +
+          `<div class="kpi-sub" title="${esc(k.sub)}">${esc(k.sub)}</div>` +
+          `</div>`
+      )
+      .join("");
+
+    if (alertEl) {
+      alertEl.className = "inline-alert hidden";
+      if (expired) {
+        alertEl.className = "inline-alert inline-alert-error";
+        alertEl.innerHTML =
+          `<svg class="ic"><use href="#ic-alert"/></svg>` +
+          `<span>当前微信群二维码已于 <strong>${esc(fmtDateTime(qr.expiresAt))}</strong> 过期。客户端与官网将提示“等待作者更新”，请在左侧重新上传新的 7 天群码。</span>`;
+      } else if (expiringSoon) {
+        alertEl.className = "inline-alert inline-alert-warn";
+        alertEl.innerHTML =
+          `<svg class="ic"><use href="#ic-alert"/></svg>` +
+          `<span>当前微信群二维码将在 <strong>${esc(formatRemainingDuration(remaining, false, qr.expiresAt))}</strong> 后过期（${esc(fmtDateTime(qr.expiresAt))}），请及时在微信群里保存新二维码并替换。</span>`;
+      }
+    }
+
+    const liveImagePath = qr.imagePath || "/api/public/community/wechat-group/image";
+    if (openLink) {
+      openLink.classList.toggle("hidden", !configured);
+      if (configured) openLink.href = liveImagePath;
+    }
+    if (deleteBtn) {
+      deleteBtn.classList.toggle("hidden", !configured);
+    }
+
+    if (configured) {
+      const chipCls = expired ? "chip-err" : expiringSoon ? "chip-warn" : "chip-ok";
+      const chipText = expired ? "已过期" : expiringSoon ? "即将到期" : "生效中";
+      previewRoot.innerHTML =
+        `<div class="qr-live-box">` +
+        `<div class="qr-stage">` +
+        `<img src="${esc(liveImagePath)}" alt="当前线上微信群二维码">` +
+        `</div>` +
+        `<div class="qr-live-meta">` +
+        `<span class="chip ${chipCls}">${chipText}</span>` +
+        `<span class="chip mono">${esc(mimeShortLabel(qr.contentType))} · ${esc(fmtBytes(qr.size))}</span>` +
+        (qr.expiresAt ? `<span class="chip mono">至 ${esc(fmtDateTime(qr.expiresAt).slice(0, 16))}</span>` : "") +
+        `</div>` +
+        (qr.note
+          ? `<p class="qr-live-note">${esc(qr.note)}</p>`
+          : `<p class="qr-live-note muted">未设置自定义备注（客户端将自动显示有效期提示）</p>`) +
+        `</div>`;
+    } else {
+      previewRoot.innerHTML =
+        `<div class="qr-empty-box">` +
+        `<div class="empty-icon"><svg class="ic"><use href="#ic-qrcode"/></svg></div>` +
+        `<strong>尚未上传微信群二维码</strong>` +
+        `<p>在左侧选择、拖拽或直接 Ctrl+V 粘贴微信群二维码图片并上传后，BoomFlow 客户端和官网将自动拉取展示。</p>` +
+        `</div>`;
+    }
+
+    const metaUrl = `${baseOrigin()}/api/public/community/wechat-group`;
+    const imageUrl = `${baseOrigin()}/api/public/community/wechat-group/image`;
+    endpointsRoot.innerHTML =
+      `<div class="endpoint-bar">` +
+      `<span class="endpoint-tag mono">JSON</span>` +
+      `<code class="endpoint-url mono truncate" title="${esc(metaUrl)}">${esc(metaUrl)}</code>` +
+      `<button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-value="${esc(metaUrl)}" data-label="已复制群码元数据接口">` +
+      `<svg class="ic"><use href="#ic-copy"/></svg><span>复制</span>` +
+      `</button>` +
+      `</div>` +
+      `<div class="endpoint-bar">` +
+      `<span class="endpoint-tag mono">IMG</span>` +
+      `<code class="endpoint-url mono truncate" title="${esc(imageUrl)}">${esc(imageUrl)}</code>` +
+      `<button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-value="${esc(imageUrl)}" data-label="已复制群码图片地址">` +
+      `<svg class="ic"><use href="#ic-copy"/></svg><span>复制</span>` +
+      `</button>` +
+      `</div>`;
+  }
+
+  async function uploadCommunityQr() {
+    if (state.communityUploading) return;
+    if (!state.communityPendingFile) {
+      toast("请先选择或粘贴微信群二维码图片", "warn");
+      return;
+    }
+    let validity;
+    try {
+      validity = resolveCommunityValidityInput();
+    } catch (err) {
+      toast(err.message, "error");
+      return;
+    }
+
+    state.communityUploading = true;
+    const btn = $("communityUploadBtn");
+    const origHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = "<span>上传中...</span>";
+
+    try {
+      const formData = new FormData();
+      formData.append("file", state.communityPendingFile, state.communityPendingFile.name || "wechat-group.png");
+      if (validity.expiresAt) {
+        formData.append("expiresAt", validity.expiresAt);
+      } else if (validity.validDays) {
+        formData.append("validDays", String(validity.validDays));
+      }
+      const note = ($("communityNoteInput")?.value || "").trim();
+      if (note) {
+        formData.append("note", note);
+      }
+
+      const updated = await api("/api/admin/community/wechat-group", {
+        method: "POST",
+        body: formData,
+      });
+      state.communityQr = updated;
+      state.communityNoteDirty = false;
+      if ($("communityNoteInput")) {
+        $("communityNoteInput").value = updated?.note || "";
+      }
+      clearPendingCommunityFile();
+      renderCommunityView();
+      addLog(`微信群二维码已更新（${fmtBytes(updated?.size)}，有效期至 ${fmtDateTime(updated?.expiresAt)}）`, "success");
+      toast("微信群二维码已更新并立即生效", "success");
+    } catch (err) {
+      addLog(`微信群二维码上传失败：${err.message}`, "error");
+      toast(`上传失败：${err.message}`, "error");
+    } finally {
+      state.communityUploading = false;
+      btn.innerHTML = origHtml;
+      renderCommunityPending();
+    }
+  }
+
+  async function saveCommunityMeta() {
+    if (state.communitySavingMeta || !state.communityQr?.configured) return;
+    let validity;
+    try {
+      validity = resolveCommunityValidityInput();
+    } catch (err) {
+      toast(err.message, "error");
+      return;
+    }
+
+    state.communitySavingMeta = true;
+    renderCommunityPending();
+    try {
+      const payload = {
+        note: ($("communityNoteInput")?.value || "").trim(),
+      };
+      if (validity.expiresAt) {
+        payload.expiresAt = validity.expiresAt;
+      } else if (validity.validDays) {
+        payload.validDays = validity.validDays;
+      }
+      const updated = await api("/api/admin/community/wechat-group", {
+        method: "PATCH",
+        body: payload,
+      });
+      state.communityQr = updated;
+      state.communityNoteDirty = false;
+      renderCommunityView();
+      addLog(`已更新微信群码备注与有效期（截止 ${fmtDateTime(updated?.expiresAt)}）`, "success");
+      toast("备注与有效期已保存", "success");
+    } catch (err) {
+      addLog(`保存群码配置失败：${err.message}`, "error");
+      toast(`保存失败：${err.message}`, "error");
+    } finally {
+      state.communitySavingMeta = false;
+      renderCommunityPending();
+    }
+  }
+
+  function openDeleteCommunityQrModal() {
+    if (!state.communityQr?.configured) return;
+    openModal({
+      title: "清除微信群二维码",
+      subtitle: "移除服务端保存的当前群码图片",
+      bodyEl:
+        `<div class="inline-alert inline-alert-error">` +
+        `<svg class="ic"><use href="#ic-alert"/></svg>` +
+        `<span>清除后，BoomFlow 桌面端与官网将立即显示“群二维码暂未上传”，直到你重新上传新的图片。</span>` +
+        `</div>`,
+      footerButtons: [
+        { label: "取消", className: "btn btn-outline btn-sm", onClick: () => closeModal() },
+        {
+          label: "确认清除",
+          className: "btn btn-danger btn-sm",
+          onClick: async (btn) => {
+            btn.disabled = true;
+            btn.textContent = "清除中...";
+            try {
+              await api("/api/admin/community/wechat-group", { method: "DELETE" });
+              state.communityQr = { configured: false, expired: false, remainingSeconds: 0 };
+              state.communityNoteDirty = false;
+              if ($("communityNoteInput")) $("communityNoteInput").value = "";
+              renderCommunityView();
+              closeModal();
+              addLog("已清除线上微信群二维码", "info");
+              toast("已清除微信群二维码", "success");
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = "确认清除";
+              toast(`清除失败：${err.message}`, "error");
+            }
+          },
+        },
+      ],
+    });
+  }
+
   /* ── Sign in flow ── */
   async function signIn(token, remember, silentFail = false) {
     const trimmed = String(token || "").trim();
@@ -3127,6 +3620,68 @@
         }
       }
     });
+
+    // Community WeChat Group QR
+    const communityDropzone = $("communityDropzone");
+    const communityFileInput = $("communityFileInput");
+    if (communityDropzone && communityFileInput) {
+      const openPicker = () => {
+        if (!state.communityUploading) communityFileInput.click();
+      };
+      communityDropzone.addEventListener("click", openPicker);
+      communityDropzone.addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && !state.communityUploading) {
+          e.preventDefault();
+          communityFileInput.click();
+        }
+      });
+      communityFileInput.addEventListener("change", (e) => {
+        const picked = e.target.files && e.target.files[0];
+        if (picked) selectCommunityFile(picked);
+        communityFileInput.value = "";
+      });
+      communityDropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        if (!state.communityUploading) communityDropzone.classList.add("over");
+      });
+      communityDropzone.addEventListener("dragleave", () => communityDropzone.classList.remove("over"));
+      communityDropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        communityDropzone.classList.remove("over");
+        const dropped = e.dataTransfer?.files && e.dataTransfer.files[0];
+        if (dropped) selectCommunityFile(dropped);
+      });
+      $("communityReselectBtn").addEventListener("click", openPicker);
+      $("communityClearFileBtn").addEventListener("click", () => {
+        if (!state.communityUploading) clearPendingCommunityFile();
+      });
+      $("communityValidSeg").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-valid-mode]");
+        if (btn) setCommunityValidMode(btn.dataset.validMode);
+      });
+      $("communityNoteInput").addEventListener("input", () => {
+        state.communityNoteDirty = true;
+      });
+      $("communityUploadBtn").addEventListener("click", uploadCommunityQr);
+      $("communitySaveMetaBtn").addEventListener("click", saveCommunityMeta);
+      $("communityDeleteBtn").addEventListener("click", openDeleteCommunityQrModal);
+      document.addEventListener("paste", (e) => {
+        if (!state.authenticated || state.activeView !== "community" || state.communityUploading) return;
+        const items = e.clipboardData?.items;
+        if (!items) return;
+        for (const item of items) {
+          if (item.kind === "file" && item.type.startsWith("image/")) {
+            const pasted = item.getAsFile();
+            if (pasted) {
+              e.preventDefault();
+              selectCommunityFile(pasted);
+              toast("已从剪贴板粘贴图片，点击「上传并立即生效」即可更新", "info");
+            }
+            break;
+          }
+        }
+      });
+    }
 
     // Log drawer
     $("openLogBtn").addEventListener("click", openLogDrawer);
