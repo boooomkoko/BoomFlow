@@ -39,6 +39,80 @@ const ALLEGRO_SESSION_CACHE_TTL: Duration = Duration::from_millis(700);
 const CAPTURE_DESIGN_QUERY_TIMEOUT_MS: u64 = 900;
 const CAPTURE_DESIGN_CACHE_TTL: Duration = Duration::from_millis(1200);
 const CAPTURE_RECENT_ACTIVITY_GRACE: Duration = Duration::from_secs(2);
+const MAX_CHALLENGE_LINE_BYTES: usize = 16 * 1024;
+const MAX_RESPONSE_LINE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Reads a single `\n`-terminated UTF-8 line from a TCP stream with strict memory and wall-clock
+/// deadline bounds so malformed, binary, or slow-drip foreign services on local ports can never
+/// OOM or stall bridge discovery. Preserves partial bytes in `buf` across `WouldBlock`/`TimedOut`
+/// polls for lossless streaming.
+pub(crate) fn read_bounded_line_into(
+    reader: &mut BufReader<TcpStream>,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+    deadline: Option<Instant>,
+) -> std::io::Result<Option<String>> {
+    loop {
+        if let Some(dl) = deadline {
+            let now = Instant::now();
+            if now >= dl {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "bridge read deadline exceeded",
+                ));
+            }
+            let remaining = dl
+                .saturating_duration_since(now)
+                .max(Duration::from_millis(1));
+            let _ = reader.get_ref().set_read_timeout(Some(remaining));
+        }
+
+        let available = match reader.fill_buf() {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            let taken = std::mem::take(buf);
+            return String::from_utf8(taken)
+                .map(Some)
+                .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err));
+        }
+
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if buf.len().saturating_add(take) > max_bytes {
+                buf.clear();
+                reader.consume(take);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("bridge line exceeded {} bytes", max_bytes),
+                ));
+            }
+            buf.extend_from_slice(&available[..take]);
+            reader.consume(take);
+            let taken = std::mem::take(buf);
+            return String::from_utf8(taken)
+                .map(Some)
+                .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err));
+        }
+
+        let take = available.len();
+        if buf.len().saturating_add(take) > max_bytes {
+            buf.clear();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("bridge line exceeded {} bytes", max_bytes),
+            ));
+        }
+        buf.extend_from_slice(available);
+        reader.consume(take);
+    }
+}
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -72,6 +146,7 @@ static CAPTURE_BRIDGE_PROBE_CACHE: LazyLock<Mutex<BridgeProbeCache>> =
     LazyLock::new(|| Mutex::new(BridgeProbeCache::default()));
 static ALLEGRO_SESSION_CACHE: LazyLock<Mutex<AllegroSessionCache>> =
     LazyLock::new(|| Mutex::new(AllegroSessionCache::default()));
+static ALLEGRO_SESSION_SCAN_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 static CAPTURE_DESIGN_CACHE: LazyLock<Mutex<CaptureDesignCache>> =
     LazyLock::new(|| Mutex::new(CaptureDesignCache::default()));
 static ALLEGRO_SELECTED_PORT: LazyLock<Mutex<Option<u16>>> = LazyLock::new(|| Mutex::new(None));
@@ -249,6 +324,7 @@ fn send_json_line_request(
     timeout_ms: u64,
 ) -> CommandResult<Value> {
     let timeout = Duration::from_millis(timeout_ms.max(200));
+    let deadline = Instant::now() + timeout;
     let socket = localhost_socket(port);
     let mut stream = TcpStream::connect_timeout(&socket, timeout).map_err(|error| {
         CommandError::new(
@@ -280,21 +356,35 @@ fn send_json_line_request(
         )
     })?);
 
-    let mut challenge_line = String::new();
-    let read = reader.read_line(&mut challenge_line).map_err(|error| {
+    let mut line_buf = Vec::new();
+    let challenge_line = read_bounded_line_into(
+        &mut reader,
+        &mut line_buf,
+        MAX_CHALLENGE_LINE_BYTES,
+        Some(deadline),
+    )
+    .map_err(|error| {
+        if error.kind() == std::io::ErrorKind::InvalidData {
+            CommandError::new(
+                "BRIDGE_PROTOCOL_MISMATCH",
+                "Invalid bridge challenge frame.",
+                error.to_string(),
+            )
+        } else {
+            CommandError::new(
+                "BRIDGE_TIMEOUT",
+                "Bridge challenge read timed out.",
+                error.to_string(),
+            )
+        }
+    })?
+    .ok_or_else(|| {
         CommandError::new(
-            "BRIDGE_TIMEOUT",
-            "Bridge challenge read timed out.",
-            error.to_string(),
-        )
-    })?;
-    if read == 0 {
-        return Err(CommandError::new(
             "BRIDGE_DISCONNECTED",
             "Bridge disconnected unexpectedly.",
             format!("127.0.0.1:{}", port),
-        ));
-    }
+        )
+    })?;
 
     let challenge_payload: Value =
         serde_json::from_str(challenge_line.trim()).map_err(|error| {
@@ -330,6 +420,10 @@ fn send_json_line_request(
             error.to_string(),
         )
     })?;
+    let write_remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(1));
+    let _ = stream.set_write_timeout(Some(write_remaining));
     stream
         .write_all(format!("{payload}\n").as_bytes())
         .map_err(|error| {
@@ -347,21 +441,35 @@ fn send_json_line_request(
         )
     })?;
 
-    let mut response_line = String::new();
-    let read = reader.read_line(&mut response_line).map_err(|error| {
+    line_buf.clear();
+    let response_line = read_bounded_line_into(
+        &mut reader,
+        &mut line_buf,
+        MAX_RESPONSE_LINE_BYTES,
+        Some(deadline),
+    )
+    .map_err(|error| {
+        if error.kind() == std::io::ErrorKind::InvalidData {
+            CommandError::new(
+                "BRIDGE_PROTOCOL_MISMATCH",
+                "Invalid bridge response frame.",
+                error.to_string(),
+            )
+        } else {
+            CommandError::new(
+                "BRIDGE_TIMEOUT",
+                "Bridge response timed out.",
+                error.to_string(),
+            )
+        }
+    })?
+    .ok_or_else(|| {
         CommandError::new(
-            "BRIDGE_TIMEOUT",
-            "Bridge response timed out.",
-            error.to_string(),
-        )
-    })?;
-    if read == 0 {
-        return Err(CommandError::new(
             "BRIDGE_DISCONNECTED",
             "Bridge disconnected unexpectedly.",
             format!("127.0.0.1:{}", port),
-        ));
-    }
+        )
+    })?;
 
     serde_json::from_str(response_line.trim()).map_err(|error| {
         CommandError::new(
@@ -420,7 +528,9 @@ fn extract_allegro_session(result: &Value, port: u16) -> Option<AllegroBridgeSes
 }
 
 fn get_cached_allegro_sessions() -> Option<Vec<AllegroBridgeSession>> {
-    let guard = ALLEGRO_SESSION_CACHE.lock().ok()?;
+    let guard = ALLEGRO_SESSION_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard
         .expires_at
         .map(|value| value > Instant::now())
@@ -432,21 +542,30 @@ fn get_cached_allegro_sessions() -> Option<Vec<AllegroBridgeSession>> {
 }
 
 fn store_allegro_sessions(sessions: Vec<AllegroBridgeSession>) -> Vec<AllegroBridgeSession> {
-    if let Ok(mut guard) = ALLEGRO_SESSION_CACHE.lock() {
-        guard.value = Some(sessions.clone());
-        guard.expires_at = Some(Instant::now() + ALLEGRO_SESSION_CACHE_TTL);
-    }
+    let mut guard = ALLEGRO_SESSION_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.value = Some(sessions.clone());
+    guard.expires_at = Some(Instant::now() + ALLEGRO_SESSION_CACHE_TTL);
     sessions
 }
 
 fn invalidate_allegro_sessions_cache() {
-    if let Ok(mut guard) = ALLEGRO_SESSION_CACHE.lock() {
-        guard.value = None;
-        guard.expires_at = None;
-    }
+    let mut guard = ALLEGRO_SESSION_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.value = None;
+    guard.expires_at = None;
 }
 
 fn scan_allegro_bridge_sessions() -> Vec<AllegroBridgeSession> {
+    if let Some(cached) = get_cached_allegro_sessions() {
+        return cached;
+    }
+
+    let _scan_guard = ALLEGRO_SESSION_SCAN_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(cached) = get_cached_allegro_sessions() {
         return cached;
     }
@@ -486,10 +605,16 @@ fn current_selected_allegro_port() -> Option<u16> {
 }
 
 fn store_selected_allegro_port(port: Option<u16>) {
+    let mut changed = false;
     if let Ok(mut guard) = ALLEGRO_SELECTED_PORT.lock() {
-        *guard = port;
+        if *guard != port {
+            *guard = port;
+            changed = true;
+        }
     }
-    invalidate_allegro_sessions_cache();
+    if changed {
+        invalidate_allegro_sessions_cache();
+    }
 }
 
 fn resolve_selected_allegro_port(sessions: &[AllegroBridgeSession]) -> Option<u16> {
@@ -1305,6 +1430,41 @@ pub fn allegro_expression(
     allegro_expression_on_port(app, target_port, expression, timeout_ms)
 }
 
+pub fn execute_allegro_command_on_port(
+    app: &AppHandle,
+    target_port: u16,
+    command: &str,
+    params: Vec<Value>,
+    tool_file: Option<&str>,
+    load_main: bool,
+    timeout_ms: u64,
+) -> CommandResult<BridgeCommandResult> {
+    let built_expr = build_skill_call_expression(command, &params).ok_or_else(|| {
+        CommandError::new(
+            "COMMAND_PARAMS_INVALID",
+            "Command with parameters must be a function name like foo_bar.",
+            format!("Received command: {}", command),
+        )
+    })?;
+    let load_guard_function = command.trim();
+    let final_expression = if let Some(tool) = tool_file {
+        let load_path =
+            to_skill_path_literal(&get_boomflow_tool_path(app, tool)?.to_string_lossy());
+        let load_expr = build_tool_load_expression(&load_path, load_guard_function);
+        format!("progn({} {})", load_expr, built_expr)
+    } else if load_main {
+        let load_path = to_skill_path_literal(&get_boomflow_main_path(app)?);
+        format!(
+            "progn(unless(getd('{}) load({})) {})",
+            load_guard_function, load_path, built_expr
+        )
+    } else {
+        built_expr
+    };
+
+    allegro_expression_on_port(app, target_port, &final_expression, timeout_ms)
+}
+
 pub fn execute_allegro_command(
     app: &AppHandle,
     command: &str,
@@ -1369,4 +1529,179 @@ pub fn execute_allegro_expression(
 
 pub fn save_temp_bmp_path(app: &AppHandle) -> CommandResult<std::path::PathBuf> {
     Ok(settings::bridge_dir(app)?.join("renderer_bmp"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{net::TcpListener, thread};
+
+    #[test]
+    fn send_json_line_request_enforces_wall_clock_deadline_against_slowloris_peer() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind slowloris listener");
+        let port = listener.local_addr().unwrap().port();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_srv = std::sync::Arc::clone(&stop);
+
+        let server = thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                // Drip 1 byte every 40ms with no newline — defeats per-recv read timeouts.
+                for _ in 0..40 {
+                    if stop_srv.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if sock.write_all(b"{").is_err() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(40));
+                }
+            }
+        });
+
+        let started = Instant::now();
+        let err = send_json_line_request(
+            port,
+            json!({ "id": "slow-1", "command": "ping" }),
+            250,
+        )
+        .expect_err("slowloris peer must time out");
+        let elapsed = started.elapsed();
+        stop.store(true, Ordering::Relaxed);
+        let _ = server.join();
+
+        assert_eq!(err.code, "BRIDGE_TIMEOUT");
+        assert!(
+            elapsed < Duration::from_millis(900),
+            "slowloris should abort near 250ms deadline, took {:?}",
+            elapsed
+        );
+    }
+
+    #[test]
+    fn send_json_line_request_rejects_oversized_and_binary_garbage_and_eof() {
+        // 1) Oversized challenge (> MAX_CHALLENGE_LINE_BYTES)
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind flood listener");
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let flood = vec![b'A'; MAX_CHALLENGE_LINE_BYTES + 8192];
+                let _ = sock.write_all(&flood);
+            }
+        });
+        let err = send_json_line_request(port, json!({ "id": "f1", "command": "ping" }), 500)
+            .expect_err("oversized frame must be rejected");
+        let _ = server.join();
+        assert_eq!(err.code, "BRIDGE_PROTOCOL_MISMATCH");
+
+        // 2) Non-UTF-8 binary garbage (e.g. TLS/SSH/binary daemon on local port)
+        let listener2 = TcpListener::bind("127.0.0.1:0").expect("bind binary listener");
+        let port2 = listener2.local_addr().unwrap().port();
+        let server2 = thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener2.accept() {
+                let _ = sock.write_all(&[0x16, 0x03, 0x01, 0xFF, 0xFE, b'\n']);
+            }
+        });
+        let err2 = send_json_line_request(port2, json!({ "id": "b1", "command": "ping" }), 500)
+            .expect_err("binary garbage must be rejected");
+        let _ = server2.join();
+        assert_eq!(err2.code, "BRIDGE_PROTOCOL_MISMATCH");
+
+        // 3) Immediate disconnect (0 bytes EOF)
+        let listener3 = TcpListener::bind("127.0.0.1:0").expect("bind eof listener");
+        let port3 = listener3.local_addr().unwrap().port();
+        let server3 = thread::spawn(move || {
+            let _ = listener3.accept();
+        });
+        let err3 = send_json_line_request(port3, json!({ "id": "e1", "command": "ping" }), 500)
+            .expect_err("immediate EOF must error");
+        let _ = server3.join();
+        assert_eq!(err3.code, "BRIDGE_DISCONNECTED");
+    }
+
+    #[test]
+    fn probe_bridge_handles_fragmented_tcp_chunks_and_rejects_wrong_signature() {
+        // 1) Fragmented valid Capture bridge handshake
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind chunked listener");
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().expect("accept");
+            for chunk in [b"{\"chal".as_slice(), b"lenge\":\"frag".as_slice(), b"123\"}\n".as_slice()] {
+                sock.write_all(chunk).unwrap();
+                sock.flush().unwrap();
+                thread::sleep(Duration::from_millis(10));
+            }
+            let mut reader = BufReader::new(sock.try_clone().unwrap());
+            let mut req_line = String::new();
+            reader.read_line(&mut req_line).unwrap();
+            let req: Value = serde_json::from_str(req_line.trim()).unwrap();
+            let id = req["id"].as_str().unwrap();
+            let resp = format!(
+                "{{\"id\":\"{}\",\"status\":\"OK\",\"result\":{{\"bridge\":\"{}\",\"mode\":\"tcp\",\"busy\":false}}}}\n",
+                id, CAPTURE_BRIDGE_SIGNATURE
+            );
+            let bytes = resp.as_bytes();
+            let mid = bytes.len() / 2;
+            sock.write_all(&bytes[..mid]).unwrap();
+            sock.flush().unwrap();
+            thread::sleep(Duration::from_millis(10));
+            sock.write_all(&bytes[mid..]).unwrap();
+            sock.flush().unwrap();
+        });
+
+        let probe = probe_bridge(port, CAPTURE_BRIDGE_SIGNATURE);
+        let _ = server.join();
+        assert!(probe.ready, "chunked valid bridge must probe ready: {:?}", probe);
+        assert_eq!(probe.mode, "tcp");
+
+        // 2) Valid framing but wrong bridge signature
+        let listener2 = TcpListener::bind("127.0.0.1:0").expect("bind wrong-sig listener");
+        let port2 = listener2.local_addr().unwrap().port();
+        let server2 = thread::spawn(move || {
+            let (mut sock, _) = listener2.accept().expect("accept");
+            sock.write_all(b"{\"challenge\":\"sig999\"}\n").unwrap();
+            let mut reader = BufReader::new(sock.try_clone().unwrap());
+            let mut req_line = String::new();
+            reader.read_line(&mut req_line).unwrap();
+            let req: Value = serde_json::from_str(req_line.trim()).unwrap();
+            let id = req["id"].as_str().unwrap();
+            let resp = format!(
+                "{{\"id\":\"{}\",\"status\":\"OK\",\"result\":{{\"bridge\":\"wrong-service\"}}}}\n",
+                id
+            );
+            sock.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let bad_probe = probe_bridge(port2, CAPTURE_BRIDGE_SIGNATURE);
+        let _ = server2.join();
+        assert!(!bad_probe.ready);
+        assert_eq!(bad_probe.reason, "unexpected");
+    }
+
+    #[test]
+    fn empty_session_resolution_preserves_cache_and_concurrent_scans_do_not_deadlock() {
+        store_selected_allegro_port(None);
+        store_allegro_sessions(Vec::new());
+        for _ in 0..10 {
+            assert_eq!(resolve_selected_allegro_port(&[]), None);
+        }
+        assert!(
+            get_cached_allegro_sessions().is_some(),
+            "resolving empty sessions must NOT invalidate the session cache"
+        );
+
+        // Concurrent cold-cache scans must serialize via ALLEGRO_SESSION_SCAN_LOCK without deadlocking
+        invalidate_allegro_sessions_cache();
+        let started = Instant::now();
+        let handles: Vec<_> = (0..12)
+            .map(|_| thread::spawn(|| scan_allegro_bridge_sessions()))
+            .collect();
+        for handle in handles {
+            let _ = handle.join().expect("scan thread should not panic");
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(6),
+            "12 concurrent scans should reuse single-flight cache quickly, took {:?}",
+            started.elapsed()
+        );
+    }
 }

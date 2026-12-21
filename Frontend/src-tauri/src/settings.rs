@@ -1,6 +1,10 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        LazyLock, Mutex,
+    },
 };
 
 use tauri::AppHandle;
@@ -12,6 +16,8 @@ use crate::{
 };
 
 const SETTINGS_FILE: &str = "settings.json";
+static SETTINGS_IO_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static TEMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn app_data_dir(app: &AppHandle) -> CommandResult<PathBuf> {
     portable::app_data_dir(app)
@@ -38,24 +44,59 @@ pub fn ensure_parent_dir(target: &Path) -> CommandResult<()> {
     Ok(())
 }
 
-pub fn read_settings(app: &AppHandle) -> SettingsState {
-    let settings_path = match settings_path(app) {
-        Ok(path) => path,
-        Err(_) => return SettingsState::default(),
+#[cfg(windows)]
+fn replace_file_atomic(tmp_path: &Path, target_path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    extern "system" {
+        fn MoveFileExW(
+            lp_existing_file_name: *const u16,
+            lp_new_file_name: *const u16,
+            dw_flags: u32,
+        ) -> i32;
+    }
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+    let mut src: Vec<u16> = tmp_path.as_os_str().encode_wide().collect();
+    src.push(0);
+    let mut dst: Vec<u16> = target_path.as_os_str().encode_wide().collect();
+    dst.push(0);
+
+    let ok = unsafe {
+        MoveFileExW(
+            src.as_ptr(),
+            dst.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
     };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_file_atomic(tmp_path: &Path, target_path: &Path) -> std::io::Result<()> {
+    fs::rename(tmp_path, target_path)
+}
+
+fn read_settings_from_path_unlocked(settings_path: &Path) -> SettingsState {
     if !settings_path.is_file() {
         return SettingsState::default();
     }
-    let raw = match fs::read_to_string(&settings_path) {
+    let raw = match fs::read_to_string(settings_path) {
         Ok(value) => value,
         Err(_) => return SettingsState::default(),
     };
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
-pub fn write_settings(app: &AppHandle, settings: &SettingsState) -> CommandResult<SettingsState> {
-    let settings_path = settings_path(app)?;
-    ensure_parent_dir(&settings_path)?;
+fn write_settings_to_path_unlocked(
+    settings_path: &Path,
+    settings: &SettingsState,
+) -> CommandResult<SettingsState> {
+    ensure_parent_dir(settings_path)?;
     let payload = serde_json::to_string_pretty(settings).map_err(|error| {
         CommandError::new(
             "SETTINGS_SERIALIZE_FAILED",
@@ -63,18 +104,171 @@ pub fn write_settings(app: &AppHandle, settings: &SettingsState) -> CommandResul
             error.to_string(),
         )
     })?;
-    fs::write(&settings_path, payload).map_err(|error| {
+
+    let seq = TEMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(
+        "{}.{}.{}.tmp",
+        settings_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(SETTINGS_FILE),
+        std::process::id(),
+        seq
+    );
+    let tmp_path = settings_path.with_file_name(tmp_name);
+
+    fs::write(&tmp_path, &payload).map_err(|error| {
         CommandError::new(
             "SETTINGS_WRITE_FAILED",
-            "Failed to write settings.",
-            format!("{}: {}", settings_path.display(), error),
+            "Failed to write temporary settings file.",
+            format!("{}: {}", tmp_path.display(), error),
         )
     })?;
+
+    if let Err(rename_err) = replace_file_atomic(&tmp_path, settings_path) {
+        let _ = fs::remove_file(&tmp_path);
+        // Fallback to direct write only if atomic move failed (e.g. exotic FS / AV lock)
+        fs::write(settings_path, &payload).map_err(|error| {
+            CommandError::new(
+                "SETTINGS_WRITE_FAILED",
+                "Failed to write settings.",
+                format!(
+                    "{}: atomic replace ({}) and direct write ({}) failed",
+                    settings_path.display(),
+                    rename_err,
+                    error
+                ),
+            )
+        })?;
+    }
+
     Ok(settings.clone())
 }
 
-pub fn save_settings(app: &AppHandle, patch: SettingsPatch) -> CommandResult<SettingsState> {
-    let mut current = read_settings(app);
+pub fn read_settings_from_path(settings_path: &Path) -> SettingsState {
+    let _guard = SETTINGS_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    read_settings_from_path_unlocked(settings_path)
+}
+
+pub fn save_settings_at_path(
+    settings_path: &Path,
+    patch: SettingsPatch,
+) -> CommandResult<SettingsState> {
+    let _guard = SETTINGS_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut current = read_settings_from_path_unlocked(settings_path);
     current.apply_patch(patch);
-    write_settings(app, &current)
+    write_settings_to_path_unlocked(settings_path, &current)
+}
+
+pub fn read_settings(app: &AppHandle) -> SettingsState {
+    let settings_path = match settings_path(app) {
+        Ok(path) => path,
+        Err(_) => return SettingsState::default(),
+    };
+    read_settings_from_path(&settings_path)
+}
+
+pub fn save_settings(app: &AppHandle, patch: SettingsPatch) -> CommandResult<SettingsState> {
+    let settings_path = settings_path(app)?;
+    save_settings_at_path(&settings_path, patch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        sync::Arc,
+        thread,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn concurrent_atomic_read_and_patch_never_corrupts_or_loses_fields() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("boomflow-settings-stress-{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = Arc::new(dir.join("settings.json"));
+
+        save_settings_at_path(
+            &path,
+            SettingsPatch {
+                cadence_root: Some(r"C:\Cadence\SPB_17.4".to_string()),
+                ai_api_key: Some("secret-preserve-key-999".to_string()),
+                ai_model: Some("claude-3-7".to_string()),
+                ..SettingsPatch::default()
+            },
+        )
+        .expect("seed settings");
+
+        let mut handles = Vec::new();
+        for writer_idx in 0..4usize {
+            let p = Arc::clone(&path);
+            handles.push(thread::spawn(move || {
+                for iter in 0..40usize {
+                    let patch = if writer_idx % 2 == 0 {
+                        SettingsPatch {
+                            allegro_exe: Some(format!(
+                                r"C:\Cadence\SPB_17.4\tools\bin\allegro_{writer_idx}_{iter}.exe"
+                            )),
+                            ..SettingsPatch::default()
+                        }
+                    } else {
+                        SettingsPatch {
+                            capture_exe: Some(format!(
+                                r"C:\Cadence\SPB_17.4\tools\capture\capture_{writer_idx}_{iter}.exe"
+                            )),
+                            ..SettingsPatch::default()
+                        }
+                    };
+                    let saved = save_settings_at_path(&p, patch).expect("save_settings_at_path");
+                    assert_eq!(saved.ai_api_key, "secret-preserve-key-999");
+                    assert_eq!(saved.cadence_root, r"C:\Cadence\SPB_17.4");
+                }
+            }));
+        }
+
+        for _ in 0..8usize {
+            let p = Arc::clone(&path);
+            handles.push(thread::spawn(move || {
+                for _ in 0..80usize {
+                    let snap = read_settings_from_path(&p);
+                    assert_eq!(
+                        snap.ai_api_key, "secret-preserve-key-999",
+                        "concurrent reader observed torn/default settings!"
+                    );
+                    assert_eq!(snap.cadence_root, r"C:\Cadence\SPB_17.4");
+                }
+            }));
+        }
+
+        for h in handles {
+            h.join().expect("worker panicked");
+        }
+
+        let final_state = read_settings_from_path(&path);
+        assert_eq!(final_state.ai_api_key, "secret-preserve-key-999");
+        assert_eq!(final_state.ai_model, "claude-3-7");
+        assert!(!final_state.allegro_exe.is_empty());
+        assert!(!final_state.capture_exe.is_empty());
+
+        let leftover_tmps: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftover_tmps.is_empty(),
+            "leftover temp files found: {:?}",
+            leftover_tmps
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -13,9 +13,6 @@ use winreg::{
     RegKey,
 };
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
 use crate::{
     lcsc::olb_builder,
     models::{
@@ -25,8 +22,6 @@ use crate::{
 
 const DEFAULT_TIMEOUT_MS: u64 = 9000;
 const PROCESS_CACHE_TTL_MS: Duration = Duration::from_secs(3);
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Default)]
 struct ProcessCache {
@@ -611,6 +606,72 @@ fn collect_uninstall_roots(root: winreg::HKEY, path: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(windows)]
+fn windows_drive_type(letter: char) -> u32 {
+    extern "system" {
+        fn GetDriveTypeW(lp_root_path_name: *const u16) -> u32;
+    }
+    let upper = letter.to_ascii_uppercase();
+    if !upper.is_ascii_alphabetic() {
+        return 0;
+    }
+    let root_w: [u16; 4] = [upper as u16, b':' as u16, b'\\' as u16, 0];
+    unsafe { GetDriveTypeW(root_w.as_ptr()) }
+}
+
+/// Returns true for UNC network paths (`\\server\share`) or drive letters backed by
+/// network shares / optical drives / missing roots that could stall speculative startup scans.
+fn is_slow_or_remote_discovery_path(path: &str) -> bool {
+    let normalized = normalize_windows_path(path);
+    if normalized.is_empty() {
+        return true;
+    }
+    if normalized.starts_with("\\\\") {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        const DRIVE_NO_ROOT_DIR: u32 = 1;
+        const DRIVE_REMOTE: u32 = 4;
+        const DRIVE_CDROM: u32 = 5;
+        let bytes = normalized.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            let dtype = windows_drive_type(bytes[0] as char);
+            if matches!(dtype, DRIVE_NO_ROOT_DIR | DRIVE_REMOTE | DRIVE_CDROM) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+fn existing_fixed_drive_letters() -> Vec<char> {
+    extern "system" {
+        fn GetLogicalDrives() -> u32;
+    }
+    const DRIVE_FIXED: u32 = 3;
+    const DRIVE_RAMDISK: u32 = 6;
+    let mask = unsafe { GetLogicalDrives() };
+    let mut drives = Vec::new();
+    for idx in 0..26u8 {
+        if (mask & (1u32 << idx)) == 0 {
+            continue;
+        }
+        let letter = (b'A' + idx) as char;
+        let dtype = windows_drive_type(letter);
+        if matches!(dtype, DRIVE_FIXED | DRIVE_RAMDISK) {
+            drives.push(letter);
+        }
+    }
+    drives
+}
+
+#[cfg(not(windows))]
+fn existing_fixed_drive_letters() -> Vec<char> {
+    vec!['C', 'D', 'E', 'F', 'G', 'H']
+}
+
 pub fn query_cadence_install_roots() -> Vec<String> {
     let mut roots = BTreeSet::new();
 
@@ -629,7 +690,9 @@ pub fn query_cadence_install_roots() -> Vec<String> {
         ),
     ] {
         for value in collect_uninstall_roots(root, path) {
-            roots.insert(value);
+            if !is_slow_or_remote_discovery_path(&value) {
+                roots.insert(value);
+            }
         }
     }
 
@@ -645,7 +708,9 @@ pub fn query_cadence_install_roots() -> Vec<String> {
         ),
     ] {
         for value in collect_registry_roots(root, path) {
-            roots.insert(value);
+            if !is_slow_or_remote_discovery_path(&value) {
+                roots.insert(value);
+            }
         }
     }
 
@@ -664,7 +729,7 @@ pub fn collect_env_cadence_roots() -> Vec<String> {
     ] {
         if let Ok(value) = std::env::var(var_name) {
             let normalized = normalize_windows_path(&value);
-            if !normalized.is_empty() {
+            if !normalized.is_empty() && !is_slow_or_remote_discovery_path(&normalized) {
                 roots.insert(normalized);
             }
         }
@@ -672,7 +737,7 @@ pub fn collect_env_cadence_roots() -> Vec<String> {
     if let Ok(path_var) = std::env::var("PATH") {
         for segment in path_var.split(';') {
             let normalized = normalize_windows_path(segment);
-            if normalized.is_empty() {
+            if normalized.is_empty() || is_slow_or_remote_discovery_path(&normalized) {
                 continue;
             }
             let lower = normalized.to_lowercase();
@@ -689,23 +754,32 @@ pub fn collect_env_cadence_roots() -> Vec<String> {
 
 pub fn collect_common_cadence_roots() -> Vec<String> {
     let mut roots = Vec::new();
-    for drive in ["C", "D", "E", "F", "G", "H"] {
-        roots.push(format!(r"{}:\Cadence", drive));
-        roots.push(format!(r"{}:\OrCAD", drive));
-        roots.push(format!(r"{}:\OrCAD\OrCAD_16.6", drive));
-        roots.push(format!(r"{}:\OrCAD\OrCAD_16.6_Lite", drive));
-        roots.push(format!(r"{}:\Cadence\SPB_16.6", drive));
-        roots.push(format!(r"{}:\Cadence\SPB_17.2", drive));
-        roots.push(format!(r"{}:\Cadence\SPB_17.4", drive));
-        roots.push(format!(r"{}:\Cadence\SPB_22.1", drive));
-        roots.push(format!(r"{}:\Cadence\SPB_23.1", drive));
-        roots.push(format!(r"{}:\Cadence\SPB_24.1", drive));
-        roots.push(format!(r"{}:\Cadence\SPB_25.1", drive));
+    for drive in existing_fixed_drive_letters() {
+        let cadence_dir = format!(r"{}:\Cadence", drive);
+        if is_existing_directory(&cadence_dir) {
+            roots.push(cadence_dir);
+            for version in [
+                "SPB_16.6", "SPB_17.2", "SPB_17.4", "SPB_22.1", "SPB_23.1", "SPB_24.1", "SPB_25.1",
+            ] {
+                let candidate = format!(r"{}:\Cadence\{}", drive, version);
+                if is_existing_directory(&candidate) {
+                    roots.push(candidate);
+                }
+            }
+        }
+
+        let orcad_dir = format!(r"{}:\OrCAD", drive);
+        if is_existing_directory(&orcad_dir) {
+            roots.push(orcad_dir);
+            for version in ["OrCAD_16.6", "OrCAD_16.6_Lite"] {
+                let candidate = format!(r"{}:\OrCAD\{}", drive, version);
+                if is_existing_directory(&candidate) {
+                    roots.push(candidate);
+                }
+            }
+        }
     }
     roots
-        .into_iter()
-        .filter(|value| is_existing_directory(value))
-        .collect()
 }
 
 fn add_allegro_candidates_from_root(root_path: &str, target: &mut BTreeSet<String>) {
@@ -956,24 +1030,36 @@ pub fn query_system_font_families() -> Vec<String> {
 }
 
 fn normalized_image_name(exe_path_or_default: &str) -> String {
-    Path::new(exe_path_or_default)
+    let cleaned = normalize_windows_path(exe_path_or_default);
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    Path::new(&cleaned)
         .file_name()
         .map(|value| value.to_string_lossy().to_lowercase())
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| exe_path_or_default.trim().to_lowercase())
+        .unwrap_or_else(|| cleaned.to_lowercase())
+}
+
+fn resolve_process_image_name(exe_path_or_default: &str, default_image: &str) -> String {
+    let image = normalized_image_name(exe_path_or_default);
+    if image.ends_with(".exe") {
+        image
+    } else {
+        default_image.to_ascii_lowercase()
+    }
 }
 
 fn is_cached_process_running(
-    exe_path_or_default: &str,
+    image_name_lower: &str,
     cache: &Mutex<ProcessCache>,
 ) -> Option<bool> {
-    let image_name = normalized_image_name(exe_path_or_default);
-    if image_name.is_empty() {
+    if image_name_lower.is_empty() {
         return Some(false);
     }
 
-    let guard = cache.lock().ok()?;
-    if guard.image_name == image_name
+    let guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.image_name == image_name_lower
         && guard
             .expires_at
             .map(|value| value > Instant::now())
@@ -984,49 +1070,146 @@ fn is_cached_process_running(
     None
 }
 
-fn store_process_cache(exe_path_or_default: &str, value: bool, cache: &Mutex<ProcessCache>) {
-    let image_name = normalized_image_name(exe_path_or_default);
-    if image_name.is_empty() {
+fn store_process_cache(image_name_lower: &str, value: bool, cache: &Mutex<ProcessCache>) {
+    if image_name_lower.is_empty() {
         return;
     }
-    if let Ok(mut guard) = cache.lock() {
-        guard.image_name = image_name;
-        guard.value = value;
-        guard.expires_at = Some(Instant::now() + PROCESS_CACHE_TTL_MS);
-    }
+    let mut guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.image_name = image_name_lower.to_string();
+    guard.value = value;
+    guard.expires_at = Some(Instant::now() + PROCESS_CACHE_TTL_MS);
 }
 
-fn parse_tasklist_csv_has_external_process(
-    csv_output: &str,
+fn matches_external_process_entries<I, S>(
+    entries: I,
     image_name_lower: &str,
     excluded_pids: Option<&BTreeSet<u32>>,
-) -> bool {
-    let prefix = format!("\"{}\",", image_name_lower);
-    for raw_line in csv_output.lines() {
-        let line = raw_line.trim();
-        let lower = line.to_ascii_lowercase();
-        if !lower.starts_with(&prefix) {
+) -> bool
+where
+    I: IntoIterator<Item = (u32, S)>,
+    S: AsRef<str>,
+{
+    if image_name_lower.is_empty() {
+        return false;
+    }
+    for (pid, exe_name) in entries {
+        if !exe_name.as_ref().eq_ignore_ascii_case(image_name_lower) {
             continue;
         }
         if let Some(excluded) = excluded_pids {
-            if !excluded.is_empty() {
-                let rest = &line[prefix.len()..];
-                let pid_str = rest
-                    .split(',')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .trim_matches('"');
-                if let Ok(pid) = pid_str.parse::<u32>() {
-                    if excluded.contains(&pid) {
-                        continue;
-                    }
-                }
+            if excluded.contains(&pid) {
+                continue;
             }
         }
         return true;
     }
     false
+}
+
+#[cfg(windows)]
+mod win32_process_snapshot {
+    use std::{ffi::c_void, mem};
+
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const MAX_PATH: usize = 260;
+
+    #[repr(C)]
+    pub struct ProcessEntry32W {
+        pub dw_size: u32,
+        pub cnt_usage: u32,
+        pub th32_process_id: u32,
+        pub th32_default_heap_id: usize,
+        pub th32_module_id: u32,
+        pub cnt_threads: u32,
+        pub th32_parent_process_id: u32,
+        pub pc_pri_class_base: i32,
+        pub dw_flags: u32,
+        pub sz_exe_file: [u16; MAX_PATH],
+    }
+
+    impl ProcessEntry32W {
+        pub fn zeroed_with_size() -> Self {
+            Self {
+                dw_size: mem::size_of::<Self>() as u32,
+                cnt_usage: 0,
+                th32_process_id: 0,
+                th32_default_heap_id: 0,
+                th32_module_id: 0,
+                cnt_threads: 0,
+                th32_parent_process_id: 0,
+                pc_pri_class_base: 0,
+                dw_flags: 0,
+                sz_exe_file: [0u16; MAX_PATH],
+            }
+        }
+
+        pub fn exe_name(&self) -> String {
+            let len = self
+                .sz_exe_file
+                .iter()
+                .position(|&ch| ch == 0)
+                .unwrap_or(self.sz_exe_file.len());
+            String::from_utf16_lossy(&self.sz_exe_file[..len])
+        }
+    }
+
+    struct SnapshotHandle(*mut c_void);
+
+    impl Drop for SnapshotHandle {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    extern "system" {
+        fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> *mut c_void;
+        fn Process32FirstW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    /// Enumerates active Windows processes directly via `CreateToolhelp32Snapshot`, avoiding
+    /// external `tasklist.exe` subprocesses (which rely on WMI/PerfCounters and can hang).
+    /// Retries briefly on `ERROR_BAD_LENGTH` (24) per Win32 documentation when processes churn.
+    pub fn snapshot_processes() -> Option<Vec<(u32, String)>> {
+        const ERROR_BAD_LENGTH: u32 = 24;
+        const MAX_ATTEMPTS: usize = 4;
+        let invalid = (-1isize) as *mut c_void;
+
+        let mut handle: Option<SnapshotHandle> = None;
+        for attempt in 0..MAX_ATTEMPTS {
+            let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+            if !raw.is_null() && raw != invalid {
+                handle = Some(SnapshotHandle(raw));
+                break;
+            }
+            let err = unsafe { GetLastError() };
+            if err != ERROR_BAD_LENGTH || attempt + 1 == MAX_ATTEMPTS {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let handle = handle?;
+
+        let mut entries = Vec::new();
+        let mut entry = ProcessEntry32W::zeroed_with_size();
+        if unsafe { Process32FirstW(handle.0, &mut entry) } == 0 {
+            return Some(entries);
+        }
+
+        loop {
+            entries.push((entry.th32_process_id, entry.exe_name()));
+            entry.dw_size = mem::size_of::<ProcessEntry32W>() as u32;
+            if unsafe { Process32NextW(handle.0, &mut entry) } == 0 {
+                break;
+            }
+        }
+
+        Some(entries)
+    }
 }
 
 fn query_process_running(exe_path_or_default: &str, exclude_internal_allegro: bool) -> bool {
@@ -1035,57 +1218,47 @@ fn query_process_running(exe_path_or_default: &str, exclude_internal_allegro: bo
         return false;
     }
 
-    let mut command = Command::new("tasklist");
-    #[cfg(windows)]
-    {
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let Ok(output) = command
-        .args([
-            "/FI",
-            &format!("IMAGENAME eq {}", image_name),
-            "/FO",
-            "CSV",
-            "/NH",
-        ])
-        .output()
-    else {
-        return false;
-    };
-
-    if !output.status.success() {
-        return false;
-    }
-
     let excluded_snapshot = if exclude_internal_allegro {
-        INTERNAL_ALLEGRO_PIDS.lock().ok().map(|s| s.clone())
+        let guard = INTERNAL_ALLEGRO_PIDS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Some(guard.clone())
     } else {
         None
     };
 
-    parse_tasklist_csv_has_external_process(
-        &String::from_utf8_lossy(&output.stdout),
-        &image_name,
-        excluded_snapshot.as_ref(),
-    )
+    #[cfg(windows)]
+    {
+        let Some(entries) = win32_process_snapshot::snapshot_processes() else {
+            return false;
+        };
+        matches_external_process_entries(entries, &image_name, excluded_snapshot.as_ref())
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = excluded_snapshot;
+        false
+    }
 }
 
 pub fn is_allegro_process_running(exe_path_or_default: &str) -> bool {
-    if let Some(value) = is_cached_process_running(exe_path_or_default, &ALLEGRO_PROCESS_CACHE) {
+    let image_name = resolve_process_image_name(exe_path_or_default, "allegro.exe");
+    if let Some(value) = is_cached_process_running(&image_name, &ALLEGRO_PROCESS_CACHE) {
         return value;
     }
-    let value = query_process_running(exe_path_or_default, true);
-    store_process_cache(exe_path_or_default, value, &ALLEGRO_PROCESS_CACHE);
+    let value = query_process_running(&image_name, true);
+    store_process_cache(&image_name, value, &ALLEGRO_PROCESS_CACHE);
     value
 }
 
 pub fn is_capture_process_running(exe_path_or_default: &str) -> bool {
-    if let Some(value) = is_cached_process_running(exe_path_or_default, &CAPTURE_PROCESS_CACHE) {
+    let image_name = resolve_process_image_name(exe_path_or_default, "capture.exe");
+    if let Some(value) = is_cached_process_running(&image_name, &CAPTURE_PROCESS_CACHE) {
         return value;
     }
-    let value = query_process_running(exe_path_or_default, false);
-    store_process_cache(exe_path_or_default, value, &CAPTURE_PROCESS_CACHE);
+    let value = query_process_running(&image_name, false);
+    store_process_cache(&image_name, value, &CAPTURE_PROCESS_CACHE);
     value
 }
 
@@ -1526,30 +1699,172 @@ mod tests {
     }
 
     #[test]
-    fn excludes_internal_headless_allegro_pids_from_tasklist_csv() {
+    fn excludes_internal_headless_allegro_pids_from_process_entries() {
         let mut excluded = BTreeSet::new();
         excluded.insert(14820);
-        let only_internal = "\"allegro.exe\",\"14820\",\"Console\",\"1\",\"198,312 K\"\r\n";
-        assert!(!parse_tasklist_csv_has_external_process(
-            only_internal,
+        let only_internal = vec![(14820u32, "allegro.exe")];
+        assert!(!matches_external_process_entries(
+            only_internal.clone(),
             "allegro.exe",
             Some(&excluded),
         ));
 
-        let internal_and_gui = concat!(
-            "\"allegro.exe\",\"14820\",\"Console\",\"1\",\"198,312 K\"\r\n",
-            "\"allegro.exe\",\"20496\",\"Console\",\"1\",\"412,100 K\"\r\n",
-        );
-        assert!(parse_tasklist_csv_has_external_process(
+        let internal_and_gui = vec![(14820u32, "allegro.exe"), (20496u32, "ALLEGRO.EXE")];
+        assert!(matches_external_process_entries(
             internal_and_gui,
             "allegro.exe",
             Some(&excluded),
         ));
-        assert!(parse_tasklist_csv_has_external_process(
+        assert!(matches_external_process_entries(
             only_internal,
             "allegro.exe",
             None,
         ));
+    }
+
+    #[test]
+    fn filters_unc_paths_from_speculative_discovery() {
+        assert!(is_slow_or_remote_discovery_path(""));
+        assert!(is_slow_or_remote_discovery_path(r"\\fileserver\cadence\SPB_17.4"));
+        assert!(is_slow_or_remote_discovery_path(r"//nas/share/Cadence"));
+        #[cfg(windows)]
+        {
+            assert!(!is_slow_or_remote_discovery_path(r"C:\Cadence\SPB_17.4"));
+            assert!(!existing_fixed_drive_letters().is_empty());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn win32_process_snapshot_finds_current_process_and_respects_internal_pid_guard() {
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(
+            std::mem::size_of::<win32_process_snapshot::ProcessEntry32W>(),
+            568
+        );
+        #[cfg(target_pointer_width = "32")]
+        assert_eq!(
+            std::mem::size_of::<win32_process_snapshot::ProcessEntry32W>(),
+            556
+        );
+
+        let current_exe = std::env::current_exe().expect("current exe path");
+        let current_exe_str = current_exe.to_string_lossy().to_string();
+        let current_pid = std::process::id();
+
+        let started = Instant::now();
+        assert!(query_process_running(&current_exe_str, false));
+        assert!(!query_process_running(
+            "boomflow_nonexistent_process_9f3a7c.exe",
+            false
+        ));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "Win32 process snapshot should finish in milliseconds, took {:?}",
+            started.elapsed()
+        );
+
+        let entries = win32_process_snapshot::snapshot_processes().expect("snapshot processes");
+        let mut excluded = BTreeSet::new();
+        excluded.insert(current_pid);
+        let only_self: Vec<(u32, String)> = entries
+            .into_iter()
+            .filter(|(pid, _)| *pid == current_pid)
+            .collect();
+        assert_eq!(only_self.len(), 1);
+        let image_name = normalized_image_name(&current_exe_str);
+        assert!(!matches_external_process_entries(
+            only_self.clone(),
+            &image_name,
+            Some(&excluded),
+        ));
+        assert!(matches_external_process_entries(
+            only_self,
+            &image_name,
+            None,
+        ));
+    }
+
+    #[test]
+    fn resolve_process_image_name_handles_quotes_spaces_and_non_exe_dirs() {
+        assert_eq!(resolve_process_image_name("", "allegro.exe"), "allegro.exe");
+        assert_eq!(
+            resolve_process_image_name("  \"C:\\Cadence\\SPB_17.4\\tools\\bin\\ALLEGRO.EXE\"  ", "allegro.exe"),
+            "allegro.exe"
+        );
+        assert_eq!(
+            resolve_process_image_name(r"C:\Cadence\SPB_17.4", "allegro.exe"),
+            "allegro.exe"
+        );
+        assert_eq!(
+            resolve_process_image_name(r"D:/OrCAD/tools/capture/Capture.exe", "capture.exe"),
+            "capture.exe"
+        );
+        assert_eq!(
+            resolve_process_image_name(r"C:\Custom\allegro_custom.exe", "allegro.exe"),
+            "allegro_custom.exe"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn win32_process_snapshot_high_concurrency_stress_and_missing_drive_filter() {
+        let current_exe = std::env::current_exe()
+            .expect("current exe")
+            .to_string_lossy()
+            .to_string();
+        let current_pid = std::process::id();
+
+        let started = Instant::now();
+        let handles: Vec<_> = (0..12)
+            .map(|idx| {
+                let exe = current_exe.clone();
+                std::thread::spawn(move || {
+                    for iter in 0..20 {
+                        assert!(query_process_running(&exe, false));
+                        assert!(!query_process_running(
+                            "boomflow_definitely_missing_9999.exe",
+                            false
+                        ));
+                        if idx % 3 == 0 && iter % 5 == 0 {
+                            let _guard = track_internal_allegro_pid(current_pid);
+                            assert!(!query_process_running(&exe, true));
+                        }
+                    }
+                })
+            })
+            .collect();
+
+        for h in handles {
+            h.join().expect("stress thread must not panic");
+        }
+        // After all InternalAllegroPidGuards dropped, current process is visible again
+        assert!(query_process_running(&current_exe, true));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "240 concurrent Win32 process snapshots took too long: {:?}",
+            started.elapsed()
+        );
+
+        // Verify a non-existent drive letter is rejected as slow/missing before any filesystem stat
+        extern "system" {
+            fn GetLogicalDrives() -> u32;
+        }
+        let mask = unsafe { GetLogicalDrives() };
+        if let Some(missing_idx) = (2u8..26u8).find(|idx| (mask & (1u32 << idx)) == 0) {
+            let letter = (b'A' + missing_idx) as char;
+            assert!(is_slow_or_remote_discovery_path(&format!(
+                r"{letter}:\Cadence\SPB_24.1"
+            )));
+        }
+
+        let scan_started = Instant::now();
+        let _ = collect_common_cadence_roots();
+        assert!(
+            scan_started.elapsed() < Duration::from_secs(1),
+            "collect_common_cadence_roots should finish fast on local fixed drives only, took {:?}",
+            scan_started.elapsed()
+        );
     }
 }
 

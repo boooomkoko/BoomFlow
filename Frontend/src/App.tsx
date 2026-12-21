@@ -21,8 +21,8 @@ export default function App() {
   const location = useLocation();
   const navigate = useNavigate();
   const [settingsReady, setSettingsReady] = useState(false);
-
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
+  const [startupBridgeModalActive, setStartupBridgeModalActive] = useState(bridgeAvailable);
   const resourceUpdateStatus = useResourceUpdateStore((s) => s.resourceUpdateStatus);
   const applyResourceUpdate = useResourceUpdateStore((s) => s.applyResourceUpdate);
 
@@ -147,8 +147,12 @@ export default function App() {
       <OtaUpdateDialog
         status={resourceUpdateStatus}
         onApplyUpdate={() => void applyResourceUpdate()}
+        deferred={startupBridgeModalActive}
       />
-      <StartupBridgeSetupDialog ready={settingsReady} />
+      <StartupBridgeSetupDialog
+        ready={settingsReady}
+        onActiveChange={setStartupBridgeModalActive}
+      />
     </main>
   );
 }

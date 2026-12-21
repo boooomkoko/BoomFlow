@@ -20,6 +20,7 @@ import type { ResourceUpdateStatus } from "@/features/boomflow/types";
 interface OtaUpdateDialogProps {
   status: ResourceUpdateStatus | null;
   onApplyUpdate: () => void;
+  deferred?: boolean;
 }
 
 function formatBytes(bytes: number | undefined): string {
@@ -36,7 +37,11 @@ function formatBytes(bytes: number | undefined): string {
   return `${size.toFixed(fixed)} ${units[unitIndex]}`;
 }
 
-export function OtaUpdateDialog({ status, onApplyUpdate }: OtaUpdateDialogProps) {
+export function OtaUpdateDialog({
+  status,
+  onApplyUpdate,
+  deferred = false,
+}: OtaUpdateDialogProps) {
   const { t } = useTranslation("ota");
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
 
@@ -57,7 +62,7 @@ export function OtaUpdateDialog({ status, onApplyUpdate }: OtaUpdateDialogProps)
     : isDownloaded
       ? `downloaded:${versionLabel}`
       : `progress:${versionLabel}`;
-  const open = dismissedKey !== dialogKey;
+  const open = !deferred && dismissedKey !== dialogKey;
   const showProgress = isDownloading || isDownloaded;
   const progressPercent = isDownloaded ? 100 : Number(status.downloadPercent || 0);
 

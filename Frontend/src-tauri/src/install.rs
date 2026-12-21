@@ -2,6 +2,7 @@ use std::{
     collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
 };
 
 use regex::Regex;
@@ -23,6 +24,7 @@ use crate::{
 
 const INSTALLED_CADENCE_HOOKS_FILE: &str = "installed_cadence_hooks.json";
 const BOOMFLOW_BUNDLE_ID: &str = "com.boomflow.desktop";
+static INSTALL_EXECUTION_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -208,10 +210,22 @@ fn encode_ansi_acp(text: &str) -> Option<Vec<u8>> {
     Some(text.as_bytes().to_vec())
 }
 
-/// Reads an `allegro.ilinit` file safely across UTF-8, UTF-8 with BOM (stripped so SPB 16.6/17.2
-/// SKILL never chokes on BOM at byte 0), and Windows ANSI/GBK (common in Chinese SKILL toolkits).
+/// Reads an `allegro.ilinit` file safely across UTF-8, UTF-8 with BOM, UTF-16 LE with BOM
+/// (all normalized to BOM-free text so SPB 16.6/17.2 SKILL never chokes on BOM at byte 0),
+/// and Windows ANSI/GBK (common in Chinese SKILL toolkits).
 fn read_ilinit_file(path: &Path) -> Result<(String, IlinitEncoding, bool), std::io::Error> {
     let bytes = fs::read(path)?;
+    if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() >= 2 {
+        let code_units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        return Ok((
+            String::from_utf16_lossy(&code_units),
+            IlinitEncoding::Utf8,
+            true,
+        ));
+    }
     let (without_bom, had_bom) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         (&bytes[3..], true)
     } else {
@@ -239,6 +253,20 @@ fn encode_ilinit_text(text: &str, encoding: IlinitEncoding) -> Vec<u8> {
     }
 }
 
+fn sanitize_env_dir_value(raw: &str) -> String {
+    let cleaned = raw
+        .trim()
+        .trim_matches('"')
+        .trim_end_matches(';')
+        .trim()
+        .trim_matches('"')
+        .trim();
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    system::normalize_windows_path(cleaned)
+}
+
 fn expand_basic_windows_env_vars(raw: &str) -> String {
     let mut out = raw.trim().to_string();
     for key in ["USERPROFILE", "HOMEDRIVE", "HOMEPATH", "SystemDrive", "APPDATA", "LOCALAPPDATA"] {
@@ -250,7 +278,7 @@ fn expand_basic_windows_env_vars(raw: &str) -> String {
             }
         }
     }
-    out
+    sanitize_env_dir_value(&out)
 }
 
 fn read_windows_registry_env_var(name: &str) -> Option<String> {
@@ -278,9 +306,9 @@ fn read_windows_registry_env_var(name: &str) -> Option<String> {
 /// values are discovered immediately even before Explorer/process restart.
 fn read_env_or_registry(name: &str) -> String {
     if let Ok(val) = env::var(name) {
-        let trimmed = val.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
+        let cleaned = sanitize_env_dir_value(&val);
+        if !cleaned.is_empty() {
+            return cleaned;
         }
     }
     read_windows_registry_env_var(name).unwrap_or_default()
@@ -318,26 +346,31 @@ impl AllegroEnvSnapshot {
 /// Resolves the single authoritative user `pcbenv/allegro.ilinit` that Allegro loads on startup:
 /// `ALLEGRO_PCBENV` > `HOME/pcbenv` > `CDSHOME/pcbenv` > `USERPROFILE/pcbenv`.
 fn resolve_active_user_ilinit_path(env_snap: &AllegroEnvSnapshot) -> String {
-    if !env_snap.allegro_pcbenv.trim().is_empty() {
-        return normalize_path(PathBuf::from(env_snap.allegro_pcbenv.trim()).join("allegro.ilinit"));
+    let allegro_pcbenv = sanitize_env_dir_value(&env_snap.allegro_pcbenv);
+    if !allegro_pcbenv.is_empty() {
+        return normalize_path(PathBuf::from(&allegro_pcbenv).join("allegro.ilinit"));
     }
-    if !env_snap.home.trim().is_empty() {
-        return to_pcbenv_ilinit_path(&env_snap.home);
+    let home = sanitize_env_dir_value(&env_snap.home);
+    if !home.is_empty() {
+        return to_pcbenv_ilinit_path(&home);
     }
-    if !env_snap.cdshome.trim().is_empty() {
-        return to_pcbenv_ilinit_path(&env_snap.cdshome);
+    let cdshome = sanitize_env_dir_value(&env_snap.cdshome);
+    if !cdshome.is_empty() {
+        return to_pcbenv_ilinit_path(&cdshome);
     }
-    if !env_snap.userprofile.trim().is_empty() {
-        return to_pcbenv_ilinit_path(&env_snap.userprofile);
+    let userprofile = sanitize_env_dir_value(&env_snap.userprofile);
+    if !userprofile.is_empty() {
+        return to_pcbenv_ilinit_path(&userprofile);
     }
     String::new()
 }
 
 fn to_pcbenv_ilinit_path(base_path: &str) -> String {
-    if base_path.trim().is_empty() {
+    let cleaned = sanitize_env_dir_value(base_path);
+    if cleaned.is_empty() {
         return String::new();
     }
-    let base = PathBuf::from(base_path.trim());
+    let base = PathBuf::from(&cleaned);
     let pcbenv_dir = if base
         .file_name()
         .map(|value| value.to_string_lossy().eq_ignore_ascii_case("pcbenv"))
@@ -1098,6 +1131,10 @@ pub fn check_capture_bridge_configured(
 }
 
 pub fn run_install(app: &AppHandle) -> CommandResult<InstallResult> {
+    let _install_guard = INSTALL_EXECUTION_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
     let boomflow_main_path = bridge::get_boomflow_main_path(app)?;
     if !Path::new(&boomflow_main_path).is_file() {
         return Err(CommandError::new(
@@ -1901,6 +1938,89 @@ mod tests {
         assert_eq!(bom_status, "updated");
         let bom_after = fs::read(&bom_ilinit).unwrap();
         assert!(!bom_after.starts_with(&[0xEF, 0xBB, 0xBF]));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn env_sanitization_strips_quotes_and_trailing_semicolons() {
+        let snap_pcbenv = AllegroEnvSnapshot {
+            allegro_pcbenv: " \"D:\\SPB_Data\\pcbenv\"; ".to_string(),
+            home: r"C:\Other".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_active_user_ilinit_path(&snap_pcbenv),
+            r"D:\SPB_Data\pcbenv\allegro.ilinit"
+        );
+
+        let snap_home = AllegroEnvSnapshot {
+            home: "  \"E:/Cadence Home/\" ; ".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_active_user_ilinit_path(&snap_home),
+            r"E:\Cadence Home\pcbenv\allegro.ilinit"
+        );
+    }
+
+    #[test]
+    fn ilinit_handles_utf16le_bom_empty_no_newline_duplicates_and_readonly() {
+        let root = unique_temp_dir("ilinit-extreme-cases");
+        fs::create_dir_all(&root).unwrap();
+        let boomflow_main = normalize_path(root.join("Cadence").join("allegro").join("boomflow_bridge.il"));
+
+        // 1) UTF-16 LE BOM (Notepad-saved allegro.ilinit) -> normalized to BOM-free UTF-8 preserving user lines
+        let utf16_path = root.join("utf16_allegro.ilinit");
+        let utf16_text = "; 第三方脚本\r\nload(\"D:/ThirdParty/util.il\")\r\n";
+        let mut utf16_bytes = vec![0xFFu8, 0xFEu8];
+        for unit in utf16_text.encode_utf16() {
+            utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        fs::write(&utf16_path, &utf16_bytes).unwrap();
+        let (status, _) = upsert_boomflow_ilinit(&normalize_path(&utf16_path), &boomflow_main).unwrap();
+        assert_eq!(status, "appended");
+        let after_bytes = fs::read(&utf16_path).unwrap();
+        assert!(!after_bytes.starts_with(&[0xFF, 0xFE]));
+        let after_str = String::from_utf8(after_bytes).expect("normalized to valid UTF-8");
+        assert!(after_str.contains("load(\"D:/ThirdParty/util.il\")"));
+        assert!(after_str.contains("boomflow_bridge.il"));
+
+        // 2) 0-byte empty file
+        let empty_path = root.join("empty_allegro.ilinit");
+        fs::write(&empty_path, b"").unwrap();
+        let (st_empty, _) = upsert_boomflow_ilinit(&normalize_path(&empty_path), &boomflow_main).unwrap();
+        assert_eq!(st_empty, "appended");
+        let (st_empty_again, _) = upsert_boomflow_ilinit(&normalize_path(&empty_path), &boomflow_main).unwrap();
+        assert_eq!(st_empty_again, "already_configured");
+
+        // 3) No trailing newline + duplicate/outdated/commented BoomFlow lines -> deduplicated cleanly
+        let messy_path = root.join("messy_allegro.ilinit");
+        fs::write(
+            &messy_path,
+            "; load(\"C:/Old1/boomflow_bridge.il\")\nload(\"C:/Old2/boomflow_bridge.il\")\nload(\"D:/KeepMe/a.il\")",
+        )
+        .unwrap();
+        let (st_messy, _) = upsert_boomflow_ilinit(&normalize_path(&messy_path), &boomflow_main).unwrap();
+        assert_eq!(st_messy, "updated");
+        let messy_text = fs::read_to_string(&messy_path).unwrap();
+        let lines: Vec<&str> = messy_text.lines().collect();
+        assert_eq!(lines.len(), 2, "expected keep-me + single boomflow line, got: {:?}", lines);
+        assert_eq!(lines[0], "load(\"D:/KeepMe/a.il\")");
+        assert!(lines[1].contains("boomflow_bridge.il"));
+
+        // 4) Read-only file returns structured ILINIT_WRITE_FAILED error (no panic)
+        let ro_path = root.join("ro_allegro.ilinit");
+        fs::write(&ro_path, "load(\"D:/Other/x.il\")\n").unwrap();
+        let mut perms = fs::metadata(&ro_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&ro_path, perms).unwrap();
+        let ro_err = upsert_boomflow_ilinit(&normalize_path(&ro_path), &boomflow_main)
+            .expect_err("read-only ilinit must return structured write error");
+        assert_eq!(ro_err.code, "ILINIT_WRITE_FAILED");
+        let mut rw_perms = fs::metadata(&ro_path).unwrap().permissions();
+        rw_perms.set_readonly(false);
+        fs::set_permissions(&ro_path, rw_perms).unwrap();
 
         let _ = fs::remove_dir_all(&root);
     }

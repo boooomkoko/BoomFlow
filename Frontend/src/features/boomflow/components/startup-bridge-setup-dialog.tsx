@@ -42,6 +42,7 @@ import { resolveError } from "@/features/boomflow/utils";
 
 interface StartupBridgeSetupDialogProps {
   ready: boolean;
+  onActiveChange?: (active: boolean) => void;
 }
 
 type BridgeSetupNotice =
@@ -167,30 +168,68 @@ function hasAnyConfiguredBridge(diagnose: DiagnoseResult | null): boolean {
   );
 }
 
-export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProps) {
+export function StartupBridgeSetupDialog({
+  ready,
+  onActiveChange,
+}: StartupBridgeSetupDialogProps) {
   const { t } = useTranslation(["settings", "common"]);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
-  const busy = useAppStore((s) => s.busy);
+  const bridgeSetupBusy = useAppStore((s) => s.bridgeSetupBusy);
   const setupBridge = useAppStore((s) => s.setupBridge);
   const pickDirectory = useAppStore((s) => s.pickDirectory);
   const setForm = useAppStore((s) => s.setForm);
   const mountedRef = useRef(true);
   const checkedRef = useRef(false);
+  const noticeTimerRef = useRef<number | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState<BridgeSetupNotice | null>(null);
   const [manualPath, setManualPath] = useState("");
   const [checking, setChecking] = useState(false);
+  const [checkCompleted, setCheckCompleted] = useState(false);
+  const [pendingNotice, setPendingNotice] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const activeReleaseTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+      if (activeReleaseTimerRef.current !== null) {
+        window.clearTimeout(activeReleaseTimerRef.current);
+        activeReleaseTimerRef.current = null;
+      }
+      onActiveChange?.(false);
     };
-  }, []);
+  }, [onActiveChange]);
+
+  const isStartupActive =
+    bridgeAvailable &&
+    (!ready || !checkCompleted || checking || open || pendingNotice || Boolean(notice));
+
+  useEffect(() => {
+    if (activeReleaseTimerRef.current !== null) {
+      window.clearTimeout(activeReleaseTimerRef.current);
+      activeReleaseTimerRef.current = null;
+    }
+    if (isStartupActive) {
+      onActiveChange?.(true);
+      return;
+    }
+    // Let any closing Radix modal finish its exit animation before releasing the modal slot.
+    activeReleaseTimerRef.current = window.setTimeout(() => {
+      activeReleaseTimerRef.current = null;
+      if (mountedRef.current) {
+        onActiveChange?.(false);
+      }
+    }, 150);
+  }, [isStartupActive, onActiveChange]);
 
   useEffect(() => {
     if (!ready || !bridgeAvailable || checkedRef.current) {
@@ -227,6 +266,7 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
           if (mountedRef.current && result) {
             rememberBridgeChecked();
             forgetPromptDismissed();
+            void useAppStore.getState().refreshBridgeStatus({ silent: true });
             toast.success(tRef.current("settings:installCompleted"), {
               description: formatInstallResult(result, tRef.current),
             });
@@ -258,12 +298,14 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
           const result = await runSetupBridge({
             allegroExe: allegroResult?.path,
             captureExe: captureResult?.path,
+            skipAutoDetect: true,
           });
           if (mountedRef.current && result) {
             const allegroRunning = Boolean(result.allegroRunning);
             const captureRunning = Boolean(result.captureRunning);
             rememberBridgeChecked();
             forgetPromptDismissed();
+            void useAppStore.getState().refreshBridgeStatus({ silent: true });
             appendLog(
               `[setup] First launch bridge installed (allegroRunning=${allegroRunning}, captureRunning=${captureRunning}).`
             );
@@ -293,6 +335,7 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
       } finally {
         if (mountedRef.current) {
           setChecking(false);
+          setCheckCompleted(true);
         }
       }
     }
@@ -327,13 +370,27 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
       if (result) {
         rememberBridgeChecked();
         forgetPromptDismissed();
+        void useAppStore.getState().refreshBridgeStatus({ silent: true });
+        setPendingNotice(true);
         setOpen(false);
-        setNotice({
+        const nextNotice: BridgeSetupNotice = {
           kind: "success",
           allegroRunning: Boolean(result.allegroRunning),
           captureRunning: Boolean(result.captureRunning),
           warningSummary: summarizeInstallWarning(result.warnings),
-        });
+        };
+        // Wait for the manual setup Dialog close transition to finish before opening AlertDialog
+        // so two Radix modals never contend on body pointer-events / scroll-lock state.
+        if (noticeTimerRef.current !== null) {
+          window.clearTimeout(noticeTimerRef.current);
+        }
+        noticeTimerRef.current = window.setTimeout(() => {
+          noticeTimerRef.current = null;
+          if (mountedRef.current) {
+            setPendingNotice(false);
+            setNotice(nextNotice);
+          }
+        }, 150);
         return;
       }
       forgetPromptDismissed();
@@ -445,7 +502,7 @@ export function StartupBridgeSetupDialog({ ready }: StartupBridgeSetupDialogProp
             <Button
               type="button"
               onClick={() => void handleInstall()}
-              disabled={busy || installing}
+              disabled={bridgeSetupBusy || installing}
             >
               <IconPlaceholder lucide="Wrench" hugeicons="Wrench01Icon" remixicon="RiToolsLine" />
               {installing ? t("common:applying") : t("settings:fixBridge")}

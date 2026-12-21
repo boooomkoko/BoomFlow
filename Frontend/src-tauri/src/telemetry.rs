@@ -63,7 +63,10 @@ pub fn report_startup(app: &AppHandle) {
 }
 
 async fn send_startup_report(app: &AppHandle, endpoint: Url) -> Result<(), String> {
-    let payload = build_payload(app)?;
+    let app_for_blocking = app.clone();
+    let payload = tauri::async_runtime::spawn_blocking(move || build_payload(&app_for_blocking))
+        .await
+        .map_err(|error| error.to_string())??;
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(5))

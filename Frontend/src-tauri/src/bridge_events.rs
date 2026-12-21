@@ -10,14 +10,14 @@
 //! legacy Capture Tcl sockets that do not implement `subscribe`.
 
 use std::{
-    io::{BufRead, BufReader, ErrorKind, Write},
+    io::{BufReader, ErrorKind, Write},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream},
     sync::{
         atomic::{AtomicBool, AtomicU16, Ordering},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(400);
 const READ_POLL_TIMEOUT: Duration = Duration::from_millis(600);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(1500);
 const LEGACY_BACKOFF: Duration = Duration::from_secs(15);
+const MAX_HANDSHAKE_LINE_BYTES: usize = 64 * 1024;
+const MAX_EVENT_LINE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -164,12 +166,20 @@ fn connect_and_stream(
         return SubscribeOutcome::Disconnected;
     };
     let mut reader = BufReader::new(reader_stream);
+    let handshake_deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    let mut line_buf = Vec::new();
 
     // 1. Read HMAC challenge
-    let mut challenge_line = String::new();
-    if reader.read_line(&mut challenge_line).unwrap_or(0) == 0 {
+    let Some(challenge_line) = bridge::read_bounded_line_into(
+        &mut reader,
+        &mut line_buf,
+        MAX_HANDSHAKE_LINE_BYTES,
+        Some(handshake_deadline),
+    )
+    .ok()
+    .flatten() else {
         return SubscribeOutcome::Disconnected;
-    }
+    };
     let challenge = serde_json::from_str::<Value>(challenge_line.trim())
         .ok()
         .and_then(|v| v.get("challenge").and_then(Value::as_str).map(str::to_string))
@@ -196,10 +206,17 @@ fn connect_and_stream(
         return SubscribeOutcome::Disconnected;
     }
 
-    let mut ping_line = String::new();
-    if reader.read_line(&mut ping_line).unwrap_or(0) == 0 {
+    line_buf.clear();
+    let Some(ping_line) = bridge::read_bounded_line_into(
+        &mut reader,
+        &mut line_buf,
+        MAX_HANDSHAKE_LINE_BYTES,
+        Some(handshake_deadline),
+    )
+    .ok()
+    .flatten() else {
         return SubscribeOutcome::Disconnected;
-    }
+    };
     let ping_resp = serde_json::from_str::<Value>(ping_line.trim()).ok();
     let protocol_ver = ping_resp
         .as_ref()
@@ -226,10 +243,17 @@ fn connect_and_stream(
     }
 
     // 4. Read subscribe ack
-    let mut ack_line = String::new();
-    if reader.read_line(&mut ack_line).unwrap_or(0) == 0 {
+    line_buf.clear();
+    let Some(ack_line) = bridge::read_bounded_line_into(
+        &mut reader,
+        &mut line_buf,
+        MAX_HANDSHAKE_LINE_BYTES,
+        Some(handshake_deadline),
+    )
+    .ok()
+    .flatten() else {
         return SubscribeOutcome::Disconnected;
-    }
+    };
     let ack = serde_json::from_str::<Value>(ack_line.trim()).ok();
     let subscribed_ok = ack
         .as_ref()
@@ -242,7 +266,7 @@ fn connect_and_stream(
 
     // 5. Switch to short read timeout for responsive shutdown & port switching
     let _ = reader.get_ref().set_read_timeout(Some(READ_POLL_TIMEOUT));
-    let mut buf = String::new();
+    line_buf.clear();
     while !stop.load(Ordering::SeqCst) {
         if let Some(target_port) = watch_port {
             let current = target_port.load(Ordering::SeqCst);
@@ -250,11 +274,10 @@ fn connect_and_stream(
                 return SubscribeOutcome::Disconnected;
             }
         }
-        buf.clear();
-        match reader.read_line(&mut buf) {
-            Ok(0) => return SubscribeOutcome::Disconnected,
-            Ok(_) => {
-                let trimmed = buf.trim();
+        match bridge::read_bounded_line_into(&mut reader, &mut line_buf, MAX_EVENT_LINE_BYTES, None) {
+            Ok(None) => return SubscribeOutcome::Disconnected,
+            Ok(Some(line)) => {
+                let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
                 }
@@ -302,6 +325,7 @@ fn run_allegro_event_loop(
             received_any = true;
             if envelope.event == "design.changed" {
                 bridge::invalidate_allegro_session_cache();
+                crate::layer_view::refresh_env_profile_async(app_for_emit.clone());
             }
             let _ = app_for_emit.emit(ALLEGRO_BRIDGE_EVENT_CHANNEL, &envelope);
         });
@@ -370,6 +394,7 @@ fn run_capture_event_loop(app: AppHandle, stop: Arc<AtomicBool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::BufRead;
     use std::net::TcpListener;
 
     #[test]
@@ -476,5 +501,108 @@ mod tests {
         assert_eq!(received.len(), 1);
         assert_eq!(received[0].event, "design.changed");
         assert_eq!(received[0].payload["designName"], "demo.brd");
+    }
+
+    #[test]
+    fn v2_bridge_preserves_fragmented_event_across_poll_timeout_and_ignores_corrupt_lines() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind frag event listener");
+        let port = listener.local_addr().unwrap().port();
+
+        let server = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().expect("accept");
+            sock.write_all(b"{\"challenge\":\"frag1\"}\n").unwrap();
+            let mut reader = BufReader::new(sock.try_clone().unwrap());
+
+            let mut ping_line = String::new();
+            reader.read_line(&mut ping_line).unwrap();
+            let ping_req: Value = serde_json::from_str(ping_line.trim()).unwrap();
+            let ping_resp = json!({
+                "id": ping_req["id"],
+                "status": "OK",
+                "result": { "pong": true, "protocol": 2 }
+            });
+            let mut b = serde_json::to_vec(&ping_resp).unwrap();
+            b.push(b'\n');
+            sock.write_all(&b).unwrap();
+
+            let mut sub_line = String::new();
+            reader.read_line(&mut sub_line).unwrap();
+            let sub_req: Value = serde_json::from_str(sub_line.trim()).unwrap();
+            let sub_resp = json!({
+                "id": sub_req["id"],
+                "status": "OK",
+                "result": { "subscribed": true, "protocol": 2 }
+            });
+            let mut b2 = serde_json::to_vec(&sub_resp).unwrap();
+            b2.push(b'\n');
+            sock.write_all(&b2).unwrap();
+
+            // Send blank + malformed line (must be ignored safely)
+            sock.write_all(b"\n{not-json}\n").unwrap();
+
+            // Send first event split across READ_POLL_TIMEOUT (600ms) so reader hits TimedOut mid-line
+            let ev1 = serde_json::to_string(&json!({
+                "event": "design.changed",
+                "ts": 1,
+                "bridge": "boomflow-allegro-bridge",
+                "port": port,
+                "instanceId": "inst-frag",
+                "payload": { "designName": "split.brd" }
+            }))
+            .unwrap()
+                + "\n";
+            let mid = ev1.len() / 2;
+            sock.write_all(&ev1.as_bytes()[..mid]).unwrap();
+            sock.flush().unwrap();
+            thread::sleep(READ_POLL_TIMEOUT + Duration::from_millis(120));
+            sock.write_all(&ev1.as_bytes()[mid..]).unwrap();
+
+            // Send second event immediately after
+            let ev2 = serde_json::to_string(&json!({
+                "event": "pick.state",
+                "ts": 2,
+                "bridge": "boomflow-allegro-bridge",
+                "port": port,
+                "instanceId": "inst-frag",
+                "payload": { "active": true }
+            }))
+            .unwrap()
+                + "\n";
+            sock.write_all(ev2.as_bytes()).unwrap();
+            sock.flush().unwrap();
+        });
+
+        let stop = AtomicBool::new(false);
+        let mut received = Vec::new();
+        let outcome = connect_and_stream(port, &stop, None, |evt| {
+            received.push(evt);
+        });
+        let _ = server.join();
+
+        assert!(matches!(outcome, SubscribeOutcome::Disconnected));
+        assert_eq!(received.len(), 2);
+        assert_eq!(received[0].event, "design.changed");
+        assert_eq!(received[0].payload["designName"], "split.brd");
+        assert_eq!(received[1].event, "pick.state");
+    }
+
+    #[test]
+    fn connect_and_stream_aborts_on_oversized_handshake_frame() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind flood handshake");
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let flood = vec![b'X'; MAX_HANDSHAKE_LINE_BYTES + 4096];
+                let _ = sock.write_all(&flood);
+            }
+        });
+
+        let started = Instant::now();
+        let stop = AtomicBool::new(false);
+        let outcome = connect_and_stream(port, &stop, None, |_| {});
+        let _ = server.join();
+
+        assert!(matches!(outcome, SubscribeOutcome::Disconnected));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

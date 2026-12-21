@@ -23,7 +23,6 @@ import i18n from "@/i18n";
 // ── 默认值 ──
 
 const MAX_LOG_ENTRIES = 500;
-let bridgeStatusRefreshRequestId = 0;
 
 // ── Store 类型 ──
 
@@ -35,9 +34,10 @@ interface AppState {
   form: AppFormState;
   setForm: (updater: AppFormState | ((prev: AppFormState) => AppFormState)) => void;
 
-  // 忙碌状态
+  // 忙碌状态（工具执行锁；后台桥接安装使用独立 bridgeSetupBusy，避免锁死首页与窗口控制）
   busy: boolean;
   setBusy: (busy: boolean) => void;
+  bridgeSetupBusy: boolean;
 
   // 窗口状态
   alwaysOnTop: boolean;
@@ -82,7 +82,12 @@ interface AppState {
   setCaptureBridgeStatus: (s: CaptureBridgeStatus | null) => void;
 
   // Settings 页面操作
-  setupBridge: (opts?: { cadenceRoot?: string; allegroExe?: string; captureExe?: string }) => Promise<InstallResult | null>;
+  setupBridge: (opts?: {
+    cadenceRoot?: string;
+    allegroExe?: string;
+    captureExe?: string;
+    skipAutoDetect?: boolean;
+  }) => Promise<InstallResult | null>;
 
 }
 
@@ -124,6 +129,16 @@ const STORE_SINGLETON_KEY = "__boomflowAppStoreSingleton__";
 
 function createAppStore() {
   return create<AppState>((set, get) => {
+  let allegroRefreshInFlight: Promise<void> | null = null;
+  let allegroRefreshQueued = false;
+  let allegroStatusGeneration = 0;
+
+  let captureRefreshInFlight: Promise<void> | null = null;
+  let captureRefreshQueued = false;
+  let captureStatusGeneration = 0;
+
+  let setupBridgeInFlight: Promise<InstallResult | null> | null = null;
+
   function logError(resolved: ResolvedError): void {
     const { appendLog } = get();
     appendLog(`[error][${resolved.code}] ${resolved.message}`);
@@ -138,11 +153,76 @@ function createAppStore() {
     return false;
   }
 
+  async function refreshAllegroStatus(silent: boolean): Promise<void> {
+    if (allegroRefreshInFlight) {
+      allegroRefreshQueued = true;
+      return allegroRefreshInFlight;
+    }
+
+    const run = (async () => {
+      try {
+        do {
+          allegroRefreshQueued = false;
+          const generation = allegroStatusGeneration;
+          try {
+            const status = await boomflowApi.getBridgeStatus();
+            if (generation === allegroStatusGeneration) {
+              set({ bridgeStatus: status });
+            }
+          } catch (error) {
+            allegroRefreshQueued = false;
+            if (!silent && generation === allegroStatusGeneration) {
+              logError(resolveError(error, "BRIDGE_STATUS_ERROR"));
+            }
+          }
+        } while (allegroRefreshQueued);
+      } finally {
+        allegroRefreshInFlight = null;
+      }
+    })();
+
+    allegroRefreshInFlight = run;
+    return run;
+  }
+
+  async function refreshCaptureStatus(silent: boolean): Promise<void> {
+    if (captureRefreshInFlight) {
+      captureRefreshQueued = true;
+      return captureRefreshInFlight;
+    }
+
+    const run = (async () => {
+      try {
+        do {
+          captureRefreshQueued = false;
+          const generation = captureStatusGeneration;
+          try {
+            const status = await boomflowApi.getCaptureBridgeStatus();
+            if (generation === captureStatusGeneration) {
+              set({ captureBridgeStatus: status });
+            }
+          } catch (error) {
+            captureRefreshQueued = false;
+            if (!silent && generation === captureStatusGeneration) {
+              logError(resolveError(error, "CAPTURE_BRIDGE_STATUS_ERROR"));
+            }
+          }
+        } while (captureRefreshQueued);
+      } finally {
+        captureRefreshInFlight = null;
+      }
+    })();
+
+    captureRefreshInFlight = run;
+    return run;
+  }
+
   return {
     // ── 初始状态 ──
     bridgeAvailable: isNativeBridgeAvailable(),
     form: { cadenceRoot: "", allegroExe: "", captureExe: "", aiProvider: "claude", aiBaseUrl: "", aiApiKey: "", aiModel: "" },
     busy: false,
+    bridgeSetupBusy: false,
     alwaysOnTop: false,
     logs: [],
     bridgeStatus: null,
@@ -330,32 +410,10 @@ function createAppStore() {
     // ── 桥接状态 ──
     refreshBridgeStatus: async ({ silent = false } = {}) => {
       if (!get().bridgeAvailable) return;
-      const requestId = ++bridgeStatusRefreshRequestId;
-      const applyIfCurrent = (nextState: Partial<AppState>) => {
-        if (requestId === bridgeStatusRefreshRequestId) {
-          set(nextState);
-        }
-      };
-
-      const allegroStatus = boomflowApi
-        .getBridgeStatus()
-        .then((status) => applyIfCurrent({ bridgeStatus: status }))
-        .catch((error) => {
-          if (!silent && requestId === bridgeStatusRefreshRequestId) {
-            logError(resolveError(error, "BRIDGE_STATUS_ERROR"));
-          }
-        });
-
-      const captureStatus = boomflowApi
-        .getCaptureBridgeStatus()
-        .then((status) => applyIfCurrent({ captureBridgeStatus: status }))
-        .catch((error) => {
-          if (!silent && requestId === bridgeStatusRefreshRequestId) {
-            logError(resolveError(error, "CAPTURE_BRIDGE_STATUS_ERROR"));
-          }
-        });
-
-      await Promise.allSettled([allegroStatus, captureStatus]);
+      await Promise.allSettled([
+        refreshAllegroStatus(silent),
+        refreshCaptureStatus(silent)
+      ]);
     },
 
     // ── 资源更新 ──
@@ -368,6 +426,7 @@ function createAppStore() {
         return;
       }
 
+      allegroStatusGeneration += 1;
       if (previousStatus) {
         set({
           bridgeStatus: {
@@ -379,6 +438,7 @@ function createAppStore() {
 
       try {
         const status = await boomflowApi.setAllegroBridgeTargetPort({ port });
+        allegroStatusGeneration += 1;
         set({ bridgeStatus: status });
       } catch (error) {
         if (previousStatus) {
@@ -399,6 +459,7 @@ function createAppStore() {
         return;
       }
 
+      captureStatusGeneration += 1;
       if (previousStatus) {
         set({
           captureBridgeStatus: {
@@ -410,6 +471,7 @@ function createAppStore() {
 
       try {
         const status = await boomflowApi.setCaptureActiveDesign({ path });
+        captureStatusGeneration += 1;
         set({ captureBridgeStatus: status });
       } catch (error) {
         if (previousStatus) {
@@ -423,58 +485,85 @@ function createAppStore() {
 
     setupBridge: async (opts = {}) => {
       if (!ensureBridgeOrNotify("Setup bridge")) return null;
-      const { autoDetectAllegro, autoDetectCapture, appendLog } = get();
-      set({ busy: true });
+      const hasExplicitOverride = Boolean(
+        normalizeOptionalPath(opts.cadenceRoot) ||
+        normalizeOptionalPath(opts.allegroExe) ||
+        normalizeOptionalPath(opts.captureExe)
+      );
+      while (setupBridgeInFlight) {
+        if (!hasExplicitOverride) {
+          return setupBridgeInFlight;
+        }
+        await setupBridgeInFlight.catch(() => null);
+      }
+
+      const task = (async (): Promise<InstallResult | null> => {
+        const { autoDetectAllegro, autoDetectCapture, appendLog } = get();
+        set({ bridgeSetupBusy: true });
+        try {
+          const form = get().form;
+          const requestedCadenceRoot = normalizeOptionalPath(opts.cadenceRoot) || form.cadenceRoot.trim();
+          const requestedAllegroExe = normalizeOptionalPath(opts.allegroExe) || form.allegroExe.trim();
+          const requestedCaptureExe = normalizeOptionalPath(opts.captureExe) || form.captureExe.trim();
+
+          let allegroResult: AutoDetectAllegroResult | null = null;
+          let captureResult: AutoDetectAllegroResult | null = null;
+          if (!opts.skipAutoDetect) {
+            // 1. 用 cadenceRoot 作为 preferredPath 自动检测
+            const allegroPreferredPath = requestedCadenceRoot || requestedAllegroExe;
+            const capturePreferredPath = requestedCadenceRoot || requestedCaptureExe;
+            [allegroResult, captureResult] = await Promise.all([
+              autoDetectAllegro({ silent: true, persist: false, preferredPath: allegroPreferredPath }),
+              autoDetectCapture({ silent: true, persist: false, preferredPath: capturePreferredPath })
+            ]);
+          }
+
+          // 2. 更新 form 中的路径
+          const allegroExe = allegroResult?.found && allegroResult.path ? allegroResult.path : requestedAllegroExe;
+          const captureExe = captureResult?.found && captureResult.path ? captureResult.path : requestedCaptureExe;
+
+          // 3. 从检测到的路径提取 Cadence 根目录
+          const cadenceRoot =
+            requestedCadenceRoot ||
+            deriveCadenceRootFromExecutable(allegroExe) ||
+            deriveCadenceRootFromExecutable(captureExe) ||
+            form.cadenceRoot.trim();
+
+          set((s) => ({ form: { ...s.form, cadenceRoot, allegroExe, captureExe } }));
+
+          if (allegroExe) appendLog(`[setup] Allegro detected: ${allegroExe}`);
+          else appendLog("[setup] Allegro not found from cadence root.");
+          if (captureExe) appendLog(`[setup] Capture detected: ${captureExe}`);
+          else appendLog("[setup] Capture not found from cadence root.");
+          if (cadenceRoot) appendLog(`[setup] Cadence root: ${cadenceRoot}`);
+
+          // 4. 保存设置
+          await boomflowApi.saveSettings({
+            cadenceRoot,
+            allegroExe,
+            captureExe
+          });
+
+          // 5. 安装桥接
+          const installResult = await boomflowApi.runInstall();
+          await get().refreshCadenceEnv({ silent: true });
+          return installResult;
+        } catch (error) {
+          const resolved = resolveError(error, "SETUP_BRIDGE_ERROR");
+          appendLog(`[setup] Bridge setup failed: ${resolved.message}`);
+          throw resolved;
+        } finally {
+          set({ bridgeSetupBusy: false });
+        }
+      })();
+
+      setupBridgeInFlight = task;
       try {
-        const form = get().form;
-        const requestedCadenceRoot = normalizeOptionalPath(opts.cadenceRoot) || form.cadenceRoot.trim();
-        const requestedAllegroExe = normalizeOptionalPath(opts.allegroExe) || form.allegroExe.trim();
-        const requestedCaptureExe = normalizeOptionalPath(opts.captureExe) || form.captureExe.trim();
-
-        // 1. 用 cadenceRoot 作为 preferredPath 自动检测
-        const allegroPreferredPath = requestedCadenceRoot || requestedAllegroExe;
-        const capturePreferredPath = requestedCadenceRoot || requestedCaptureExe;
-        const [allegroResult, captureResult] = await Promise.all([
-          autoDetectAllegro({ silent: true, persist: false, preferredPath: allegroPreferredPath }),
-          autoDetectCapture({ silent: true, persist: false, preferredPath: capturePreferredPath })
-        ]);
-
-        // 2. 更新 form 中的路径
-        const allegroExe = allegroResult?.found && allegroResult.path ? allegroResult.path : requestedAllegroExe;
-        const captureExe = captureResult?.found && captureResult.path ? captureResult.path : requestedCaptureExe;
-
-        // 3. 从检测到的路径提取 Cadence 根目录
-        const cadenceRoot =
-          requestedCadenceRoot ||
-          deriveCadenceRootFromExecutable(allegroExe) ||
-          deriveCadenceRootFromExecutable(captureExe) ||
-          form.cadenceRoot.trim();
-
-        set((s) => ({ form: { ...s.form, cadenceRoot, allegroExe, captureExe } }));
-
-        if (allegroResult?.found) appendLog(`[setup] Allegro detected: ${allegroResult.path}`);
-        else appendLog("[setup] Allegro not found from cadence root.");
-        if (captureResult?.found) appendLog(`[setup] Capture detected: ${captureResult.path}`);
-        else appendLog("[setup] Capture not found from cadence root.");
-        if (cadenceRoot) appendLog(`[setup] Cadence root: ${cadenceRoot}`);
-
-        // 4. 保存设置
-        await boomflowApi.saveSettings({
-          cadenceRoot,
-          allegroExe,
-          captureExe
-        });
-
-        // 5. 安装桥接
-        const installResult = await boomflowApi.runInstall();
-        await get().refreshCadenceEnv({ silent: true });
-        return installResult;
-      } catch (error) {
-        const resolved = resolveError(error, "SETUP_BRIDGE_ERROR");
-        appendLog(`[setup] Bridge setup failed: ${resolved.message}`);
-        throw resolved;
+        return await task;
       } finally {
-        set({ busy: false });
+        if (setupBridgeInFlight === task) {
+          setupBridgeInFlight = null;
+        }
       }
     }
   };
