@@ -130,6 +130,17 @@ async function pickPcbFileTauri(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
+async function pickDsnFileTauri(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    filters: [
+      { name: "OrCAD Capture Schematic (.dsn)", extensions: ["dsn"] },
+      { name: "All Files", extensions: ["*"] }
+    ]
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
 async function pickSaveHtmlPathTauri(defaultPath?: unknown): Promise<string | null> {
   const selected = await save({
     defaultPath: typeof defaultPath === "string" && defaultPath.trim() ? defaultPath : "ibom.html",
@@ -256,6 +267,11 @@ export const coreApi = {
     useFallback: true,
     fallbackValue: null,
     tauriFallback: pickPcbFileTauri
+  }),
+  pickDsnFile: bindApiMethod<[], string | null>("pickDsnFile", {
+    useFallback: true,
+    fallbackValue: null,
+    tauriFallback: pickDsnFileTauri
   }),
   pickSaveHtmlPath: bindApiMethod<[string?], string | null>("pickSaveHtmlPath", {
     useFallback: true,

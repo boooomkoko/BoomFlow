@@ -22,6 +22,8 @@ default = []
 ts-export = ["dep:ts-rs"]
 
 [dependencies]
+cfb = "0.7"
+encoding_rs = "0.8"
 hex = "0.4"
 hmac = "0.12"
 iana-time-zone = "0.1"

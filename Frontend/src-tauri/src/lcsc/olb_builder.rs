@@ -457,9 +457,13 @@ pub fn build_or_append_olb(
             work_dir,
         ) {
             Ok(()) if working_olb.is_file() => {
-                // For fresh builds, verify via DboSession before committing (append builds verify below).
+    // Post-DboTclWriteBasic fresh-build integrity check (pure-Rust CFBF/Package parser first,
+    // falling back to DboSession via tclsh only for unsupported/encrypted legacy .olb formats).
                 if !is_existing_append {
-                    match list_existing_olb_packages(toolchain, &working_olb, work_dir) {
+                    let emitted_names: Vec<&str> =
+                        to_emit.iter().map(|c| c.symbol_name.as_str()).collect();
+                    match verify_olb_after_write(toolchain, &working_olb, &emitted_names, work_dir)
+                    {
                         Ok(created_names) => {
                             let missing: Vec<String> = to_emit
                                 .iter()
@@ -512,9 +516,11 @@ pub fn build_or_append_olb(
         }
     }
 
-    // Post-append integrity check via DboSession: verify existing & newly appended packages are readable
+    // Post-append integrity check (pure-Rust CFBF + Library + Packages Directory + newly written
+    // Packages/* stream decode; falls back to DboSession via tclsh only if native parse fails).
     if is_existing_append {
-        match list_existing_olb_packages(toolchain, &working_olb, work_dir) {
+        let emitted_names: Vec<&str> = to_emit.iter().map(|c| c.symbol_name.as_str()).collect();
+        match verify_olb_after_write(toolchain, &working_olb, &emitted_names, work_dir) {
             Ok(after_names) => {
                 let lost_existing: Vec<String> = if existing_list_verified {
                     existing_names
@@ -669,6 +675,34 @@ pub(crate) fn list_existing_olb_packages(
     target_olb: &Path,
     work_dir: &Path,
 ) -> CommandResult<BTreeSet<String>> {
+    // Fast path (~1 ms, zero subprocess, Unicode-path safe): pure-Rust CFBF/OLB parser.
+    if let Ok(names) = crate::sch_diff::olb::list_olb_package_names(target_olb) {
+        return Ok(names);
+    }
+    // Safety fallback for exotic/encrypted/v1.x .olb formats: query via Cadence DboSession.
+    list_existing_olb_packages_via_tcl(toolchain, target_olb, work_dir)
+}
+
+fn verify_olb_after_write(
+    toolchain: &CaptureTclToolchain,
+    target_olb: &Path,
+    required_packages: &[&str],
+    work_dir: &Path,
+) -> CommandResult<BTreeSet<String>> {
+    // Fast path (~1-5 ms, zero subprocess): validates CFBF, Library EOF, Packages Directory EOF,
+    // and decodes each newly written Packages/* binary record (PartCell + LibraryPart + Package + Device).
+    if let Ok(names) = crate::sch_diff::olb::verify_olb_integrity(target_olb, required_packages) {
+        return Ok(names);
+    }
+    // Fallback to DboSession: if the file is truly corrupt, DboSession will also fail and trigger rollback.
+    list_existing_olb_packages_via_tcl(toolchain, target_olb, work_dir)
+}
+
+fn list_existing_olb_packages_via_tcl(
+    toolchain: &CaptureTclToolchain,
+    target_olb: &Path,
+    work_dir: &Path,
+) -> CommandResult<BTreeSet<String>> {
     fs::create_dir_all(work_dir).map_err(|e| {
         CommandError::new(
             "OLB_LIST_SCRIPT_FAILED",
@@ -732,6 +766,25 @@ pub(crate) fn list_existing_olb_packages(
 /// missing/empty device designators (e.g. legacy exports created with `alphabeticNumbering="2"`),
 /// which breaks Capture's multi-part auto-advance placement.
 fn find_broken_multipart_packages(
+    toolchain: &CaptureTclToolchain,
+    target_olb: &Path,
+    candidate_names: &[&str],
+    work_dir: &Path,
+) -> CommandResult<BTreeSet<String>> {
+    if candidate_names.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    // Fast path (~1-3 ms, zero subprocess, Unicode-path safe): pure-Rust Package/Device decoder.
+    if let Ok(broken) =
+        crate::sch_diff::olb::find_broken_multipart_packages(target_olb, candidate_names)
+    {
+        return Ok(broken);
+    }
+    // Safety fallback for v2.0 / encrypted / exotic .olb libraries.
+    find_broken_multipart_packages_via_tcl(toolchain, target_olb, candidate_names, work_dir)
+}
+
+fn find_broken_multipart_packages_via_tcl(
     toolchain: &CaptureTclToolchain,
     target_olb: &Path,
     candidate_names: &[&str],
@@ -1899,6 +1952,152 @@ mod tests {
             cn_pkgs,
             BTreeSet::from(["ESP32-S3-WROOM-1".to_string(), "STM32F103C8T6".to_string()])
         );
+
+        // Also verify pure-Rust reads the Chinese-path .olb directly without staging!
+        let direct_cn_pkgs = crate::sch_diff::olb::list_olb_package_names(&cn_olb)
+            .expect("pure-Rust reads Chinese-path .olb directly");
+        assert_eq!(direct_cn_pkgs, cn_pkgs);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[ignore = "Requires local Cadence SPB 17.2"]
+    fn pure_rust_olb_inspector_matches_dbo_tcl_on_real_cadence_libraries_and_long_names() {
+        use std::time::Instant;
+
+        let cadence_root = Path::new(r"D:\Cadence\SPB_17.2");
+        let tc = locate_capture_tcl_toolchain(cadence_root).expect("SPB 17.2 Tcl toolchain");
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("boomflow-olb-parity-{stamp}"));
+        fs::create_dir_all(&root).unwrap();
+
+        // 1) Parity on Cadence shipped .olb libraries
+        let lib_dir = cadence_root.join("tools").join("capture").join("library");
+        for file_name in [
+            "Amplifier.olb",
+            "Arithmetic.olb",
+            "ATOD.OLB",
+            "BusDriverTransceiver.olb",
+            "capsym.olb",
+        ] {
+            let p = lib_dir.join(file_name);
+            if !p.is_file() {
+                continue;
+            }
+            let t0 = Instant::now();
+            let rust_pkgs = crate::sch_diff::olb::list_olb_package_names(&p)
+                .unwrap_or_else(|e| panic!("pure-Rust failed on {file_name}: {e}"));
+            let rust_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+            let t1 = Instant::now();
+            let tcl_pkgs = list_existing_olb_packages_via_tcl(&tc, &p, &root.join(file_name))
+                .unwrap_or_else(|e| panic!("tclsh failed on {file_name}: {}", e.detail));
+            let tcl_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+            println!(
+                "PARITY {file_name}: rust={} ({:.2}ms) vs tcl={} ({:.1}ms)",
+                rust_pkgs.len(),
+                rust_ms,
+                tcl_pkgs.len(),
+                tcl_ms
+            );
+            assert_eq!(
+                rust_pkgs, tcl_pkgs,
+                "package set mismatch on {file_name}"
+            );
+        }
+
+        // 2) Max 31-char package name + healthy vs broken legacy multi-part parity
+        let max_name = "STM32H743IIT6_MAXLEN_31CHAR_PKG";
+        assert_eq!(max_name.len(), 31);
+        let mut long_multi = sample_symbol_component("C999991", max_name);
+        let mut unit_b = long_multi.symbol.units[0].clone();
+        unit_b.unit_index = 1;
+        unit_b.unit_label = "B".to_string();
+        unit_b.pins[0].number = "44".to_string();
+        long_multi.symbol.is_heterogeneous = true;
+        long_multi.symbol.units.push(unit_b);
+
+        let long_olb = root.join("max31_multipart_test.olb");
+        build_or_append_olb(
+            &tc,
+            &long_olb,
+            &[long_multi.clone()],
+            false,
+            "overwrite",
+            &root.join("work_long"),
+        )
+        .expect("build 31-char multi-part .olb");
+
+        let rust_long = crate::sch_diff::olb::verify_olb_integrity(&long_olb, &[max_name])
+            .expect("pure-Rust verify 31-char package");
+        let tcl_long = list_existing_olb_packages_via_tcl(&tc, &long_olb, &root.join("tcl_long"))
+            .expect("tclsh list 31-char package");
+        assert_eq!(rust_long, tcl_long);
+        assert!(rust_long.contains(&max_name.to_uppercase()));
+        let broken_long_rust =
+            crate::sch_diff::olb::find_broken_multipart_packages(&long_olb, &[max_name])
+                .expect("pure-Rust check healthy 31-char multi-part");
+        let broken_long_tcl = find_broken_multipart_packages_via_tcl(
+            &tc,
+            &long_olb,
+            &[max_name],
+            &root.join("tcl_check_healthy"),
+        )
+        .expect("tclsh check healthy 31-char multi-part");
+        assert_eq!(broken_long_rust, broken_long_tcl);
+        assert!(broken_long_rust.is_empty());
+
+        // Build a broken legacy multi-part (alphabeticNumbering="2") and prove pure-Rust & tclsh agree
+        let broken_olb = root.join("legacy_broken_parity.olb");
+        let broken_xml = olb_xml::generate_olb_xml(
+            &to_tcl_path(&broken_olb),
+            &tc.xsd_path.as_ref().map(|p| to_tcl_path(p)).unwrap_or_default(),
+            &[&long_multi],
+        )
+        .replace(r#"alphabeticNumbering="1""#, r#"alphabeticNumbering="2""#);
+        let broken_xml_path = root.join("broken_parity.xml");
+        fs::write(&broken_xml_path, broken_xml).unwrap();
+        let broken_tcl = root.join("build_broken_parity.tcl");
+        fs::write(
+            &broken_tcl,
+            format!(
+                "load \"{}\" DboTclWriteBasic\nXMATIC_XML2OLB \"{}\" \"{}\" 0 \"{}\" \"\"\nexit 0\n",
+                to_tcl_path(&tc.db_dll),
+                to_tcl_path(&broken_xml_path),
+                to_tcl_path(&broken_olb),
+                to_tcl_path(&root.join("broken_parity.log"))
+            ),
+        )
+        .unwrap();
+        assert!(run_cadence_tclsh(&tc, &broken_tcl).unwrap().status.success());
+
+        let t_r = Instant::now();
+        let broken_rust =
+            crate::sch_diff::olb::find_broken_multipart_packages(&broken_olb, &[max_name])
+                .expect("pure-Rust detect broken legacy multi-part");
+        let r_ms = t_r.elapsed().as_secs_f64() * 1000.0;
+
+        let t_t = Instant::now();
+        let broken_tcl_set = find_broken_multipart_packages_via_tcl(
+            &tc,
+            &broken_olb,
+            &[max_name],
+            &root.join("tcl_check_broken"),
+        )
+        .expect("tclsh detect broken legacy multi-part");
+        let t_ms = t_t.elapsed().as_secs_f64() * 1000.0;
+
+        println!(
+            "PARITY broken-multipart: rust={:?} ({:.2}ms) vs tcl={:?} ({:.1}ms)",
+            broken_rust, r_ms, broken_tcl_set, t_ms
+        );
+        assert_eq!(broken_rust, broken_tcl_set);
+        assert!(broken_rust.contains(&max_name.to_uppercase()));
 
         let _ = fs::remove_dir_all(&root);
     }
