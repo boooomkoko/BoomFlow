@@ -11,7 +11,7 @@
 [![Release](https://img.shields.io/github/v/release/boooomkoko/BoomFlow?style=flat-square&label=Release&labelColor=171717&color=404040)](https://github.com/boooomkoko/BoomFlow/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/boooomkoko/BoomFlow/ci.yml?style=flat-square&label=Windows%20CI&labelColor=171717)](https://github.com/boooomkoko/BoomFlow/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/boooomkoko/BoomFlow?style=flat-square&label=License&labelColor=171717&color=404040)](LICENSE)
-[![Tools](https://img.shields.io/badge/Built--in%20Tools-23%20(Capture%205%20%C2%B7%20Allegro%2019)-404040?style=flat-square&labelColor=171717)](#完整工具箱)
+[![Tools](https://img.shields.io/badge/Built--in%20Tools-26%20(Capture%206%20%C2%B7%20Allegro%2021)-404040?style=flat-square&labelColor=171717)](#完整工具箱)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-404040?style=flat-square&labelColor=171717)](#兼容环境)
 [![Cadence](https://img.shields.io/badge/Cadence%20SPB-16.6%20%7C%2017.2%20%7C%2017.4%20%7C%2022.1%2B-404040?style=flat-square&labelColor=171717)](#兼容环境)
 [![Zero Deps](https://img.shields.io/badge/Runtime-Zero%20Node%20%2F%20Python-404040?style=flat-square&labelColor=171717)](#为什么做-boomflow)
@@ -49,7 +49,7 @@
 - **建库与原理图维护繁琐**：找一颗立创器件手画半小时，用脚本导完要么引脚偏离 100 mil 网格、3D 模型带 Logo，要么后台批处理冲掉 **Allegro 停靠布局**；原理图批量改属性、核对跨页悬空网络、导嘉立创 SMT BOM 也总是缺趁手工具。
 - **高频操作与个人 SKILL 难迁移**：差分过孔挖反焊盘、焊盘四角避铜、192 色板层配色、`psmpath`/`padpath` 与 `env` 快捷键管理全靠零散脚本，换台工作站或在企业加密机、多版本 SPB 电脑上就跑不起来。
 
-**BoomFlow 把 23 个高频 EDA 效率工具收进一个轻量桌面工作台**（Capture 5 个 · Allegro 19 个，含「一键建库（立创）」双端置顶）：基于 **Tauri v2 + Rust + 零依赖 Go 原生桥接**，原生兼容 **Cadence SPB 16.6 – 25.1**。平时以 **400px 轻量侧边栏**安静贴在 Cadence 旁，进入 Design QA 体检台、封装库、iBOM、PCB 对比、Gerber V2 或属性管理时可一键展开 **宽屏工程工作台**，按 <kbd>Ctrl</kbd>+<kbd>K</kbd> 搜一下、点一下，重复劳动当场收工。
+**BoomFlow 把 26 个高频 EDA 效率工具收进一个轻量桌面工作台**（Capture 6 个 · Allegro 21 个，含「一键建库（立创）」双端置顶）：基于 **Tauri v2 + Rust + 零依赖 Go 原生桥接**，原生兼容 **Cadence SPB 16.6 – 25.1**。平时以 **400px 轻量侧边栏**安静贴在 Cadence 旁，进入 Design QA 体检台、封装库、iBOM、PCB/原理图对比、跨板走线复制、Gerber V2 或属性管理时可一键展开 **宽屏工程工作台**，按 <kbd>Ctrl</kbd>+<kbd>K</kbd> 搜一下、点一下，重复劳动当场收工。
 
 | 特性 | 说明 |
 | :--- | :--- |
@@ -213,23 +213,26 @@ flowchart LR
 
 ## 完整工具箱
 
-内置 **23 个独立工具**（OrCAD Capture 5 个 · Allegro PCB Editor 19 个，其中「一键建库（立创）」双端置顶），均支持首页 <kbd>Ctrl</kbd>+<kbd>K</kbd> 跨端检索（支持英文缩写与拼音首字母）、4+1 流程分组/阶段筛选、卡片网格与紧凑列表切换及按需置顶直达。
+内置 **26 个独立工具**（OrCAD Capture 6 个 · Allegro PCB Editor 21 个，其中「一键建库（立创）」双端置顶），均支持首页 <kbd>Ctrl</kbd>+<kbd>K</kbd> 跨端检索（支持英文缩写与拼音首字母）、4+1 流程分组/阶段筛选、卡片网格与紧凑列表切换及按需置顶直达。
 
-### OrCAD Capture CIS（原理图侧 · 5）
+### OrCAD Capture CIS（原理图侧 · 6）
 
 | 工具 | 关键词 | 说明 |
 | :--- | :--- | :--- |
 | **一键建库（立创）** | `.olb · 封装 · 3D` | 搜索立创商城与嘉立创器件库，四宫格预览实物 / 3D / 符号 / 封装，100 mil 网格对齐编译合并或独立 `.olb` 并**一键放入当前原理图** |
-| **属性管理&BOM** `New` | `编辑 · 定位 · BOM` | 类 Excel 批量编辑整工程/当前页/选中器件属性，互通 Excel 粘贴、50 步撤销、点击定位原理图，一键导出默认 / 嘉立创 SMT 真 `.xlsx` BOM |
+| **原理图对比** `New` | `.DSN · XOR · 网表` | 纯 Rust 离线原生解析 OrCAD `.DSN`，支持 XOR / 卷帘 / 闪烁 / 并排视觉比对、BOM 与网表重命名/N-drift 检出、CIS 变体、Capture 实时定位与离线 HTML 报告 |
+| **属性管理&BOM** | `编辑 · 定位 · BOM` | 类 Excel 批量编辑整工程/当前页/选中器件属性，互通 Excel 粘贴、50 步撤销、点击定位原理图，一键导出默认 / 嘉立创 SMT 真 `.xlsx` BOM |
 | **位号重新标注** | `按页重排位号` | 支持 **按页编号**（含页码 1–N 快捷重排）与 **跨页连续编号** 双模式，内置多单元后缀对齐与冲突预检 |
 | **跨页连接** | `放置 · 替换 · 体检` | 批量放置 `IN` / `OUT` / `INOUT` 页间连接符或网络标号，支持原地批量替换与全工程悬空/缺失跨页网络体检 |
 | **NC 标记** | `空贴 · NC/*** 前缀` | 对选中器件一键标记、切换或清除 `NC` / `***` 空贴前缀与属性，支持自定义窗口作用域快捷键（默认仅 Cadence 或 BoomFlow 激活时生效） |
 
-### Allegro PCB Editor（PCB 侧 · 19）
+### Allegro PCB Editor（PCB 侧 · 21）
 
 | 工具 | 关键词 | 说明 |
 | :--- | :--- | :--- |
-| **快速换层** `New` | `换层 · 快捷键 · 光绘` | 自动读取叠层与 Artwork 光绘并接管 Visibility 窗口；主键盘 `1`–`9`/`0`/`-`/`=` 与小键盘双区镜像、`Ctrl+1..9` 扩展 18+ 层、全局常驻防误触快捷键，内置快速配色与一键生成光绘联动 |
+| **位号丝印自动摆放** `New` | `位号 · 避让 · 统一字号` | Rust 空间哈希毫秒级避让焊盘/开窗过孔/丝印外框/体框，2-Opt 防交叉与最近父器件防抢边、丝印阻容统一字号、高密 BGA 无空位自动省去丝印、字块管理与一键撤销 |
+| **跨板走线复制** `New` | `DDR · 叠层 · 双板联动` | 双 Allegro 实时跨板走线复用：2D 叠图拖拽对齐与双焊盘配准、异构叠层/阻抗线宽/过孔映射、5 级 DDR 网络推断（含差分极性保护）与一键撤销 |
+| **快速换层** | `换层 · 三模式快捷键 · 光绘` | 自动读取叠层与 Artwork 光绘并接管 Visibility 窗口；智能数字键 / Alt 零冲突 / 小键盘专属三模式快捷键，实时兼容 Allegro `env` 快捷键与 `18+` 层扩展，内置快速配色与光绘联动 |
 | **Design QA 体检台** `New` | `40 项 DFM · DFA · SI` | 7 大类 40 项全流程板级体检（常规/封装/设计/电气/工艺/高速 SI/装配 DFA），打样/量产/HDI 三档规范、Shadow Mode 聚光灯压暗聚焦、悬空一键清理、单板白名单、离线 HTML/CSV 报告并与 Gerber 出图联动 |
 | **一键建库（立创）** | `.olb · 封装 · 3D` | 编译 `.dra` / `.psm` / `.pad` / `.ssm` + `devices/*.txt` + 去 Logo 3D STEP 自动校准绑定（SPB 16.6–25.1 全支持） |
 | **Gerber一键导出** `V2` | `Gerber · 钻孔 · SMT · ZIP` | 发板前 DFM 自检、大厂级**制板工艺图套件**（自适应图框 + 三色叠层/叠孔图 + HDI 多钻孔均衡排版 + 矢量 `*_FAB_DRAWING.pdf`）、5 套板厂预设、8 步管线与双包 ZIP |
@@ -292,7 +295,7 @@ flowchart TB
 
 1. **下载安装 / 免安装运行**：前往 [GitHub Releases](https://github.com/boooomkoko/BoomFlow/releases/latest) 下载最新的安装版 `BoomFlow_x.x.x_x64-setup.exe`，或下载免安装便携版 `BoomFlow_x.x.x_x64-portable.zip` 解压后直接双击 `BoomFlow.exe` 运行（便携版所有配置、缓存与界面偏好均保存在同级 `data/` 目录中，不写入系统 `AppData`）。
 2. **一键部署 Cadence 桥接**：打开 BoomFlow → 首次启动自动探测本机 Cadence SPB 路径（也可在 **设置页 → Cadence 连接设置** 手动切换多版本并一键部署），幂等写入 `allegro.ilinit` 与 `capAutoLoad/boomflow_autoload.tcl`。
-3. **重启 EDA 开始使用**：首次安装自动部署桥接后会弹出明确的结果提醒（若安装时正打开着 Capture 或 Allegro 还会额外提示重启）；重新打开 OrCAD Capture / Allegro PCB Editor，底部状态栏显示「已连接」即可使用全部 23 项工具。
+3. **重启 EDA 开始使用**：首次安装自动部署桥接后会弹出明确的结果提醒（若安装时正打开着 Capture 或 Allegro 还会额外提示重启）；重新打开 OrCAD Capture / Allegro PCB Editor，底部状态栏显示「已连接」即可使用全部 26 项工具。
 
 > [!TIP]
 > 升级到 `v0.3.10` 后，因新增了 `footprint_hub.il`、`ibom.il`、`quick_export.il` V2 工艺图引擎以及模块化 Capture Tcl 脚本，请在 **设置页** 重新执行一次桥接部署/修复，并重启已打开的 Allegro PCB Editor / OrCAD Capture。
@@ -340,7 +343,7 @@ BoomFlow/
 │  ├─ scripts/                   # 构建、UI 规范 AST 检查、本地签名、GitHub latest.json 生成与自托管 OTA 发布脚本
 │  └─ docs/                      # OTA 与 CI 文档
 ├─ Backend/                      # 可选私有自托管 OTA 服务端与内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.3.17）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
+├─ docs/                         # 发版日志（v0.2.0–v0.3.18）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
 └─ TODO.md                       # 近期计划、自定义 SKILL 托管路线图与版本演进记录
 ```
 
@@ -362,8 +365,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.17）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.18）</strong></summary>
 
+- [v0.3.18 完整更新日志](docs/releases/v0.3.18.md)（三大新工具重磅上线：PCB「位号丝印自动摆放」Rust 空间哈希避让 + 阻容统一字号 + 超密 BGA 无空位省去丝印与一键撤销 / 「跨板走线复制」双 Allegro 实时联动与 DDR 异构叠层复用 / 原生 OrCAD `.DSN`「原理图差异对比」纯 Rust 离线解析与四模式比对 + 赋能立创 `.olb` 写后校验 / 快速换层三模式快捷键引擎与实时兼容 Allegro `env` / Bridge 防阻塞、配置原子落盘、Win32 进程探测、多编码 `ilinit` 兼容与全站 15+ 工具页交互统一）
 - [v0.3.17 完整更新日志](docs/releases/v0.3.17.md)（全新「快速换层」工具：接管 Visibility + 全局常驻主/小键盘镜像快捷键 + `Ctrl+1..9` 18+ 层扩展 + 配色/光绘联动 / 根治 `allegro.ilinit` 自动安装误写 `share\pcb\text` 缺陷 + GBK/去 BOM 兼容 + 首次安装结果与运行中重启提醒弹窗 / 立创「放入 Capture」彻底解耦仅秒编 `.olb` 不碰 PCB 与 3D / Design QA 规则树全选全不选与明细折叠 / Capture 原理图自然页序排序与重标注记忆 / 设置页用户交流群与赞赏入口 + 首页图标与对比度微调）
 - [v0.3.16 完整更新日志](docs/releases/v0.3.16.md)（Design QA 体检台 40 项 DFM/DFA/SI 规则与三档量产规范 + Shadow Mode 聚光灯压暗聚焦 / Gerber 预检联动与 5 分钟时间戳校验 / 首页 4+1 工作流分组与原生 `<Card>` 网格·`<Item>` 紧凑模式重构 + 跨 Tab 缩写检索 / 全站 6 主题纯官方 shadcn 规范治理与 AST 门禁 + 设置页切角修复 / SPB 25.1 切板 DBID 失效与 `funckey` 只读误判修复）
 - [v0.3.15 完整更新日志](docs/releases/v0.3.15.md)（安装包中文路径自动规避与标红拦截 / 中文用户名临时目录全链路自动回退 `%PUBLIC%\boomflow_temp` / Capture NC 标记窗口作用域快捷键绑定 / 修复 Allegro SPB 16.6 非 ASCII SKILL 字符报错 `\346` / 自动过孔转维护中且首页维护工具自动置底）
