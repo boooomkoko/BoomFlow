@@ -129,6 +129,11 @@
       "title": "原理图对比",
       "keyword": ".DSN · 视觉 · 网表",
       "description": "免装 OrCAD 直读二进制 .DSN 进行原理图多页视觉对比（红绿叠图/卷帘/闪烁/并排同步）、电气 BOM 与网络改名/N号漂移分析、CIS 变体切换、Capture 联动定位及离线 HTML 报告导出。"
+    },
+    "captureHoverTooltip": {
+      "title": "悬浮属性提示",
+      "keyword": "原生 Tooltip · 封装/参数",
+      "description": "鼠标悬浮原理图器件即时显示封装、参数、描述与自定义属性，支持热同步与脱离自启。"
     }
   },
   "filters": {

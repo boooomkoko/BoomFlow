@@ -129,6 +129,11 @@
       "title": "Schematic Diff",
       "keyword": ".DSN · XOR · Netlist",
       "description": "Zero-OrCAD binary .DSN schematic diff with multi-page visual comparison (XOR overlay, swipe, blink, side-by-side), electrical BOM & net rename/N-drift detection, CIS variants, Capture live locate, and offline HTML reports."
+    },
+    "captureHoverTooltip": {
+      "title": "Hover Property Tooltip",
+      "keyword": "Native Tooltip · Props",
+      "description": "Show PCB Footprint, Value, Description, and custom properties directly on OrCAD Capture hover."
     }
   },
   "filters": {

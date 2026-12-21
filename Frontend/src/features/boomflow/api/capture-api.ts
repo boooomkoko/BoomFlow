@@ -5,6 +5,15 @@ import type {
   CaptureBatchApplyPropertyEditsResult,
   CaptureDeletePartPropertyPayload,
   CaptureDeletePartPropertyResult,
+  CaptureHoverCardInteractionPayload,
+  CaptureHoverCardResizePayload,
+  CaptureHoverCardStatePayload,
+  CaptureHoverPartSnapshot,
+  CaptureHoverTooltipConfig,
+  CaptureHoverTooltipPropsResult,
+  CaptureHoverTooltipStatus,
+  CaptureHoverUpdatePropertyPayload,
+  CaptureHoverUpdatePropertyResult,
   CaptureInspectSelectedPartsPayload,
   CaptureInspectSelectedPartsResult,
   CaptureLocatePartPayload,
@@ -140,5 +149,109 @@ export const captureApi = {
   >("batchApplyCapturePropertyEdits", {
     command: "batch_apply_capture_property_edits",
     argKey: "payload"
-  })
+  }),
+  getCaptureHoverTooltipStatus: bindApiMethod<[], CaptureHoverTooltipStatus>(
+    "getCaptureHoverTooltipStatus",
+    {
+      command: "get_capture_hover_tooltip_status",
+      useFallback: true,
+      fallbackValue: {
+        config: {
+          enabled: true,
+          displayMode: "popup",
+          headerStyle: "banner",
+          fields: ["PCB Footprint", "Value", "Description", "Tolerance"],
+          skipEmpty: false,
+          emptyPlaceholder: "-",
+          maxValueLength: 96,
+          maxLines: 16,
+          showAllProperties: false
+        },
+        configPath: "",
+        persisted: false,
+        bridgeSynced: false,
+        registered: false,
+        registerActionAvailable: false,
+        popupHostActive: false
+      }
+    }
+  ),
+  saveCaptureHoverTooltipConfig: bindApiMethod<
+    [CaptureHoverTooltipConfig],
+    CaptureHoverTooltipStatus
+  >("saveCaptureHoverTooltipConfig", {
+    command: "save_capture_hover_tooltip_config",
+    argKey: "payload"
+  }),
+  scanCaptureHoverTooltipProps: bindApiMethod<
+    [{ scope?: "page" | "design" }?],
+    CaptureHoverTooltipPropsResult
+  >("scanCaptureHoverTooltipProps", {
+    command: "scan_capture_hover_tooltip_props",
+    argKey: "payload"
+  }),
+  getCaptureHoverCardState: bindApiMethod<[], CaptureHoverCardStatePayload>(
+    "getCaptureHoverCardState",
+    {
+      command: "get_capture_hover_card_state",
+      useFallback: true,
+      fallbackValue: {
+        part: null,
+        config: {
+          enabled: true,
+          displayMode: "popup",
+          headerStyle: "banner",
+          fields: ["PCB Footprint", "Value", "Description", "Tolerance"],
+          skipEmpty: false,
+          emptyPlaceholder: "-",
+          maxValueLength: 96,
+          maxLines: 16,
+          showAllProperties: false
+        },
+        pinned: false,
+        preview: false
+      }
+    }
+  ),
+  setCaptureHoverCardInteraction: bindApiMethod<[CaptureHoverCardInteractionPayload], void>(
+    "setCaptureHoverCardInteraction",
+    {
+      command: "set_capture_hover_card_interaction",
+      argKey: "payload",
+      useFallback: true,
+      fallbackValue: undefined
+    }
+  ),
+  resizeCaptureHoverCard: bindApiMethod<[CaptureHoverCardResizePayload], void>(
+    "resizeCaptureHoverCard",
+    {
+      command: "resize_capture_hover_card",
+      argKey: "payload",
+      useFallback: true,
+      fallbackValue: undefined
+    }
+  ),
+  hideCaptureHoverCard: bindApiMethod<[], void>("hideCaptureHoverCard", {
+    command: "hide_capture_hover_card",
+    useFallback: true,
+    fallbackValue: undefined
+  }),
+  previewCaptureHoverCard: bindApiMethod<[CaptureHoverPartSnapshot?], void>(
+    "previewCaptureHoverCard",
+    {
+      command: "preview_capture_hover_card",
+      argKey: "payload"
+    }
+  ),
+  updateCaptureHoverPartProperty: bindApiMethod<
+    [CaptureHoverUpdatePropertyPayload],
+    CaptureHoverUpdatePropertyResult
+  >("updateCaptureHoverPartProperty", {
+    command: "update_capture_hover_part_property",
+    argKey: "payload"
+  }),
+  onCaptureHoverCardData: bindSubscriptionMethod<CaptureHoverCardStatePayload>(
+    "onCaptureHoverCardData",
+    "capture-hover-card:data"
+  )
 };

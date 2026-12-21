@@ -363,10 +363,23 @@ fn run_capture_event_loop(app: AppHandle, stop: Arc<AtomicBool>) {
     while !stop.load(Ordering::SeqCst) {
         let app_for_emit = app.clone();
         let mut received_any = false;
+        let mut notified_connected = false;
         let outcome = connect_and_stream(CAPTURE_BRIDGE_PORT, &stop, None, |envelope| {
             received_any = true;
+            if !notified_connected {
+                notified_connected = true;
+                let app_for_host = app_for_emit.clone();
+                thread::spawn(move || {
+                    crate::capture_tooltip::notify_capture_bridge_connected(&app_for_host);
+                });
+            }
             if envelope.event == "capture.design.changed" {
                 bridge::invalidate_capture_design_cache();
+            } else if envelope.event == "capture.hover.part" {
+                crate::capture_tooltip::handle_capture_hover_part_event(
+                    &app_for_emit,
+                    &envelope.payload,
+                );
             }
             let _ = app_for_emit.emit(CAPTURE_BRIDGE_EVENT_CHANNEL, &envelope);
         });
@@ -383,6 +396,7 @@ fn run_capture_event_loop(app: AppHandle, stop: Arc<AtomicBool>) {
                 if received_any {
                     backoff_ms = 500;
                 }
+                crate::capture_tooltip::notify_capture_bridge_disconnected(&app);
                 let _ = app.state::<SessionScopeManager>().dispose_prefix("capture:");
                 sleep_interruptible(&stop, Duration::from_millis(backoff_ms));
                 backoff_ms = (backoff_ms * 2).min(5000);

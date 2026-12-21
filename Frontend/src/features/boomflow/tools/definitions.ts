@@ -541,5 +541,24 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
       import("@/features/boomflow/views/sch-diff/sch-diff-view").then((m) => ({
         default: m.SchDiffView
       }))
+  }),
+  defineTool({
+    id: "capture-hover-tooltip",
+    title: "Hover Property Tooltip",
+    titleKey: "constants:tools.captureHoverTooltip.title",
+    keyword: "Native Tooltip · Props",
+    keywordKey: "constants:tools.captureHoverTooltip.keyword",
+    description:
+      "Show PCB Footprint, Value, Description, and custom properties directly on OrCAD Capture hover.",
+    descriptionKey: "constants:tools.captureHoverTooltip.description",
+    tags: ["schematic", "utility"],
+    category: "capture",
+    searchAliases: "hover tooltip tip xf xuanfu shuxing 悬浮 提示 属性 气泡 鼠标",
+    icon: { lucide: "MessageSquareText", hugeicons: "Comment01Icon", remixicon: "RiChatQuoteLine" },
+    requiresBridge: "capture",
+    loader: () =>
+      import("@/features/boomflow/views/capture-hover-tooltip-view").then((m) => ({
+        default: m.CaptureHoverTooltipView
+      }))
   })
 ];

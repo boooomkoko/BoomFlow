@@ -387,6 +387,7 @@ namespace eval ::BoomFlowCapture {
         offpage_audit    {dbo_common offpage_common}
         debug_selection  {dbo_common offpage_common}
         property_manager {dbo_common}
+        hover_tooltip    {dbo_common}
     }
     variable commandModules
     catch {array unset commandModules}
@@ -412,6 +413,11 @@ namespace eval ::BoomFlowCapture {
         updatePartProperties    {property_manager}
         deletePartProperty      {property_manager}
         batchApplyPropertyEdits {property_manager}
+        getHoverTooltipStatus         {hover_tooltip}
+        setHoverTooltipConfig         {hover_tooltip}
+        getHoverTooltipAvailableProps {hover_tooltip}
+        setHoverPopupHostState        {hover_tooltip}
+        updateHoverPartProperty       {hover_tooltip}
     }
 }
 
@@ -1016,6 +1022,36 @@ proc ::BoomFlowCapture::dispatchCommand {id command paramsJson} {
             }
             return [::BoomFlowCapture::buildOkResponse $id $resultJson]
         }
+        "getHoverTooltipStatus" {
+            if {[catch {set resultJson [::BoomFlowCapture::getHoverTooltipStatusJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "HOVER_TOOLTIP_STATUS_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
+        "setHoverTooltipConfig" {
+            if {[catch {set resultJson [::BoomFlowCapture::setHoverTooltipConfigJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "HOVER_TOOLTIP_CONFIG_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
+        "getHoverTooltipAvailableProps" {
+            if {[catch {set resultJson [::BoomFlowCapture::getHoverTooltipAvailablePropsJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "HOVER_TOOLTIP_PROPS_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
+        "setHoverPopupHostState" {
+            if {[catch {set resultJson [::BoomFlowCapture::setHoverPopupHostStateJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "HOVER_POPUP_HOST_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
+        "updateHoverPartProperty" {
+            if {[catch {set resultJson [::BoomFlowCapture::updateHoverPartPropertyJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "HOVER_EDIT_PROPERTY_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
         default {
             return [::BoomFlowCapture::buildErrorResponse $id "UNKNOWN_COMMAND" "Unknown command: $command"]
         }
@@ -1380,6 +1416,23 @@ proc ::BoomFlowCapture::startBridge {{port 8330}} {
     return $bridgePort
 }
 
+# Auto-initialize native Capture hover tooltip from persisted config if present
+# (works standalone even when BoomFlow desktop app is not running).
+proc ::BoomFlowCapture::initHoverTooltipOnStartup {} {
+    if {[llength [info commands RegisterAction]] == 0} {
+        return 0
+    }
+    set rc [catch {
+        ::BoomFlowCapture::ensureModuleLoaded "hover_tooltip" 0
+        ::BoomFlowCapture::initHoverTooltip
+    } err]
+    if {$rc != 0} {
+        ::BoomFlowCapture::debugLog "hover tooltip startup init skipped: $err"
+        return 0
+    }
+    return 1
+}
+
 # Record core file signature for automatic hot-reload detection.
 if {$::BoomFlowCapture::scriptPath ne "" && [file exists $::BoomFlowCapture::scriptPath]} {
     set ::BoomFlowCapture::coreSignature [::BoomFlowCapture::getFileSignature $::BoomFlowCapture::scriptPath]
@@ -1391,4 +1444,8 @@ if {(![info exists ::BOOMFLOW_CAPTURE_NO_AUTOSTART] || !$::BOOMFLOW_CAPTURE_NO_A
     if {$rc != 0} {
         ::BoomFlowCapture::log "start failed: $err"
     }
+}
+
+if {![info exists ::BOOMFLOW_CAPTURE_NO_AUTOSTART] || !$::BOOMFLOW_CAPTURE_NO_AUTOSTART} {
+    catch {::BoomFlowCapture::initHoverTooltipOnStartup}
 }

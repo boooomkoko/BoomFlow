@@ -27,6 +27,7 @@ import enCaptureOffpage from "./locales/en/capture-offpage.json";
 import enCaptureReannotate from "./locales/en/capture-reannotate.json";
 import enCapturePartAnnotation from "./locales/en/capture-part-annotation.json";
 import enCapturePropertyManager from "./locales/en/capture-property-manager.json";
+import enCaptureHoverTooltip from "./locales/en/capture-hover-tooltip.json";
 import enLibraryCreator from "./locales/en/library-creator.json";
 import enCustomSkill from "./locales/en/custom-skill.json";
 import enOta from "./locales/en/ota.json";
@@ -58,6 +59,7 @@ import zhCaptureOffpage from "./locales/zh/capture-offpage.json";
 import zhCaptureReannotate from "./locales/zh/capture-reannotate.json";
 import zhCapturePartAnnotation from "./locales/zh/capture-part-annotation.json";
 import zhCapturePropertyManager from "./locales/zh/capture-property-manager.json";
+import zhCaptureHoverTooltip from "./locales/zh/capture-hover-tooltip.json";
 import zhLibraryCreator from "./locales/zh/library-creator.json";
 import zhCustomSkill from "./locales/zh/custom-skill.json";
 import zhOta from "./locales/zh/ota.json";
@@ -114,6 +116,7 @@ i18n.use(initReactI18next).init({
       "capture-reannotate": enCaptureReannotate,
       "capture-part-annotation": enCapturePartAnnotation,
       "capture-property-manager": enCapturePropertyManager,
+      "capture-hover-tooltip": enCaptureHoverTooltip,
       "library-creator": enLibraryCreator,
       "custom-skill": enCustomSkill,
       ota: enOta,
@@ -146,6 +149,7 @@ i18n.use(initReactI18next).init({
       "capture-reannotate": zhCaptureReannotate,
       "capture-part-annotation": zhCapturePartAnnotation,
       "capture-property-manager": zhCapturePropertyManager,
+      "capture-hover-tooltip": zhCaptureHoverTooltip,
       "library-creator": zhLibraryCreator,
       "custom-skill": zhCustomSkill,
       ota: zhOta,
