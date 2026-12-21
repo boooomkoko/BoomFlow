@@ -7,6 +7,8 @@ import type {
 } from "@/features/boomflow/generated";
 
 export type LayerHotkeyScope = "global" | "tool_only";
+export type LayerHotkeyPresetId = "smart" | "alt_safe" | "numpad_only";
+export type LayerHotkeyPresetSelection = LayerHotkeyPresetId | "custom";
 
 export interface SavedLayerSnapshot {
   id: string;
@@ -18,10 +20,12 @@ export interface SavedLayerSnapshot {
 export interface LayerViewPrefs {
   hotkeyEnabled: boolean;
   hotkeyScope: LayerHotkeyScope;
+  hotkeyPreset: LayerHotkeyPresetSelection;
   includeRefPlane: boolean;
   syncActiveLayer: boolean;
   signalOnly: boolean;
   numpadPlusTen: boolean;
+  respectAllegroEnv: boolean;
   bindings: LayerViewHotkeyBindingInput[];
   snapshots: SavedLayerSnapshot[];
 }
@@ -50,6 +54,82 @@ export const DEFAULT_LAYER_HOTKEY_BINDINGS: readonly LayerViewHotkeyBindingInput
   { action: "film:next", shortcut: "Alt+]" }
 ];
 
+export const ALT_SAFE_LAYER_HOTKEY_BINDINGS: readonly LayerViewHotkeyBindingInput[] = [
+  { action: "layer:0", shortcut: "Alt+1" },
+  { action: "layer:1", shortcut: "Alt+2" },
+  { action: "layer:2", shortcut: "Alt+3" },
+  { action: "layer:3", shortcut: "Alt+4" },
+  { action: "layer:4", shortcut: "Alt+5" },
+  { action: "layer:5", shortcut: "Alt+6" },
+  { action: "layer:6", shortcut: "Alt+7" },
+  { action: "layer:7", shortcut: "Alt+8" },
+  { action: "layer:8", shortcut: "Alt+9" },
+  { action: "layer:bot", shortcut: "Alt+0" },
+  { action: "step:prev", shortcut: "Alt+-" },
+  { action: "step:next", shortcut: "Alt+=" },
+  { action: "preset:swap", shortcut: "Alt+Q" },
+  { action: "history:undo", shortcut: "Alt+Z" },
+  { action: "preset:all_etch", shortcut: "Alt+~" },
+  { action: "preset:global_on", shortcut: "Alt+A" },
+  { action: "overlay:silk", shortcut: "Alt+S" },
+  { action: "film:prev", shortcut: "Alt+[" },
+  { action: "film:next", shortcut: "Alt+]" }
+];
+
+export const NUMPAD_ONLY_LAYER_HOTKEY_BINDINGS: readonly LayerViewHotkeyBindingInput[] = [
+  { action: "layer:0", shortcut: "Num1" },
+  { action: "layer:1", shortcut: "Num2" },
+  { action: "layer:2", shortcut: "Num3" },
+  { action: "layer:3", shortcut: "Num4" },
+  { action: "layer:4", shortcut: "Num5" },
+  { action: "layer:5", shortcut: "Num6" },
+  { action: "layer:6", shortcut: "Num7" },
+  { action: "layer:7", shortcut: "Num8" },
+  { action: "layer:8", shortcut: "Num9" },
+  { action: "layer:bot", shortcut: "Num0" },
+  { action: "step:prev", shortcut: "Num-" },
+  { action: "step:next", shortcut: "Num+" },
+  { action: "preset:swap", shortcut: "Alt+Q" },
+  { action: "history:undo", shortcut: "Alt+Z" },
+  { action: "preset:all_etch", shortcut: "Num*" },
+  { action: "preset:global_on", shortcut: "Alt+A" },
+  { action: "overlay:silk", shortcut: "Alt+S" },
+  { action: "film:prev", shortcut: "Alt+[" },
+  { action: "film:next", shortcut: "Alt+]" }
+];
+
+export const LAYER_HOTKEY_PRESETS: Record<
+  LayerHotkeyPresetId,
+  readonly LayerViewHotkeyBindingInput[]
+> = {
+  smart: DEFAULT_LAYER_HOTKEY_BINDINGS,
+  alt_safe: ALT_SAFE_LAYER_HOTKEY_BINDINGS,
+  numpad_only: NUMPAD_ONLY_LAYER_HOTKEY_BINDINGS
+};
+
+const PRESET_CHECK_ORDER: readonly LayerHotkeyPresetId[] = ["smart", "alt_safe", "numpad_only"];
+
+export function detectLayerHotkeyPreset(
+  bindings: readonly LayerViewHotkeyBindingInput[]
+): LayerHotkeyPresetSelection {
+  const byAction = new Map<string, string>();
+  for (const item of bindings) {
+    byAction.set(item.action, item.shortcut.trim().toLowerCase());
+  }
+  for (const presetId of PRESET_CHECK_ORDER) {
+    const preset = LAYER_HOTKEY_PRESETS[presetId];
+    const matches = preset.every(
+      (item) => (byAction.get(item.action) ?? "") === item.shortcut.trim().toLowerCase()
+    );
+    if (matches) return presetId;
+  }
+  return "custom";
+}
+
+function clonePresetBindings(presetId: LayerHotkeyPresetId): LayerViewHotkeyBindingInput[] {
+  return LAYER_HOTKEY_PRESETS[presetId].map((item) => ({ ...item }));
+}
+
 const LEGACY_NUMPAD_DEFAULTS: Record<string, string> = {
   "layer:0": "Num1",
   "layer:1": "Num2",
@@ -66,17 +146,19 @@ const LEGACY_NUMPAD_DEFAULTS: Record<string, string> = {
 };
 
 function cloneDefaultBindings(): LayerViewHotkeyBindingInput[] {
-  return DEFAULT_LAYER_HOTKEY_BINDINGS.map((item) => ({ ...item }));
+  return clonePresetBindings("smart");
 }
 
 function loadPrefs(): LayerViewPrefs {
   const defaults: LayerViewPrefs = {
     hotkeyEnabled: true,
     hotkeyScope: "global",
+    hotkeyPreset: "smart",
     includeRefPlane: false,
     syncActiveLayer: false,
     signalOnly: false,
     numpadPlusTen: true,
+    respectAllegroEnv: true,
     bindings: cloneDefaultBindings(),
     snapshots: []
   };
@@ -93,9 +175,11 @@ function loadPrefs(): LayerViewPrefs {
         }
       }
     }
-    const isLegacyNumpadDefaults = Object.entries(LEGACY_NUMPAD_DEFAULTS).every(
-      ([act, sc]) => savedByAction.get(act) === sc
-    );
+    // Only auto-migrate pre-preset legacy Numpad defaults (when hotkeyPreset was never persisted).
+    // Explicitly selecting `numpad_only` saves `hotkeyPreset: "numpad_only"` and is preserved intact.
+    const isLegacyNumpadDefaults =
+      parsed.hotkeyPreset === undefined &&
+      Object.entries(LEGACY_NUMPAD_DEFAULTS).every(([act, sc]) => savedByAction.get(act) === sc);
     const isLegacyAllEtchAltA =
       savedByAction.get("preset:all_etch") === "Alt+A" && !savedByAction.has("preset:global_on");
     const mergedBindings = DEFAULT_LAYER_HOTKEY_BINDINGS.map((def) => {
@@ -126,10 +210,13 @@ function loadPrefs(): LayerViewPrefs {
     return {
       hotkeyEnabled: typeof parsed.hotkeyEnabled === "boolean" ? parsed.hotkeyEnabled : true,
       hotkeyScope: parsed.hotkeyScope === "tool_only" ? "tool_only" : "global",
+      hotkeyPreset: detectLayerHotkeyPreset(mergedBindings),
       includeRefPlane: Boolean(parsed.includeRefPlane),
       syncActiveLayer: Boolean(parsed.syncActiveLayer),
       signalOnly: Boolean(parsed.signalOnly),
       numpadPlusTen: typeof parsed.numpadPlusTen === "boolean" ? parsed.numpadPlusTen : true,
+      respectAllegroEnv:
+        typeof parsed.respectAllegroEnv === "boolean" ? parsed.respectAllegroEnv : true,
       bindings: mergedBindings,
       snapshots
     };
@@ -153,6 +240,7 @@ interface LayerViewStoreState {
   hotkeyStatus: LayerViewHotkeyStatus | null;
   recordingAction: string | null;
   updatePrefs: (patch: Partial<LayerViewPrefs>) => void;
+  applyHotkeyPreset: (presetId: LayerHotkeyPresetId) => void;
   setBindingShortcut: (action: string, shortcut: string) => void;
   resetDefaultBindings: () => void;
   addSnapshot: (snapshot: SavedLayerSnapshot) => void;
@@ -175,6 +263,18 @@ export const useLayerViewStore = create<LayerViewStoreState>((set) => ({
       return { prefs: next };
     }),
 
+  applyHotkeyPreset: (presetId) =>
+    set((state) => {
+      const nextBindings = clonePresetBindings(presetId);
+      const next: LayerViewPrefs = {
+        ...state.prefs,
+        hotkeyPreset: presetId,
+        bindings: nextBindings
+      };
+      persistPrefs(next);
+      return { prefs: next };
+    }),
+
   setBindingShortcut: (action, shortcut) =>
     set((state) => {
       const normalized = shortcut.trim();
@@ -188,14 +288,22 @@ export const useLayerViewStore = create<LayerViewStoreState>((set) => ({
         }
         return item;
       });
-      const next: LayerViewPrefs = { ...state.prefs, bindings: nextBindings };
+      const next: LayerViewPrefs = {
+        ...state.prefs,
+        hotkeyPreset: detectLayerHotkeyPreset(nextBindings),
+        bindings: nextBindings
+      };
       persistPrefs(next);
       return { prefs: next };
     }),
 
   resetDefaultBindings: () =>
     set((state) => {
-      const next: LayerViewPrefs = { ...state.prefs, bindings: cloneDefaultBindings() };
+      const next: LayerViewPrefs = {
+        ...state.prefs,
+        hotkeyPreset: "smart",
+        bindings: cloneDefaultBindings()
+      };
       persistPrefs(next);
       return { prefs: next };
     }),

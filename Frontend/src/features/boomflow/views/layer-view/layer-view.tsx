@@ -71,6 +71,7 @@ export function LayerView() {
   const hotkeyStatus = useLayerViewStore((s) => s.hotkeyStatus);
   const recordingAction = useLayerViewStore((s) => s.recordingAction);
   const updatePrefs = useLayerViewStore((s) => s.updatePrefs);
+  const applyHotkeyPreset = useLayerViewStore((s) => s.applyHotkeyPreset);
   const setBindingShortcut = useLayerViewStore((s) => s.setBindingShortcut);
   const resetDefaultBindings = useLayerViewStore((s) => s.resetDefaultBindings);
   const addSnapshot = useLayerViewStore((s) => s.addSnapshot);
@@ -422,9 +423,17 @@ export function LayerView() {
 
   const hotkeyPillLabel = !prefs.hotkeyEnabled
     ? t("header.hotkeyOff")
-    : prefs.hotkeyScope === "global"
-      ? t("header.hotkeyGlobal")
-      : t("header.hotkeyToolOnly");
+    : prefs.hotkeyPreset === "alt_safe"
+      ? prefs.hotkeyScope === "global"
+        ? t("header.hotkeyAltSafe")
+        : t("header.hotkeyToolOnlyAltSafe")
+      : prefs.hotkeyPreset === "numpad_only"
+        ? prefs.hotkeyScope === "global"
+          ? t("header.hotkeyNumpadOnly")
+          : t("header.hotkeyToolOnlyNumpadOnly")
+        : prefs.hotkeyScope === "global"
+          ? t("header.hotkeyGlobal")
+          : t("header.hotkeyToolOnly");
 
   const boardSubtitle = context
     ? [
@@ -748,6 +757,7 @@ export function LayerView() {
                     recordingAction={recordingAction}
                     allegroReady={allegroReady}
                     onUpdatePrefs={updatePrefs}
+                    onApplyPreset={applyHotkeyPreset}
                     onSetBinding={setBindingShortcut}
                     onResetDefaults={resetDefaultBindings}
                     onSetRecordingAction={setRecordingAction}
@@ -817,6 +827,7 @@ export function LayerView() {
                   recordingAction={recordingAction}
                   allegroReady={allegroReady}
                   onUpdatePrefs={updatePrefs}
+                  onApplyPreset={applyHotkeyPreset}
                   onSetBinding={setBindingShortcut}
                   onResetDefaults={resetDefaultBindings}
                   onSetRecordingAction={setRecordingAction}

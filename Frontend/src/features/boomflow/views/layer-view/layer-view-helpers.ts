@@ -135,6 +135,18 @@ export const LAYER_HOTKEY_GROUPS: readonly HotkeyGroupSpec[] = [
   }
 ];
 
+function formatExpandedPlusTenBadge(base: string, plusTenMod: "Alt" | "Ctrl"): string {
+  const trimmed = base.trim();
+  if (/^(?:Num)?[1-9]$/i.test(trimmed)) {
+    return `${plusTenMod}+${trimmed}`;
+  }
+  const altMatch = /^Alt\+((?:Num)?[1-9])$/i.exec(trimmed);
+  if (altMatch) {
+    return `Alt+Shift+${altMatch[1]}`;
+  }
+  return "";
+}
+
 export function getLayerHotkeyBadge(
   layer: LayerViewConductiveLayer,
   layers: readonly LayerViewConductiveLayer[],
@@ -149,6 +161,8 @@ export function getLayerHotkeyBadge(
   const isBottom = total > 0 && layer.index === total - 1;
   const botShortcut = map.get("layer:bot") ?? "";
 
+  const plusTenMod = prefs.respectAllegroEnv ? "Alt" : "Ctrl";
+
   if (prefs.signalOnly) {
     if (layer.isPlane) {
       return isBottom ? botShortcut : "";
@@ -162,10 +176,8 @@ export function getLayerHotkeyBadge(
       const direct = map.get(`layer:${signalRank}`) ?? "";
       if (direct) return direct;
     } else if (signalRank < 18 && prefs.numpadPlusTen) {
-      const base = map.get(`layer:${signalRank - 9}`) ?? "";
-      if (/^(?:Num)?[1-9]$/i.test(base)) {
-        return `Ctrl+${base}`;
-      }
+      const expanded = formatExpandedPlusTenBadge(map.get(`layer:${signalRank - 9}`) ?? "", plusTenMod);
+      if (expanded) return expanded;
     }
     return isBottom ? botShortcut : "";
   }
@@ -175,10 +187,8 @@ export function getLayerHotkeyBadge(
     if (direct) return direct;
   } else if (layer.index < 18 && prefs.numpadPlusTen) {
     if (isBottom && botShortcut) return botShortcut;
-    const base = map.get(`layer:${layer.index - 9}`) ?? "";
-    if (/^(?:Num)?[1-9]$/i.test(base)) {
-      return `Ctrl+${base}`;
-    }
+    const expanded = formatExpandedPlusTenBadge(map.get(`layer:${layer.index - 9}`) ?? "", plusTenMod);
+    if (expanded) return expanded;
   }
   return isBottom ? botShortcut : "";
 }

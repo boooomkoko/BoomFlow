@@ -19,6 +19,10 @@
     "shadowTitle": "Toggle Allegro Shadow Mode (dim inactive layers)",
     "hotkeyGlobal": "Global HK",
     "hotkeyToolOnly": "Page HK",
+    "hotkeyAltSafe": "Alt Safe",
+    "hotkeyToolOnlyAltSafe": "Page · Alt",
+    "hotkeyNumpadOnly": "Numpad HK",
+    "hotkeyToolOnlyNumpadOnly": "Page · Num",
     "hotkeyOff": "HK Off",
     "hotkeyPillTitle": "Click to configure layer hotkeys"
   },
@@ -125,21 +129,48 @@
       "disabled": "Disabled"
     },
     "enableLabel": "Enable quick layer hotkeys",
-    "enableDesc": "Intercepts only when Allegro or BoomFlow is foreground; supports both top-row (1-9/0/-/=) and Numpad keys, auto-bypassing Allegro edit fields/dialogs and BoomFlow inputs",
+    "enableDesc": "Intercepts only when Allegro or BoomFlow is foreground; supports top-row (1-9/0/-/=) and Numpad keys while smartly yielding to Allegro routing, command typing, dialogs, and env shortcuts",
     "scopeLabel": "Active Scope",
     "scopeGlobal": "Persistent",
     "scopeToolOnly": "This Page Only",
     "scopeGlobalDesc": "Active immediately on BoomFlow startup, even on Home or minimized",
     "scopeToolOnlyDesc": "Active only while viewing the Quick Layer View page",
+    "presetLabel": "Keymap Mode",
+    "presets": {
+      "smart": "Smart 1-9",
+      "altSafe": "Alt Safe",
+      "numpadOnly": "Numpad Only"
+    },
+    "presetBadge": {
+      "smart": "Default",
+      "altSafe": "Zero-Conflict",
+      "numpadOnly": "Main-Key Safe",
+      "custom": "Custom"
+    },
+    "presetDesc": {
+      "smart": "Press 1-9 / 0 / - / = when idle (mirrors Numpad) while smartly yielding to g5 & routing widths; Alt+1-9 for L10-L18",
+      "altSafe": "Uses Alt+1-9 / Alt+0 / Alt+- / Alt+= / Alt+~. Leaves bare digits, g5, trace widths, and Ctrl+1-9 100% untouched — even works mid-routing; Alt+Shift+1-9 for L10-L18",
+      "numpadOnly": "Listens only to Numpad Num1-9 / Num0 / Num- / Num+ / Num*. Leaves top-row 0-9, -/=, and main-keyboard env shortcuts 100% untouched; Alt+Num1-9 for L10-L18",
+      "custom": "Using custom bindings; pick any preset above to switch back in one click"
+    },
+    "presetApplied": {
+      "smart": "Switched to Smart 1-9 mode (direct digits + smart env guard)",
+      "altSafe": "Switched to Alt Zero-Conflict mode (Alt+1-9; bare keys & env 100% untouched)",
+      "numpadOnly": "Switched to Numpad Only mode (Num1-9; main keyboard 100% untouched)"
+    },
+    "respectEnvLabel": "Smart Allegro env compatibility",
+    "respectEnvDesc": "Automatically passes through digit keys and conflicting Ctrl+1-9 during routing/text commands, multi-key commands (e.g. g5/g10/ix), or when the Command bar/dialogs are focused",
     "signalOnlyLabel": "Map numeric keys to signal layers only",
-    "signalOnlyDesc": "Skips GND/PWR planes on high-layer boards; in full mode Ctrl+1-9 (or Ctrl+Num1-9) maps L10-L18 and 0 always jumps to BOTTOM",
+    "signalOnlyDesc": "Skips GND/PWR planes on high-layer boards; in full mode Alt+1-9 (and non-conflicting Ctrl+1-9) maps L10-L18 and 0 always jumps to BOTTOM",
     "syncActiveLabel": "Sync Allegro Active Layer on switch",
     "syncActiveDesc": "Off by default (pure visibility switch without changing active routing layer); enable to also set Active Subclass",
     "bindingsTitle": "Key Bindings",
     "resetDefaults": "Reset Defaults",
     "resetToast": "Restored default layer hotkeys",
     "recordingPrompt": "Press a shortcut key (~, 0-9, -/=, Numpad, F1-F12, or Ctrl/Alt combo). Esc cancels, Backspace clears.",
-    "plusTenHint": "Ctrl+1-9 = L10-L18 (Numpad mirrored)",
+    "plusTenHint": "Alt+1-9 / Ctrl+1-9 = L10-L18 (respects env ~1-9)",
+    "plusTenHintAltSafe": "Alt+Shift+1-9 = L10-L18 (zero conflict with Ctrl+1-9)",
+    "plusTenHintNumpad": "Alt+Num1-9 / Ctrl+Num1-9 = L10-L18 (top row untouched)",
     "pressKey": "Press key...",
     "unbound": "Unbound",
     "clearKey": "Clear binding",

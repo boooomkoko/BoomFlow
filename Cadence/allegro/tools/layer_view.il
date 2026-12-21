@@ -1066,3 +1066,57 @@ prog((dsn members cnt idxTokens extraTokens syncAct firstApplied)
 	return(boomflow_LV_GetContext())
 )
 )
+
+; -- Lightweight Live Env Key Profile (Zero-Timer Hotkey Compatibility) ------
+; Returns current conductive layer count plus live Allegro funckeys and alias
+; keys so BoomFlow's WH_KEYBOARD_LL hook can distinguish single-key funckeys
+; from multi-key command prefixes (e.g. g5/g10/ix) and avoid conflicting with
+; user env Ctrl+1..9 (~1..~9) or routing shortcuts.
+
+procedure( boomflow_lv_trim_cmd_preview(cmd)
+let((s)
+	s = if(stringp(cmd) then cmd else "")
+	when(strlen(s) > 64
+		s = substring(s 1 64)
+	)
+	s
+)
+)
+
+procedure( boomflow_LV_GetEnvKeyProfile()
+prog((members fkTable fkNames aliasNames fkParts aliasParts val)
+	members = boomflow_lv_get_etch_members()
+	fkTable = makeTable("bf_lv_env_fk" nil)
+	fkParts = nil
+	fkNames = if(getd('axlGetFunckey) then car(errset(axlGetFunckey(nil) nil)) else nil)
+	foreach(k fkNames
+		when(stringp(k) && k != ""
+			fkTable[k] = t
+			val = car(errset(axlGetFunckey(k) nil))
+			when(stringp(val)
+				fkParts = append1(fkParts strcat(
+					"{\"key\":" boomflow_lv_json_str(k)
+					",\"cmd\":" boomflow_lv_json_str(boomflow_lv_trim_cmd_preview(val))
+					"}"
+				))
+			)
+		)
+	)
+
+	aliasParts = nil
+	aliasNames = if(getd('axlGetAlias) then car(errset(axlGetAlias(nil) nil)) else nil)
+	foreach(k aliasNames
+		when(stringp(k) && k != "" && !fkTable[k]
+			aliasParts = append1(aliasParts boomflow_lv_json_str(k))
+		)
+	)
+
+	return(strcat(
+		"{\"ok\":true,"
+		"\"layerCount\":" sprintf(nil "%d" length(members)) ","
+		"\"funckeys\":[" buildString(fkParts ",") "],"
+		"\"aliases\":[" buildString(aliasParts ",") "]"
+		"}"
+	))
+)
+)

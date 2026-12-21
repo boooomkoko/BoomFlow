@@ -1201,6 +1201,10 @@ fn apply_live_ops(app: &AppHandle, ops: &[LiveSyncOp]) -> CommandResult<LiveSync
         })
         .unwrap_or_default();
 
+    if applied > 0 {
+        crate::layer_view::refresh_env_profile_async(app.clone());
+    }
+
     Ok(LiveSyncResult {
         applied,
         failed,

@@ -16,17 +16,7 @@ function isEditableElement(target: EventTarget | null): boolean {
   return target.isContentEditable;
 }
 
-const MIRROR_SHORTCUT_MAP: Record<string, string> = {
-  "0": "Num0",
-  "1": "Num1",
-  "2": "Num2",
-  "3": "Num3",
-  "4": "Num4",
-  "5": "Num5",
-  "6": "Num6",
-  "7": "Num7",
-  "8": "Num8",
-  "9": "Num9",
+const NUMPAD_TO_TOP_ROW_MAP: Record<string, string> = {
   Num0: "0",
   Num1: "1",
   Num2: "2",
@@ -37,11 +27,21 @@ const MIRROR_SHORTCUT_MAP: Record<string, string> = {
   Num7: "7",
   Num8: "8",
   Num9: "9",
-  "-": "Num-",
   "Num-": "-",
-  "=": "Num+",
   "Num+": "="
 };
+
+function mirrorNumpadShortcutToTopRow(shortcut: string): string | null {
+  for (const [numKey, topKey] of Object.entries(NUMPAD_TO_TOP_ROW_MAP)) {
+    if (shortcut === numKey) {
+      return topKey;
+    }
+    if (shortcut.endsWith(`+${numKey}`)) {
+      return `${shortcut.slice(0, shortcut.length - numKey.length)}${topKey}`;
+    }
+  }
+  return null;
+}
 
 function matchLocalKeydownToAction(
   shortcut: string,
@@ -53,27 +53,44 @@ function matchLocalKeydownToAction(
     return { action: exact.action, label: shortcut };
   }
 
-  // Dual-keyboard mirror for bare 0-9 / - / = <-> Num0-Num9 / Num- / Num+
-  const mirror = MIRROR_SHORTCUT_MAP[shortcut];
-  if (mirror) {
+  // One-way Numpad fallback: Num0-Num9 / Num- / Num+ (with optional modifiers, e.g. Alt+Num1)
+  // trigger matching top-row bindings (1, Alt+1, etc.). Explicit Num* never hijacks top row.
+  const mirroredTop = mirrorNumpadShortcutToTopRow(shortcut);
+  if (mirroredTop) {
     const mirrored = prefs.bindings.find(
-      (b) => b.shortcut.trim().toLowerCase() === mirror.toLowerCase()
+      (b) => b.shortcut.trim().toLowerCase() === mirroredTop.toLowerCase()
     );
     if (mirrored) {
       return { action: mirrored.action, label: shortcut };
     }
   }
 
-  // Automatic +10 expansion: Ctrl+1..9 or Ctrl+Num1..9 -> layer:9..17
+  // Automatic +10 expansion (L10..L18)
   if (prefs.numpadPlusTen) {
-    const m = /^Ctrl\+(?:Num)?([1-9])$/i.exec(shortcut);
-    if (m) {
-      const digit = Number.parseInt(m[1], 10);
+    const bareExpand = /^(Ctrl|Alt)\+(Num)?([1-9])$/i.exec(shortcut);
+    if (bareExpand) {
+      const isNumpad = Boolean(bareExpand[2]);
+      const digit = Number.parseInt(bareExpand[3], 10);
       const baseAction = `layer:${digit - 1}`;
       const hasBase = prefs.bindings.some((b) => {
         if (b.action !== baseAction) return false;
-        const sc = b.shortcut.trim();
-        return sc === String(digit) || sc.toLowerCase() === `num${digit}`;
+        const sc = b.shortcut.trim().toLowerCase();
+        return isNumpad ? sc === String(digit) || sc === `num${digit}` : sc === String(digit);
+      });
+      if (hasBase) {
+        return { action: `layer:${digit - 1 + 9}`, label: shortcut };
+      }
+    }
+
+    const altShiftExpand = /^Alt\+Shift\+(Num)?([1-9])$/i.exec(shortcut);
+    if (altShiftExpand) {
+      const isNumpad = Boolean(altShiftExpand[1]);
+      const digit = Number.parseInt(altShiftExpand[2], 10);
+      const baseAction = `layer:${digit - 1}`;
+      const hasBase = prefs.bindings.some((b) => {
+        if (b.action !== baseAction) return false;
+        const sc = b.shortcut.trim().toLowerCase();
+        return isNumpad ? sc === `alt+${digit}` || sc === `alt+num${digit}` : sc === `alt+${digit}`;
       });
       if (hasBase) {
         return { action: `layer:${digit - 1 + 9}`, label: shortcut };
@@ -182,6 +199,7 @@ export function useLayerViewHotkeyHost(isOnLayerViewTool: boolean): void {
         syncActiveLayer: prefs.syncActiveLayer,
         signalOnly: prefs.signalOnly,
         numpadPlusTen: prefs.numpadPlusTen,
+        respectAllegroEnv: prefs.respectAllegroEnv,
         paused: hookPaused,
         bindings: prefs.bindings
       })
@@ -210,6 +228,7 @@ export function useLayerViewHotkeyHost(isOnLayerViewTool: boolean): void {
     prefs.syncActiveLayer,
     prefs.signalOnly,
     prefs.numpadPlusTen,
+    prefs.respectAllegroEnv,
     prefs.bindings,
     setHotkeyStatus
   ]);

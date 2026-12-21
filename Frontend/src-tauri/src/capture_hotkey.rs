@@ -438,8 +438,11 @@ mod win_hook {
         Some(mask)
     }
 
-    /// Classifies the active foreground window as `"boomflow"`, `"cadence"`, or `None`.
-    fn classify_foreground_window() -> Option<&'static str> {
+    /// Classifies the active foreground window as `(source, allow_alt_menu_mask)`.
+    /// Never inject synthetic `VK 0xE8` into Allegro PCB executables (`allegro.exe`, `apd.exe`,
+    /// `sip.exe`, `padstack_editor.exe`, `allegro_free_viewer.exe`) because Allegro 17.2's Qt4
+    /// keyboard handler crashes on unassigned `WM_SYSKEYDOWN(0xE8)`.
+    fn classify_foreground_window() -> Option<(&'static str, bool)> {
         let hwnd = unsafe { GetForegroundWindow() };
         if hwnd.is_null() {
             return None;
@@ -452,7 +455,7 @@ mod win_hook {
             return None;
         }
         if fg_pid == std::process::id() {
-            return Some("boomflow");
+            return Some(("boomflow", true));
         }
 
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, fg_pid) };
@@ -470,7 +473,8 @@ mod win_hook {
         }
         let exe_path = String::from_utf16_lossy(&buf[..len as usize]);
         if is_cadence_process_path(&exe_path) {
-            Some("cadence")
+            let is_allegro_pcb = crate::layer_view::is_allegro_process_path(&exe_path);
+            Some(("cadence", !is_allegro_pcb))
         } else {
             None
         }
@@ -563,16 +567,16 @@ mod win_hook {
         let already_held = !cfg.held_vks.insert(kb.vk_code);
 
         // Determine foreground window ONLY after a bound shortcut actually matched.
-        let fg_source = if only_scoped {
+        let (fg_source, allow_alt_mask) = if only_scoped {
             match classify_foreground_window() {
-                Some(src) => src,
+                Some(res) => res,
                 None => {
                     cfg.held_vks.remove(&kb.vk_code);
                     return CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param);
                 }
             }
         } else {
-            classify_foreground_window().unwrap_or("global")
+            classify_foreground_window().unwrap_or(("global", false))
         };
 
         if already_held {
@@ -595,7 +599,7 @@ mod win_hook {
                     action,
                     shortcut,
                     source: fg_source,
-                    mask_alt_menu: (matched_mods & MOD_ALT) != 0,
+                    mask_alt_menu: allow_alt_mask && (matched_mods & MOD_ALT) != 0,
                 });
             }
         }

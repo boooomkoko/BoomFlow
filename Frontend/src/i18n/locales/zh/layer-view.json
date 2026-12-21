@@ -19,6 +19,10 @@
     "shadowTitle": "切换 Allegro 非激活层压暗模式 (Shadow Mode)",
     "hotkeyGlobal": "热键常驻",
     "hotkeyToolOnly": "本页热键",
+    "hotkeyAltSafe": "Alt 零冲突",
+    "hotkeyToolOnlyAltSafe": "本页 · Alt",
+    "hotkeyNumpadOnly": "小键盘热键",
+    "hotkeyToolOnlyNumpadOnly": "本页 · Num",
     "hotkeyOff": "热键已关",
     "hotkeyPillTitle": "点击前往快捷键配置"
   },
@@ -125,21 +129,48 @@
       "disabled": "已停用"
     },
     "enableLabel": "启用快速换层快捷键",
-    "enableDesc": "仅在 Allegro 或 BoomFlow 前台时拦截，同时兼容主键盘数字键(1~9/0/-/=)与右侧小键盘，在 Allegro 输入框/弹窗或 BoomFlow 输入框内自动放行",
+    "enableDesc": "仅在 Allegro 或 BoomFlow 前台时拦截，同时兼容主键盘数字键(1~9/0/-/=)与右侧小键盘，智能避让 Allegro 走线/命令输入/弹窗与 env 快捷键",
     "scopeLabel": "生效范围",
     "scopeGlobal": "全局常驻",
     "scopeToolOnly": "仅本工具页",
     "scopeGlobalDesc": "BoomFlow 启动即生效，切回首页或最小化也能直接按键换层",
     "scopeToolOnlyDesc": "仅在停留在「快速换层」页面时启用快捷键监听",
+    "presetLabel": "键位模式",
+    "presets": {
+      "smart": "智能数字键",
+      "altSafe": "Alt 零冲突",
+      "numpadOnly": "小键盘专属"
+    },
+    "presetBadge": {
+      "smart": "默认",
+      "altSafe": "零冲突",
+      "numpadOnly": "主键盘零冲突",
+      "custom": "自定义"
+    },
+    "presetDesc": {
+      "smart": "空闲直按 1~9 / 0 / - / = 秒切层（兼容小键盘），自动避让 g5 与走线线宽；L10~L18 用 Alt+1~9",
+      "altSafe": "全程使用 Alt+1~9 / Alt+0 / Alt+- / Alt+= / Alt+~，100% 不拦截主键盘裸数字、g5、走线线宽与 Ctrl+1~9，走线途中也能直接换层；L10~L18 用 Alt+Shift+1~9",
+      "numpadOnly": "仅监听右侧小键盘 Num1~9 / Num0 / Num- / Num+ / Num*，主键盘区 0~9、-/= 与 env 快捷键 100% 不拦截；L10~L18 用 Alt+Num1~9",
+      "custom": "已使用自定义按键映射；可随时点击上方模式一键切回推荐预设"
+    },
+    "presetApplied": {
+      "smart": "已切换为「智能数字键」模式（1~9 换层 + 智能兼容 env）",
+      "altSafe": "已切换为「Alt 零冲突」模式（Alt+1~9 换层，主键盘与 env 100% 不拦截）",
+      "numpadOnly": "已切换为「小键盘专属」模式（仅 Num1~9 换层，主键盘 100% 不拦截）"
+    },
+    "respectEnvLabel": "智能兼容 Allegro env 快捷键",
+    "respectEnvDesc": "在走线/加字等交互命令中、输入 g5/g10/ix 等命令序列、或聚焦命令栏/弹窗时自动放行数字键与冲突 Ctrl+1~9，避免影响切换线宽、格点与打孔换层",
     "signalOnlyLabel": "数字键仅映射信号层",
-    "signalOnlyDesc": "多层板可跳过电源/地层直接映射信号层；全层模式下 Ctrl+1~9（或 Ctrl+小键盘）自动扩展第 10~18 层，0 始终直达底层",
+    "signalOnlyDesc": "多层板可跳过电源/地层直接映射信号层；全层模式下 Alt+1~9（及未冲突的 Ctrl+1~9）自动扩展第 10~18 层，0 始终直达底层",
     "syncActiveLabel": "换层时联动 Allegro 工作层",
     "syncActiveDesc": "默认关闭（纯切视图不打断布线状态）；开启后会同步切换 Active Subclass 到目标铜层",
     "bindingsTitle": "按键映射",
     "resetDefaults": "恢复默认",
     "resetToast": "已恢复默认快捷键方案",
     "recordingPrompt": "请直接按下目标快捷键（支持 ~、数字键 0~9、-/=、小键盘、F1~F12 或 Ctrl/Alt 组合键），按 Esc 取消，按 Backspace 清除。",
-    "plusTenHint": "Ctrl+1~9 = L10~L18（同步兼容小键盘）",
+    "plusTenHint": "Alt+1~9 / Ctrl+1~9 = L10~L18（自动避让 env ~1~9）",
+    "plusTenHintAltSafe": "Alt+Shift+1~9 = L10~L18（零冲突，不碰 Ctrl+1~9）",
+    "plusTenHintNumpad": "Alt+Num1~9 / Ctrl+Num1~9 = L10~L18（主键盘不拦截）",
     "pressKey": "按下按键...",
     "unbound": "未绑定",
     "clearKey": "清除绑定",

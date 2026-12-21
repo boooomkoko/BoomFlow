@@ -15,9 +15,11 @@ import type {
   LayerViewConductiveLayer,
   LayerViewHotkeyStatus
 } from "@/features/boomflow/generated";
-import type {
-  LayerHotkeyScope,
-  LayerViewPrefs
+import {
+  detectLayerHotkeyPreset,
+  type LayerHotkeyPresetId,
+  type LayerHotkeyScope,
+  type LayerViewPrefs
 } from "@/features/boomflow/stores/layer-view-store";
 import { cn } from "@/lib/utils";
 
@@ -34,6 +36,7 @@ interface LayerHotkeysPanelProps {
   recordingAction: string | null;
   allegroReady: boolean;
   onUpdatePrefs: (patch: Partial<LayerViewPrefs>) => void;
+  onApplyPreset: (presetId: LayerHotkeyPresetId) => void;
   onSetBinding: (action: string, shortcut: string) => void;
   onResetDefaults: () => void;
   onSetRecordingAction: (action: string | null) => void;
@@ -46,6 +49,7 @@ export function LayerHotkeysPanel({
   recordingAction,
   allegroReady,
   onUpdatePrefs,
+  onApplyPreset,
   onSetBinding,
   onResetDefaults,
   onSetRecordingAction
@@ -95,6 +99,32 @@ export function LayerHotkeysPanel({
   for (const b of prefs.bindings) {
     bindingMap.set(b.action, b.shortcut);
   }
+  const activePreset = detectLayerHotkeyPreset(prefs.bindings);
+
+  const presetBadgeText =
+    activePreset === "alt_safe"
+      ? t("hotkeys.presetBadge.altSafe")
+      : activePreset === "numpad_only"
+        ? t("hotkeys.presetBadge.numpadOnly")
+        : activePreset === "custom"
+          ? t("hotkeys.presetBadge.custom")
+          : t("hotkeys.presetBadge.smart");
+
+  const presetDescText =
+    activePreset === "alt_safe"
+      ? t("hotkeys.presetDesc.altSafe")
+      : activePreset === "numpad_only"
+        ? t("hotkeys.presetDesc.numpadOnly")
+        : activePreset === "custom"
+          ? t("hotkeys.presetDesc.custom")
+          : t("hotkeys.presetDesc.smart");
+
+  const plusTenHintText =
+    activePreset === "alt_safe"
+      ? t("hotkeys.plusTenHintAltSafe")
+      : activePreset === "numpad_only"
+        ? t("hotkeys.plusTenHintNumpad")
+        : t("hotkeys.plusTenHint");
 
   const statusText = !prefs.hotkeyEnabled
     ? t("hotkeys.status.disabled")
@@ -200,7 +230,70 @@ export function LayerHotkeysPanel({
             </ToggleGroup>
           </div>
 
+          {/* Keymap Preset Mode: Smart 1-9 vs Zero-Conflict Alternatives */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium">{t("hotkeys.presetLabel")}</span>
+              <Badge
+                variant={
+                  activePreset === "alt_safe" || activePreset === "numpad_only"
+                    ? "secondary"
+                    : "outline"
+                }
+                className="text-[10px]"
+              >
+                {presetBadgeText}
+              </Badge>
+            </div>
+            <ToggleGroup
+              type="single"
+              size="sm"
+              variant="outline"
+              value={activePreset === "custom" ? "" : activePreset}
+              disabled={!prefs.hotkeyEnabled}
+              className="grid w-full grid-cols-3"
+              onValueChange={(val) => {
+                if (val === "smart" || val === "alt_safe" || val === "numpad_only") {
+                  onSetRecordingAction(null);
+                  onApplyPreset(val);
+                  const toastKey =
+                    val === "alt_safe"
+                      ? "hotkeys.presetApplied.altSafe"
+                      : val === "numpad_only"
+                        ? "hotkeys.presetApplied.numpadOnly"
+                        : "hotkeys.presetApplied.smart";
+                  toast.success(t(toastKey));
+                }
+              }}
+            >
+              <ToggleGroupItem value="smart">{t("hotkeys.presets.smart")}</ToggleGroupItem>
+              <ToggleGroupItem value="alt_safe">{t("hotkeys.presets.altSafe")}</ToggleGroupItem>
+              <ToggleGroupItem value="numpad_only">
+                {t("hotkeys.presets.numpadOnly")}
+              </ToggleGroupItem>
+            </ToggleGroup>
+            <p className="text-[11px] text-muted-foreground">{presetDescText}</p>
+          </div>
+
           <Separator />
+
+          {/* Smart Allegro env Compatibility Guard (Default ON) */}
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <Label htmlFor="lv-hk-respect-env" className="text-xs font-medium">
+                {t("hotkeys.respectEnvLabel")}
+              </Label>
+              <p className="text-[11px] text-muted-foreground">
+                {t("hotkeys.respectEnvDesc")}
+              </p>
+            </div>
+            <Switch
+              id="lv-hk-respect-env"
+              checked={prefs.respectAllegroEnv}
+              disabled={!prefs.hotkeyEnabled}
+              onCheckedChange={(checked) => onUpdatePrefs({ respectAllegroEnv: checked })}
+            />
+          </div>
 
           {/* >9 Layers / Signal-Only Mapping */}
           <div className="flex items-center justify-between gap-3">
@@ -302,7 +395,7 @@ export function LayerHotkeysPanel({
                 </span>
                 {group.id === "layers" && !prefs.signalOnly && (
                   <span className="text-[10px] text-muted-foreground">
-                    {t("hotkeys.plusTenHint")}
+                    {plusTenHintText}
                   </span>
                 )}
               </div>
