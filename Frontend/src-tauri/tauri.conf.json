@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "BoomFlow",
-  "version": "0.3.18",
+  "version": "0.3.19",
   "identifier": "com.boomflow.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -26,7 +26,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: https://asset.localhost https://alimg.szlcsc.com https://image.lceda.cn blob: data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://github.com https://api.github.com https://objects.githubusercontent.com https://release-assets.githubusercontent.com http://127.0.0.1:* http://localhost:*; worker-src 'self' blob:"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: https://asset.localhost https://alimg.szlcsc.com https://image.lceda.cn https://ota.flow.boooom.cn http://127.0.0.1:* http://localhost:* blob: data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://github.com https://api.github.com https://objects.githubusercontent.com https://release-assets.githubusercontent.com https://ota.flow.boooom.cn http://127.0.0.1:* http://localhost:*; worker-src 'self' blob:"
     }
   },
   "plugins": {

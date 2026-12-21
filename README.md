@@ -11,7 +11,7 @@
 [![Release](https://img.shields.io/github/v/release/boooomkoko/BoomFlow?style=flat-square&label=Release&labelColor=171717&color=404040)](https://github.com/boooomkoko/BoomFlow/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/boooomkoko/BoomFlow/ci.yml?style=flat-square&label=Windows%20CI&labelColor=171717)](https://github.com/boooomkoko/BoomFlow/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/boooomkoko/BoomFlow?style=flat-square&label=License&labelColor=171717&color=404040)](LICENSE)
-[![Tools](https://img.shields.io/badge/Built--in%20Tools-26%20(Capture%206%20%C2%B7%20Allegro%2021)-404040?style=flat-square&labelColor=171717)](#完整工具箱)
+[![Tools](https://img.shields.io/badge/Built--in%20Tools-27%20(Capture%207%20%C2%B7%20Allegro%2021)-404040?style=flat-square&labelColor=171717)](#完整工具箱)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-404040?style=flat-square&labelColor=171717)](#兼容环境)
 [![Cadence](https://img.shields.io/badge/Cadence%20SPB-16.6%20%7C%2017.2%20%7C%2017.4%20%7C%2022.1%2B-404040?style=flat-square&labelColor=171717)](#兼容环境)
 [![Zero Deps](https://img.shields.io/badge/Runtime-Zero%20Node%20%2F%20Python-404040?style=flat-square&labelColor=171717)](#为什么做-boomflow)
@@ -49,12 +49,12 @@
 - **建库与原理图维护繁琐**：找一颗立创器件手画半小时，用脚本导完要么引脚偏离 100 mil 网格、3D 模型带 Logo，要么后台批处理冲掉 **Allegro 停靠布局**；原理图批量改属性、核对跨页悬空网络、导嘉立创 SMT BOM 也总是缺趁手工具。
 - **高频操作与个人 SKILL 难迁移**：差分过孔挖反焊盘、焊盘四角避铜、192 色板层配色、`psmpath`/`padpath` 与 `env` 快捷键管理全靠零散脚本，换台工作站或在企业加密机、多版本 SPB 电脑上就跑不起来。
 
-**BoomFlow 把 26 个高频 EDA 效率工具收进一个轻量桌面工作台**（Capture 6 个 · Allegro 21 个，含「一键建库（立创）」双端置顶）：基于 **Tauri v2 + Rust + 零依赖 Go 原生桥接**，原生兼容 **Cadence SPB 16.6 – 25.1**。平时以 **400px 轻量侧边栏**安静贴在 Cadence 旁，进入 Design QA 体检台、封装库、iBOM、PCB/原理图对比、跨板走线复制、Gerber V2 或属性管理时可一键展开 **宽屏工程工作台**，按 <kbd>Ctrl</kbd>+<kbd>K</kbd> 搜一下、点一下，重复劳动当场收工。
+**BoomFlow 把 27 个高频 EDA 效率工具收进一个轻量桌面工作台**（Capture 7 个 · Allegro 21 个，含「一键建库（立创）」双端置顶）：基于 **Tauri v2 + Rust + 零依赖 Go 原生桥接**，原生兼容 **Cadence SPB 16.6 – 25.1**。平时以 **400px 轻量侧边栏**安静贴在 Cadence 旁，进入 Design QA 体检台、封装库、iBOM、PCB/原理图对比、跨板走线复制、Gerber V2 或属性管理时可一键展开 **宽屏工程工作台**，按 <kbd>Ctrl</kbd>+<kbd>K</kbd> 搜一下、点一下，重复劳动当场收工。
 
 | 特性 | 说明 |
 | :--- | :--- |
 | **零外部运行时依赖** | 终端电脑**无需安装 Node.js、无需安装 Python、无需手动配环境变量**；内置纯 Go 标准库静态编译的 `boomflow_bridge_server.exe` 直接驱动 Capture / Allegro 双端通信 |
-| **窄边栏 ↔ 宽屏双态工作台** | 基于 Tauri v2 + React 19 + 纯官方 shadcn/ui：默认 **400px 贴边侧边栏**（4+1 流程分组 / 阶段筛选、原生 `<Card>` 网格与 `<Item>` 紧凑列表一键切换、按需置顶直达、<kbd>Ctrl</kbd>+<kbd>K</kbd> 缩写/拼音全局快搜、底部实时说明栏），重型工具一键切换 **宽屏双/三栏工程工作台**；中英双语 + **6 套官方 shadcn 主题** |
+| **窄边栏 ↔ 宽屏双态工作台** | 基于 Tauri v2 + React 19 + 纯官方 shadcn/ui：默认 **400px 贴边侧边栏**（Win11 原生 DWM 阴影与主题自适应圆角、4+1 流程分组 / 阶段筛选、原生 `<Card>` 网格与 `<Item>` 紧凑列表一键切换、按需置顶直达、<kbd>Ctrl</kbd>+<kbd>K</kbd> 缩写/拼音全局快搜、底部实时说明栏），重型工具一键切换 **宽屏双/三栏工程工作台**；中英双语 + **官方 Create 完整主题定制器**（7 套风格 · 7 底色 · 17 主题色 · 8 款离线可变字体） |
 | **企业级工程护栏** | 本地回环 `127.0.0.1` + `HMAC-SHA256` 双向鉴权；`.olb` 写锁预检 + 双备份 + `DboSession` 校验回滚；**SPB 多版本严格隔离**防 DLL/License 冲突；**透明加密环境兼容模式** + Windows 注册表 Qt 停靠布局护盾 |
 | **多实例、事件流与双源 OTA** | 自动发现多个 Allegro 实例（端口池 `8331–8345`）与 Capture 设计并热切换；支持双端实时事件推送与启动看门狗；内置签名 OTA（**国内主源 `ota.flow.boooom.cn` + GitHub Releases 自动回退** + 本地 SHA-256 断点缓存复用） |
 
@@ -205,7 +205,7 @@ flowchart LR
 
 <br />
 
-- **6 套官方 shadcn 主题风格 + 统一滚动与中英混排**：内置 `Vega` / `Nova` / `Lyra` / `Maia` / `Mira` / `Luma` 六套官方样式、3 套英文字体搭配协调 Windows 系统内置中文字体（`Inter` / `Figtree` / `JetBrains Mono`）、3 套图标库（`Hugeicons` / `Lucide` / `Remix Icon`）与明暗双色；全项目 22+ 处滚动区统一迁移为 shadcn `ScrollArea`，`Lyra` 模式严格呈现 `0px` 工业直角。
+- **官方 shadcn/ui `/create` 完整主题定制器 + 原生 DWM 窗口阴影与圆角**：内置 `Vega` / `Nova` / `Lyra` / `Maia` / `Mira` / `Luma` / `Rhea` 七套官方风格、7 套基础底色、17 套主题强调色与图表配色、5 档圆角、菜单实色/毛玻璃/反色与高亮模式、8 款离线可变字体（`Geist` / `Inter` / `IBM Plex Sans` / `Figtree` / `DM Sans` / `Space Grotesk` / `JetBrains Mono` / `Geist Mono`）与 3 套图标库，支持随机搭配、单项锁定与 Win11 DWM 原生阴影/圆角/边框色实时联动。
 - **Cadence SPB 多版本自动发现与严格隔离（16.6 – 24.1 · 告别 `0xC000007B`）**：自动整合注册表、`CDSROOT` 与 `PATH` 识别本机全部 SPB / OrCAD 版本（`16.6` / `17.2` / `17.4` / `22.1` / `23.1` / `24.1`），支持全局一键切换；子进程严格剥离其他版本 `PATH`、按 32/64 位配对 `tclsh` / `orDb_Dll_Tcl` 与 `olb.xsd`，并隔离跨版本 `pcbenv` 与 License 缓存。
 - **企业透明加密环境兼容模式（告别 `0xC0000005`）**：针对公司 DLP / 透明加密软件拦截无头后台进程的痛点，在「立创一键建库」「封装库工作台」「iBOM / PCB Diff」中均内置加密环境兼容模式，叠加 `AllegroUiStateGuard` 注册表布局护盾确保窗口停靠状态零丢失。
 
@@ -213,13 +213,14 @@ flowchart LR
 
 ## 完整工具箱
 
-内置 **26 个独立工具**（OrCAD Capture 6 个 · Allegro PCB Editor 21 个，其中「一键建库（立创）」双端置顶），均支持首页 <kbd>Ctrl</kbd>+<kbd>K</kbd> 跨端检索（支持英文缩写与拼音首字母）、4+1 流程分组/阶段筛选、卡片网格与紧凑列表切换及按需置顶直达。
+内置 **27 个独立工具**（OrCAD Capture 7 个 · Allegro PCB Editor 21 个，其中「一键建库（立创）」双端置顶），均支持首页 <kbd>Ctrl</kbd>+<kbd>K</kbd> 跨端检索（支持英文缩写与拼音首字母）、4+1 流程分组/阶段筛选、卡片网格与紧凑列表切换及按需置顶直达。
 
-### OrCAD Capture CIS（原理图侧 · 6）
+### OrCAD Capture CIS（原理图侧 · 7）
 
 | 工具 | 关键词 | 说明 |
 | :--- | :--- | :--- |
 | **一键建库（立创）** | `.olb · 封装 · 3D` | 搜索立创商城与嘉立创器件库，四宫格预览实物 / 3D / 符号 / 封装，100 mil 网格对齐编译合并或独立 `.olb` 并**一键放入当前原理图** |
+| **悬浮属性提示** `New` | `悬浮窗 · 原生 Tooltip · 即改` | 悬停 Capture 器件即看封装/阻值/参数：**交互悬浮窗**支持原地修改/增删属性实时写回原理图，**原生多行 Tooltip** 支持脱离 BoomFlow 独立生效（含 Capture 16.6/17.2 多行适配） |
 | **原理图对比** `New` | `.DSN · XOR · 网表` | 纯 Rust 离线原生解析 OrCAD `.DSN`，支持 XOR / 卷帘 / 闪烁 / 并排视觉比对、BOM 与网表重命名/N-drift 检出、CIS 变体、Capture 实时定位与离线 HTML 报告 |
 | **属性管理&BOM** | `编辑 · 定位 · BOM` | 类 Excel 批量编辑整工程/当前页/选中器件属性，互通 Excel 粘贴、50 步撤销、点击定位原理图，一键导出默认 / 嘉立创 SMT 真 `.xlsx` BOM |
 | **位号重新标注** | `按页重排位号` | 支持 **按页编号**（含页码 1–N 快捷重排）与 **跨页连续编号** 双模式，内置多单元后缀对齐与冲突预检 |
@@ -295,7 +296,7 @@ flowchart TB
 
 1. **下载安装 / 免安装运行**：前往 [GitHub Releases](https://github.com/boooomkoko/BoomFlow/releases/latest) 下载最新的安装版 `BoomFlow_x.x.x_x64-setup.exe`，或下载免安装便携版 `BoomFlow_x.x.x_x64-portable.zip` 解压后直接双击 `BoomFlow.exe` 运行（便携版所有配置、缓存与界面偏好均保存在同级 `data/` 目录中，不写入系统 `AppData`）。
 2. **一键部署 Cadence 桥接**：打开 BoomFlow → 首次启动自动探测本机 Cadence SPB 路径（也可在 **设置页 → Cadence 连接设置** 手动切换多版本并一键部署），幂等写入 `allegro.ilinit` 与 `capAutoLoad/boomflow_autoload.tcl`。
-3. **重启 EDA 开始使用**：首次安装自动部署桥接后会弹出明确的结果提醒（若安装时正打开着 Capture 或 Allegro 还会额外提示重启）；重新打开 OrCAD Capture / Allegro PCB Editor，底部状态栏显示「已连接」即可使用全部 26 项工具。
+3. **重启 EDA 开始使用**：首次安装自动部署桥接后会弹出明确的结果提醒（若安装时正打开着 Capture 或 Allegro 还会额外提示重启）；重新打开 OrCAD Capture / Allegro PCB Editor，底部状态栏显示「已连接」即可使用全部 27 项工具。
 
 > [!TIP]
 > 升级到 `v0.3.10` 后，因新增了 `footprint_hub.il`、`ibom.il`、`quick_export.il` V2 工艺图引擎以及模块化 Capture Tcl 脚本，请在 **设置页** 重新执行一次桥接部署/修复，并重启已打开的 Allegro PCB Editor / OrCAD Capture。
@@ -343,7 +344,7 @@ BoomFlow/
 │  ├─ scripts/                   # 构建、UI 规范 AST 检查、本地签名、GitHub latest.json 生成与自托管 OTA 发布脚本
 │  └─ docs/                      # OTA 与 CI 文档
 ├─ Backend/                      # 可选私有自托管 OTA 服务端与内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.3.18）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
+├─ docs/                         # 发版日志（v0.2.0–v0.3.19）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
 └─ TODO.md                       # 近期计划、自定义 SKILL 托管路线图与版本演进记录
 ```
 
@@ -365,8 +366,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.18）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.19）</strong></summary>
 
+- [v0.3.19 完整更新日志](docs/releases/v0.3.19.md)（全新 OrCAD Capture「悬浮属性提示」交互悬浮窗即看即改属性 + 原生多行 Tooltip 双模式 / 桌面窗口 Win11 原生 DWM 阴影·自适应圆角·描边色同步 / 完整迁移 shadcn/ui 官方 `/create` 主题定制器：新增 `Rhea` 共 7 套风格 + 7 基础底色 + 17 主题色 + 圆角·菜单材质/反色·标题字体 + 8 款离线可变字体净瘦身 `~265 KB` / Allegro 快速换层叠加层智能跟面与 `env` 冲突预警 / 微信群云端动态二维码与自托管 OTA 管理台支持）
 - [v0.3.18 完整更新日志](docs/releases/v0.3.18.md)（三大新工具重磅上线：PCB「位号丝印自动摆放」Rust 空间哈希避让 + 阻容统一字号 + 超密 BGA 无空位省去丝印与一键撤销 / 「跨板走线复制」双 Allegro 实时联动与 DDR 异构叠层复用 / 原生 OrCAD `.DSN`「原理图差异对比」纯 Rust 离线解析与四模式比对 + 赋能立创 `.olb` 写后校验 / 快速换层三模式快捷键引擎与实时兼容 Allegro `env` / Bridge 防阻塞、配置原子落盘、Win32 进程探测、多编码 `ilinit` 兼容与全站 15+ 工具页交互统一）
 - [v0.3.17 完整更新日志](docs/releases/v0.3.17.md)（全新「快速换层」工具：接管 Visibility + 全局常驻主/小键盘镜像快捷键 + `Ctrl+1..9` 18+ 层扩展 + 配色/光绘联动 / 根治 `allegro.ilinit` 自动安装误写 `share\pcb\text` 缺陷 + GBK/去 BOM 兼容 + 首次安装结果与运行中重启提醒弹窗 / 立创「放入 Capture」彻底解耦仅秒编 `.olb` 不碰 PCB 与 3D / Design QA 规则树全选全不选与明细折叠 / Capture 原理图自然页序排序与重标注记忆 / 设置页用户交流群与赞赏入口 + 首页图标与对比度微调）
 - [v0.3.16 完整更新日志](docs/releases/v0.3.16.md)（Design QA 体检台 40 项 DFM/DFA/SI 规则与三档量产规范 + Shadow Mode 聚光灯压暗聚焦 / Gerber 预检联动与 5 分钟时间戳校验 / 首页 4+1 工作流分组与原生 `<Card>` 网格·`<Item>` 紧凑模式重构 + 跨 Tab 缩写检索 / 全站 6 主题纯官方 shadcn 规范治理与 AST 门禁 + 设置页切角修复 / SPB 25.1 切板 DBID 失效与 `funckey` 只读误判修复）
