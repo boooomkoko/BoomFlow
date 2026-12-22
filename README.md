@@ -344,7 +344,7 @@ BoomFlow/
 │  ├─ scripts/                   # 构建、UI 规范 AST 检查、本地签名、GitHub latest.json 生成与自托管 OTA 发布脚本
 │  └─ docs/                      # OTA 与 CI 文档
 ├─ Backend/                      # 可选私有自托管 OTA 服务端与内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.3.19）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
+├─ docs/                         # 发版日志（v0.2.0–v0.3.20）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
 └─ TODO.md                       # 近期计划、自定义 SKILL 托管路线图与版本演进记录
 ```
 
@@ -366,8 +366,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.19）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.20）</strong></summary>
 
+- [v0.3.20 完整更新日志](docs/releases/v0.3.20.md)（根治关闭后 `boomflow.exe` 后台进程残留与无法再次打开问题：提前释放单实例锁 + 全链路 1.6s 有界非阻塞退出 + `capture-hover-card` 隐藏窗口联动退出 + 2.5s 硬退出看门狗 / 新增系统托盘常驻与多语言右键菜单 / 点击关闭按钮弹出纯 shadcn/ui 确认窗支持隐藏到托盘或直接退出并勾选记住选择，可在设置页随时修改）
 - [v0.3.19 完整更新日志](docs/releases/v0.3.19.md)（全新 OrCAD Capture「悬浮属性提示」交互悬浮窗即看即改属性 + 原生多行 Tooltip 双模式 / 桌面窗口 Win11 原生 DWM 阴影·自适应圆角·描边色同步 / 完整迁移 shadcn/ui 官方 `/create` 主题定制器：新增 `Rhea` 共 7 套风格 + 7 基础底色 + 17 主题色 + 圆角·菜单材质/反色·标题字体 + 8 款离线可变字体净瘦身 `~265 KB` / Allegro 快速换层叠加层智能跟面与 `env` 冲突预警 / 微信群云端动态二维码与自托管 OTA 管理台支持）
 - [v0.3.18 完整更新日志](docs/releases/v0.3.18.md)（三大新工具重磅上线：PCB「位号丝印自动摆放」Rust 空间哈希避让 + 阻容统一字号 + 超密 BGA 无空位省去丝印与一键撤销 / 「跨板走线复制」双 Allegro 实时联动与 DDR 异构叠层复用 / 原生 OrCAD `.DSN`「原理图差异对比」纯 Rust 离线解析与四模式比对 + 赋能立创 `.olb` 写后校验 / 快速换层三模式快捷键引擎与实时兼容 Allegro `env` / Bridge 防阻塞、配置原子落盘、Win32 进程探测、多编码 `ilinit` 兼容与全站 15+ 工具页交互统一）
 - [v0.3.17 完整更新日志](docs/releases/v0.3.17.md)（全新「快速换层」工具：接管 Visibility + 全局常驻主/小键盘镜像快捷键 + `Ctrl+1..9` 18+ 层扩展 + 配色/光绘联动 / 根治 `allegro.ilinit` 自动安装误写 `share\pcb\text` 缺陷 + GBK/去 BOM 兼容 + 首次安装结果与运行中重启提醒弹窗 / 立创「放入 Capture」彻底解耦仅秒编 `.olb` 不碰 PCB 与 3D / Design QA 规则树全选全不选与明细折叠 / Capture 原理图自然页序排序与重标注记忆 / 设置页用户交流群与赞赏入口 + 首页图标与对比度微调）
