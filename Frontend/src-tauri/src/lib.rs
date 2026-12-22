@@ -17,6 +17,7 @@ mod ibom;
 mod install;
 mod layer_view;
 mod lcsc;
+mod lifecycle;
 mod models;
 mod portable;
 mod quick_export;
@@ -60,17 +61,14 @@ pub fn run() {
     runtime_registry.register(layer_view::LayerHotkeyModule);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            lifecycle::ensure_and_focus_main_window(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
-        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(runtime_registry)
+        .manage(lifecycle::TrayMenuState::new())
         .manage(session_scope::SessionScopeManager::new())
         .manage(bridge_events::BridgeEventHub::new())
         .manage(resource_update::ResourceUpdateManager::new(env!(
@@ -86,6 +84,11 @@ pub fn run() {
         .manage(capture_hotkey::CaptureHotkeyState::new())
         .manage(capture_tooltip::CaptureTooltipState::new())
         .manage(layer_view::LayerHotkeyState::new())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                lifecycle::handle_window_close_requested(window, api);
+            }
+        })
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -94,6 +97,8 @@ pub fn run() {
                         .build(),
                 )?;
             }
+            let initial_settings = settings::read_settings(app.handle());
+            lifecycle::sync_from_settings(&initial_settings);
             let webview_data_dir = portable::webview_data_dir();
             for window_config in app.config().app.windows.iter() {
                 if app.get_webview_window(&window_config.label).is_none() {
@@ -108,14 +113,13 @@ pub fn run() {
                     }
                 }
             }
+            if let Err(err) = lifecycle::setup_tray(app.handle()) {
+                log::error!("[lifecycle] failed to initialize system tray: {}", err);
+            }
             app.state::<runtime::RuntimeRegistry>()
                 .setup_all(&app.handle());
             telemetry::report_startup(&app.handle());
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            lifecycle::ensure_and_focus_main_window(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -130,6 +134,9 @@ pub fn run() {
             commands::set_always_on_top,
             commands::minimize_window,
             commands::close_window,
+            commands::hide_to_tray,
+            commands::quit_app,
+            commands::set_tray_language,
             commands::set_window_size,
             commands::set_window_zoom,
             commands::set_window_appearance,
@@ -323,10 +330,6 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                app_handle
-                    .state::<runtime::RuntimeRegistry>()
-                    .shutdown_all(app_handle);
-            }
+            lifecycle::handle_run_event(app_handle, &event);
         });
 }

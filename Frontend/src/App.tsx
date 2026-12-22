@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import i18n from "@/i18n";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { CloseConfirmDialog } from "@/features/boomflow/components/close-confirm-dialog";
 import { OtaUpdateDialog } from "@/features/boomflow/components/ota-update-dialog";
 import { StartupBridgeSetupDialog } from "@/features/boomflow/components/startup-bridge-setup-dialog";
 import { AppFooter } from "@/features/boomflow/layout/app-footer";
@@ -50,7 +52,13 @@ export default function App() {
     let disposeResourceUpdate: (() => void) | null = null;
     let disposeAllegroEvent: (() => void) | null = null;
     let disposeCaptureEvent: (() => void) | null = null;
+    let disposeCloseConfirm: (() => void) | null = null;
     let bridgeRefreshTimer: number | null = null;
+
+    const syncTrayLanguage = (lng: string) => {
+      if (!bridgeAvailable) return;
+      void boomflowApi.setTrayLanguage(lng).catch(() => {});
+    };
 
     const scheduleBridgeStatusRefresh = () => {
       if (bridgeRefreshTimer !== null) {
@@ -64,6 +72,8 @@ export default function App() {
 
     if (bridgeAvailable) {
       const api = boomflowApi;
+      syncTrayLanguage(i18n.language);
+      i18n.on("languageChanged", syncTrayLanguage);
       disposeLog = api.onLog((line: unknown) => {
         useAppStore.getState().appendLog(String(line));
       });
@@ -90,6 +100,9 @@ export default function App() {
           scheduleBridgeStatusRefresh();
         }
       });
+      disposeCloseConfirm = api.onCloseConfirmRequested(() => {
+        useAppStore.getState().openCloseConfirmDialog();
+      });
     }
 
     async function bootstrap(): Promise<void> {
@@ -113,11 +126,13 @@ export default function App() {
     void bootstrap();
 
     return () => {
+      if (bridgeAvailable) i18n.off("languageChanged", syncTrayLanguage);
       if (bridgeRefreshTimer !== null) window.clearTimeout(bridgeRefreshTimer);
       if (disposeLog) disposeLog();
       if (disposeResourceUpdate) disposeResourceUpdate();
       if (disposeAllegroEvent) disposeAllegroEvent();
       if (disposeCaptureEvent) disposeCaptureEvent();
+      if (disposeCloseConfirm) disposeCloseConfirm();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -153,6 +168,7 @@ export default function App() {
         ready={settingsReady}
         onActiveChange={setStartupBridgeModalActive}
       />
+      <CloseConfirmDialog />
     </main>
   );
 }

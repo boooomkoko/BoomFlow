@@ -46,7 +46,7 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
-import type { DiagnoseCheck, InstallResult, ResourceUpdateStatus } from "@/features/boomflow/types";
+import type { CloseAction, DiagnoseCheck, InstallResult, ResourceUpdateStatus } from "@/features/boomflow/types";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { CommunityDialog } from "@/features/boomflow/components/community-dialog";
 import { OtaChangelogCard } from "@/features/boomflow/components/ota-changelog-card";
@@ -123,7 +123,8 @@ export function SettingsView() {
     setupBridge,
     pickDirectory,
     refreshCadenceEnv,
-    switchCadenceVersion
+    switchCadenceVersion,
+    setCloseAction
   } = useAppStore.getState();
   const installations = cadenceEnv?.installations ?? [];
 
@@ -396,6 +397,26 @@ export function SettingsView() {
                     </SelectGroup>
                   </SelectContent>
                 </Select>
+              </Field>
+              <Field>
+                <FieldLabel>{t("closeAction")}</FieldLabel>
+                <Select
+                  value={form.closeAction || "ask"}
+                  onValueChange={(value) => void setCloseAction(value as CloseAction)}
+                  disabled={!bridgeAvailable}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="ask">{t("closeActionAsk")}</SelectItem>
+                      <SelectItem value="tray">{t("closeActionTray")}</SelectItem>
+                      <SelectItem value="quit">{t("closeActionQuit")}</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>{t("closeActionDesc")}</FieldDescription>
               </Field>
               <Field>
                 <div className="flex items-center justify-between gap-2">

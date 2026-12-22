@@ -377,6 +377,11 @@ impl CaptureTooltipState {
         self.popup_mode_flag
             .store(cfg.is_popup_mode(), Ordering::SeqCst);
 
+        if crate::lifecycle::is_exiting() {
+            hide_popup_internal(app, &self.popup, true);
+            return;
+        }
+
         if cfg.enabled {
             let _ = enable_capture_multiline_tooltips(CAPTURE_MULTILINE_TIP_MAX_WIDTH_PX);
         }
@@ -384,7 +389,9 @@ impl CaptureTooltipState {
         if cfg.is_popup_mode() {
             let app_clone = app.clone();
             let _ = app.run_on_main_thread(move || {
-                let _ = ensure_hover_card_window(&app_clone);
+                if !crate::lifecycle::is_exiting() {
+                    let _ = ensure_hover_card_window(&app_clone);
+                }
             });
             // Keep open popup synced with updated field order / formatting immediately
             if let Ok(guard) = self.popup.lock() {
@@ -473,6 +480,20 @@ impl CaptureTooltipState {
         }
     }
 
+    pub fn signal_shutdown_now(&self, app: &AppHandle) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.popup.try_lock() {
+            guard.visible = false;
+            guard.editing = false;
+            guard.preview = false;
+            guard.pinned = false;
+            guard.leave_since = None;
+        }
+        if let Some(win) = app.get_webview_window(HOVER_CARD_WINDOW_LABEL) {
+            hide_window_native(&win);
+        }
+    }
+
     pub fn shutdown(&self, app: &AppHandle) {
         self.stop_flag.store(true, Ordering::SeqCst);
         hide_popup_internal(app, &self.popup, true);
@@ -485,11 +506,25 @@ impl CaptureTooltipState {
                 BRIDGE_SHUTDOWN_TIMEOUT_MS,
             );
         }
-        if let Ok(mut guard) = self.worker.lock() {
+        if let Ok(mut guard) = self.worker.try_lock() {
             if let Some(handle) = guard.take() {
-                let _ = handle.join();
+                let deadline = Instant::now() + Duration::from_millis(250);
+                while !handle.is_finished() && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(15));
+                }
+                if handle.is_finished() {
+                    let _ = handle.join();
+                }
             }
         }
+    }
+}
+
+/// Immediately signals the Capture hover-tooltip watcher to stop and hides any floating hover card
+/// without blocking the UI thread during application exit.
+pub fn signal_shutdown_now(app: &AppHandle) {
+    if let Some(state) = app.try_state::<CaptureTooltipState>() {
+        state.signal_shutdown_now(app);
     }
 }
 
@@ -544,6 +579,9 @@ pub fn notify_capture_bridge_disconnected(app: &AppHandle) {
 
 /// Called directly from `bridge_events.rs` when Capture emits `capture.hover.part`.
 pub fn handle_capture_hover_part_event(app: &AppHandle, payload: &Value) {
+    if crate::lifecycle::is_exiting() {
+        return;
+    }
     let state = app.state::<CaptureTooltipState>();
     let cfg = state.current_config();
     if !cfg.is_popup_mode() {
@@ -830,6 +868,13 @@ fn compute_popup_position(cursor_x: i32, cursor_y: i32, win_w: i32, win_h: i32) 
 }
 
 fn ensure_hover_card_window(app: &AppHandle) -> CommandResult<WebviewWindow> {
+    if crate::lifecycle::is_exiting() {
+        return Err(CommandError::new(
+            "APP_EXITING",
+            "Application is exiting.",
+            String::new(),
+        ));
+    }
     if let Some(existing) = app.get_webview_window(HOVER_CARD_WINDOW_LABEL) {
         return Ok(existing);
     }

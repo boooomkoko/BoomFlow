@@ -754,14 +754,18 @@ fn ensure_overlay_scope_registered(app: &AppHandle) {
         app.state::<SessionScopeManager>().register_cleanup(
             OVERLAY_SCOPE_ID,
             Box::new(move || {
-                let _ = bridge::execute_allegro_command(
-                    &app_clone,
-                    "boomflow_AutoRefDes_ClearOverlay",
-                    vec![Value::Bool(true)],
-                    Some(SKILL_TOOL_NAME),
-                    false,
-                    5_000,
-                );
+                let exiting = crate::lifecycle::is_exiting();
+                if !exiting || bridge::peek_preferred_allegro_port().is_some() {
+                    let timeout_ms = if exiting { 900 } else { 5_000 };
+                    let _ = bridge::execute_allegro_command(
+                        &app_clone,
+                        "boomflow_AutoRefDes_ClearOverlay",
+                        vec![Value::Bool(true)],
+                        Some(SKILL_TOOL_NAME),
+                        false,
+                        timeout_ms,
+                    );
+                }
                 app_clone
                     .state::<AutoRefDesState>()
                     .overlay_registered

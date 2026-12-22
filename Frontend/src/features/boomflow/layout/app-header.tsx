@@ -23,6 +23,7 @@ export function AppHeader() {
   const navigate = useNavigate();
 
   const alwaysOnTop = useAppStore((s) => s.alwaysOnTop);
+  const closeAction = useAppStore((s) => s.form.closeAction);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const busy = useAppStore((s) => s.busy);
   const { toggleAlwaysOnTop, minimizeWindow, closeWindow } = useAppStore.getState();
@@ -129,7 +130,7 @@ export function AppHeader() {
                 variant="destructive"
                 size="icon"
                 onClick={() => void closeWindow()}
-                title={t("close")}
+                title={closeAction === "tray" ? t("hideToTray") : t("close")}
               >
                 <IconPlaceholder lucide="X" hugeicons="Cancel01Icon" remixicon="RiCloseLine" />
               </Button>

@@ -71,6 +71,20 @@ impl FootprintHubState {
             worker.shutdown();
         }
     }
+
+    /// Non-blocking, bounded exit teardown: if the warm worker is idle we shut it down cleanly
+    /// within `wait_budget`; if an indexing/warmup job currently holds `warm_worker`, we skip
+    /// waiting and let Windows `KillOnCloseJob` + next-launch `AllegroUiGuardModule` handle it.
+    pub(crate) fn shutdown_worker_for_exit(&self, wait_budget: std::time::Duration) {
+        self.cancel_flag.store(true, Ordering::SeqCst);
+        self.worker_wanted.store(false, Ordering::SeqCst);
+        self.worker_gen.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut slot) = self.warm_worker.try_lock() {
+            if let Some(worker) = slot.take() {
+                worker.shutdown_for_exit(wait_budget);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

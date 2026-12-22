@@ -9,6 +9,7 @@ import type {
   AutoDetectAllegroResult,
   BridgeStatus,
   CaptureBridgeStatus,
+  CloseAction,
   InstallResult,
   LcscCadenceEnv,
   LogEntry,
@@ -41,6 +42,7 @@ interface AppState {
 
   // 窗口状态
   alwaysOnTop: boolean;
+  closeConfirmOpen: boolean;
 
   // 日志
   logs: LogEntry[];
@@ -58,10 +60,16 @@ interface AppState {
   // ── Actions ──
   loadSettings: () => Promise<AppFormState>;
   saveSettings: () => Promise<void>;
+  setCloseAction: (action: CloseAction) => Promise<void>;
   refreshCadenceEnv: (opts?: { silent?: boolean }) => Promise<LcscCadenceEnv | null>;
   switchCadenceVersion: (root: string) => Promise<LcscCadenceEnv | null>;
   loadWindowState: () => Promise<void>;
+  openCloseConfirmDialog: () => void;
+  setCloseConfirmOpen: (open: boolean) => void;
+  confirmCloseAction: (choice: "tray" | "quit", remember: boolean) => Promise<void>;
   closeWindow: () => Promise<void>;
+  hideToTray: () => Promise<void>;
+  quitApp: () => Promise<void>;
   minimizeWindow: () => Promise<void>;
   toggleAlwaysOnTop: () => Promise<void>;
 
@@ -103,6 +111,12 @@ function createBridgeUnavailableError(actionLabel: string): ResolvedError {
 
 function normalizeOptionalPath(value: string | null | undefined): string {
   return String(value || "").trim();
+}
+
+function normalizeCloseAction(value: string | null | undefined): CloseAction {
+  const lower = String(value || "").trim().toLowerCase();
+  if (lower === "tray" || lower === "quit") return lower;
+  return "ask";
 }
 
 function deriveCadenceRootFromExecutable(executablePath: string): string {
@@ -220,10 +234,11 @@ function createAppStore() {
   return {
     // ── 初始状态 ──
     bridgeAvailable: isNativeBridgeAvailable(),
-    form: { cadenceRoot: "", allegroExe: "", captureExe: "", aiProvider: "claude", aiBaseUrl: "", aiApiKey: "", aiModel: "" },
+    form: { cadenceRoot: "", allegroExe: "", captureExe: "", aiProvider: "claude", aiBaseUrl: "", aiApiKey: "", aiModel: "", closeAction: "ask" },
     busy: false,
     bridgeSetupBusy: false,
     alwaysOnTop: false,
+    closeConfirmOpen: false,
     logs: [],
     bridgeStatus: null,
     captureBridgeStatus: null,
@@ -258,7 +273,8 @@ function createAppStore() {
         aiProvider: ["claude","openai","doubao","qwen","zhipu","custom"].includes(settings.aiProvider) ? settings.aiProvider : "claude",
         aiBaseUrl: settings.aiBaseUrl || "",
         aiApiKey: settings.aiApiKey || "",
-        aiModel: settings.aiModel || ""
+        aiModel: settings.aiModel || "",
+        closeAction: normalizeCloseAction(settings.closeAction)
       };
       set({ form });
       void get().refreshCadenceEnv({ silent: true });
@@ -316,18 +332,69 @@ function createAppStore() {
         aiProvider: form.aiProvider,
         aiBaseUrl: form.aiBaseUrl.trim(),
         aiApiKey: form.aiApiKey.trim(),
-        aiModel: form.aiModel.trim()
+        aiModel: form.aiModel.trim(),
+        closeAction: normalizeCloseAction(form.closeAction)
       });
+    },
+    setCloseAction: async (action: CloseAction) => {
+      const normalized = normalizeCloseAction(action);
+      const previous = get().form.closeAction;
+      set((s) => ({
+        form: { ...s.form, closeAction: normalized }
+      }));
+      if (!get().bridgeAvailable) return;
+      try {
+        await boomflowApi.saveSettings({ closeAction: normalized });
+      } catch (error) {
+        set((s) => ({
+          form: { ...s.form, closeAction: previous }
+        }));
+        logError(resolveError(error, "SAVE_SETTINGS_ERROR"));
+      }
     },
     loadWindowState: async () => {
       const state = await boomflowApi.getWindowState();
       set({ alwaysOnTop: Boolean(state.alwaysOnTop) });
     },
     // ── 窗口操作 ──
+    openCloseConfirmDialog: () => set({ closeConfirmOpen: true }),
+    setCloseConfirmOpen: (open: boolean) => set({ closeConfirmOpen: open }),
+    confirmCloseAction: async (choice: "tray" | "quit", remember: boolean) => {
+      set({ closeConfirmOpen: false });
+      if (remember) {
+        await get().setCloseAction(choice);
+      }
+      if (choice === "tray") {
+        await get().hideToTray();
+      } else {
+        await get().quitApp();
+      }
+    },
     closeWindow: async () => {
+      const action = normalizeCloseAction(get().form.closeAction);
+      if (action === "ask") {
+        set({ closeConfirmOpen: true });
+        return;
+      }
+      if (!get().bridgeAvailable) return;
+      if (action === "tray") {
+        await get().hideToTray();
+        return;
+      }
+      await get().quitApp();
+    },
+    hideToTray: async () => {
       if (!get().bridgeAvailable) return;
       try {
-        await boomflowApi.closeWindow();
+        await boomflowApi.hideToTray();
+      } catch (error) {
+        logError(resolveError(error, "WINDOW_HIDE_ERROR"));
+      }
+    },
+    quitApp: async () => {
+      if (!get().bridgeAvailable) return;
+      try {
+        await boomflowApi.quitApp();
       } catch (error) {
         logError(resolveError(error, "WINDOW_CLOSE_ERROR"));
       }

@@ -10,7 +10,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{window::Color, WebviewWindow, Window};
+use tauri::{window::Color, AppHandle, WebviewWindow, Window};
 
 use crate::{
     error::{CommandError, CommandResult},
@@ -307,8 +307,9 @@ fn apply_native_window_chrome(
 }
 
 /// Initializes native DWM shadow, rounded corners, and border color for the frameless main window
-/// before it becomes visible on startup.
+/// before it becomes visible on startup (or when recreated after recovery).
 pub fn init_main_window_chrome(window: &WebviewWindow) {
+    MAIN_SHADOW_FRAME_APPLIED.store(false, Ordering::Release);
     let _ = apply_native_window_chrome(window, "nova", false, Some("default"), None, true);
 }
 
@@ -326,6 +327,24 @@ pub fn set_window_appearance(
         payload.border_hex.as_deref(),
         extend_shadow_frame,
     ))
+}
+
+#[tauri::command]
+pub fn hide_to_tray(app: AppHandle) -> CommandResult<()> {
+    crate::lifecycle::hide_main_window_to_tray(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle) -> CommandResult<()> {
+    crate::lifecycle::request_app_quit(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_tray_language(app: AppHandle, language: String) -> CommandResult<()> {
+    crate::lifecycle::set_tray_language(&app, &language);
+    Ok(())
 }
 
 #[tauri::command]

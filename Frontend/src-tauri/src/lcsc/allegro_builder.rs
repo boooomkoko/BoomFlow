@@ -2532,8 +2532,7 @@ struct AllegroUiStateGuard {
 }
 
 impl AllegroUiStateGuard {
-    fn capture(pcbenv_dirs: &[PathBuf]) -> Self {
-        let lock = ALLEGRO_UI_GUARD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    fn from_lock(lock: std::sync::MutexGuard<'static, ()>, pcbenv_dirs: &[PathBuf]) -> Self {
         // If an earlier run crashed before Drop executed, heal the registry BEFORE snapshotting
         // so we never treat transient `-nographic` dock state as the baseline.
         recover_pending_ui_state_locked();
@@ -2557,6 +2556,16 @@ impl AllegroUiStateGuard {
             let _ = pcbenv_dirs;
             Self { _lock: lock }
         }
+    }
+
+    fn capture(pcbenv_dirs: &[PathBuf]) -> Self {
+        let lock = ALLEGRO_UI_GUARD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        Self::from_lock(lock, pcbenv_dirs)
+    }
+
+    fn try_capture(pcbenv_dirs: &[PathBuf]) -> Option<Self> {
+        let lock = ALLEGRO_UI_GUARD_LOCK.try_lock().ok()?;
+        Some(Self::from_lock(lock, pcbenv_dirs))
     }
 }
 
@@ -3393,13 +3402,25 @@ impl WarmAllegroWorker {
         }
     }
 
-    pub(crate) fn shutdown(mut self) {
+    pub(crate) fn shutdown(self) {
+        self.shutdown_internal(std::time::Duration::from_millis(1500), false);
+    }
+
+    pub(crate) fn shutdown_for_exit(self, wait_budget: std::time::Duration) {
+        self.shutdown_internal(wait_budget, true);
+    }
+
+    fn shutdown_internal(mut self, wait_budget: std::time::Duration, non_blocking_exit: bool) {
         use std::{
             io::Write,
             time::{Duration, Instant},
         };
 
-        let _ui_guard = AllegroUiStateGuard::capture(&self.pcbenv_dirs);
+        let _ui_guard = if non_blocking_exit {
+            AllegroUiStateGuard::try_capture(&self.pcbenv_dirs)
+        } else {
+            Some(AllegroUiStateGuard::capture(&self.pcbenv_dirs))
+        };
         match &mut self.transport {
             WarmWorkerTransport::Relay { writer, .. } => {
                 let _ = writeln!(writer, "QUIT");
@@ -3415,16 +3436,26 @@ impl WarmAllegroWorker {
                 let _ = fs::remove_file(&alive_file);
             }
         }
-        let deadline = Instant::now() + Duration::from_millis(1500);
+        let deadline = Instant::now() + wait_budget;
         while Instant::now() < deadline {
             if !matches!(self.child.try_wait(), Ok(None)) {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(30));
+            std::thread::sleep(Duration::from_millis(25));
         }
         if matches!(self.child.try_wait(), Ok(None)) {
             let _ = self.child.kill();
-            let _ = self.child.wait();
+            if non_blocking_exit {
+                let kill_deadline = Instant::now() + Duration::from_millis(200);
+                while Instant::now() < kill_deadline {
+                    if !matches!(self.child.try_wait(), Ok(None)) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            } else {
+                let _ = self.child.wait();
+            }
         }
         let _ = fs::remove_dir_all(&self.work_dir);
     }

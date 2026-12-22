@@ -2611,15 +2611,46 @@ mod win_layer_hook {
             }
         }
 
-        pub fn stop(mut self) {
-            unsafe {
-                PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0);
-            }
+        pub fn stop(self) {
+            self.stop_with_timeout(std::time::Duration::from_millis(300));
+        }
+
+        pub fn stop_with_timeout(mut self, timeout: std::time::Duration) {
+            let posted = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) };
             if let Some(handle) = self.handle.take() {
-                let _ = handle.join();
+                if posted == 0 {
+                    if handle.is_finished() {
+                        let _ = handle.join();
+                    }
+                    return;
+                }
+                let deadline = Instant::now() + timeout;
+                while !handle.is_finished() && Instant::now() < deadline {
+                    thread::sleep(std::time::Duration::from_millis(10));
+                }
+                if handle.is_finished() {
+                    let _ = handle.join();
+                }
             }
         }
     }
+
+    pub(super) fn signal_stop_async() {
+        let tid = HOOK_THREAD_ID.load(Ordering::SeqCst);
+        if tid != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(tid, WM_QUIT, 0, 0);
+            }
+        }
+    }
+}
+
+/// Immediately pauses the Allegro Layer keyboard hook and signals its message loop to unhook
+/// without acquiring any blocking mutexes (safe to call on the UI main thread during exit).
+pub fn signal_hotkey_shutdown_now() {
+    LAYER_HOOK_PAUSED.store(true, Ordering::SeqCst);
+    #[cfg(windows)]
+    win_layer_hook::signal_stop_async();
 }
 
 struct LayerHotkeyRuntimeInner {
@@ -2644,8 +2675,16 @@ impl LayerHotkeyState {
     }
 
     pub fn shutdown(&self) {
+        self.shutdown_internal(true);
+    }
+
+    pub fn shutdown_for_exit(&self) {
+        self.shutdown_internal(false);
+    }
+
+    fn shutdown_internal(&self, wait_dispatcher: bool) {
         LAYER_HOOK_PAUSED.store(true, Ordering::SeqCst);
-        if let Ok(mut cfg) = LAYER_HOOK_CONFIG.lock() {
+        if let Ok(mut cfg) = LAYER_HOOK_CONFIG.try_lock() {
             cfg.bindings.clear();
             cfg.has_bare_printable_binding = false;
             cfg.held_vks.clear();
@@ -2653,17 +2692,33 @@ impl LayerHotkeyState {
             cfg.env_profile = AllegroEnvProfile::default();
             cfg.board_layer_count = 0;
         }
-        if let Ok(mut tx_slot) = LAYER_DISPATCH_TX.lock() {
+        if let Ok(mut tx_slot) = LAYER_DISPATCH_TX.try_lock() {
             *tx_slot = None;
         }
-        if let Ok(mut inner) = self.inner.lock() {
+        let inner_lock = if wait_dispatcher {
+            self.inner.lock().ok()
+        } else {
+            self.inner.try_lock().ok()
+        };
+        if let Some(mut inner) = inner_lock {
             #[cfg(windows)]
             if let Some(runner) = inner.hook.take() {
                 runner.stop();
             }
             if let Some(disp) = inner.dispatcher.take() {
-                let _ = disp.join();
+                if wait_dispatcher {
+                    let deadline = Instant::now() + Duration::from_millis(500);
+                    while !disp.is_finished() && Instant::now() < deadline {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    if disp.is_finished() {
+                        let _ = disp.join();
+                    }
+                }
             }
+        } else {
+            #[cfg(windows)]
+            win_layer_hook::signal_stop_async();
         }
     }
 
@@ -2896,18 +2951,21 @@ impl RuntimeModule for LayerHotkeyModule {
 
     fn on_shutdown(&self, app: &AppHandle) {
         if let Some(state) = app.try_state::<LayerHotkeyState>() {
-            state.shutdown();
+            state.shutdown_for_exit();
         }
     }
 }
 
 #[tauri::command]
-pub fn layer_view_sync_hotkeys(
+pub async fn layer_view_sync_hotkeys(
     app: AppHandle,
-    state: tauri::State<'_, LayerHotkeyState>,
     payload: LayerViewHotkeyConfigPayload,
 ) -> CommandResult<LayerViewHotkeyStatus> {
-    state.sync_config(&app, payload)
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<LayerHotkeyState>().sync_config(&app, payload)
+    })
+    .await
+    .map_err(|e| CommandError::new("LAYER_HOTKEY_JOIN_ERR", "Layer hotkey sync failed.", e.to_string()))?
 }
 
 #[cfg(test)]

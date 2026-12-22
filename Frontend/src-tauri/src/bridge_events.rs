@@ -99,8 +99,20 @@ impl BridgeEventHub {
 
     pub fn shutdown(&self) {
         self.stop_flag.store(true, Ordering::SeqCst);
-        if let Ok(mut guard) = self.workers.lock() {
-            for handle in guard.drain(..) {
+        let handles = match self.workers.lock() {
+            Ok(mut guard) => guard.drain(..).collect::<Vec<_>>(),
+            Err(poisoned) => poisoned.into_inner().drain(..).collect::<Vec<_>>(),
+        };
+        if handles.is_empty() {
+            return;
+        }
+        // Wait briefly for graceful socket close, never block app exit indefinitely.
+        let deadline = Instant::now() + Duration::from_millis(350);
+        for handle in handles {
+            while !handle.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(15));
+            }
+            if handle.is_finished() {
                 let _ = handle.join();
             }
         }
@@ -330,6 +342,10 @@ fn run_allegro_event_loop(
             let _ = app_for_emit.emit(ALLEGRO_BRIDGE_EVENT_CHANNEL, &envelope);
         });
 
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+
         match outcome {
             SubscribeOutcome::Unsupported => {
                 sleep_interruptible(&stop, LEGACY_BACKOFF);
@@ -343,6 +359,7 @@ fn run_allegro_event_loop(
                     backoff_ms = 500;
                 }
                 // Bridge disconnected or port switched: unwind Allegro-scoped cleanups
+                // (skipped during app exit since SessionScopeModule handles final teardown).
                 let disposed = app.state::<SessionScopeManager>().dispose_prefix("allegro:");
                 if disposed > 0 {
                     log::info!(
@@ -370,7 +387,9 @@ fn run_capture_event_loop(app: AppHandle, stop: Arc<AtomicBool>) {
                 notified_connected = true;
                 let app_for_host = app_for_emit.clone();
                 thread::spawn(move || {
-                    crate::capture_tooltip::notify_capture_bridge_connected(&app_for_host);
+                    if !crate::lifecycle::is_exiting() {
+                        crate::capture_tooltip::notify_capture_bridge_connected(&app_for_host);
+                    }
                 });
             }
             if envelope.event == "capture.design.changed" {
@@ -383,6 +402,10 @@ fn run_capture_event_loop(app: AppHandle, stop: Arc<AtomicBool>) {
             }
             let _ = app_for_emit.emit(CAPTURE_BRIDGE_EVENT_CHANNEL, &envelope);
         });
+
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
 
         match outcome {
             SubscribeOutcome::Unsupported => {

@@ -2965,7 +2965,18 @@ fn sweep_runtime_temp_files(app: &AppHandle) {
 }
 
 fn cleanup_allegro_session_best_effort(app: &AppHandle, expected_skill_id: Option<&str>) {
-    let _guard = skill_lifecycle_lock().lock();
+    let exiting = crate::lifecycle::is_exiting();
+    let _guard = if exiting {
+        match skill_lifecycle_lock().try_lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        }
+    } else {
+        match skill_lifecycle_lock().lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    };
     let should_run_allegro = {
         let Ok(mut active) = active_skill_session().lock() else {
             return;
@@ -2987,12 +2998,28 @@ fn cleanup_allegro_session_best_effort(app: &AppHandle, expected_skill_id: Optio
     };
 
     if should_run_allegro {
-        let current_settings = settings::read_settings(app);
-        if bridge::get_bridge_status(&current_settings).bridge_ready {
-            let cleanup_expr = "when(getd('boomflow_vf_cleanup_session) boomflow_vf_cleanup_session())";
-            let _ = bridge::allegro_expression(app, cleanup_expr, SKILL_CLEANUP_TIMEOUT_MS);
+        let allegro_ready = if exiting {
+            bridge::peek_preferred_allegro_port().is_some()
+        } else {
+            let current_settings = settings::read_settings(app);
+            bridge::get_bridge_status(&current_settings).bridge_ready
+        };
+        if allegro_ready {
+            let cleanup_expr =
+                "when(getd('boomflow_vf_cleanup_session) boomflow_vf_cleanup_session())";
+            let timeout_ms = if exiting {
+                900
+            } else {
+                SKILL_CLEANUP_TIMEOUT_MS
+            };
+            let _ = bridge::allegro_expression(app, cleanup_expr, timeout_ms);
         }
-        let _ = app.emit("custom-skill:scope-disposed", serde_json::json!({ "all": true }));
+        if !exiting {
+            let _ = app.emit(
+                "custom-skill:scope-disposed",
+                serde_json::json!({ "all": true }),
+            );
+        }
     }
 
     sweep_runtime_temp_files(app);

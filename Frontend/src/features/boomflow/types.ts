@@ -39,6 +39,7 @@ export type FontStyleValue = string | FontStyleToggle[] | null | undefined;
 export type LogType = "stderr" | "stdout" | "system";
 export type StatusDotState = "online" | "offline" | "unknown";
 export type AiProvider = "claude" | "openai" | "doubao" | "qwen" | "zhipu" | "custom";
+export type CloseAction = "ask" | "tray" | "quit";
 
 export interface AppFormState {
   cadenceRoot: string;
@@ -48,6 +49,7 @@ export interface AppFormState {
   aiBaseUrl: string;
   aiApiKey: string;
   aiModel: string;
+  closeAction: CloseAction;
 }
 
 export interface SilkState {

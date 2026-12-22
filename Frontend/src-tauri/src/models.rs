@@ -5,6 +5,18 @@ fn default_ai_provider() -> String {
     "claude".to_string()
 }
 
+pub fn default_close_action() -> String {
+    "ask".to_string()
+}
+
+pub fn normalize_close_action(value: &str) -> String {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "tray" => "tray".to_string(),
+        "quit" => "quit".to_string(),
+        _ => "ask".to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +29,8 @@ pub struct SettingsState {
     pub ai_base_url: String,
     pub ai_api_key: String,
     pub ai_model: String,
+    #[serde(default = "default_close_action")]
+    pub close_action: String,
 }
 
 impl Default for SettingsState {
@@ -29,6 +43,7 @@ impl Default for SettingsState {
             ai_base_url: String::new(),
             ai_api_key: String::new(),
             ai_model: String::new(),
+            close_action: default_close_action(),
         }
     }
 }
@@ -51,6 +66,8 @@ pub struct SettingsPatch {
     pub ai_api_key: Option<String>,
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub ai_model: Option<String>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub close_action: Option<String>,
 }
 
 impl SettingsState {
@@ -79,6 +96,9 @@ impl SettingsState {
         }
         if let Some(value) = patch.ai_model {
             self.ai_model = value.trim().to_string();
+        }
+        if let Some(value) = patch.close_action {
+            self.close_action = normalize_close_action(&value);
         }
     }
 }

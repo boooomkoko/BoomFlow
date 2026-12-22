@@ -89,7 +89,9 @@ fn read_settings_from_path_unlocked(settings_path: &Path) -> SettingsState {
         Ok(value) => value,
         Err(_) => return SettingsState::default(),
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    let mut parsed: SettingsState = serde_json::from_str(&raw).unwrap_or_default();
+    parsed.close_action = crate::models::normalize_close_action(&parsed.close_action);
+    parsed
 }
 
 fn write_settings_to_path_unlocked(
@@ -174,7 +176,9 @@ pub fn read_settings(app: &AppHandle) -> SettingsState {
 
 pub fn save_settings(app: &AppHandle, patch: SettingsPatch) -> CommandResult<SettingsState> {
     let settings_path = settings_path(app)?;
-    save_settings_at_path(&settings_path, patch)
+    let saved = save_settings_at_path(&settings_path, patch)?;
+    crate::lifecycle::sync_from_settings(&saved);
+    Ok(saved)
 }
 
 #[cfg(test)]
@@ -268,6 +272,58 @@ mod tests {
             "leftover temp files found: {:?}",
             leftover_tmps
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_settings_without_close_action_defaults_to_ask_and_patches_cleanly() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("boomflow-settings-tray-{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        let legacy_json = r#"{
+            "cadenceRoot": "C:\\Cadence\\SPB_17.4",
+            "allegroExe": "",
+            "captureExe": "",
+            "aiProvider": "claude",
+            "aiBaseUrl": "",
+            "aiApiKey": "",
+            "aiModel": ""
+        }"#;
+        fs::write(&path, legacy_json).unwrap();
+
+        let loaded = read_settings_from_path(&path);
+        assert_eq!(loaded.close_action, "ask");
+        assert_eq!(loaded.cadence_root, r"C:\Cadence\SPB_17.4");
+
+        let updated = save_settings_at_path(
+            &path,
+            SettingsPatch {
+                close_action: Some("tray".to_string()),
+                ..SettingsPatch::default()
+            },
+        )
+        .expect("set close_action to tray");
+        assert_eq!(updated.close_action, "tray");
+        assert_eq!(updated.cadence_root, r"C:\Cadence\SPB_17.4");
+
+        let reloaded = read_settings_from_path(&path);
+        assert_eq!(reloaded.close_action, "tray");
+
+        let normalized = save_settings_at_path(
+            &path,
+            SettingsPatch {
+                close_action: Some("invalid-mode".to_string()),
+                ..SettingsPatch::default()
+            },
+        )
+        .expect("normalize invalid close_action");
+        assert_eq!(normalized.close_action, "ask");
 
         let _ = fs::remove_dir_all(&dir);
     }
