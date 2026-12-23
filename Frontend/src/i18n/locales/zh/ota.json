@@ -15,5 +15,16 @@
   "noChangelogSummary": "暂无更新摘要，可前往 GitHub 查看完整变更记录。",
   "moreChangesOnGithub": "更多更新细节请前往 GitHub 查看完整日志。",
   "viewFullChangelogOnGithub": "在 GitHub 查看详细日志",
-  "openChangelogFailed": "无法打开 GitHub 更新日志链接。"
+  "openChangelogFailed": "无法打开 GitHub 更新日志链接。",
+  "antivirusBlockedTitle": "更新包被杀毒软件拦截",
+  "antivirusBlockedDesc": "BoomFlow {{version}} 的更新文件被 Windows Defender 或杀毒软件误报拦截，无法完成安装。因新版本尚未购买商业代码签名，偶发误报属正常现象。",
+  "antivirusBlockedDescGeneric": "更新文件被 Windows Defender 或杀毒软件误报拦截，无法完成安装。因新版本尚未购买商业代码签名，偶发误报属正常现象。",
+  "antivirusBlockedInlineDesc": "更新文件被 Windows Defender 或杀毒软件误报拦截（os error 225/226）。新版本尚未购买商业代码签名，偶发误报属正常现象。",
+  "antivirusBlockedGuideTitle": "解决方法",
+  "antivirusBlockedStepAllow": "打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」（或杀毒软件隔离区），找到并允许/还原被拦截的更新文件，然后点击重新下载。",
+  "antivirusBlockedStepManual": "也可以直接前往发布页手动下载安装包或便携版覆盖更新。",
+  "antivirusBlockedRawError": "系统返回：{{detail}}",
+  "manualDownloadOnGithub": "前往 GitHub 手动下载",
+  "retryDownload": "重新下载",
+  "acknowledge": "我知道了"
 }

@@ -1,6 +1,8 @@
 use std::{
     cmp::Ordering,
-    env, fs,
+    env,
+    error::Error as StdError,
+    fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -25,6 +27,10 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const FALLBACK_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const PRIMARY_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const FINAL_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+const REASON_ERROR: &str = "error";
+const REASON_ANTIVIRUS_BLOCKED: &str = "antivirus-blocked";
+const WIN_ERROR_VIRUS_INFECTED: i32 = 225;
+const WIN_ERROR_VIRUS_DELETED: i32 = 226;
 const EMBEDDED_CURRENT_RELEASE_NOTES: &str =
     include_str!(concat!(env!("OUT_DIR"), "/current_release_notes.txt"));
 
@@ -208,10 +214,24 @@ impl ResourceUpdateManager {
 
         let bytes = fs::read(&file_path).map_err(|error| {
             cleanup_pending_update_paths(&file_path);
-            self.finish_with_error(
+            let antivirus_blocked = is_antivirus_io_error(&error);
+            self.finish_with_error_reason(
                 &app,
-                "APPLY_UPDATE_READ_FAILED",
-                "Failed to read the downloaded update file.",
+                if antivirus_blocked {
+                    "APPLY_UPDATE_ANTIVIRUS_BLOCKED"
+                } else {
+                    "APPLY_UPDATE_READ_FAILED"
+                },
+                if antivirus_blocked {
+                    REASON_ANTIVIRUS_BLOCKED
+                } else {
+                    REASON_ERROR
+                },
+                if antivirus_blocked {
+                    "Downloaded update was blocked or quarantined by antivirus software."
+                } else {
+                    "Failed to read the downloaded update file."
+                },
                 error.to_string(),
                 true,
             )
@@ -219,10 +239,24 @@ impl ResourceUpdateManager {
 
         update.install(&bytes).map_err(|error| {
             cleanup_pending_update_paths(&file_path);
-            self.finish_with_error(
+            let antivirus_blocked = is_antivirus_std_error(&error);
+            self.finish_with_error_reason(
                 &app,
-                "APPLY_UPDATE_FAILED",
-                "Failed to apply the downloaded app update.",
+                if antivirus_blocked {
+                    "APPLY_UPDATE_ANTIVIRUS_BLOCKED"
+                } else {
+                    "APPLY_UPDATE_FAILED"
+                },
+                if antivirus_blocked {
+                    REASON_ANTIVIRUS_BLOCKED
+                } else {
+                    REASON_ERROR
+                },
+                if antivirus_blocked {
+                    "Update installer was blocked or quarantined by antivirus software."
+                } else {
+                    "Failed to apply the downloaded app update."
+                },
                 error.to_string(),
                 true,
             )
@@ -720,11 +754,25 @@ impl ResourceUpdateManager {
                         &candidate_update.signature,
                         &bytes,
                     ) {
-                        let _ = self.finish_with_error(
+                        let antivirus_blocked = is_antivirus_io_error(&error);
+                        let _ = self.finish_with_error_reason(
                             &app,
-                            "DOWNLOAD_UPDATE_WRITE_FAILED",
-                            "Failed to write downloaded update to disk.",
-                            error,
+                            if antivirus_blocked {
+                                "DOWNLOAD_UPDATE_ANTIVIRUS_BLOCKED"
+                            } else {
+                                "DOWNLOAD_UPDATE_WRITE_FAILED"
+                            },
+                            if antivirus_blocked {
+                                REASON_ANTIVIRUS_BLOCKED
+                            } else {
+                                REASON_ERROR
+                            },
+                            if antivirus_blocked {
+                                "Downloaded update was blocked or quarantined by antivirus software."
+                            } else {
+                                "Failed to write downloaded update to disk."
+                            },
+                            error.to_string(),
                             true,
                         );
                         return;
@@ -784,11 +832,26 @@ impl ResourceUpdateManager {
             }
         }
 
-        let _ = self.finish_with_error(
+        let joined_errors = errors.join(" | ");
+        let antivirus_blocked = is_antivirus_error_text(&joined_errors);
+        let _ = self.finish_with_error_reason(
             &app,
-            "DOWNLOAD_UPDATE_FAILED",
-            "Failed to download the app update.",
-            errors.join(" | "),
+            if antivirus_blocked {
+                "DOWNLOAD_UPDATE_ANTIVIRUS_BLOCKED"
+            } else {
+                "DOWNLOAD_UPDATE_FAILED"
+            },
+            if antivirus_blocked {
+                REASON_ANTIVIRUS_BLOCKED
+            } else {
+                REASON_ERROR
+            },
+            if antivirus_blocked {
+                "Downloaded update was blocked or quarantined by antivirus software."
+            } else {
+                "Failed to download the app update."
+            },
+            joined_errors,
             true,
         );
     }
@@ -893,6 +956,18 @@ impl ResourceUpdateManager {
         detail: String,
         clear_cached_file: bool,
     ) -> CommandError {
+        self.finish_with_error_reason(app, code, REASON_ERROR, message, detail, clear_cached_file)
+    }
+
+    fn finish_with_error_reason(
+        &self,
+        app: &AppHandle,
+        code: &str,
+        reason: &str,
+        message: &str,
+        detail: String,
+        clear_cached_file: bool,
+    ) -> CommandError {
         if let Ok(mut runtime) = self.lock_runtime() {
             if clear_cached_file {
                 cleanup_downloaded_file(&runtime.downloaded_file);
@@ -905,7 +980,7 @@ impl ResourceUpdateManager {
                 ResourceUpdateFields {
                     phase: "error",
                     message: message.to_string(),
-                    reason: "error".to_string(),
+                    reason: reason.to_string(),
                     available_version: runtime.status.available_version.clone(),
                     pending_version: None,
                     release_notes: runtime.status.release_notes.clone(),
@@ -1563,19 +1638,57 @@ fn compute_sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
-fn write_file_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn is_antivirus_os_code(code: Option<i32>) -> bool {
+    matches!(
+        code,
+        Some(WIN_ERROR_VIRUS_INFECTED | WIN_ERROR_VIRUS_DELETED)
+    )
+}
+
+fn is_antivirus_error_text(detail: &str) -> bool {
+    let lower = detail.to_ascii_lowercase();
+    lower.contains("os error 225")
+        || lower.contains("os error 226")
+        || lower.contains("contains a virus")
+        || lower.contains("potentially unwanted software")
+        || detail.contains("包含病毒")
+        || detail.contains("潜在的垃圾软件")
+}
+
+fn is_antivirus_io_error(error: &io::Error) -> bool {
+    is_antivirus_os_code(error.raw_os_error()) || is_antivirus_error_text(&error.to_string())
+}
+
+fn is_antivirus_std_error(error: &(dyn StdError + 'static)) -> bool {
+    let mut current: Option<&(dyn StdError + 'static)> = Some(error);
+    while let Some(err) = current {
+        if let Some(io_err) = err.downcast_ref::<io::Error>() {
+            if is_antivirus_io_error(io_err) {
+                return true;
+            }
+        }
+        if is_antivirus_error_text(&err.to_string()) {
+            return true;
+        }
+        current = err.source();
+    }
+    false
+}
+
+fn write_file_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        fs::create_dir_all(parent)?;
     }
     let tmp_path = temp_sibling_for(path);
-    fs::write(&tmp_path, bytes).map_err(|error| error.to_string())?;
+    fs::write(&tmp_path, bytes)?;
     if path.exists() {
         let _ = fs::remove_file(path);
     }
-    fs::rename(&tmp_path, path).map_err(|error| {
+    if let Err(error) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
-        error.to_string()
-    })
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn save_pending_update_files(
@@ -1584,14 +1697,15 @@ fn save_pending_update_files(
     version: &str,
     signature: &str,
     bytes: &[u8],
-) -> Result<(), String> {
+) -> io::Result<()> {
     write_file_atomically(file_path, bytes)?;
     let meta = PendingUpdateMeta {
         version: version.trim().to_string(),
         signature: signature.trim().to_string(),
         sha256: compute_sha256_hex(bytes),
     };
-    let encoded = serde_json::to_vec(&meta).map_err(|error| error.to_string())?;
+    let encoded = serde_json::to_vec(&meta)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     write_file_atomically(meta_path, &encoded)
 }
 
@@ -1929,5 +2043,47 @@ mod tests {
             ),
             "https://github.com/boooomkoko/BoomFlow/releases/tag/v0.3.13"
         );
+    }
+
+    #[test]
+    fn detects_windows_antivirus_interception_errors() {
+        assert!(is_antivirus_io_error(&io::Error::from_raw_os_error(
+            WIN_ERROR_VIRUS_INFECTED
+        )));
+        assert!(is_antivirus_io_error(&io::Error::from_raw_os_error(
+            WIN_ERROR_VIRUS_DELETED
+        )));
+        assert!(!is_antivirus_io_error(&io::Error::from_raw_os_error(5)));
+        assert!(!is_antivirus_io_error(&io::Error::new(
+            io::ErrorKind::NotFound,
+            "file not found"
+        )));
+
+        assert!(is_antivirus_error_text(
+            "Operation did not complete successfully because the file contains a virus or potentially unwanted software. (os error 225)"
+        ));
+        assert!(is_antivirus_error_text(
+            "无法成功完成操作，因为文件包含病毒或潜在的垃圾软件。 (os error 225)"
+        ));
+        assert!(is_antivirus_error_text("failed to open file (os error 226)"));
+        assert!(!is_antivirus_error_text("network timed out"));
+
+        #[derive(Debug)]
+        struct WrappedError(io::Error);
+        impl std::fmt::Display for WrappedError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "wrapped failure")
+            }
+        }
+        impl StdError for WrappedError {
+            fn source(&self) -> Option<&(dyn StdError + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        let wrapped = WrappedError(io::Error::from_raw_os_error(WIN_ERROR_VIRUS_INFECTED));
+        assert!(is_antivirus_std_error(&wrapped));
+        let non_av = WrappedError(io::Error::from_raw_os_error(5));
+        assert!(!is_antivirus_std_error(&non_av));
     }
 }

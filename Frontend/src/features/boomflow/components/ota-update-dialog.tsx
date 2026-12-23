@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -10,16 +11,22 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
+  AlertDialogMedia,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Progress } from "@/components/ui/progress";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { OtaChangelogCard } from "@/features/boomflow/components/ota-changelog-card";
+import { isAntivirusBlockedUpdateError } from "@/features/boomflow/stores/resource-update-store";
 import type { ResourceUpdateStatus } from "@/features/boomflow/types";
 
 interface OtaUpdateDialogProps {
   status: ResourceUpdateStatus | null;
+  antivirusErrorSeq?: number;
   onApplyUpdate: () => void;
+  onRetryDownload?: () => void;
   deferred?: boolean;
 }
 
@@ -39,7 +46,9 @@ function formatBytes(bytes: number | undefined): string {
 
 export function OtaUpdateDialog({
   status,
+  antivirusErrorSeq = 0,
   onApplyUpdate,
+  onRetryDownload,
   deferred = false,
 }: OtaUpdateDialogProps) {
   const { t } = useTranslation("ota");
@@ -53,18 +62,22 @@ export function OtaUpdateDialog({
   const isDownloaded = !isPortable && phase === "downloaded";
   const isAvailable = phase === "available";
   const isPortableUpdateAvailable = isPortable && isAvailable;
+  const isAntivirusBlocked = !isPortable && isAntivirusBlockedUpdateError(status);
 
-  if (!isAvailable && !isDownloading && !isDownloaded) return null;
+  if (!isAvailable && !isDownloading && !isDownloaded && !isAntivirusBlocked) return null;
 
   const versionLabel = status.pendingVersion || status.availableVersion || "";
-  const dialogKey = isPortableUpdateAvailable
-    ? `portable-available:${versionLabel}`
-    : isDownloaded
-      ? `downloaded:${versionLabel}`
-      : `progress:${versionLabel}`;
+  const dialogKey = isAntivirusBlocked
+    ? `antivirus-blocked:${versionLabel}:${antivirusErrorSeq}`
+    : isPortableUpdateAvailable
+      ? `portable-available:${versionLabel}`
+      : isDownloaded
+        ? `downloaded:${versionLabel}`
+        : `progress:${versionLabel}`;
   const open = !deferred && dismissedKey !== dialogKey;
   const showProgress = isDownloading || isDownloaded;
   const progressPercent = isDownloaded ? 100 : Number(status.downloadPercent || 0);
+  const canRetryDownload = Boolean(status.canDownload && onRetryDownload);
 
   function handleDismiss() {
     setDismissedKey(dialogKey);
@@ -74,7 +87,12 @@ export function OtaUpdateDialog({
     onApplyUpdate();
   }
 
-  async function handleOpenPortableDownload() {
+  function handleRetryDownload() {
+    setDismissedKey(dialogKey);
+    onRetryDownload?.();
+  }
+
+  async function handleOpenExternalDownload() {
     const targetUrl = String(status?.releaseUrl || "").trim();
     setDismissedKey(dialogKey);
     if (!targetUrl) return;
@@ -83,6 +101,96 @@ export function OtaUpdateDialog({
     } catch {
       toast.error(t("openChangelogFailed"));
     }
+  }
+
+  if (isAntivirusBlocked) {
+    return (
+      <AlertDialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) handleDismiss(); }}>
+        <AlertDialogContent size="sm" className="w-[calc(100vw-2rem)] max-w-[360px]">
+          <AlertDialogHeader>
+            <AlertDialogMedia className="bg-destructive/10 text-destructive">
+              <IconPlaceholder
+                lucide="AlertTriangle"
+                hugeicons="Alert02Icon"
+                remixicon="RiAlertLine"
+              />
+            </AlertDialogMedia>
+            <AlertDialogTitle>{t("antivirusBlockedTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {versionLabel
+                ? t("antivirusBlockedDesc", { version: versionLabel })
+                : t("antivirusBlockedDescGeneric")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <div className="space-y-2.5 text-left">
+            <Alert>
+              <IconPlaceholder
+                lucide="Info"
+                hugeicons="InformationCircleIcon"
+                remixicon="RiInformationLine"
+              />
+              <AlertTitle>{t("antivirusBlockedGuideTitle")}</AlertTitle>
+              <AlertDescription className="space-y-1.5">
+                <ol className="list-decimal space-y-1 pl-4">
+                  <li>{t("antivirusBlockedStepAllow")}</li>
+                  <li>{t("antivirusBlockedStepManual")}</li>
+                </ol>
+                {status.lastError ? (
+                  <p className="break-words font-mono text-[11px] text-muted-foreground/80">
+                    {t("antivirusBlockedRawError", { detail: status.lastError })}
+                  </p>
+                ) : null}
+              </AlertDescription>
+            </Alert>
+
+            {canRetryDownload && status.releaseUrl ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full justify-between"
+                onClick={() => void handleOpenExternalDownload()}
+              >
+                <span className="truncate">{t("manualDownloadOnGithub")}</span>
+                <IconPlaceholder
+                  lucide="ExternalLink"
+                  hugeicons="LinkSquare02Icon"
+                  remixicon="RiExternalLinkLine"
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                />
+              </Button>
+            ) : null}
+          </div>
+
+          <AlertDialogFooter>
+            {canRetryDownload ? (
+              <>
+                <AlertDialogCancel onClick={handleDismiss}>
+                  {t("acknowledge")}
+                </AlertDialogCancel>
+                <AlertDialogAction onClick={handleRetryDownload}>
+                  {t("retryDownload")}
+                </AlertDialogAction>
+              </>
+            ) : status.releaseUrl ? (
+              <>
+                <AlertDialogCancel onClick={handleDismiss}>
+                  {t("acknowledge")}
+                </AlertDialogCancel>
+                <AlertDialogAction onClick={() => void handleOpenExternalDownload()}>
+                  {t("manualDownloadOnGithub")}
+                </AlertDialogAction>
+              </>
+            ) : (
+              <AlertDialogAction onClick={handleDismiss} className="col-span-2">
+                {t("acknowledge")}
+              </AlertDialogAction>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
   }
 
   return (
@@ -134,7 +242,7 @@ export function OtaUpdateDialog({
                 {t("later")}
               </AlertDialogCancel>
               {status.releaseUrl ? (
-                <AlertDialogAction onClick={() => void handleOpenPortableDownload()}>
+                <AlertDialogAction onClick={() => void handleOpenExternalDownload()}>
                   {t("goToDownload")}
                 </AlertDialogAction>
               ) : null}

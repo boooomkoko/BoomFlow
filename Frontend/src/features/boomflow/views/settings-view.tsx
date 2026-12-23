@@ -27,6 +27,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -52,7 +53,10 @@ import { CommunityDialog } from "@/features/boomflow/components/community-dialog
 import { OtaChangelogCard } from "@/features/boomflow/components/ota-changelog-card";
 import { SupportAuthorDialog } from "@/features/boomflow/components/support-author-dialog";
 import { useAppStore } from "@/features/boomflow/store";
-import { useResourceUpdateStore } from "@/features/boomflow/stores/resource-update-store";
+import {
+  isAntivirusBlockedUpdateError,
+  useResourceUpdateStore,
+} from "@/features/boomflow/stores/resource-update-store";
 import { resolveError } from "@/features/boomflow/utils";
 
 function formatBytes(bytes: number | undefined): string {
@@ -128,7 +132,8 @@ export function SettingsView() {
   } = useAppStore.getState();
   const installations = cadenceEnv?.installations ?? [];
 
-  const { t, i18n } = useTranslation(["settings", "common"]);
+  const { t, i18n } = useTranslation(["settings", "common", "ota"]);
+  const antivirusBlocked = isAntivirusBlockedUpdateError(resourceUpdateStatus);
 
   const actionDisabled = busy || bridgeSetupBusy || !bridgeAvailable;
   const {
@@ -517,14 +522,38 @@ export function SettingsView() {
                     {resolveResourceUpdatePhaseLabel(resourceUpdateStatus, t)}
                     {resourceUpdateStatus?.devMode ? ` · ${t("devBuild")}` : ""}
                     {resourceUpdateStatus?.portableMode ? ` · ${t("portableBuild")}` : ""}
-                    {resourceUpdateStatus?.message ? ` · ${resourceUpdateStatus.message}` : ""}
+                    {antivirusBlocked
+                      ? ` · ${t("ota:antivirusBlockedTitle")}`
+                      : resourceUpdateStatus?.message
+                        ? ` · ${resourceUpdateStatus.message}`
+                        : ""}
                   </FieldDescription>
                   {resourceUpdateStatus?.portableMode ? (
                     <FieldDescription className="text-xs">
                       {t("portableUpdateHint")}
                     </FieldDescription>
                   ) : null}
-                  {resourceUpdateStatus?.lastError ? (
+                  {antivirusBlocked ? (
+                    <Alert variant="destructive">
+                      <IconPlaceholder
+                        lucide="AlertTriangle"
+                        hugeicons="Alert02Icon"
+                        remixicon="RiAlertLine"
+                      />
+                      <AlertTitle>{t("ota:antivirusBlockedTitle")}</AlertTitle>
+                      <AlertDescription className="space-y-1.5">
+                        <p>{t("ota:antivirusBlockedInlineDesc")}</p>
+                        <p>{t("ota:antivirusBlockedStepAllow")}</p>
+                        {resourceUpdateStatus?.lastError ? (
+                          <p className="break-words font-mono text-[11px] opacity-80">
+                            {t("ota:antivirusBlockedRawError", {
+                              detail: resourceUpdateStatus.lastError,
+                            })}
+                          </p>
+                        ) : null}
+                      </AlertDescription>
+                    </Alert>
+                  ) : resourceUpdateStatus?.lastError ? (
                     <FieldDescription className="text-xs text-destructive">
                       {resourceUpdateStatus.lastError}
                     </FieldDescription>

@@ -26,6 +26,8 @@ export default function App() {
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const [startupBridgeModalActive, setStartupBridgeModalActive] = useState(bridgeAvailable);
   const resourceUpdateStatus = useResourceUpdateStore((s) => s.resourceUpdateStatus);
+  const antivirusErrorSeq = useResourceUpdateStore((s) => s.antivirusErrorSeq);
+  const downloadResourceUpdate = useResourceUpdateStore((s) => s.downloadResourceUpdate);
   const applyResourceUpdate = useResourceUpdateStore((s) => s.applyResourceUpdate);
 
   const {
@@ -161,7 +163,9 @@ export default function App() {
 
       <OtaUpdateDialog
         status={resourceUpdateStatus}
+        antivirusErrorSeq={antivirusErrorSeq}
         onApplyUpdate={() => void applyResourceUpdate()}
+        onRetryDownload={() => void downloadResourceUpdate()}
         deferred={startupBridgeModalActive}
       />
       <StartupBridgeSetupDialog

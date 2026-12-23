@@ -15,5 +15,16 @@
   "noChangelogSummary": "No release summary available. View the full notes on GitHub.",
   "moreChangesOnGithub": "View the full release notes on GitHub for more details.",
   "viewFullChangelogOnGithub": "View Full Changelog on GitHub",
-  "openChangelogFailed": "Failed to open the GitHub changelog link."
+  "openChangelogFailed": "Failed to open the GitHub changelog link.",
+  "antivirusBlockedTitle": "Update Blocked by Antivirus",
+  "antivirusBlockedDesc": "The update file for BoomFlow {{version}} was blocked or quarantined by Windows Defender or antivirus software. New unsigned releases can occasionally trigger false positives.",
+  "antivirusBlockedDescGeneric": "The update file was blocked or quarantined by Windows Defender or antivirus software. New unsigned releases can occasionally trigger false positives.",
+  "antivirusBlockedInlineDesc": "The update file was blocked or quarantined by Windows Defender or antivirus software (os error 225/226). New unsigned releases can occasionally trigger false positives.",
+  "antivirusBlockedGuideTitle": "How to resolve",
+  "antivirusBlockedStepAllow": "Open Windows Security → Virus & threat protection → Protection history (or your antivirus quarantine), allow/restore the blocked update file, then retry downloading.",
+  "antivirusBlockedStepManual": "Or download the latest installer or portable package manually from the release page to upgrade.",
+  "antivirusBlockedRawError": "System detail: {{detail}}",
+  "manualDownloadOnGithub": "Download Manually on GitHub",
+  "retryDownload": "Retry Download",
+  "acknowledge": "Got It"
 }

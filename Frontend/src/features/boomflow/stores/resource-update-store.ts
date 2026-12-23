@@ -8,11 +8,49 @@ import { resolveError } from "@/features/boomflow/utils";
 interface ResourceUpdateState {
   resourceUpdateStatus: ResourceUpdateStatus | null;
   resourceUpdateBusy: boolean;
+  antivirusErrorSeq: number;
   setResourceUpdateStatus: (status: ResourceUpdateStatus | null) => void;
   loadResourceUpdateStatus: () => Promise<void>;
   checkForResourceUpdates: () => Promise<void>;
   downloadResourceUpdate: () => Promise<void>;
   applyResourceUpdate: () => Promise<void>;
+}
+
+export function isAntivirusBlockedUpdateError(
+  status: ResourceUpdateStatus | null | undefined
+): boolean {
+  if (!status || status.phase !== "error") {
+    return false;
+  }
+  if (status.reason === "antivirus-blocked") {
+    return true;
+  }
+  const detail = String(status.lastError || "");
+  if (!detail) {
+    return false;
+  }
+  const lower = detail.toLowerCase();
+  return (
+    lower.includes("os error 225") ||
+    lower.includes("os error 226") ||
+    lower.includes("contains a virus") ||
+    lower.includes("potentially unwanted software") ||
+    detail.includes("包含病毒") ||
+    detail.includes("潜在的垃圾软件")
+  );
+}
+
+function applyStatusUpdate(
+  prev: ResourceUpdateState,
+  nextStatus: ResourceUpdateStatus | null
+): Partial<ResourceUpdateState> {
+  const wasBlocked = isAntivirusBlockedUpdateError(prev.resourceUpdateStatus);
+  const nowBlocked = isAntivirusBlockedUpdateError(nextStatus);
+  return {
+    resourceUpdateStatus: nextStatus,
+    antivirusErrorSeq:
+      !wasBlocked && nowBlocked ? prev.antivirusErrorSeq + 1 : prev.antivirusErrorSeq,
+  };
 }
 
 function logResourceUpdateError(error: ResolvedError): void {
@@ -22,7 +60,11 @@ function logResourceUpdateError(error: ResolvedError): void {
 }
 
 async function runResourceUpdateAction(
-  set: (state: Partial<ResourceUpdateState>) => void,
+  set: (
+    partial:
+      | Partial<ResourceUpdateState>
+      | ((state: ResourceUpdateState) => Partial<ResourceUpdateState>)
+  ) => void,
   fallbackCode: string,
   action: () => Promise<ResourceUpdateStatus>
 ): Promise<void> {
@@ -34,7 +76,7 @@ async function runResourceUpdateAction(
   set({ resourceUpdateBusy: true });
   try {
     const status = await action();
-    set({ resourceUpdateStatus: status });
+    set((prev) => applyStatusUpdate(prev, status));
   } catch (error) {
     logResourceUpdateError(resolveError(error, fallbackCode));
   } finally {
@@ -45,8 +87,9 @@ async function runResourceUpdateAction(
 export const useResourceUpdateStore = create<ResourceUpdateState>((set) => ({
   resourceUpdateStatus: null,
   resourceUpdateBusy: false,
+  antivirusErrorSeq: 0,
 
-  setResourceUpdateStatus: (status) => set({ resourceUpdateStatus: status }),
+  setResourceUpdateStatus: (status) => set((prev) => applyStatusUpdate(prev, status)),
 
   loadResourceUpdateStatus: async () => {
     const { bridgeAvailable } = useAppStore.getState();
@@ -55,7 +98,7 @@ export const useResourceUpdateStore = create<ResourceUpdateState>((set) => ({
     }
     try {
       const status = await boomflowApi.getResourceUpdateStatus();
-      set({ resourceUpdateStatus: status });
+      set((prev) => applyStatusUpdate(prev, status));
     } catch (error) {
       logResourceUpdateError(resolveError(error, "RESOURCE_UPDATE_STATUS_ERROR"));
     }
