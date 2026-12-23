@@ -58,20 +58,34 @@ function SwitchRow({
   id,
   label,
   checked,
+  disabled = false,
+  title,
   onChange
 }: {
   id: string;
   label: string;
   checked: boolean;
+  disabled?: boolean;
+  title?: string;
   onChange: (checked: boolean) => void;
 }) {
   return (
     <label
       htmlFor={id}
-      className="flex cursor-pointer items-center justify-between gap-3 py-1 text-xs text-foreground select-none"
+      title={title}
+      className={cn(
+        "flex cursor-pointer items-center justify-between gap-3 py-1 text-xs text-foreground select-none",
+        disabled && "cursor-not-allowed opacity-60"
+      )}
     >
       <span className="leading-snug">{label}</span>
-      <Switch id={id} size="sm" checked={checked} onCheckedChange={onChange} />
+      <Switch
+        id={id}
+        size="sm"
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onChange}
+      />
     </label>
   );
 }
@@ -302,6 +316,17 @@ export function PdfCustomizeDialog({
                     </div>
                   )}
                 </div>
+
+                <Separator className="bg-border/60" />
+
+                <SwitchRow
+                  id="qe-pdf-pkg-silk"
+                  label={t("pdfCustom.includePackageSilkscreen")}
+                  checked={opts.includePackageSilkscreen}
+                  disabled={opts.useCustomSheets}
+                  title={opts.useCustomSheets ? t("pdfCustom.pkgSilkCustomSheetsHint") : undefined}
+                  onChange={(v) => patchPdf({ includePackageSilkscreen: v })}
+                />
 
                 <Separator className="bg-border/60" />
 

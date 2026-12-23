@@ -52,17 +52,18 @@
     "unsavedWarn": "设计尚未保存",
     "blindBuriedWarn": "含 {{count}} 个盲埋孔",
     "quickFixShapes": "已勾选导出前刷新铜皮",
-    "openDesignQa": "运行 Design QA 全面体检"
+    "openDesignQa": "运行 Design QA 全面体检",
+    "openAutoRefdes": "快速自动摆放位号"
   },
   "presets": {
     "title": "场景与板厂预设",
     "allegro_native": {
       "label": "Allegro 原生",
-      "desc": "保留 .art / .drl 原生命名 + 5:5 全套输出"
+      "desc": "保留 .art / .drl 原生命名 + 自动匹配精度 + 全套输出"
     },
     "jlcpcb_pcb": {
       "label": "嘉立创打板",
-      "desc": "Gerber + 钻孔 + Protel 命名 + ZIP"
+      "desc": "Gerber + 钻孔 + 标准板厂后缀 + ZIP"
     },
     "jlcpcb_smt": {
       "label": "嘉立创 + SMT",
@@ -73,13 +74,14 @@
       "desc": "华秋规范命名 + 自动匹配精度 + ZIP + 制造说明"
     },
     "protel_std": {
-      "label": "通用 Protel",
-      "desc": "英制 2:5 + .GTL/.GBL 标准后缀 + ZIP"
+      "label": "通用板厂",
+      "desc": "自动匹配板卡精度 + .GTL/.GBL 标准后缀 + ZIP"
     }
   },
   "exportSteps": {
     "title": "导出内容",
     "selectAll": "全选",
+    "deselectAll": "取消全选",
     "fabOnly": "仅打板",
     "drill": "钻孔图例表",
     "drillDesc": "自动更新钻孔符号并放置钻孔表",
@@ -90,7 +92,10 @@
     "asm": "装配图光绘",
     "asmDesc": "导出 ADT / ADB 装配参考层",
     "smt": "SMT 贴片包",
-    "smtDesc": "钢网 + 嘉立创/通用标准 CPL & BOM CSV",
+    "smtDesc": "钢网 + 坐标与 BOM（跟随场景预设，支持原生或嘉立创格式）",
+    "smtDescNative": "钢网 + Allegro 原生坐标 (place.txt) & BOM",
+    "smtDescJlcpcb": "钢网 + 嘉立创标准 CPL & BOM CSV",
+    "smtDescBoth": "钢网 + Allegro 原生文件 + 嘉立创 CPL/BOM CSV",
     "pdf": "双面装配 PDF",
     "pdfDesc": "支持正面/背面/双面高清焊盘填充 PDF",
     "dxf": "结构 DXF",
@@ -171,17 +176,15 @@
     "resetDefault": "默认",
     "revision": "版本号（可选）",
     "revisionPlaceholder": "如 V1.2 / RevA",
-    "fabNaming": "板厂命名规范",
+    "fabNaming": "光绘文件命名规范",
     "fabPresets": {
+      "allegro_raw": "Allegro 原生带序号 (01_TOP.art / .drl)",
+      "allegro_clean": "Allegro 无序号 (TOP.art / SILK_TOP.art)",
+      "allegro_short": "Allegro 简写 (TOP.art / SST.art / SMT.art / PMT.art)",
       "jlcpcb": "嘉立创 JLCPCB (.GTL/.GBL/.G2L/.GKO/.DRL)",
       "hqpcb": "华秋 HQPCB (.GTL/.GBL/.G2L/.GKO/.DRL)",
-      "protel": "通用 Protel (.GTL/.GBL/.G2L/.GKO/.DRL)",
-      "altium_gp": "Altium 内电层规范 (.G1/.GP1/.GM1/.TXT)",
-      "gerber_gbr": "统一 .gbr 命名 ({board}_{seq}_{layer}.gbr)",
-      "kicad_gbr": "KiCad / X2 风格 (-F_Cu/-In1_Cu/-Edge_Cuts.gbr)",
-      "allegro_clean": "Allegro 无序号命名 (TOP.art / SILK_TOP.art)",
-      "allegro_raw": "Allegro 原生命名 (01_TOP.art / .drl)",
-      "custom": "自定义命名模板（按公司规范自由配置）"
+      "protel": "通用板厂 (.GTL/.GBL/.G2L/.GKO/.DRL)",
+      "custom": "自定义命名模板（按公司 .art 规范自由配置）"
     },
     "useTimestampFolder": "按版本号与时间戳建立子目录",
     "createGerberZip": "自动打包板厂直传 Gerber ZIP",
@@ -237,6 +240,18 @@
     },
     "dxfIncludeCutout": "DXF 包含挖槽/镂空 (CUTOUT)",
     "dxfIncludePlaceBound": "DXF 包含器件实体轮廓 (PLACE_BOUND)",
+    "smtFormat": "SMT 贴片包格式（自动跟随上方场景预设）",
+    "smtFormats": {
+      "native": "Allegro 原生格式 (place.txt / bom.html / bom_raw.csv)",
+      "jlcpcb": "嘉立创标准格式 (CPL_JLCPCB / BOM_JLCPCB / PickAndPlace CSV)",
+      "both": "全部输出（Allegro 原生 + 嘉立创 CSV）"
+    },
+    "smtFormatBadges": {
+      "native": "原生",
+      "jlcpcb": "JLC",
+      "both": "全部"
+    },
+    "smtNativeHint": "原生模式直接调用 Allegro plctxt / report 输出坐标文本与汇总 BOM，严格遵循当前板卡原生单位与器件属性，不额外生成嘉立创 CSV。",
     "smtExcludeDnp": "SMT BOM / 坐标自动剔除 DNP 不贴器件",
     "smtUnit": "SMT 坐标单位"
   },
@@ -276,38 +291,38 @@
     "asmDesc": "选择装配图 (ADT/ADB) 的图层来源，或直接自定义 ADT/ADB 胶片包含的 Allegro 子类。",
     "asmCustomLayers": "直接自定义装配胶片图层：",
     "smtTitle": "SMT 贴片包设置",
-    "smtDesc": "配置坐标输出单位、DNP 不贴器件剔除与钢网辅助层。",
+    "smtDesc": "切换 Allegro 原生格式或嘉立创标准 CSV，并配置坐标单位、DNP 剔除与钢网辅助层。",
     "tipDrill": "钻孔格式、零省略与 PTH/NPTH 分离设置",
     "tipSetGerber": "板框、线宽、丝印/过孔阻焊规则与胶片单层微调",
     "tipGerber": "光绘/钻孔命名模板、单位精度、保留原 .art 与 DBDoctor",
     "tipAsm": "装配图图层来源与 ADT/ADB 选层",
-    "tipSmt": "SMT 坐标单位与 DNP 剔除设置",
+    "tipSmt": "SMT 导出格式（原生 / 嘉立创）、坐标单位与 DNP 剔除设置",
     "tipPdf": "PDF 导出选层、底层水平镜像、黑白与合并多页设置",
     "tipDxf": "DXF 导出模式、单位版本与顶/底/公共层自定义",
     "tipFabDrawing": "配置制板工艺图模块、工艺参数或在 PCB 中立即预览"
   },
   "profiles": {
-    "title": "我的公司 / 自定义模板",
-    "saveAs": "保存为模板",
-    "updateActive": "更新当前模板",
-    "updateActiveTip": "用当前全部参数覆盖模板「{{name}}」",
+    "title": "自定义预设",
+    "saveAs": "保存为预设",
+    "updateActive": "更新当前预设",
+    "updateActiveTip": "用当前全部参数覆盖预设「{{name}}」",
     "import": "导入 JSON",
-    "exportTip": "导出为 JSON 模板文件（可分享给同事）",
-    "emptyHint": "可将当前命名规则、光绘/钻孔精度、DXF/PDF 选层及镜像配置存为公司模板，支持一键切换与 JSON 团队共享。",
-    "saveDialogTitle": "保存公司 / 个人导出模板",
+    "exportTip": "导出为 JSON 预设文件（可分享给同事）",
+    "emptyHint": "可将当前命名规则、光绘/钻孔精度、DXF/PDF 选层及镜像配置存为自定义预设，支持一键切换与 JSON 团队共享。",
+    "saveDialogTitle": "保存自定义预设",
     "saveDialogDesc": "完整保存当前光绘格式、命名规则、PDF 选层/镜像、DXF 选层及工艺图参数。",
-    "nameLabel": "模板名称",
-    "namePlaceholder": "如：常用打板规范 / 个人默认模板",
+    "nameLabel": "预设名称",
+    "namePlaceholder": "如：常用打板规范 / 个人默认预设",
     "descLabel": "备注说明（可选）",
-    "descPlaceholder": "如：公制 3:5 + .gbr 命名 + PDF 底层镜像",
-    "saveBtn": "保存模板",
-    "toastApplied": "已切换到自定义模板「{{name}}」",
-    "toastSaved": "已保存模板「{{name}}」",
-    "toastUpdated": "已更新模板「{{name}}」",
-    "toastDeleted": "已删除自定义模板",
-    "toastExported": "已导出模板「{{name}}」为 JSON 文件",
-    "toastImported": "已导入并应用模板「{{name}}」",
-    "toastImportInvalid": "JSON 模板文件格式无效，请检查后重试。"
+    "descPlaceholder": "如：公制 3:5 + 公司 .art 命名 + PDF 底层镜像",
+    "saveBtn": "保存预设",
+    "toastApplied": "已切换到自定义预设「{{name}}」",
+    "toastSaved": "已保存自定义预设「{{name}}」",
+    "toastUpdated": "已更新自定义预设「{{name}}」",
+    "toastDeleted": "已删除自定义预设",
+    "toastExported": "已导出预设「{{name}}」为 JSON 文件",
+    "toastImported": "已导入并应用预设「{{name}}」",
+    "toastImportInvalid": "JSON 预设文件格式无效，请检查后重试。"
   },
   "layerPicker": {
     "selectedCount": "已选 {{count}} 层",
@@ -398,6 +413,8 @@
     "orientLandscape": "横向 (Landscape)",
     "orientPortrait": "纵向 (Portrait)",
     "mergeSingle": "合并所有页面为单个多页 PDF（自动带书签且保留单页镜像）",
+    "includePackageSilkscreen": "PDF 叠加器件丝印框 (PACKAGE GEOMETRY/SILKSCREEN_TOP & BOTTOM)",
+    "pkgSilkCustomSheetsHint": "已启用自定义 PDF 页面模式，请在下方各页面选层中单独调整丝印框图层。",
     "blackAndWhite": "黑白高对比输出 (pdf_out -B，适合产线激光打印)",
     "filledPads": "焊盘实心填充 (pdf_out -p)",
     "filledShapes": "铜皮与图形实心填充（关闭传 -U 空心显示）",

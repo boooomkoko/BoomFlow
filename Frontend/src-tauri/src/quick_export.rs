@@ -329,9 +329,9 @@ pub struct QuickExportFabDrawingOptions {
     pub include_title_block: bool,
     #[serde(default = "default_true")]
     pub include_sheet_frame: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub include_film_block: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub include_tooling_corners: bool,
     #[serde(default = "default_ipc_class")]
     #[cfg_attr(feature = "ts-export", ts(type = "\"class2\" | \"class3\""))]
@@ -368,8 +368,8 @@ impl Default for QuickExportFabDrawingOptions {
             include_dimensions: true,
             include_title_block: true,
             include_sheet_frame: true,
-            include_film_block: false,
-            include_tooling_corners: false,
+            include_film_block: true,
+            include_tooling_corners: true,
             ipc_class: default_ipc_class(),
             surface_finish: default_surface_finish(),
             soldermask_color: default_sm_color(),
@@ -583,8 +583,10 @@ impl Default for QuickExportPdfSheet {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct QuickExportPdfOptions {
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub mirror_bottom: bool,
+    #[serde(default = "default_true")]
+    pub include_package_silkscreen: bool,
     #[serde(default)]
     pub black_and_white: bool,
     #[serde(default = "default_true")]
@@ -595,7 +597,7 @@ pub struct QuickExportPdfOptions {
     pub include_outlines: bool,
     #[serde(default)]
     pub hide_header_footer: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub merge_into_single_pdf: bool,
     #[serde(default = "default_pdf_orientation")]
     #[cfg_attr(feature = "ts-export", ts(type = "\"auto\" | \"landscape\" | \"portrait\""))]
@@ -609,13 +611,14 @@ pub struct QuickExportPdfOptions {
 impl Default for QuickExportPdfOptions {
     fn default() -> Self {
         Self {
-            mirror_bottom: false,
+            mirror_bottom: true,
+            include_package_silkscreen: true,
             black_and_white: false,
             filled_pads: true,
             filled_shapes: true,
             include_outlines: true,
             hide_header_footer: false,
-            merge_into_single_pdf: false,
+            merge_into_single_pdf: true,
             orientation: default_pdf_orientation(),
             use_custom_sheets: false,
             sheets: Vec::new(),
@@ -643,7 +646,7 @@ pub struct QuickExportDxfOptions {
     pub include_drill_holes: bool,
     #[serde(default = "default_true")]
     pub fill_shapes: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub fill_pads: bool,
     #[serde(default)]
     pub use_custom_layers: bool,
@@ -663,7 +666,7 @@ impl Default for QuickExportDxfOptions {
             revision: default_dxf_revision(),
             include_drill_holes: true,
             fill_shapes: true,
-            fill_pads: false,
+            fill_pads: true,
             use_custom_layers: false,
             common_layers: Vec::new(),
             top_layers: Vec::new(),
@@ -751,6 +754,9 @@ pub struct QuickExportRunPayload {
     pub dxf_include_place_bound: bool,
     #[serde(default)]
     pub dxf_options: QuickExportDxfOptions,
+    #[serde(default = "default_smt_format")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"native\" | \"jlcpcb\" | \"both\""))]
+    pub smt_format: String,
     #[serde(default = "default_true")]
     pub smt_exclude_dnp: bool,
     #[serde(default = "default_smt_unit")]
@@ -759,7 +765,7 @@ pub struct QuickExportRunPayload {
     #[serde(default = "default_fab_preset")]
     #[cfg_attr(
         feature = "ts-export",
-        ts(type = "\"jlcpcb\" | \"hqpcb\" | \"protel\" | \"altium_gp\" | \"gerber_gbr\" | \"kicad_gbr\" | \"allegro_raw\" | \"allegro_clean\" | \"custom\"")
+        ts(type = "\"allegro_raw\" | \"allegro_clean\" | \"allegro_short\" | \"jlcpcb\" | \"hqpcb\" | \"protel\" | \"custom\"")
     )]
     pub fab_preset: String,
     #[serde(default)]
@@ -979,6 +985,9 @@ fn default_assembly_source() -> String {
 }
 fn default_pdf_mode() -> String {
     "both".to_string()
+}
+fn default_smt_format() -> String {
+    "jlcpcb".to_string()
 }
 fn default_smt_unit() -> String {
     "mm".to_string()
@@ -1950,8 +1959,9 @@ fn run_pipeline(
         }
     }
 
-    // 8. SMT Paste + Placement + BOM + Standardized JLCPCB/Generic CSVs
+    // 8. SMT Paste + Placement + BOM (Allegro Native / JLCPCB Standard / Both)
     if steps.smt {
+        let smt_format = normalize_smt_format(&payload.smt_format);
         let st = tracker.start_step("smt", "Exporting SMT paste, placement & BOM...");
         let _ = fs::create_dir_all(&smt_dir);
         env_guard.set_ads_sdart(&smt_dir);
@@ -1966,14 +1976,18 @@ fn run_pipeline(
                 json!(dec_places),
                 Value::String(zero_suppression.to_string()),
                 json!(suppress_equal),
+                Value::String(smt_format.to_string()),
             ],
             180_000,
         ) {
             Ok(val) => {
                 let log_dir = val.get("logDir").and_then(Value::as_str).unwrap_or("");
                 let mut log_diags = Vec::new();
-                for lf in ["photoplot.log", "plctxt.log", "report.log"] {
-                    log_diags.extend(parse_allegro_log_file(log_dir, lf));
+                log_diags.extend(parse_allegro_log_file(log_dir, "photoplot.log"));
+                if smt_format != "jlcpcb" {
+                    for lf in ["plctxt.log", "report.log"] {
+                        log_diags.extend(parse_allegro_log_file(log_dir, lf));
+                    }
                 }
                 let mut warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
@@ -1981,7 +1995,7 @@ fn run_pipeline(
 
                 let comp_json_path = smt_dir.join("_boomflow_components.json");
                 let mut csv_note = String::new();
-                if comp_json_path.is_file() {
+                if smt_format != "native" && comp_json_path.is_file() {
                     match generate_smt_csv_files(
                         &comp_json_path,
                         &smt_dir,
@@ -1990,7 +2004,11 @@ fn run_pipeline(
                         &payload.smt_unit,
                     ) {
                         Ok((part_cnt, bom_rows)) => {
-                            csv_note = format!("{part_cnt} parts, {bom_rows} BOM groups");
+                            csv_note = if smt_format == "both" {
+                                format!("Native + JLCPCB: {part_cnt} parts, {bom_rows} BOM groups")
+                            } else {
+                                format!("JLCPCB: {part_cnt} parts, {bom_rows} BOM groups")
+                            };
                         }
                         Err(e) => {
                             warns += 1;
@@ -2003,22 +2021,20 @@ fn run_pipeline(
                             );
                         }
                     }
+                }
+                if comp_json_path.is_file() {
                     let _ = fs::remove_file(&comp_json_path);
                 }
 
                 let status = step_status_from_counts(warns, errs);
-                tracker.finish_step(
-                    "smt",
-                    st,
-                    status,
-                    if csv_note.is_empty() {
-                        "SMT files exported".to_string()
-                    } else {
-                        csv_note
-                    },
-                    warns,
-                    errs,
-                );
+                let step_msg = if !csv_note.is_empty() {
+                    csv_note
+                } else if smt_format == "native" {
+                    "Allegro native SMT exported (place.txt & BOM)".to_string()
+                } else {
+                    "SMT files exported".to_string()
+                };
+                tracker.finish_step("smt", st, status, step_msg, warns, errs);
             }
             Err(err) => {
                 tracker.push_diag("smt", "warning", "smt", err.message.clone(), None);
@@ -2037,6 +2053,8 @@ fn run_pipeline(
             &payload.pdf_options,
             &payload.assembly_source,
             outline_class,
+            &payload.film_mode,
+            &payload.film_layer_overrides,
             &context,
             steps.set_gerber,
         );
@@ -2940,15 +2958,50 @@ fn default_assembly_side_layers(
     layers
 }
 
-fn write_pdf_jobs_spec(
+fn resolve_pdf_base_assembly_layers(
+    side: &str,
+    film_name: &str,
+    film_mode: &str,
+    film_overrides: &[QuickExportFilmLayerOverride],
+    assembly_source: &str,
+    outline_class: &str,
+    context: &QuickExportContext,
+) -> Vec<String> {
+    if let Some(ovr) = film_overrides
+        .iter()
+        .find(|o| o.film_name.eq_ignore_ascii_case(film_name) && !o.layers.is_empty())
+    {
+        return dedup_layers(
+            ovr.layers
+                .iter()
+                .map(|l| expand_outline_placeholder(l, outline_class))
+                .collect(),
+        );
+    }
+    if film_mode.eq_ignore_ascii_case("keep_existing") {
+        if let Some(film) = context
+            .existing_films
+            .iter()
+            .find(|f| f.name.eq_ignore_ascii_case(film_name) && !f.layers.is_empty())
+        {
+            return dedup_layers(film.layers.clone());
+        }
+    }
+    default_assembly_side_layers(side, assembly_source, outline_class, context)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_pdf_job_lines(
     pcbname: &str,
     pdf_mode: &str,
     opts: &QuickExportPdfOptions,
     assembly_source: &str,
     outline_class: &str,
+    film_mode: &str,
+    film_overrides: &[QuickExportFilmLayerOverride],
     context: &QuickExportContext,
     set_gerber_enabled: bool,
-) -> Option<PathBuf> {
+) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let has_film = |suffix: &str| -> bool {
         set_gerber_enabled
@@ -2997,11 +3050,34 @@ fn write_pdf_jobs_spec(
         let include_all = mode == "all_films";
 
         if include_top {
-            if has_film("ADT") {
+            if opts.include_package_silkscreen {
+                let mut layers = resolve_pdf_base_assembly_layers(
+                    "TOP",
+                    "ADT",
+                    film_mode,
+                    film_overrides,
+                    assembly_source,
+                    outline_class,
+                    context,
+                );
+                layers.push("PACKAGE GEOMETRY/SILKSCREEN_TOP".to_string());
+                let layers = dedup_layers(layers);
+                lines.push(format!(
+                    "{pcbname}_ASM_TOP\tLAYERS\t{}\t0",
+                    layers.join("|")
+                ));
+            } else if has_film("ADT") {
                 lines.push(format!("{pcbname}_ASM_TOP\tFILM\tADT\t0"));
             } else {
-                let layers =
-                    default_assembly_side_layers("TOP", assembly_source, outline_class, context);
+                let layers = resolve_pdf_base_assembly_layers(
+                    "TOP",
+                    "ADT",
+                    film_mode,
+                    film_overrides,
+                    assembly_source,
+                    outline_class,
+                    context,
+                );
                 lines.push(format!(
                     "{pcbname}_ASM_TOP\tLAYERS\t{}\t0",
                     layers.join("|")
@@ -3009,11 +3085,34 @@ fn write_pdf_jobs_spec(
             }
         }
         if include_bot {
-            if has_film("ADB") {
+            if opts.include_package_silkscreen {
+                let mut layers = resolve_pdf_base_assembly_layers(
+                    "BOTTOM",
+                    "ADB",
+                    film_mode,
+                    film_overrides,
+                    assembly_source,
+                    outline_class,
+                    context,
+                );
+                layers.push("PACKAGE GEOMETRY/SILKSCREEN_BOTTOM".to_string());
+                let layers = dedup_layers(layers);
+                lines.push(format!(
+                    "{pcbname}_ASM_BOTTOM\tLAYERS\t{}\t{mir_bot}",
+                    layers.join("|")
+                ));
+            } else if has_film("ADB") {
                 lines.push(format!("{pcbname}_ASM_BOTTOM\tFILM\tADB\t{mir_bot}"));
             } else {
-                let layers =
-                    default_assembly_side_layers("BOTTOM", assembly_source, outline_class, context);
+                let layers = resolve_pdf_base_assembly_layers(
+                    "BOTTOM",
+                    "ADB",
+                    film_mode,
+                    film_overrides,
+                    assembly_source,
+                    outline_class,
+                    context,
+                );
                 lines.push(format!(
                     "{pcbname}_ASM_BOTTOM\tLAYERS\t{}\t{mir_bot}",
                     layers.join("|")
@@ -3039,6 +3138,32 @@ fn write_pdf_jobs_spec(
         }
     }
 
+    lines
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_pdf_jobs_spec(
+    pcbname: &str,
+    pdf_mode: &str,
+    opts: &QuickExportPdfOptions,
+    assembly_source: &str,
+    outline_class: &str,
+    film_mode: &str,
+    film_overrides: &[QuickExportFilmLayerOverride],
+    context: &QuickExportContext,
+    set_gerber_enabled: bool,
+) -> Option<PathBuf> {
+    let lines = build_pdf_job_lines(
+        pcbname,
+        pdf_mode,
+        opts,
+        assembly_source,
+        outline_class,
+        film_mode,
+        film_overrides,
+        context,
+        set_gerber_enabled,
+    );
     if lines.is_empty() {
         None
     } else {
@@ -3185,60 +3310,6 @@ impl CanonicalCamRole {
 
 pub fn preset_naming_options(fab_preset: &str) -> QuickExportNamingOptions {
     match fab_preset {
-        "altium_gp" => QuickExportNamingOptions {
-            top_copper: "{board}.GTL".into(),
-            inner_signal: "{board}.G{signal}".into(),
-            inner_plane: "{board}.GP{plane}".into(),
-            bottom_copper: "{board}.GBL".into(),
-            outline: "{board}.GM1".into(),
-            drill_drawing: "{board}.GDD".into(),
-            silk_top: "{board}.GTO".into(),
-            silk_bottom: "{board}.GBO".into(),
-            soldermask_top: "{board}.GTS".into(),
-            soldermask_bottom: "{board}.GBS".into(),
-            pastemask_top: "{board}.GTP".into(),
-            pastemask_bottom: "{board}.GBP".into(),
-            nc_drill: "{drill}.TXT".into(),
-            nc_route: "{drill}.ROU".into(),
-            other_film: "{orig}".into(),
-            ..Default::default()
-        },
-        "gerber_gbr" => QuickExportNamingOptions {
-            top_copper: "{board}_{seq}_{layer}.gbr".into(),
-            inner_signal: "{board}_{seq}_{layer}.gbr".into(),
-            inner_plane: "{board}_{seq}_{layer}.gbr".into(),
-            bottom_copper: "{board}_{seq}_{layer}.gbr".into(),
-            outline: "{board}_{seq}_OUTLINE.gbr".into(),
-            drill_drawing: "{board}_{seq}_DRILL.gbr".into(),
-            silk_top: "{board}_{seq}_SILK_TOP.gbr".into(),
-            silk_bottom: "{board}_{seq}_SILK_BOTTOM.gbr".into(),
-            soldermask_top: "{board}_{seq}_SOLD_TOP.gbr".into(),
-            soldermask_bottom: "{board}_{seq}_SOLD_BOTTOM.gbr".into(),
-            pastemask_top: "{board}_{seq}_PAST_TOP.gbr".into(),
-            pastemask_bottom: "{board}_{seq}_PAST_BOTTOM.gbr".into(),
-            nc_drill: "{drill}.drl".into(),
-            nc_route: "{drill}.rou".into(),
-            other_film: "{board}_{layer}.gbr".into(),
-            ..Default::default()
-        },
-        "kicad_gbr" => QuickExportNamingOptions {
-            top_copper: "{board}-F_Cu.gbr".into(),
-            inner_signal: "{board}-In{inner}_Cu.gbr".into(),
-            inner_plane: "{board}-In{inner}_Cu.gbr".into(),
-            bottom_copper: "{board}-B_Cu.gbr".into(),
-            outline: "{board}-Edge_Cuts.gbr".into(),
-            drill_drawing: "{board}-Drill_Drawing.gbr".into(),
-            silk_top: "{board}-F_Silkscreen.gbr".into(),
-            silk_bottom: "{board}-B_Silkscreen.gbr".into(),
-            soldermask_top: "{board}-F_Mask.gbr".into(),
-            soldermask_bottom: "{board}-B_Mask.gbr".into(),
-            pastemask_top: "{board}-F_Paste.gbr".into(),
-            pastemask_bottom: "{board}-B_Paste.gbr".into(),
-            nc_drill: "{drill}.drl".into(),
-            nc_route: "{drill}.rou".into(),
-            other_film: "{board}-{layer}.gbr".into(),
-            ..Default::default()
-        },
         "allegro_clean" => QuickExportNamingOptions {
             top_copper: "{layer}.art".into(),
             inner_signal: "{layer}.art".into(),
@@ -3252,6 +3323,24 @@ pub fn preset_naming_options(fab_preset: &str) -> QuickExportNamingOptions {
             soldermask_bottom: "SOLD_BOTTOM.art".into(),
             pastemask_top: "PAST_TOP.art".into(),
             pastemask_bottom: "PAST_BOTTOM.art".into(),
+            nc_drill: "{drill}.drl".into(),
+            nc_route: "{drill}.rou".into(),
+            other_film: "{layer}.art".into(),
+            ..Default::default()
+        },
+        "allegro_short" => QuickExportNamingOptions {
+            top_copper: "{layer}.art".into(),
+            inner_signal: "{layer}.art".into(),
+            inner_plane: "{layer}.art".into(),
+            bottom_copper: "{layer}.art".into(),
+            outline: "OUTLINE.art".into(),
+            drill_drawing: "DRILL.art".into(),
+            silk_top: "SST.art".into(),
+            silk_bottom: "SSB.art".into(),
+            soldermask_top: "SMT.art".into(),
+            soldermask_bottom: "SMB.art".into(),
+            pastemask_top: "PMT.art".into(),
+            pastemask_bottom: "PMB.art".into(),
             nc_drill: "{drill}.drl".into(),
             nc_route: "{drill}.rou".into(),
             other_film: "{layer}.art".into(),
@@ -4008,8 +4097,16 @@ fn parse_allegro_log_file(log_dir: &str, file_name: &str) -> Vec<QuickExportDiag
 }
 
 // =============================================================================
-// SMT Standardized CPL & BOM CSV Generators (JLCPCB / HQPCB / Generic)
+// SMT Standardized CPL & BOM CSV Generators (Allegro Native / JLCPCB / Both)
 // =============================================================================
+
+fn normalize_smt_format(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "native" => "native",
+        "both" => "both",
+        _ => "jlcpcb",
+    }
+}
 
 fn generate_smt_csv_files(
     json_path: &Path,
@@ -4728,6 +4825,8 @@ fn verify_file_list(
                 || low.contains("_sold_bottom.art")
                 || low == "sold_top.art"
                 || low == "sold_bottom.art"
+                || low == "smt.art"
+                || low == "smb.art"
             {
                 has_soldermask = true;
             }
@@ -5237,6 +5336,11 @@ mod tests {
         assert!(!cpl_mil.contains("mil"));
         assert!(pnp_mil.contains("Mid X (mil),Mid Y (mil)"));
 
+        assert_eq!(normalize_smt_format("native"), "native");
+        assert_eq!(normalize_smt_format("JLCPCB"), "jlcpcb");
+        assert_eq!(normalize_smt_format("both"), "both");
+        assert_eq!(normalize_smt_format("unknown"), "jlcpcb");
+
         // Verify generate_smt_csv_files writes _CPL_JLCPCB.csv without UTF-8 BOM.
         let tmp = std::env::temp_dir().join(format!("bf_cpl_test_{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&tmp).unwrap();
@@ -5346,6 +5450,7 @@ mod tests {
             dxf_include_cutout: true,
             dxf_include_place_bound: false,
             dxf_options: QuickExportDxfOptions::default(),
+            smt_format: "jlcpcb".into(),
             smt_exclude_dnp: true,
             smt_unit: "mm".into(),
             fab_preset: "jlcpcb".into(),
@@ -5470,8 +5575,8 @@ SUMMARY:
         assert!(opts.include_fab_notes);
         assert!(opts.include_dimensions);
         assert!(opts.include_title_block);
-        assert!(!opts.include_film_block);
-        assert!(!opts.include_tooling_corners);
+        assert!(opts.include_film_block);
+        assert!(opts.include_tooling_corners);
         assert!(opts.any_module_enabled());
 
         let ctx = QuickExportContext {
@@ -5524,6 +5629,7 @@ SUMMARY:
             dxf_include_cutout: true,
             dxf_include_place_bound: false,
             dxf_options: QuickExportDxfOptions::default(),
+            smt_format: "jlcpcb".into(),
             smt_exclude_dnp: true,
             smt_unit: "mm".into(),
             fab_preset: "jlcpcb".into(),
@@ -5612,6 +5718,7 @@ SUMMARY:
             dxf_include_cutout: true,
             dxf_include_place_bound: false,
             dxf_options: QuickExportDxfOptions::default(),
+            smt_format: "jlcpcb".into(),
             smt_exclude_dnp: true,
             smt_unit: "mm".into(),
             fab_preset: "allegro_raw".into(),
@@ -5805,60 +5912,50 @@ SUMMARY:
             },
         ];
 
-        // Altium GP preset distinguishes inner signal (.G1) vs inner plane (.GP1/.GP2) & .GM1/.TXT
-        assert_eq!(
-            map_gerber_filename("02_GND02.art", "Main", "altium_gp", &layers).0,
-            "Main.GP1"
-        );
-        assert_eq!(
-            map_gerber_filename("03_SIG03.art", "Main", "altium_gp", &layers).0,
-            "Main.G1"
-        );
-        assert_eq!(
-            map_gerber_filename("04_PWR04.art", "Main", "altium_gp", &layers).0,
-            "Main.GP2"
-        );
-        assert_eq!(
-            map_gerber_filename("06_OUTLINE.art", "Main", "altium_gp", &layers).0,
-            "Main.GM1"
-        );
-        assert_eq!(
-            map_gerber_filename("Main-1-5.drl", "Main", "altium_gp", &layers).0,
-            "Main-1-5.TXT"
-        );
-
-        // KiCad & Allegro Clean presets
-        assert_eq!(
-            map_gerber_filename("01_TOP.art", "Main", "kicad_gbr", &layers).0,
-            "Main-F_Cu.gbr"
-        );
-        assert_eq!(
-            map_gerber_filename("02_GND02.art", "Main", "kicad_gbr", &layers).0,
-            "Main-In1_Cu.gbr"
-        );
+        // Allegro Clean & Allegro Short .art presets
         assert_eq!(
             map_gerber_filename("01_TOP.art", "Main", "allegro_clean", &layers).0,
             "TOP.art"
         );
+        assert_eq!(
+            map_gerber_filename("02_GND02.art", "Main", "allegro_clean", &layers).0,
+            "GND02.art"
+        );
+        assert_eq!(
+            map_gerber_filename("08_SILK_TOP.art", "Main", "allegro_clean", &layers).0,
+            "SILK_TOP.art"
+        );
+        assert_eq!(
+            map_gerber_filename("08_SILK_TOP.art", "Main", "allegro_short", &layers).0,
+            "SST.art"
+        );
+        assert_eq!(
+            map_gerber_filename("10_SOLD_TOP.art", "Main", "allegro_short", &layers).0,
+            "SMT.art"
+        );
+        assert_eq!(
+            map_gerber_filename("12_PAST_TOP.art", "Main", "allegro_short", &layers).0,
+            "PMT.art"
+        );
 
-        // Custom company naming + prefix override + revision + verifier role tracking
+        // Custom company .art naming + prefix override + revision + verifier role tracking
         let custom_opts = QuickExportNamingOptions {
-            board_prefix_override: "ACME_MB".into(),
+            board_prefix_override: "BOARD_MB".into(),
             append_revision_to_files: true,
             gerber_zip_template: "{board}_{rev}_CAM_PKG.zip".into(),
-            top_copper: "{board}_L{index}_{layer}.ger".into(),
-            inner_signal: "{board}_L{index}_{layer}.ger".into(),
-            inner_plane: "{board}_L{index}_{layer}.ger".into(),
-            bottom_copper: "{board}_L{index}_{layer}.ger".into(),
-            outline: "{board}_BOARD_OUTLINE.ger".into(),
-            soldermask_top: "{board}_SM_TOP.ger".into(),
-            nc_drill: "{drill}_DRILL.txt".into(),
+            top_copper: "{board}_L{index}_{layer}.art".into(),
+            inner_signal: "{board}_L{index}_S{signal}.art".into(),
+            inner_plane: "{board}_L{index}_P{plane}.art".into(),
+            bottom_copper: "{board}_L{index}_{layer}.art".into(),
+            outline: "{board}_BOARD_OUTLINE.art".into(),
+            soldermask_top: "{board}_SM_TOP.art".into(),
+            nc_drill: "{drill}_DRILL.drl".into(),
             ..Default::default()
         };
 
         assert_eq!(
             resolve_gerber_zip_name("Main", "V2", "custom", &custom_opts),
-            "ACME_MB_V2_CAM_PKG.zip"
+            "BOARD_MB_V2_CAM_PKG.zip"
         );
 
         let tmp = std::env::temp_dir().join(format!(
@@ -5868,6 +5965,8 @@ SUMMARY:
         let cam = tmp.join("Main_CAM");
         fs::create_dir_all(&cam).unwrap();
         fs::write(cam.join("01_TOP.art"), vec![b'A'; 128]).unwrap();
+        fs::write(cam.join("02_GND02.art"), vec![b'G'; 128]).unwrap();
+        fs::write(cam.join("03_SIG03.art"), vec![b'I'; 128]).unwrap();
         fs::write(cam.join("05_BOTTOM.art"), vec![b'B'; 128]).unwrap();
         fs::write(cam.join("06_OUTLINE.art"), vec![b'O'; 128]).unwrap();
         fs::write(cam.join("10_SOLD_TOP.art"), vec![b'S'; 128]).unwrap();
@@ -5883,10 +5982,12 @@ SUMMARY:
             false,
         )
         .unwrap();
-        assert!(mapped.iter().any(|(f, _)| f == "ACME_MB_V2_L1_TOP.ger"));
-        assert!(mapped.iter().any(|(f, _)| f == "ACME_MB_V2_L5_BOTTOM.ger"));
-        assert!(mapped.iter().any(|(f, _)| f == "ACME_MB_V2_BOARD_OUTLINE.ger"));
-        assert!(mapped.iter().any(|(f, _)| f == "ACME_MB_V2-1-5_DRILL.txt"));
+        assert!(mapped.iter().any(|(f, _)| f == "BOARD_MB_V2_L1_TOP.art"));
+        assert!(mapped.iter().any(|(f, _)| f == "BOARD_MB_V2_L2_P1.art"));
+        assert!(mapped.iter().any(|(f, _)| f == "BOARD_MB_V2_L3_S1.art"));
+        assert!(mapped.iter().any(|(f, _)| f == "BOARD_MB_V2_L5_BOTTOM.art"));
+        assert!(mapped.iter().any(|(f, _)| f == "BOARD_MB_V2_BOARD_OUTLINE.art"));
+        assert!(mapped.iter().any(|(f, _)| f == "BOARD_MB_V2-1-5_DRILL.drl"));
 
         let ctx = QuickExportContext {
             design_name: "Main".into(),
@@ -5911,15 +6012,91 @@ SUMMARY:
         );
         assert!(
             diags.is_empty(),
-            "Custom-named Gerber & TXT drill files must pass verifier with 0 false warnings, got: {diags:?}"
+            "Custom-named .art & drill files must pass verifier with 0 false warnings, got: {diags:?}"
         );
         assert!(items
             .iter()
-            .any(|i| i.name == "ACME_MB_V2-1-5_DRILL.txt" && i.category == "drill"));
+            .any(|i| i.name == "BOARD_MB_V2-1-5_DRILL.drl" && i.category == "drill"));
         assert!(items
             .iter()
-            .any(|i| i.name == "ACME_MB_V2_L1_TOP.ger" && i.category == "cam"));
+            .any(|i| i.name == "BOARD_MB_V2_L1_TOP.art" && i.category == "cam"));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_pdf_jobs_include_package_silkscreen_toggle() {
+        let mut ctx = QuickExportContext::default();
+        ctx.subclasses.has_assembly_top = true;
+        ctx.subclasses.has_assembly_bottom = true;
+        ctx.subclasses.has_ref_des_assembly_top = true;
+        ctx.subclasses.has_ref_des_assembly_bottom = true;
+
+        let default_opts = QuickExportPdfOptions::default();
+        assert!(default_opts.mirror_bottom);
+        assert!(default_opts.merge_into_single_pdf);
+        assert!(default_opts.include_package_silkscreen);
+
+        let lines_on = build_pdf_job_lines(
+            "Main",
+            "both",
+            &default_opts,
+            "assembly",
+            "OUTLINE",
+            "rebuild",
+            &[],
+            &ctx,
+            true,
+        );
+        assert_eq!(lines_on.len(), 2);
+        assert!(lines_on[0].starts_with("Main_ASM_TOP\tLAYERS\t"));
+        assert!(lines_on[0].contains("PACKAGE GEOMETRY/ASSEMBLY_TOP"));
+        assert!(lines_on[0].contains("PACKAGE GEOMETRY/SILKSCREEN_TOP"));
+        assert!(lines_on[0].ends_with("\t0"));
+        assert!(lines_on[1].starts_with("Main_ASM_BOTTOM\tLAYERS\t"));
+        assert!(lines_on[1].contains("PACKAGE GEOMETRY/ASSEMBLY_BOTTOM"));
+        assert!(lines_on[1].contains("PACKAGE GEOMETRY/SILKSCREEN_BOTTOM"));
+        assert!(lines_on[1].ends_with("\t1"));
+
+        let mut opts_off = default_opts.clone();
+        opts_off.include_package_silkscreen = false;
+        let lines_off = build_pdf_job_lines(
+            "Main",
+            "both",
+            &opts_off,
+            "assembly",
+            "OUTLINE",
+            "rebuild",
+            &[],
+            &ctx,
+            true,
+        );
+        assert_eq!(lines_off[0], "Main_ASM_TOP\tFILM\tADT\t0");
+        assert_eq!(lines_off[1], "Main_ASM_BOTTOM\tFILM\tADB\t1");
+
+        // Respect custom ADT override while still appending PACKAGE GEOMETRY/SILKSCREEN_TOP
+        let overrides = vec![QuickExportFilmLayerOverride {
+            film_name: "ADT".into(),
+            layers: vec![
+                "BOARD GEOMETRY/{OUTLINE}".into(),
+                "PIN/TOP".into(),
+                "REF DES/ASSEMBLY_TOP".into(),
+            ],
+        }];
+        let lines_ovr = build_pdf_job_lines(
+            "Main",
+            "top",
+            &default_opts,
+            "assembly",
+            "DESIGN_OUTLINE",
+            "rebuild",
+            &overrides,
+            &ctx,
+            true,
+        );
+        assert_eq!(
+            lines_ovr[0],
+            "Main_ASM_TOP\tLAYERS\tBOARD GEOMETRY/DESIGN_OUTLINE|PIN/TOP|REF DES/ASSEMBLY_TOP|PACKAGE GEOMETRY/SILKSCREEN_TOP\t0"
+        );
     }
 }

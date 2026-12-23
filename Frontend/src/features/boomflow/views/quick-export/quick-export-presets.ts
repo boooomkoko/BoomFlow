@@ -15,6 +15,7 @@ import type {
   QuickExportPdfOptions,
   QuickExportPdfSheet,
   QuickExportRunPayload,
+  QuickExportSmtFormat,
   QuickExportSmtUnit,
   QuickExportSteps
 } from "@/features/boomflow/types";
@@ -57,6 +58,7 @@ export interface QuickExportUiConfig {
   dxfIncludeCutout: boolean;
   dxfIncludePlaceBound: boolean;
   dxfOptions: QuickExportDxfOptions;
+  smtFormat: QuickExportSmtFormat;
   smtExcludeDnp: boolean;
   smtUnit: QuickExportSmtUnit;
   fabPreset: QuickExportFabPreset;
@@ -105,8 +107,8 @@ export const DEFAULT_FAB_DRAWING_OPTIONS: QuickExportFabDrawingOptions = {
   includeDimensions: true,
   includeTitleBlock: true,
   includeSheetFrame: true,
-  includeFilmBlock: false,
-  includeToolingCorners: false,
+  includeFilmBlock: true,
+  includeToolingCorners: true,
   ipcClass: "class2",
   surfaceFinish: "enig",
   soldermaskColor: "green",
@@ -149,52 +151,43 @@ export const DEFAULT_NAMING_OPTIONS: QuickExportNamingOptions = {
   otherFilm: "{orig}"
 };
 
+export const ALLEGRO_NUMBERED_ART_TEMPLATES: QuickExportNamingOptions = {
+  ...DEFAULT_NAMING_OPTIONS,
+  topCopper: "{seq}_{layer}.art",
+  innerSignal: "{seq}_{layer}.art",
+  innerPlane: "{seq}_{layer}.art",
+  bottomCopper: "{seq}_{layer}.art",
+  outline: "{seq}_OUTLINE.art",
+  drillDrawing: "{seq}_DRILL.art",
+  silkTop: "{seq}_SILK_TOP.art",
+  silkBottom: "{seq}_SILK_BOTTOM.art",
+  soldermaskTop: "{seq}_SOLD_TOP.art",
+  soldermaskBottom: "{seq}_SOLD_BOTTOM.art",
+  pastemaskTop: "{seq}_PAST_TOP.art",
+  pastemaskBottom: "{seq}_PAST_BOTTOM.art",
+  ncDrill: "{drill}.drl",
+  ncRoute: "{drill}.rou",
+  otherFilm: "{orig}"
+};
+
 export const NAMING_PRESET_TEMPLATES: Record<QuickExportFabPreset, QuickExportNamingOptions> = {
-  jlcpcb: { ...DEFAULT_NAMING_OPTIONS },
-  hqpcb: { ...DEFAULT_NAMING_OPTIONS },
-  protel: { ...DEFAULT_NAMING_OPTIONS },
-  altium_gp: {
+  allegro_raw: {
     ...DEFAULT_NAMING_OPTIONS,
-    innerSignal: "{board}.G{signal}",
-    innerPlane: "{board}.GP{plane}",
-    outline: "{board}.GM1",
-    ncDrill: "{drill}.TXT"
-  },
-  gerber_gbr: {
-    ...DEFAULT_NAMING_OPTIONS,
-    topCopper: "{board}_{seq}_{layer}.gbr",
-    innerSignal: "{board}_{seq}_{layer}.gbr",
-    innerPlane: "{board}_{seq}_{layer}.gbr",
-    bottomCopper: "{board}_{seq}_{layer}.gbr",
-    outline: "{board}_{seq}_OUTLINE.gbr",
-    drillDrawing: "{board}_{seq}_DRILL.gbr",
-    silkTop: "{board}_{seq}_SILK_TOP.gbr",
-    silkBottom: "{board}_{seq}_SILK_BOTTOM.gbr",
-    soldermaskTop: "{board}_{seq}_SOLD_TOP.gbr",
-    soldermaskBottom: "{board}_{seq}_SOLD_BOTTOM.gbr",
-    pastemaskTop: "{board}_{seq}_PAST_TOP.gbr",
-    pastemaskBottom: "{board}_{seq}_PAST_BOTTOM.gbr",
-    ncDrill: "{drill}.drl",
-    ncRoute: "{drill}.rou",
-    otherFilm: "{board}_{layer}.gbr"
-  },
-  kicad_gbr: {
-    ...DEFAULT_NAMING_OPTIONS,
-    topCopper: "{board}-F_Cu.gbr",
-    innerSignal: "{board}-In{inner}_Cu.gbr",
-    innerPlane: "{board}-In{inner}_Cu.gbr",
-    bottomCopper: "{board}-B_Cu.gbr",
-    outline: "{board}-Edge_Cuts.gbr",
-    drillDrawing: "{board}-Drill_Drawing.gbr",
-    silkTop: "{board}-F_Silkscreen.gbr",
-    silkBottom: "{board}-B_Silkscreen.gbr",
-    soldermaskTop: "{board}-F_Mask.gbr",
-    soldermaskBottom: "{board}-B_Mask.gbr",
-    pastemaskTop: "{board}-F_Paste.gbr",
-    pastemaskBottom: "{board}-B_Paste.gbr",
-    ncDrill: "{drill}.drl",
-    ncRoute: "{drill}.rou",
-    otherFilm: "{board}-{layer}.gbr"
+    topCopper: "{orig}",
+    innerSignal: "{orig}",
+    innerPlane: "{orig}",
+    bottomCopper: "{orig}",
+    outline: "{orig}",
+    drillDrawing: "{orig}",
+    silkTop: "{orig}",
+    silkBottom: "{orig}",
+    soldermaskTop: "{orig}",
+    soldermaskBottom: "{orig}",
+    pastemaskTop: "{orig}",
+    pastemaskBottom: "{orig}",
+    ncDrill: "{orig}",
+    ncRoute: "{orig}",
+    otherFilm: "{orig}"
   },
   allegro_clean: {
     ...DEFAULT_NAMING_OPTIONS,
@@ -214,26 +207,58 @@ export const NAMING_PRESET_TEMPLATES: Record<QuickExportFabPreset, QuickExportNa
     ncRoute: "{drill}.rou",
     otherFilm: "{layer}.art"
   },
-  allegro_raw: {
+  allegro_short: {
     ...DEFAULT_NAMING_OPTIONS,
-    topCopper: "{orig}",
-    innerSignal: "{orig}",
-    innerPlane: "{orig}",
-    bottomCopper: "{orig}",
-    outline: "{orig}",
-    drillDrawing: "{orig}",
-    silkTop: "{orig}",
-    silkBottom: "{orig}",
-    soldermaskTop: "{orig}",
-    soldermaskBottom: "{orig}",
-    pastemaskTop: "{orig}",
-    pastemaskBottom: "{orig}",
-    ncDrill: "{orig}",
-    ncRoute: "{orig}",
-    otherFilm: "{orig}"
+    topCopper: "{layer}.art",
+    innerSignal: "{layer}.art",
+    innerPlane: "{layer}.art",
+    bottomCopper: "{layer}.art",
+    outline: "OUTLINE.art",
+    drillDrawing: "DRILL.art",
+    silkTop: "SST.art",
+    silkBottom: "SSB.art",
+    soldermaskTop: "SMT.art",
+    soldermaskBottom: "SMB.art",
+    pastemaskTop: "PMT.art",
+    pastemaskBottom: "PMB.art",
+    ncDrill: "{drill}.drl",
+    ncRoute: "{drill}.rou",
+    otherFilm: "{layer}.art"
   },
-  custom: { ...DEFAULT_NAMING_OPTIONS }
+  jlcpcb: { ...DEFAULT_NAMING_OPTIONS },
+  hqpcb: { ...DEFAULT_NAMING_OPTIONS },
+  protel: { ...DEFAULT_NAMING_OPTIONS },
+  custom: { ...ALLEGRO_NUMBERED_ART_TEMPLATES }
 };
+
+export function resolveNamingOptionsForPresetSwitch(
+  currentPreset: QuickExportFabPreset,
+  targetPreset: QuickExportFabPreset,
+  currentOptions: QuickExportNamingOptions
+): QuickExportNamingOptions {
+  const globalOverrides = {
+    boardPrefixOverride: currentOptions.boardPrefixOverride,
+    appendRevisionToFiles: currentOptions.appendRevisionToFiles,
+    gerberZipTemplate: currentOptions.gerberZipTemplate
+  };
+  if (targetPreset === "custom") {
+    if (currentPreset === "custom") {
+      return currentOptions;
+    }
+    if (currentPreset === "allegro_raw") {
+      return {
+        ...ALLEGRO_NUMBERED_ART_TEMPLATES,
+        ...globalOverrides
+      };
+    }
+    return getEffectiveNamingOptions(currentPreset, currentOptions);
+  }
+  const tpl = NAMING_PRESET_TEMPLATES[targetPreset] ?? DEFAULT_NAMING_OPTIONS;
+  return {
+    ...tpl,
+    ...globalOverrides
+  };
+}
 
 export const DEFAULT_PDF_SHEETS: QuickExportPdfSheet[] = [
   {
@@ -248,6 +273,7 @@ export const DEFAULT_PDF_SHEETS: QuickExportPdfSheet[] = [
       "BOARD GEOMETRY/CUTOUT",
       "PIN/TOP",
       "PACKAGE GEOMETRY/ASSEMBLY_TOP",
+      "PACKAGE GEOMETRY/SILKSCREEN_TOP",
       "REF DES/ASSEMBLY_TOP",
       "BOARD GEOMETRY/ASSEMBLY_TOP"
     ]
@@ -264,6 +290,7 @@ export const DEFAULT_PDF_SHEETS: QuickExportPdfSheet[] = [
       "BOARD GEOMETRY/CUTOUT",
       "PIN/BOTTOM",
       "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM",
+      "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM",
       "REF DES/ASSEMBLY_BOTTOM",
       "BOARD GEOMETRY/ASSEMBLY_BOTTOM"
     ]
@@ -287,6 +314,7 @@ export const PDF_SHEET_PRESET_TEMPLATES: Array<{
         "BOARD GEOMETRY/CUTOUT",
         "PIN/TOP",
         "PACKAGE GEOMETRY/ASSEMBLY_TOP",
+        "PACKAGE GEOMETRY/SILKSCREEN_TOP",
         "REF DES/ASSEMBLY_TOP",
         "BOARD GEOMETRY/ASSEMBLY_TOP"
       ]
@@ -305,6 +333,7 @@ export const PDF_SHEET_PRESET_TEMPLATES: Array<{
         "BOARD GEOMETRY/CUTOUT",
         "PIN/BOTTOM",
         "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM",
+        "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM",
         "REF DES/ASSEMBLY_BOTTOM",
         "BOARD GEOMETRY/ASSEMBLY_BOTTOM"
       ]
@@ -400,13 +429,14 @@ export const PDF_SHEET_PRESET_TEMPLATES: Array<{
 ];
 
 export const DEFAULT_PDF_OPTIONS: QuickExportPdfOptions = {
-  mirrorBottom: false,
+  mirrorBottom: true,
+  includePackageSilkscreen: true,
   blackAndWhite: false,
   filledPads: true,
   filledShapes: true,
   includeOutlines: true,
   hideHeaderFooter: false,
-  mergeIntoSinglePdf: false,
+  mergeIntoSinglePdf: true,
   orientation: "auto",
   useCustomSheets: false,
   sheets: DEFAULT_PDF_SHEETS.map((s) => ({ ...s, layers: [...s.layers] }))
@@ -492,7 +522,7 @@ export const DEFAULT_DXF_OPTIONS: QuickExportDxfOptions = {
   revision: "14",
   includeDrillHoles: true,
   fillShapes: true,
-  fillPads: false,
+  fillPads: true,
   useCustomLayers: false,
   commonLayers: [...DEFAULT_DXF_COMMON_LAYERS],
   topLayers: [...DEFAULT_DXF_TOP_LAYERS],
@@ -640,6 +670,7 @@ export const DEFAULT_QUICK_EXPORT_CONFIG: QuickExportUiConfig = {
     topLayers: [...DEFAULT_DXF_TOP_LAYERS],
     bottomLayers: [...DEFAULT_DXF_BOTTOM_LAYERS]
   },
+  smtFormat: "jlcpcb",
   smtExcludeDnp: true,
   smtUnit: "mm",
   fabPreset: "jlcpcb",
@@ -654,6 +685,7 @@ export const DEFAULT_QUICK_EXPORT_CONFIG: QuickExportUiConfig = {
 export interface ScenePresetDefinition {
   id: QuickExportScenePresetId;
   badge: string;
+  fabDrawingEnabled?: boolean;
   patch: Partial<QuickExportUiConfig>;
 }
 
@@ -661,6 +693,7 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
   {
     id: "allegro_native",
     badge: "ART",
+    fabDrawingEnabled: true,
     patch: {
       steps: {
         drill: true,
@@ -672,14 +705,15 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
         dxf: true,
         ipc: true
       },
-      includeIbom: false,
+      includeIbom: true,
       fabPreset: "allegro_raw",
-      gerberFormat: "legacy_5_5",
+      gerberFormat: "auto",
       includeRefDesInSilk: true,
       includeViaSoldermask: true,
       pdfMode: "both",
       dxfIncludeCutout: true,
       dxfIncludePlaceBound: false,
+      smtFormat: "native",
       smtExcludeDnp: true,
       smtUnit: "mm",
       createGerberZip: false,
@@ -691,6 +725,7 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
   {
     id: "jlcpcb_pcb",
     badge: "JLC",
+    fabDrawingEnabled: false,
     patch: {
       steps: {
         drill: true,
@@ -705,6 +740,7 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
       includeIbom: false,
       fabPreset: "jlcpcb",
       gerberFormat: "auto",
+      smtFormat: "jlcpcb",
       includeRefDesInSilk: true,
       includeViaSoldermask: true,
       createGerberZip: true,
@@ -716,6 +752,7 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
   {
     id: "jlcpcb_smt",
     badge: "JLC+SMT",
+    fabDrawingEnabled: false,
     patch: {
       steps: {
         drill: true,
@@ -733,6 +770,7 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
       includeRefDesInSilk: true,
       includeViaSoldermask: true,
       pdfMode: "both",
+      smtFormat: "jlcpcb",
       smtExcludeDnp: true,
       smtUnit: "mm",
       createGerberZip: true,
@@ -744,6 +782,7 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
   {
     id: "hqpcb",
     badge: "HQ",
+    fabDrawingEnabled: false,
     patch: {
       steps: {
         drill: true,
@@ -758,6 +797,7 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
       includeIbom: false,
       fabPreset: "hqpcb",
       gerberFormat: "auto",
+      smtFormat: "jlcpcb",
       includeRefDesInSilk: true,
       includeViaSoldermask: true,
       createGerberZip: true,
@@ -768,7 +808,8 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
   },
   {
     id: "protel_std",
-    badge: "2:5",
+    badge: "STD",
+    fabDrawingEnabled: false,
     patch: {
       steps: {
         drill: true,
@@ -782,7 +823,8 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
       },
       includeIbom: false,
       fabPreset: "protel",
-      gerberFormat: "inch_2_5",
+      gerberFormat: "auto",
+      smtFormat: "native",
       includeRefDesInSilk: true,
       includeViaSoldermask: true,
       createGerberZip: true,
@@ -847,10 +889,31 @@ function normalizeUiConfig(parsed: Partial<QuickExportUiConfig>): QuickExportUiC
         bottomLayers: [...DEFAULT_DXF_BOTTOM_LAYERS]
       };
 
+  const validFabPresets = new Set<string>(Object.keys(NAMING_PRESET_TEMPLATES));
+  const normalizedFabPreset: QuickExportFabPreset =
+    parsed.fabPreset && validFabPresets.has(parsed.fabPreset)
+      ? parsed.fabPreset
+      : parsed.fabPreset
+        ? parsed.namingOptions
+          ? "custom"
+          : "allegro_raw"
+        : DEFAULT_QUICK_EXPORT_CONFIG.fabPreset;
+
+  const normalizedSmtFormat: QuickExportSmtFormat =
+    parsed.smtFormat === "native" || parsed.smtFormat === "jlcpcb" || parsed.smtFormat === "both"
+      ? parsed.smtFormat
+      : normalizedPreset === "allegro_native" ||
+          normalizedPreset === "protel_std" ||
+          normalizedFabPreset.startsWith("allegro_")
+        ? "native"
+        : "jlcpcb";
+
   return {
     ...DEFAULT_QUICK_EXPORT_CONFIG,
     ...parsed,
     activePreset: normalizedPreset,
+    fabPreset: normalizedFabPreset,
+    smtFormat: normalizedSmtFormat,
     activeCustomProfileId:
       typeof parsed.activeCustomProfileId === "string" ? parsed.activeCustomProfileId : null,
     outlineTouchedByUser: false,
@@ -882,12 +945,72 @@ function normalizeUiConfig(parsed: Partial<QuickExportUiConfig>): QuickExportUiC
   };
 }
 
+const PDF_MIRROR_DEFAULT_MIGRATION_KEY = "boomflow.quick-export.migrated.pdfMirrorDefault.v1";
+const PDF_MERGE_DEFAULT_MIGRATION_KEY = "boomflow.quick-export.migrated.pdfMergeDefault.v1";
+const DXF_FILL_PADS_DEFAULT_MIGRATION_KEY = "boomflow.quick-export.migrated.dxfFillPadsDefault.v1";
+const FAB_CAM_MARKS_DEFAULT_MIGRATION_KEY = "boomflow.quick-export.migrated.fabCamMarksDefault.v1";
+const PRESET_AUTO_FORMAT_MIGRATION_KEY = "boomflow.quick-export.migrated.presetAutoFormat.v1";
+
 export function loadQuickExportConfig(): QuickExportUiConfig {
   if (typeof window === "undefined") return DEFAULT_QUICK_EXPORT_CONFIG;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_QUICK_EXPORT_CONFIG;
-    return normalizeUiConfig(JSON.parse(raw) as Partial<QuickExportUiConfig>);
+    if (!raw) {
+      window.localStorage.setItem(PDF_MIRROR_DEFAULT_MIGRATION_KEY, "1");
+      window.localStorage.setItem(PDF_MERGE_DEFAULT_MIGRATION_KEY, "1");
+      window.localStorage.setItem(DXF_FILL_PADS_DEFAULT_MIGRATION_KEY, "1");
+      window.localStorage.setItem(FAB_CAM_MARKS_DEFAULT_MIGRATION_KEY, "1");
+      window.localStorage.setItem(PRESET_AUTO_FORMAT_MIGRATION_KEY, "1");
+      return DEFAULT_QUICK_EXPORT_CONFIG;
+    }
+    const config = normalizeUiConfig(JSON.parse(raw) as Partial<QuickExportUiConfig>);
+    if (window.localStorage.getItem(PDF_MIRROR_DEFAULT_MIGRATION_KEY) !== "1") {
+      window.localStorage.setItem(PDF_MIRROR_DEFAULT_MIGRATION_KEY, "1");
+      if (!config.pdfOptions.mirrorBottom) {
+        config.pdfOptions = {
+          ...config.pdfOptions,
+          mirrorBottom: true
+        };
+      }
+    }
+    if (window.localStorage.getItem(PDF_MERGE_DEFAULT_MIGRATION_KEY) !== "1") {
+      window.localStorage.setItem(PDF_MERGE_DEFAULT_MIGRATION_KEY, "1");
+      if (!config.pdfOptions.mergeIntoSinglePdf) {
+        config.pdfOptions = {
+          ...config.pdfOptions,
+          mergeIntoSinglePdf: true
+        };
+      }
+    }
+    if (window.localStorage.getItem(DXF_FILL_PADS_DEFAULT_MIGRATION_KEY) !== "1") {
+      window.localStorage.setItem(DXF_FILL_PADS_DEFAULT_MIGRATION_KEY, "1");
+      if (!config.dxfOptions.fillPads) {
+        config.dxfOptions = {
+          ...config.dxfOptions,
+          fillPads: true
+        };
+      }
+    }
+    if (window.localStorage.getItem(FAB_CAM_MARKS_DEFAULT_MIGRATION_KEY) !== "1") {
+      window.localStorage.setItem(FAB_CAM_MARKS_DEFAULT_MIGRATION_KEY, "1");
+      if (!config.fabDrawing.includeFilmBlock || !config.fabDrawing.includeToolingCorners) {
+        config.fabDrawing = {
+          ...config.fabDrawing,
+          includeFilmBlock: true,
+          includeToolingCorners: true
+        };
+      }
+    }
+    if (window.localStorage.getItem(PRESET_AUTO_FORMAT_MIGRATION_KEY) !== "1") {
+      window.localStorage.setItem(PRESET_AUTO_FORMAT_MIGRATION_KEY, "1");
+      if (
+        (config.activePreset === "allegro_native" && config.gerberFormat === "legacy_5_5") ||
+        (config.activePreset === "protel_std" && config.gerberFormat === "inch_2_5")
+      ) {
+        config.gerberFormat = "auto";
+      }
+    }
+    return config;
   } catch {
     return DEFAULT_QUICK_EXPORT_CONFIG;
   }
@@ -1038,6 +1161,7 @@ export function buildRunPayload(
       topLayers: [...config.dxfOptions.topLayers],
       bottomLayers: [...config.dxfOptions.bottomLayers]
     },
+    smtFormat: config.smtFormat,
     smtExcludeDnp: config.smtExcludeDnp,
     smtUnit: config.smtUnit,
     fabPreset: config.fabPreset,

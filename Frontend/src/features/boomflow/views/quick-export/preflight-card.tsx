@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import {
   SHADCN_CONTROL_RADIUS,
@@ -22,6 +23,7 @@ interface PreflightCardProps {
   onRefresh: () => void;
   onEnableUpdateShapes: () => void;
   onOpenDesignQa?: () => void;
+  onOpenAutoRefdes?: () => void;
 }
 
 interface CheckPill {
@@ -37,7 +39,8 @@ export function PreflightCard({
   updateShapesBeforeExport,
   onRefresh,
   onEnableUpdateShapes,
-  onOpenDesignQa
+  onOpenDesignQa,
+  onOpenAutoRefdes
 }: PreflightCardProps) {
   const { t } = useTranslation("quick-export");
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -242,6 +245,45 @@ export function PreflightCard({
         </Button>
       </div>
 
+      {(onOpenDesignQa || onOpenAutoRefdes) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onOpenDesignQa && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="text-[11px]"
+              onClick={onOpenDesignQa}
+            >
+              <IconPlaceholder
+                lucide="FileSearch"
+                hugeicons="FileSearchIcon"
+                remixicon="RiFileSearchLine"
+                className="size-3"
+              />
+              {t("preflight.openDesignQa")}
+            </Button>
+          )}
+          {onOpenAutoRefdes && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="text-[11px]"
+              onClick={onOpenAutoRefdes}
+            >
+              <IconPlaceholder
+                lucide="Sparkles"
+                hugeicons="SparklesIcon"
+                remixicon="RiSparklingLine"
+                className="size-3"
+              />
+              {t("preflight.openAutoRefdes")}
+            </Button>
+          )}
+        </div>
+      )}
+
       <Separator className="bg-border/60" />
 
       {/* Pre-flight Health Pills */}
@@ -303,42 +345,23 @@ export function PreflightCard({
           ))}
         </div>
 
-        {((pf.outOfDateShapes > 0 && !updateShapesBeforeExport) || onOpenDesignQa) && (
+        {pf.outOfDateShapes > 0 && !updateShapesBeforeExport && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {pf.outOfDateShapes > 0 && !updateShapesBeforeExport && (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="text-[11px]"
-                onClick={onEnableUpdateShapes}
-              >
-                <IconPlaceholder
-                  lucide="Sparkles"
-                  hugeicons="SparklesIcon"
-                  remixicon="RiSparklingLine"
-                  className="size-3"
-                />
-                {t("delivery.updateShapesBeforeExport")}
-              </Button>
-            )}
-            {onOpenDesignQa && (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="text-[11px]"
-                onClick={onOpenDesignQa}
-              >
-                <IconPlaceholder
-                  lucide="FileSearch"
-                  hugeicons="FileSearchIcon"
-                  remixicon="RiFileSearchLine"
-                  className="size-3"
-                />
-                {t("preflight.openDesignQa")}
-              </Button>
-            )}
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="text-[11px]"
+              onClick={onEnableUpdateShapes}
+            >
+              <IconPlaceholder
+                lucide="Sparkles"
+                hugeicons="SparklesIcon"
+                remixicon="RiSparklingLine"
+                className="size-3"
+              />
+              {t("delivery.updateShapesBeforeExport")}
+            </Button>
           </div>
         )}
       </div>
@@ -373,61 +396,81 @@ export function PreflightCard({
         <CollapsibleContent className="pt-2">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {/* Copper Stackup */}
-            <div className={cn("border border-border/60 bg-muted/20 p-2", SHADCN_ITEM_RADIUS)}>
-              <div className="mb-1.5 text-[11px] font-medium text-foreground">
+            <div
+              className={cn(
+                "flex flex-col border border-border/60 bg-muted/20 p-2",
+                SHADCN_ITEM_RADIUS
+              )}
+            >
+              <div className="mb-1.5 shrink-0 text-[11px] font-medium text-foreground">
                 {t("board.stackupTitle", { count: context.copperLayers.length })}
               </div>
               {context.copperLayers.length === 0 ? (
                 <p className="text-[11px] text-muted-foreground">{t("board.noStackup")}</p>
               ) : (
-                <div className="space-y-1">
-                  {context.copperLayers.map((ly) => (
-                    <div
-                      key={`${ly.index}-${ly.name}`}
-                      className="flex items-center justify-between gap-2 text-[11px]"
-                    >
-                      <span className="truncate font-mono text-foreground">
-                        L{ly.index} · {ly.name}
-                      </span>
-                      <Badge
-                        variant={ly.isNegative ? "destructive" : "secondary"}
-                        className="h-4 px-1 text-[10px]"
+                <ScrollArea
+                  className="min-h-0 flex-1"
+                  viewportClassName="max-h-48 [&>div]:!block"
+                >
+                  <div className="space-y-1 p-0.5 pr-2.5">
+                    {context.copperLayers.map((ly) => (
+                      <div
+                        key={`${ly.index}-${ly.name}`}
+                        className="flex items-center justify-between gap-2 text-[11px]"
                       >
-                        {ly.isNegative ? t("board.negative") : t("board.positive")}
-                      </Badge>
-                    </div>
-                  ))}
-                </div>
+                        <span className="truncate font-mono text-foreground">
+                          L{ly.index} · {ly.name}
+                        </span>
+                        <Badge
+                          variant={ly.isNegative ? "destructive" : "secondary"}
+                          className="h-4 shrink-0 px-1 text-[10px]"
+                        >
+                          {ly.isNegative ? t("board.negative") : t("board.positive")}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
               )}
             </div>
 
             {/* Hole Summary */}
-            <div className={cn("border border-border/60 bg-muted/20 p-2", SHADCN_ITEM_RADIUS)}>
-              <div className="mb-1.5 text-[11px] font-medium text-foreground">
+            <div
+              className={cn(
+                "flex flex-col border border-border/60 bg-muted/20 p-2",
+                SHADCN_ITEM_RADIUS
+              )}
+            >
+              <div className="mb-1.5 shrink-0 text-[11px] font-medium text-foreground">
                 {t("board.holesTitle", { sizes: ds.uniqueHoleSizes })}
               </div>
               {ds.holeGroups.length === 0 ? (
                 <p className="text-[11px] text-muted-foreground">{t("board.noHoles")}</p>
               ) : (
-                <div className="max-h-32 space-y-1 overflow-y-auto pr-1">
-                  {ds.holeGroups.slice(0, 12).map((g, idx) => (
-                    <div
-                      key={`${g.diameterMm}-${g.plated}-${g.holeType}-${idx}`}
-                      className="flex items-center justify-between gap-2 text-[11px]"
-                    >
-                      <span className="font-mono text-foreground">
-                        Ø{g.diameterMm.toFixed(2)} mm
-                        {g.holeType !== "CIRCLE" ? ` (${g.holeType})` : ""}
-                      </span>
-                      <span className="flex items-center gap-1.5 text-muted-foreground">
-                        <Badge variant="outline" className="h-4 px-1 text-[10px]">
-                          {g.plated ? t("board.plated") : t("board.nonPlated")}
-                        </Badge>
-                        <span className="font-mono">×{g.count}</span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                <ScrollArea
+                  className="min-h-0 flex-1"
+                  viewportClassName="max-h-48 [&>div]:!block"
+                >
+                  <div className="space-y-1 p-0.5 pr-2.5">
+                    {ds.holeGroups.map((g, idx) => (
+                      <div
+                        key={`${g.diameterMm}-${g.plated}-${g.holeType}-${idx}`}
+                        className="flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <span className="font-mono text-foreground">
+                          Ø{g.diameterMm.toFixed(2)} mm
+                          {g.holeType !== "CIRCLE" ? ` (${g.holeType})` : ""}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                          <Badge variant="outline" className="h-4 px-1 text-[10px]">
+                            {g.plated ? t("board.plated") : t("board.nonPlated")}
+                          </Badge>
+                          <span className="font-mono">×{g.count}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
               )}
             </div>
 

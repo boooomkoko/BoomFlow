@@ -31,8 +31,25 @@ export function AppHeader() {
   const { currentView } = resolveAppRouteState(location.pathname);
   const showWindowControls = bridgeAvailable;
 
+  function handleGoBack(): void {
+    const historyIdx =
+      typeof window !== "undefined" &&
+      typeof (window.history.state as { idx?: unknown } | null)?.idx === "number"
+        ? (window.history.state as { idx: number }).idx
+        : 0;
+    if (historyIdx > 0) {
+      navigate(-1);
+    } else {
+      navigate(HOME_ROUTE_PATH, { replace: true });
+    }
+  }
+
   function toggleSettingsView(): void {
-    navigate(currentView === "settings" ? HOME_ROUTE_PATH : SETTINGS_ROUTE_PATH);
+    if (currentView === "settings") {
+      handleGoBack();
+    } else {
+      navigate(SETTINGS_ROUTE_PATH);
+    }
   }
 
   const appTitle = showWindowControls ? t("boomflow") : t("boomflowWebPreview");
@@ -72,9 +89,9 @@ export function AppHeader() {
                   variant="outline"
                   size="icon"
                   className="bg-muted"
-                  onClick={() => navigate(HOME_ROUTE_PATH)}
+                  onClick={handleGoBack}
                   disabled={busy}
-                  title={t("backToHome")}
+                  title={t("backToPrevious")}
                 >
                   <IconPlaceholder lucide="ChevronLeft" hugeicons="ArrowLeft01Icon" remixicon="RiArrowLeftSLine" />
                 </Button>
@@ -90,7 +107,7 @@ export function AppHeader() {
             variant="outline"
             size="icon"
             onClick={toggleSettingsView}
-            title={currentView === "settings" ? t("backToHome") : t("openSettings")}
+            title={currentView === "settings" ? t("backToPrevious") : t("openSettings")}
             aria-pressed={currentView === "settings"}
           >
             <IconPlaceholder

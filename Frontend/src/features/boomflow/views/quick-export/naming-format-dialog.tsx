@@ -20,6 +20,7 @@ import {
   SelectContent,
   SelectGroup,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue
 } from "@/components/ui/select";
@@ -41,9 +42,9 @@ import { cn } from "@/lib/utils";
 
 import {
   getEffectiveNamingOptions,
-  NAMING_PRESET_TEMPLATES,
   previewGerberFilename,
   previewGerberZipName,
+  resolveNamingOptionsForPresetSwitch,
   type QuickExportUiConfig
 } from "./quick-export-presets";
 
@@ -213,16 +214,14 @@ export function NamingFormatDialog({
   };
 
   const handleLoadNamingPreset = (preset: QuickExportFabPreset) => {
-    const tpl = NAMING_PRESET_TEMPLATES[preset] ?? NAMING_PRESET_TEMPLATES.jlcpcb;
     onPatchConfig({
       activePreset: "custom",
       fabPreset: preset,
-      namingOptions: {
-        ...tpl,
-        boardPrefixOverride: config.namingOptions.boardPrefixOverride,
-        appendRevisionToFiles: config.namingOptions.appendRevisionToFiles,
-        gerberZipTemplate: config.namingOptions.gerberZipTemplate
-      }
+      namingOptions: resolveNamingOptionsForPresetSwitch(
+        config.fabPreset,
+        preset,
+        config.namingOptions
+      )
     });
   };
 
@@ -286,26 +285,22 @@ export function NamingFormatDialog({
                       <SelectTrigger className={FULL_WIDTH_SELECT}>
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent position="popper" align="start">
                         <SelectGroup>
-                          <SelectItem value="jlcpcb">{t("delivery.fabPresets.jlcpcb")}</SelectItem>
-                          <SelectItem value="hqpcb">{t("delivery.fabPresets.hqpcb")}</SelectItem>
-                          <SelectItem value="protel">{t("delivery.fabPresets.protel")}</SelectItem>
-                          <SelectItem value="altium_gp">
-                            {t("delivery.fabPresets.altium_gp")}
-                          </SelectItem>
-                          <SelectItem value="gerber_gbr">
-                            {t("delivery.fabPresets.gerber_gbr")}
-                          </SelectItem>
-                          <SelectItem value="kicad_gbr">
-                            {t("delivery.fabPresets.kicad_gbr")}
+                          <SelectItem value="allegro_raw">
+                            {t("delivery.fabPresets.allegro_raw")}
                           </SelectItem>
                           <SelectItem value="allegro_clean">
                             {t("delivery.fabPresets.allegro_clean")}
                           </SelectItem>
-                          <SelectItem value="allegro_raw">
-                            {t("delivery.fabPresets.allegro_raw")}
+                          <SelectItem value="allegro_short">
+                            {t("delivery.fabPresets.allegro_short")}
                           </SelectItem>
+                          <SelectSeparator />
+                          <SelectItem value="jlcpcb">{t("delivery.fabPresets.jlcpcb")}</SelectItem>
+                          <SelectItem value="hqpcb">{t("delivery.fabPresets.hqpcb")}</SelectItem>
+                          <SelectItem value="protel">{t("delivery.fabPresets.protel")}</SelectItem>
+                          <SelectSeparator />
                           <SelectItem value="custom">{t("delivery.fabPresets.custom")}</SelectItem>
                         </SelectGroup>
                       </SelectContent>
@@ -479,7 +474,7 @@ export function NamingFormatDialog({
                         <SelectTrigger className={FULL_WIDTH_SELECT}>
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent position="popper" align="start">
                           <SelectGroup>
                             <SelectItem value="auto">{t("engineering.formats.auto")}</SelectItem>
                             <SelectItem value="mm_4_4">{t("engineering.formats.mm_4_4")}</SelectItem>

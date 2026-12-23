@@ -12,6 +12,7 @@ import {
   SelectContent,
   SelectGroup,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue
 } from "@/components/ui/select";
@@ -36,7 +37,7 @@ import { DxfCustomizeDialog, PdfCustomizeDialog } from "./pdf-dxf-customize-dial
 import { ProfileManagerStrip } from "./profile-manager-strip";
 import {
   buildPlannedFilms,
-  NAMING_PRESET_TEMPLATES,
+  resolveNamingOptionsForPresetSwitch,
   SCENE_PRESETS,
   type QuickExportCustomProfile,
   type QuickExportScenePresetId,
@@ -269,39 +270,40 @@ export function ExportConfigPanel({
   );
 
   const handleChangeFabPreset = (preset: QuickExportFabPreset) => {
-    const tpl = NAMING_PRESET_TEMPLATES[preset] ?? NAMING_PRESET_TEMPLATES.jlcpcb;
     onPatchConfig({
       fabPreset: preset,
       activePreset: "custom",
-      namingOptions:
-        preset === "custom"
-          ? config.namingOptions
-          : {
-              ...tpl,
-              boardPrefixOverride: config.namingOptions.boardPrefixOverride,
-              appendRevisionToFiles: config.namingOptions.appendRevisionToFiles,
-              gerberZipTemplate: config.namingOptions.gerberZipTemplate
-            }
+      namingOptions: resolveNamingOptionsForPresetSwitch(
+        config.fabPreset,
+        preset,
+        config.namingOptions
+      )
     });
   };
 
-  const handleSelectAllSteps = () => {
+  const allStepsSelected =
+    CORE_STEP_KEYS.every((key) => config.steps[key]) &&
+    config.includeIbom &&
+    config.fabDrawing.enabled;
+
+  const handleToggleSelectAllSteps = () => {
+    const next = !allStepsSelected;
     onPatchConfig({
       activePreset: "custom",
       steps: {
-        drill: true,
-        setGerber: true,
-        gerber: true,
-        asm: true,
-        smt: true,
-        pdf: true,
-        dxf: true,
-        ipc: true
+        drill: next,
+        setGerber: next,
+        gerber: next,
+        asm: next,
+        smt: next,
+        pdf: next,
+        dxf: next,
+        ipc: next
       },
-      includeIbom: true,
+      includeIbom: next,
       fabDrawing: {
         ...config.fabDrawing,
-        enabled: true
+        enabled: next
       }
     });
   };
@@ -467,11 +469,23 @@ export function ExportConfigPanel({
         };
       }
       case "smt": {
-        const hasSmtCustom = config.smtUnit !== "mm" || !config.smtExcludeDnp;
+        const hasSmtCustom =
+          config.smtFormat === "both" ||
+          (config.smtFormat !== "native" &&
+            (config.smtUnit !== "mm" || !config.smtExcludeDnp));
+        const smtBadgeLabel =
+          config.smtFormat === "native"
+            ? t("engineering.smtFormatBadges.native")
+            : config.smtFormat === "both"
+              ? `${t("engineering.smtFormatBadges.both")} · ${config.smtUnit}`
+              : `${t("engineering.smtFormatBadges.jlcpcb")} · ${config.smtUnit}`;
         return {
           badge: (
-            <Badge variant="secondary" className="h-4 px-1 font-mono text-[9px]">
-              {config.smtUnit}
+            <Badge
+              variant={hasSmtCustom ? "default" : "secondary"}
+              className="h-4 px-1 font-mono text-[9px]"
+            >
+              {smtBadgeLabel}
             </Badge>
           ),
           hasCustomization: hasSmtCustom,
@@ -481,23 +495,24 @@ export function ExportConfigPanel({
       }
       case "pdf": {
         const hasPdfCustom =
-          activePdfMirror ||
+          !activePdfMirror ||
+          !config.pdfOptions.includePackageSilkscreen ||
           config.pdfOptions.useCustomSheets ||
-          config.pdfOptions.mergeIntoSinglePdf ||
+          !config.pdfOptions.mergeIntoSinglePdf ||
           config.pdfOptions.blackAndWhite ||
           config.pdfMode !== "both";
         return {
-          badge: activePdfMirror ? (
-            <Badge variant="default" className="h-4 px-1 text-[9px]">
-              {t("pdfCustom.mirrorTag")}
-            </Badge>
-          ) : config.pdfOptions.useCustomSheets ? (
-            <Badge variant="secondary" className="h-4 px-1 font-mono text-[9px]">
+          badge: config.pdfOptions.useCustomSheets ? (
+            <Badge variant="default" className="h-4 px-1 font-mono text-[9px]">
               {pdfEnabledCustomCount}P
             </Badge>
           ) : config.pdfOptions.blackAndWhite ? (
-            <Badge variant="secondary" className="h-4 px-1 text-[9px]">
+            <Badge variant="default" className="h-4 px-1 text-[9px]">
               B&W
+            </Badge>
+          ) : activePdfMirror ? (
+            <Badge variant="secondary" className="h-4 px-1 text-[9px]">
+              {t("pdfCustom.mirrorTag")}
             </Badge>
           ) : undefined,
           hasCustomization: hasPdfCustom,
@@ -653,9 +668,9 @@ export function ExportConfigPanel({
               variant="ghost"
               className="px-2 text-[11px]"
               disabled={disabled}
-              onClick={handleSelectAllSteps}
+              onClick={handleToggleSelectAllSteps}
             >
-              {t("exportSteps.selectAll")}
+              {allStepsSelected ? t("exportSteps.deselectAll") : t("exportSteps.selectAll")}
             </Button>
           </div>
         </div>
@@ -663,12 +678,20 @@ export function ExportConfigPanel({
         <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
           {CORE_STEP_KEYS.map((key) => {
             const meta = getStepSettingsMeta(key);
+            const desc =
+              key === "smt"
+                ? config.smtFormat === "native"
+                  ? t("exportSteps.smtDescNative")
+                  : config.smtFormat === "both"
+                    ? t("exportSteps.smtDescBoth")
+                    : t("exportSteps.smtDescJlcpcb")
+                : t(`exportSteps.${key}Desc`);
             return (
               <DeliverableRowCard
                 key={key}
                 id={`qe-step-${key}`}
                 title={t(`exportSteps.${key}`)}
-                desc={t(`exportSteps.${key}Desc`)}
+                desc={desc}
                 checked={config.steps[key]}
                 disabled={disabled}
                 badge={meta.badge}
@@ -802,18 +825,20 @@ export function ExportConfigPanel({
               <SelectTrigger id="qe-fab-preset" className={FULL_WIDTH_SELECT_TRIGGER_CLASS}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent position="popper" align="start">
                 <SelectGroup>
-                  <SelectItem value="jlcpcb">{t("delivery.fabPresets.jlcpcb")}</SelectItem>
-                  <SelectItem value="hqpcb">{t("delivery.fabPresets.hqpcb")}</SelectItem>
-                  <SelectItem value="protel">{t("delivery.fabPresets.protel")}</SelectItem>
-                  <SelectItem value="altium_gp">{t("delivery.fabPresets.altium_gp")}</SelectItem>
-                  <SelectItem value="gerber_gbr">{t("delivery.fabPresets.gerber_gbr")}</SelectItem>
-                  <SelectItem value="kicad_gbr">{t("delivery.fabPresets.kicad_gbr")}</SelectItem>
+                  <SelectItem value="allegro_raw">{t("delivery.fabPresets.allegro_raw")}</SelectItem>
                   <SelectItem value="allegro_clean">
                     {t("delivery.fabPresets.allegro_clean")}
                   </SelectItem>
-                  <SelectItem value="allegro_raw">{t("delivery.fabPresets.allegro_raw")}</SelectItem>
+                  <SelectItem value="allegro_short">
+                    {t("delivery.fabPresets.allegro_short")}
+                  </SelectItem>
+                  <SelectSeparator />
+                  <SelectItem value="jlcpcb">{t("delivery.fabPresets.jlcpcb")}</SelectItem>
+                  <SelectItem value="hqpcb">{t("delivery.fabPresets.hqpcb")}</SelectItem>
+                  <SelectItem value="protel">{t("delivery.fabPresets.protel")}</SelectItem>
+                  <SelectSeparator />
                   <SelectItem value="custom">{t("delivery.fabPresets.custom")}</SelectItem>
                 </SelectGroup>
               </SelectContent>

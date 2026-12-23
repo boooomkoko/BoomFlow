@@ -52,17 +52,18 @@
     "unsavedWarn": "Board has unsaved edits",
     "blindBuriedWarn": "{{count}} blind/buried via(s)",
     "quickFixShapes": "Auto-update shapes enabled",
-    "openDesignQa": "Run Full Design QA"
+    "openDesignQa": "Run Full Design QA",
+    "openAutoRefdes": "Quick Auto RefDes Placement"
   },
   "presets": {
     "title": "Fab & Delivery Presets",
     "allegro_native": {
       "label": "Allegro Native",
-      "desc": "Keep native .art / .drl names + 5:5 full export"
+      "desc": "Keep native .art / .drl names + auto precision + full export"
     },
     "jlcpcb_pcb": {
       "label": "JLCPCB Fab",
-      "desc": "Gerber + Drill + Protel naming + ZIP"
+      "desc": "Gerber + Drill + standard fab extensions + ZIP"
     },
     "jlcpcb_smt": {
       "label": "JLCPCB + SMT",
@@ -73,13 +74,14 @@
       "desc": "HQPCB naming + Auto-matched precision + ZIP + README"
     },
     "protel_std": {
-      "label": "Protel Standard",
-      "desc": "Inch 2:5 + .GTL/.GBL standard + ZIP"
+      "label": "Standard Fab",
+      "desc": "Auto-matched precision + .GTL/.GBL standard + ZIP"
     }
   },
   "exportSteps": {
     "title": "Export Deliverables",
     "selectAll": "Select All",
+    "deselectAll": "Deselect All",
     "fabOnly": "Fab Only",
     "drill": "NC Drill Legend",
     "drillDesc": "Rebuild drill symbols and place legend table",
@@ -90,7 +92,10 @@
     "asm": "Assembly Artwork",
     "asmDesc": "Export ADT / ADB assembly Gerber films",
     "smt": "SMT Package",
-    "smtDesc": "Paste + JLCPCB/Standard CPL & BOM CSV",
+    "smtDesc": "Paste + placement & BOM (follows scene preset: Native or JLCPCB)",
+    "smtDescNative": "Paste + Allegro native placement (place.txt) & BOM",
+    "smtDescJlcpcb": "Paste + JLCPCB standard CPL & BOM CSV",
+    "smtDescBoth": "Paste + Allegro native & JLCPCB CPL/BOM CSVs",
     "pdf": "Dual-Side PDF",
     "pdfDesc": "Filled-pad Top & Bottom assembly PDFs",
     "dxf": "Mechanical DXF",
@@ -171,17 +176,15 @@
     "resetDefault": "Default",
     "revision": "Revision Tag (Optional)",
     "revisionPlaceholder": "e.g. V1.2 / RevA",
-    "fabNaming": "Fab Naming Standard",
+    "fabNaming": "Gerber File Naming",
     "fabPresets": {
+      "allegro_raw": "Allegro Native Numbered (01_TOP.art / .drl)",
+      "allegro_clean": "Allegro Clean (TOP.art / SILK_TOP.art)",
+      "allegro_short": "Allegro Short Codes (TOP.art / SST.art / SMT.art / PMT.art)",
       "jlcpcb": "JLCPCB (.GTL/.GBL/.G2L/.GKO/.DRL)",
       "hqpcb": "HQPCB (.GTL/.GBL/.G2L/.GKO/.DRL)",
-      "protel": "Standard Protel (.GTL/.GBL/.G2L/.GKO/.DRL)",
-      "altium_gp": "Altium Inner Planes (.G1/.GP1/.GM1/.TXT)",
-      "gerber_gbr": "Unified .gbr ({board}_{seq}_{layer}.gbr)",
-      "kicad_gbr": "KiCad / X2 Style (-F_Cu/-In1_Cu/-Edge_Cuts.gbr)",
-      "allegro_clean": "Allegro Clean (No Prefix: TOP.art / SILK_TOP.art)",
-      "allegro_raw": "Allegro Native (01_TOP.art / .drl)",
-      "custom": "Custom Naming Rules (Company Standard)"
+      "protel": "Standard Fab (.GTL/.GBL/.G2L/.GKO/.DRL)",
+      "custom": "Custom Naming Template (Company .art Standard)"
     },
     "useTimestampFolder": "Create revision & timestamp subfolder",
     "createGerberZip": "Package upload-ready Gerber ZIP",
@@ -237,6 +240,18 @@
     },
     "dxfIncludeCutout": "Include BOARD GEOMETRY/CUTOUT in DXF",
     "dxfIncludePlaceBound": "Include PACKAGE GEOMETRY/PLACE_BOUND in DXF",
+    "smtFormat": "SMT Output Format (follows top scene preset)",
+    "smtFormats": {
+      "native": "Allegro Native (place.txt / bom.html / bom_raw.csv)",
+      "jlcpcb": "JLCPCB Standard (CPL_JLCPCB / BOM_JLCPCB / PickAndPlace CSV)",
+      "both": "Export Both (Allegro Native + JLCPCB CSV)"
+    },
+    "smtFormatBadges": {
+      "native": "Native",
+      "jlcpcb": "JLC",
+      "both": "All"
+    },
+    "smtNativeHint": "Native mode exports Allegro plctxt / report files directly using the board's native units without generating JLCPCB CSVs.",
     "smtExcludeDnp": "Exclude DNP parts from SMT BOM & CPL",
     "smtUnit": "SMT Coordinate Unit"
   },
@@ -276,38 +291,38 @@
     "asmDesc": "Choose the layer source for ADT/ADB assembly films or directly customize their Allegro subclasses.",
     "asmCustomLayers": "Directly customize assembly film layers:",
     "smtTitle": "SMT Package Settings",
-    "smtDesc": "Configure pick-and-place coordinate units, DNP filtering, and board paste overlay.",
+    "smtDesc": "Switch between Allegro native files and JLCPCB CSVs, and configure coordinate units, DNP filtering, and board paste overlay.",
     "tipDrill": "Drill format, zero suppression & PTH/NPTH split settings",
     "tipSetGerber": "Outline, line width, silk/via mask rules & film layer editor",
     "tipGerber": "Gerber/Drill naming rules, precision, raw .art & DBDoctor",
     "tipAsm": "Assembly film layer source & ADT/ADB layer selection",
-    "tipSmt": "SMT coordinate units & DNP exclusion settings",
+    "tipSmt": "SMT format (Native / JLCPCB), coordinate units & DNP exclusion",
     "tipPdf": "PDF custom sheets/layers, bottom mirroring, B&W & merge",
     "tipDxf": "DXF file mode, units/version & custom layer buckets",
     "tipFabDrawing": "Configure Fab Drawing modules, specs & live PCB preview"
   },
   "profiles": {
-    "title": "My Company / Custom Profiles",
-    "saveAs": "Save Profile",
+    "title": "Custom Presets",
+    "saveAs": "Save Preset",
     "updateActive": "Update Active",
-    "updateActiveTip": "Overwrite profile '{{name}}' with current settings",
+    "updateActiveTip": "Overwrite preset '{{name}}' with current settings",
     "import": "Import JSON",
-    "exportTip": "Export profile as shareable JSON file",
-    "emptyHint": "Save your company's Gerber naming, precision, DXF/PDF layers & mirror setup as reusable profiles and share them as JSON.",
-    "saveDialogTitle": "Save Company / Personal Export Profile",
+    "exportTip": "Export preset as shareable JSON file",
+    "emptyHint": "Save your Gerber naming, precision, DXF/PDF layers & mirror setup as custom presets and share them as JSON.",
+    "saveDialogTitle": "Save Custom Preset",
     "saveDialogDesc": "Saves current Gerber format, naming templates, PDF sheets/mirror, DXF layers, and Fab Drawing options.",
-    "nameLabel": "Profile Name",
-    "namePlaceholder": "e.g. Standard Fab Profile / Personal Default",
+    "nameLabel": "Preset Name",
+    "namePlaceholder": "e.g. Standard Fab Preset / Personal Default",
     "descLabel": "Notes (Optional)",
-    "descPlaceholder": "e.g. Metric 3:5 + .gbr naming + mirrored bottom PDF",
-    "saveBtn": "Save Profile",
-    "toastApplied": "Switched to custom profile '{{name}}'",
-    "toastSaved": "Saved custom profile '{{name}}'",
-    "toastUpdated": "Updated custom profile '{{name}}'",
-    "toastDeleted": "Deleted custom profile",
-    "toastExported": "Exported profile '{{name}}' to JSON",
-    "toastImported": "Imported and activated profile '{{name}}'",
-    "toastImportInvalid": "Invalid profile JSON file. Please check the file contents."
+    "descPlaceholder": "e.g. Metric 3:5 + company .art naming + mirrored bottom PDF",
+    "saveBtn": "Save Preset",
+    "toastApplied": "Switched to custom preset '{{name}}'",
+    "toastSaved": "Saved custom preset '{{name}}'",
+    "toastUpdated": "Updated custom preset '{{name}}'",
+    "toastDeleted": "Deleted custom preset",
+    "toastExported": "Exported preset '{{name}}' to JSON",
+    "toastImported": "Imported and activated preset '{{name}}'",
+    "toastImportInvalid": "Invalid preset JSON file. Please check the file contents."
   },
   "layerPicker": {
     "selectedCount": "{{count}} selected",
@@ -398,6 +413,8 @@
     "orientLandscape": "Landscape",
     "orientPortrait": "Portrait",
     "mergeSingle": "Merge all sheets into one multi-page PDF (with bookmarks & per-page mirror)",
+    "includePackageSilkscreen": "Include package silkscreen outlines in PDF (PACKAGE GEOMETRY/SILKSCREEN)",
+    "pkgSilkCustomSheetsHint": "Custom PDF sheets mode is enabled; edit silkscreen layers per sheet below.",
     "blackAndWhite": "Black & White output (pdf_out -B, ideal for shop-floor printing)",
     "filledPads": "Filled pads (pdf_out -p)",
     "filledShapes": "Filled shapes (Off passes -U hollow outline mode)",

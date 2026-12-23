@@ -37,6 +37,7 @@ import type {
   QuickExportIpcClass,
   QuickExportOutlineClass,
   QuickExportSilkscreenColor,
+  QuickExportSmtFormat,
   QuickExportSmtUnit,
   QuickExportSoldermaskColor,
   QuickExportSurfaceFinish
@@ -1042,36 +1043,72 @@ export function SmtSettingsDialog({
 
         <div className="space-y-3">
           <div className="space-y-1">
-            <Label htmlFor="qe-dlg-smt-unit" className="text-[11px] text-muted-foreground">
-              {t("engineering.smtUnit")}
+            <Label htmlFor="qe-dlg-smt-format" className="text-[11px] text-muted-foreground">
+              {t("engineering.smtFormat")}
             </Label>
             <Select
-              value={config.smtUnit}
+              value={config.smtFormat}
               onValueChange={(v) =>
-                onPatchConfig({ smtUnit: v as QuickExportSmtUnit, activePreset: "custom" })
+                onPatchConfig({ smtFormat: v as QuickExportSmtFormat, activePreset: "custom" })
               }
             >
-              <SelectTrigger id="qe-dlg-smt-unit" className={FULL_WIDTH_SELECT}>
+              <SelectTrigger id="qe-dlg-smt-format" className={FULL_WIDTH_SELECT}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectItem value="mm">mm (毫米)</SelectItem>
-                  <SelectItem value="mil">mil (密耳)</SelectItem>
+                  <SelectItem value="native">{t("engineering.smtFormats.native")}</SelectItem>
+                  <SelectItem value="jlcpcb">{t("engineering.smtFormats.jlcpcb")}</SelectItem>
+                  <SelectItem value="both">{t("engineering.smtFormats.both")}</SelectItem>
                 </SelectGroup>
               </SelectContent>
             </Select>
           </div>
 
+          {config.smtFormat === "native" ? (
+            <div
+              className={cn(
+                "border border-border/60 bg-muted/20 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground",
+                SHADCN_ITEM_RADIUS
+              )}
+            >
+              {t("engineering.smtNativeHint")}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <Label htmlFor="qe-dlg-smt-unit" className="text-[11px] text-muted-foreground">
+                {t("engineering.smtUnit")}
+              </Label>
+              <Select
+                value={config.smtUnit}
+                onValueChange={(v) =>
+                  onPatchConfig({ smtUnit: v as QuickExportSmtUnit, activePreset: "custom" })
+                }
+              >
+                <SelectTrigger id="qe-dlg-smt-unit" className={FULL_WIDTH_SELECT}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="mm">mm (毫米)</SelectItem>
+                    <SelectItem value="mil">mil (密耳)</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
           <Separator className="bg-border/60" />
 
           <div className="space-y-0.5">
-            <DialogSwitchRow
-              id="qe-dlg-smt-dnp"
-              label={t("engineering.smtExcludeDnp")}
-              checked={config.smtExcludeDnp}
-              onChange={(v) => onPatchConfig({ smtExcludeDnp: v, activePreset: "custom" })}
-            />
+            {config.smtFormat !== "native" && (
+              <DialogSwitchRow
+                id="qe-dlg-smt-dnp"
+                label={t("engineering.smtExcludeDnp")}
+                checked={config.smtExcludeDnp}
+                onChange={(v) => onPatchConfig({ smtExcludeDnp: v, activePreset: "custom" })}
+              />
+            )}
             <DialogSwitchRow
               id="qe-dlg-smt-bpaste"
               label={t("engineering.includeBoardPaste")}

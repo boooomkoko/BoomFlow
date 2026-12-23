@@ -332,6 +332,10 @@ export function QuickExportWorkbench() {
         activeCustomProfileId: null,
         disabledFilms: [],
         filmLayerOverrides: [],
+        fabDrawing:
+          typeof found.fabDrawingEnabled === "boolean"
+            ? { ...prev.fabDrawing, enabled: found.fabDrawingEnabled }
+            : prev.fabDrawing,
         namingOptions: {
           ...tpl,
           boardPrefixOverride: prev.namingOptions.boardPrefixOverride,
@@ -489,6 +493,10 @@ export function QuickExportWorkbench() {
 
   const handleOpenDesignQa = useCallback(() => {
     navigate(buildToolRoutePath("design-qa"));
+  }, [navigate]);
+
+  const handleOpenAutoRefdes = useCallback(() => {
+    navigate(buildToolRoutePath("auto-refdes"));
   }, [navigate]);
 
   const hasCoreStep = useMemo(
@@ -897,6 +905,7 @@ export function QuickExportWorkbench() {
                 onRefresh={() => void refreshContext(false)}
                 onEnableUpdateShapes={() => patchConfig({ updateShapesBeforeExport: true })}
                 onOpenDesignQa={handleOpenDesignQa}
+                onOpenAutoRefdes={handleOpenAutoRefdes}
               />
               <ExportConfigPanel
                 config={config}
@@ -989,6 +998,7 @@ export function QuickExportWorkbench() {
                     onRefresh={() => void refreshContext(false)}
                     onEnableUpdateShapes={() => patchConfig({ updateShapesBeforeExport: true })}
                     onOpenDesignQa={handleOpenDesignQa}
+                    onOpenAutoRefdes={handleOpenAutoRefdes}
                   />
                   <ExportConfigPanel
                     config={config}

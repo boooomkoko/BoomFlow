@@ -2612,9 +2612,10 @@ let((dsn scale port comps firstItem cnt sym xy ctr cx cy ox oy rot side valStr f
 )
 )
 
-/* Step: Export SMT paste Gerbers, placement text, BOM reports, and structured JSON. */
-procedure( boomflow_QTE_Step_ExportSmt(smtDir pcbname @optional (gerberUnits "MILLIMETERS") (intPlaces 4) (decPlaces 4) (zeroSupp "leading") (suppEqual t))
-prog((smtNorm workDir designPath designDir logDir gUnits iPl dPl zSupp sEq
+/* Step: Export SMT paste Gerbers, placement text, BOM reports, and structured JSON.
+   smtFormat: "native" (paste + plctxt + report cbm), "jlcpcb" (paste + JSON for CSV), "both" (all). */
+procedure( boomflow_QTE_Step_ExportSmt(smtDir pcbname @optional (gerberUnits "MILLIMETERS") (intPlaces 4) (decPlaces 4) (zeroSupp "leading") (suppEqual t) (smtFormat "both"))
+prog((smtNorm workDir designPath designDir logDir gUnits iPl dPl zSupp sEq smtFmt doNative doJson
       pasteTop pasteBot pastePats pasteCmd pasteOk plctxtOk bomHtmlOk bomCsvOk
       plctxtDummy placeFile htmlFile csvFile compJsonPath compCnt)
 	unless(axlDBGetDesign()
@@ -2635,6 +2636,12 @@ prog((smtNorm workDir designPath designDir logDir gUnits iPl dPl zSupp sEq
 	dPl = boomflow_QTE_ToInt(decPlaces 4)
 	zSupp = if(stringp(zeroSupp) && zeroSupp != "" then lowerCase(zeroSupp) else "leading")
 	sEq = boomflow_QTE_ToBool(suppEqual)
+	smtFmt = if(stringp(smtFormat) && smtFormat != "" then lowerCase(smtFormat) else "both")
+	unless(member(smtFmt '("native" "jlcpcb" "both"))
+		smtFmt = "both"
+	)
+	doNative = (smtFmt != "jlcpcb")
+	doJson = (smtFmt != "native")
 
 	errset(axlShell("set noconfirm") nil)
 
@@ -2669,24 +2676,34 @@ prog((smtNorm workDir designPath designDir logDir gUnits iPl dPl zSupp sEq
 	)
 
 	; Native Allegro placement text + condensed BOM reports (via in-memory TempDb; never touches .brd)
-	plctxtDummy = strcat(smtNorm "/_boomflow_plctxt_out.brd")
-	placeFile = strcat(smtNorm "/" pcbname "_place.txt")
-	htmlFile = strcat(smtNorm "/" pcbname "_bom.html")
-	csvFile = strcat(smtNorm "/" pcbname "_bom_raw.csv")
-	plctxtOk = boomflow_QTE_RunBatchWithTempDb("plctxt" sprintf(nil "plctxt -c %%s \"%s\" \"%s\"" plctxtDummy placeFile) "plctxt.log")
-	when(isFile(plctxtDummy) errset(deleteFile(plctxtDummy) nil))
-	bomHtmlOk = boomflow_QTE_RunBatchWithTempDb("report" sprintf(nil "report -v cbm -H %%s \"%s\"" htmlFile) "report.log")
-	bomCsvOk = boomflow_QTE_RunBatchWithTempDb("report" sprintf(nil "report -v cbm %%s \"%s\"" csvFile) "report.log")
+	plctxtOk = nil
+	bomHtmlOk = nil
+	bomCsvOk = nil
+	when(doNative
+		plctxtDummy = strcat(smtNorm "/_boomflow_plctxt_out.brd")
+		placeFile = strcat(smtNorm "/" pcbname "_place.txt")
+		htmlFile = strcat(smtNorm "/" pcbname "_bom.html")
+		csvFile = strcat(smtNorm "/" pcbname "_bom_raw.csv")
+		plctxtOk = boomflow_QTE_RunBatchWithTempDb("plctxt" sprintf(nil "plctxt -c %%s \"%s\" \"%s\"" plctxtDummy placeFile) "plctxt.log")
+		when(isFile(plctxtDummy) errset(deleteFile(plctxtDummy) nil))
+		bomHtmlOk = boomflow_QTE_RunBatchWithTempDb("report" sprintf(nil "report -v cbm -H %%s \"%s\"" htmlFile) "report.log")
+		bomCsvOk = boomflow_QTE_RunBatchWithTempDb("report" sprintf(nil "report -v cbm %%s \"%s\"" csvFile) "report.log")
+	)
 
 	errset(axlShell("unset noconfirm") nil)
 
 	; Direct structured component JSON dump for Rust JLCPCB/Standard CPL & BOM CSV generation
-	compJsonPath = strcat(smtNorm "/_boomflow_components.json")
-	compCnt = boomflow_QTE_DumpComponentsJson(compJsonPath)
+	compJsonPath = ""
+	compCnt = 0
+	when(doJson
+		compJsonPath = strcat(smtNorm "/_boomflow_components.json")
+		compCnt = boomflow_QTE_DumpComponentsJson(compJsonPath)
+	)
 
 	return(strcat(
 		"{"
-		"\"ok\":" boomflow_QTE_JsonBool(compCnt > 0 || plctxtOk || pasteOk) ","
+		"\"ok\":" boomflow_QTE_JsonBool(compCnt > 0 || plctxtOk || bomHtmlOk || bomCsvOk || pasteOk) ","
+		"\"smtFormat\":" boomflow_QTE_JsonStr(smtFmt) ","
 		"\"pasteOk\":" boomflow_QTE_JsonBool(pasteOk) ","
 		"\"plctxtOk\":" boomflow_QTE_JsonBool(plctxtOk) ","
 		"\"bomHtmlOk\":" boomflow_QTE_JsonBool(bomHtmlOk) ","
@@ -3107,7 +3124,7 @@ let((grouped clsOrder clsTbl usedDxf ly parts cls sub existingSubs outPort dxfNa
 
 /* Step: Export Mechanical DXF (supports custom layers, modes: both/top/bottom/merged,
    custom units, R14/R12, optional drill/slot hole outlines, shape/pad fill). */
-procedure( boomflow_QTE_Step_ExportDxf(dxfDir pcbname outlineClass includeCutout includePlaceBound @optional (specPath "") (dxfUnits "MM") (dxfRev "14") (includeDrillHoles t) (fillShapes t) (fillPads nil))
+procedure( boomflow_QTE_Step_ExportDxf(dxfDir pcbname outlineClass includeCutout includePlaceBound @optional (specPath "") (dxfUnits "MM") (dxfRev "14") (includeDrillHoles t) (fillShapes t) (fillPads t))
 prog((dxfNorm workDir logDir oClass incCut incPb uArg revArg incHoles fShapes fPads
       holeLayer createdShapes cnvPath okAll outFiles dxfJobs port raw line parts jobStem jobLayers
       side layers job dxfFile fillFlags fillVal cnvClasses)
