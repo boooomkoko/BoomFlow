@@ -84,10 +84,14 @@ pub fn run() {
         .manage(capture_hotkey::CaptureHotkeyState::new())
         .manage(capture_tooltip::CaptureTooltipState::new())
         .manage(layer_view::LayerHotkeyState::new())
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 lifecycle::handle_window_close_requested(window, api);
             }
+            tauri::WindowEvent::Moved(position) => {
+                capture_tooltip::handle_window_moved(window, *position);
+            }
+            _ => {}
         })
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -162,6 +166,7 @@ pub fn run() {
             capture_tooltip::get_capture_hover_card_state,
             capture_tooltip::set_capture_hover_card_interaction,
             capture_tooltip::resize_capture_hover_card,
+            capture_tooltip::start_capture_hover_card_drag,
             capture_tooltip::hide_capture_hover_card,
             capture_tooltip::preview_capture_hover_card,
             capture_tooltip::update_capture_hover_part_property,

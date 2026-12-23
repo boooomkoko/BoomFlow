@@ -399,6 +399,11 @@ fn run_capture_event_loop(app: AppHandle, stop: Arc<AtomicBool>) {
                     &app_for_emit,
                     &envelope.payload,
                 );
+            } else if envelope.event == "capture.select.part" {
+                crate::capture_tooltip::handle_capture_select_part_event(
+                    &app_for_emit,
+                    &envelope.payload,
+                );
             }
             let _ = app_for_emit.emit(CAPTURE_BRIDGE_EVENT_CHANNEL, &envelope);
         });

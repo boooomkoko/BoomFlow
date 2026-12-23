@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Switch } from "@/components/ui/switch";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import {
@@ -31,6 +32,7 @@ import {
   readStoredHoverShowAll,
   writeStoredHoverAllOrder,
   writeStoredHoverFieldsSync,
+  writeStoredHoverFixedPanel,
   writeStoredHoverShowAll
 } from "@/features/boomflow/lib/capture-hover-order";
 import type {
@@ -79,6 +81,7 @@ interface InlineFeedback {
 const DEFAULT_FALLBACK_CONFIG: CaptureHoverTooltipConfig = {
   enabled: true,
   displayMode: "popup",
+  fixedPanelMode: false,
   headerStyle: "banner",
   fields: ["PCB Footprint", "Value", "Description", "Tolerance"],
   skipEmpty: false,
@@ -388,6 +391,25 @@ export function CaptureHoverCardWindow() {
     });
   }, []);
 
+  const handleToggleFixedPanelMode = useCallback(
+    (checked: boolean) => {
+      const nextCfg: CaptureHoverTooltipConfig = {
+        ...configRef.current,
+        fixedPanelMode: checked
+      };
+      setConfig(nextCfg);
+      if (checked) {
+        setPinned(false);
+      }
+      writeStoredHoverFixedPanel(checked);
+      flashFeedback("ok", checked ? t("cardFixedModeOnToast") : t("cardFixedModeOffToast"));
+      void boomflowApi.saveCaptureHoverTooltipConfig(nextCfg).catch(() => {
+        // Keep optimistic local toggle; ignore offline/fallback save error
+      });
+    },
+    [flashFeedback, t]
+  );
+
   useEffect(() => {
     let active = true;
     void boomflowApi
@@ -683,6 +705,18 @@ export function CaptureHoverCardWindow() {
     });
   }, []);
 
+  const handleHeaderMouseDown = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || event.detail !== 1) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button, a, input, textarea, [data-no-drag='true']")) {
+      return;
+    }
+    event.preventDefault();
+    void boomflowApi.startCaptureHoverCardDrag().catch(() => {
+      // Ignore outside desktop runtime (e.g. web preview)
+    });
+  }, []);
+
   const handleLocatePart = useCallback(async () => {
     if (!part || isPreview) return;
     try {
@@ -794,6 +828,14 @@ export function CaptureHoverCardWindow() {
   );
 
   const isNcPart = Boolean(part?.value && /^nc\//i.test(part.value.trim()));
+  const fixedPanelMode = Boolean(config.fixedPanelMode);
+  const pinAriaLabel = fixedPanelMode
+    ? pinned
+      ? t("cardUnlockPartAria")
+      : t("cardLockPartAria")
+    : pinned
+      ? t("cardUnpinAria")
+      : t("cardPinAria");
   const rowIds = useMemo(() => rows.map((r) => r.key), [rows]);
 
   return (
@@ -802,7 +844,15 @@ export function CaptureHoverCardWindow() {
       className="flex w-full flex-col border border-border bg-popover text-popover-foreground select-none"
     >
       {/* Header Bar */}
-      <div className="flex items-center justify-between gap-2 border-b bg-muted/35 px-3 py-2">
+      <div
+        aria-label={t("cardDragWindowAria")}
+        onMouseDown={handleHeaderMouseDown}
+        className="group/header relative flex cursor-grab items-center justify-between gap-2 border-b bg-muted/35 px-3 pt-2.5 pb-2 active:cursor-grabbing"
+      >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1 left-1/2 h-[3px] w-8 -translate-x-1/2 rounded-full bg-muted-foreground/25 transition-colors group-hover/header:bg-muted-foreground/45"
+        />
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="truncate font-mono text-sm font-semibold text-foreground">
             {part?.refdes || "Capture"}
@@ -824,13 +874,16 @@ export function CaptureHoverCardWindow() {
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div
+          data-no-drag="true"
+          className="flex shrink-0 cursor-default items-center gap-0.5"
+        >
           <Button
             type="button"
             variant={pinned ? "secondary" : "ghost"}
             size="icon-xs"
-            aria-label={pinned ? t("cardUnpinAria") : t("cardPinAria")}
-            title={pinned ? t("cardUnpinAria") : t("cardPinAria")}
+            aria-label={pinAriaLabel}
+            title={pinAriaLabel}
             onClick={handleTogglePin}
           >
             <IconPlaceholder
@@ -884,7 +937,7 @@ export function CaptureHoverCardWindow() {
       {/* Properties Body */}
       {!part ? (
         <div className="px-3 py-5 text-center text-xs text-muted-foreground">
-          {t("cardNoPart")}
+          {fixedPanelMode ? t("cardNoPartFixed") : t("cardNoPart")}
         </div>
       ) : (
         <ScrollArea viewportClassName="max-h-72 [&>div]:!block">
@@ -1166,9 +1219,10 @@ export function CaptureHoverCardWindow() {
           ) : null}
         </div>
 
-        <div className="min-w-0 truncate text-right text-[11px]">
+        <div className="min-w-0 flex-1 truncate text-center text-[11px]">
           {feedback ? (
             <span
+              title={feedback.text}
               className={cn(
                 "font-medium",
                 feedback.kind === "error" ? "text-destructive" : "text-primary"
@@ -1176,10 +1230,24 @@ export function CaptureHoverCardWindow() {
             >
               {feedback.text}
             </span>
-          ) : (
-            <span className="text-muted-foreground">{t("cardFooterHint")}</span>
-          )}
+          ) : null}
         </div>
+
+        <label
+          htmlFor="capture-hover-card-fixed-mode"
+          title={t("cardFixedModeHint")}
+          className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <span className={cn(fixedPanelMode && "font-medium text-foreground")}>
+            {t("cardFixedModeLabel")}
+          </span>
+          <Switch
+            id="capture-hover-card-fixed-mode"
+            size="sm"
+            checked={fixedPanelMode}
+            onCheckedChange={handleToggleFixedPanelMode}
+          />
+        </label>
       </div>
     </div>
   );

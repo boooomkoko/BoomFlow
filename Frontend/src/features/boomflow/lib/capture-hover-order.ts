@@ -1,6 +1,7 @@
 export const CAPTURE_HOVER_SHOW_ALL_STORAGE_KEY = "boomflow:capture-hover-card:show-all:v1";
 export const CAPTURE_HOVER_ALL_ORDER_STORAGE_KEY = "boomflow:capture-hover-card:all-order:v1";
 export const CAPTURE_HOVER_FIELDS_SYNC_STORAGE_KEY = "boomflow:capture-hover-card:fields:v1";
+export const CAPTURE_HOVER_FIXED_PANEL_STORAGE_KEY = "boomflow:capture-hover-card:fixed-panel:v1";
 
 export function readStoredHoverShowAll(): boolean | null {
   try {
@@ -66,6 +67,14 @@ export function clearStoredHoverAllOrder(): void {
 export function writeStoredHoverFieldsSync(fields: string[]): void {
   try {
     window.localStorage.setItem(CAPTURE_HOVER_FIELDS_SYNC_STORAGE_KEY, JSON.stringify(fields));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function writeStoredHoverFixedPanel(value: boolean): void {
+  try {
+    window.localStorage.setItem(CAPTURE_HOVER_FIXED_PANEL_STORAGE_KEY, value ? "true" : "false");
   } catch {
     // Ignore storage errors
   }

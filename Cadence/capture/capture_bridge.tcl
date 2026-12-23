@@ -418,6 +418,7 @@ namespace eval ::BoomFlowCapture {
         getHoverTooltipAvailableProps {hover_tooltip}
         setHoverPopupHostState        {hover_tooltip}
         updateHoverPartProperty       {hover_tooltip}
+        getSelectedHoverPart          {hover_tooltip}
     }
 }
 
@@ -1052,6 +1053,12 @@ proc ::BoomFlowCapture::dispatchCommand {id command paramsJson} {
             }
             return [::BoomFlowCapture::buildOkResponse $id $resultJson]
         }
+        "getSelectedHoverPart" {
+            if {[catch {set resultJson [::BoomFlowCapture::getSelectedHoverPartJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "HOVER_SELECTED_PART_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
         default {
             return [::BoomFlowCapture::buildErrorResponse $id "UNKNOWN_COMMAND" "Unknown command: $command"]
         }
@@ -1268,13 +1275,13 @@ proc ::BoomFlowCapture::pollActiveDesignChange {} {
         set activeName ""
         if {[info exists ::DboSession_s_pDboSession]} {
             set sessionObj $::DboSession_s_pDboSession
-            if {$sessionObj ne "" && $sessionObj ne "NULL" && [llength [info procs ::BoomFlowCapture::getActiveDesignObject]] > 0} {
-                set status [::BoomFlowCapture::newDboState]
+            if {$sessionObj ne "" && $sessionObj ne "NULL" &&
+                [llength [info procs ::BoomFlowCapture::getActiveDesignObject]] > 0 &&
+                [llength [info procs ::BoomFlowCapture::tryGetObjectPath]] > 0} {
+                set status [::BoomFlowCapture::getSharedDboState]
                 set activeObj [::BoomFlowCapture::getActiveDesignObject $sessionObj $status]
                 if {![::BoomFlowCapture::isNullLike $activeObj]} {
-                    if {[llength [info procs ::BoomFlowCapture::tryGetObjectPath]] > 0} {
-                        set activePath [::BoomFlowCapture::tryGetObjectPath $activeObj]
-                    }
+                    set activePath [::BoomFlowCapture::tryGetObjectPath $activeObj]
                     if {[llength [info procs ::BoomFlowCapture::tryGetObjectName]] > 0} {
                         set activeName [::BoomFlowCapture::tryGetObjectName $activeObj]
                     }
@@ -1310,6 +1317,7 @@ proc ::BoomFlowCapture::stopBridge {} {
     variable lastActiveDesignPath
 
     ::BoomFlowCapture::cancelDesignWatcher
+    catch {::BoomFlowCapture::cancelHoverSelectionWatcher}
     set lastActiveDesignPath ""
 
     if {$bridgeServer ne ""} {

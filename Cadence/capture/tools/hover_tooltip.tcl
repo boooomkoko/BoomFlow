@@ -28,10 +28,16 @@ namespace eval ::BoomFlowCapture {
     if {![info exists hoverTooltipShowAllProps]} { set hoverTooltipShowAllProps 0 }
     variable hoverTooltipDisplayMode
     if {![info exists hoverTooltipDisplayMode]} { set hoverTooltipDisplayMode "popup" }
+    variable hoverTooltipFixedPanelMode
+    if {![info exists hoverTooltipFixedPanelMode]} { set hoverTooltipFixedPanelMode 0 }
     variable hoverPopupHostActive
     if {![info exists hoverPopupHostActive]} { set hoverPopupHostActive 0 }
     variable hoverPopupHostLastBeatMs
     if {![info exists hoverPopupHostLastBeatMs]} { set hoverPopupHostLastBeatMs 0 }
+    variable hoverSelectPollTimerId
+    if {![info exists hoverSelectPollTimerId]} { set hoverSelectPollTimerId "" }
+    variable hoverLastSelectedKey
+    if {![info exists hoverLastSelectedKey]} { set hoverLastSelectedKey "" }
     variable hoverLastEmitKey
     if {![info exists hoverLastEmitKey]} { set hoverLastEmitKey "" }
     variable hoverLastEmitMs
@@ -265,6 +271,7 @@ proc ::BoomFlowCapture::applyHoverTooltipConfigJson {jsonText} {
     variable hoverTooltipMaxLines
     variable hoverTooltipShowAllProps
     variable hoverTooltipDisplayMode
+    variable hoverTooltipFixedPanelMode
     variable hoverPopupHostActive
     variable hoverPopupHostLastBeatMs
     variable hoverTooltipConfigPath
@@ -282,6 +289,9 @@ proc ::BoomFlowCapture::applyHoverTooltipConfigJson {jsonText} {
     if {[::BoomFlowCapture::jsonHasKey $jsonText "displayMode"]} {
         set modeVal [::BoomFlowCapture::hoverJsonGetDecodedString $jsonText "displayMode" $hoverTooltipDisplayMode]
         set hoverTooltipDisplayMode [::BoomFlowCapture::normalizeHoverDisplayMode $modeVal]
+    }
+    if {[::BoomFlowCapture::jsonHasKey $jsonText "fixedPanelMode"]} {
+        set hoverTooltipFixedPanelMode [::BoomFlowCapture::jsonGetBoolean $jsonText "fixedPanelMode" $hoverTooltipFixedPanelMode]
     }
     if {[::BoomFlowCapture::jsonHasKey $jsonText "popupHostActive"]} {
         set hostFlag [::BoomFlowCapture::jsonGetBoolean $jsonText "popupHostActive" $hoverPopupHostActive]
@@ -372,7 +382,7 @@ proc ::BoomFlowCapture::syncHoverTooltipRegistration {} {
     return 1
 }
 
-proc ::BoomFlowCapture::loadHoverTooltipConfigFromDisk {{force 0}} {
+proc ::BoomFlowCapture::loadHoverTooltipConfigFromDisk {{force 0} {syncReg 1}} {
     variable hoverTooltipConfigSig
     variable hoverTooltipLastDiskCheckMs
 
@@ -409,21 +419,26 @@ proc ::BoomFlowCapture::loadHoverTooltipConfigFromDisk {{force 0}} {
     }
 
     ::BoomFlowCapture::applyHoverTooltipConfigJson $content
-    ::BoomFlowCapture::syncHoverTooltipRegistration
+    if {$syncReg} {
+        ::BoomFlowCapture::syncHoverTooltipRegistration
+    }
     return 1
 }
 
 proc ::BoomFlowCapture::initHoverTooltip {} {
-    set loaded [::BoomFlowCapture::loadHoverTooltipConfigFromDisk 1]
+    set loaded [::BoomFlowCapture::loadHoverTooltipConfigFromDisk 1 1]
     if {!$loaded} {
         ::BoomFlowCapture::syncHoverTooltipRegistration
     }
+    catch {::BoomFlowCapture::syncHoverSelectionWatcher}
     return $loaded
 }
 
 proc ::BoomFlowCapture::hoverTooltipEnabler {args} {
     variable hoverTooltipEnabled
-    catch {::BoomFlowCapture::loadHoverTooltipConfigFromDisk 0}
+    # Never invoke UnregisterAction/RegisterAction re-entrantly while Capture's
+    # OrTclActionMgr::EvaluatePredicate is actively evaluating this action.
+    catch {::BoomFlowCapture::loadHoverTooltipConfigFromDisk 0 0}
     if {$hoverTooltipEnabled} {
         return true
     }
@@ -496,15 +511,8 @@ proc ::BoomFlowCapture::hoverReadPropDirect {obj propName} {
         return ""
     }
 
-    set hasMakeCStr [expr {[llength [info commands DboTclHelper_sMakeCString]] > 0}]
-    set hasDelCStr [expr {[llength [info commands DboTclHelper_sDeleteCString]] > 0}]
-    if {$hasMakeCStr} {
-        set nameCStr [DboTclHelper_sMakeCString $propName]
-        set valCStr [DboTclHelper_sMakeCString ""]
-    } else {
-        set nameCStr $propName
-        set valCStr ""
-    }
+    lassign [::BoomFlowCapture::makeUntrackedCString $propName] nameCStr nameOwned
+    lassign [::BoomFlowCapture::makeUntrackedCString ""] valCStr valOwned
 
     set extracted ""
     set rc [catch {set retState [$obj GetEffectivePropStringValue $nameCStr $valCStr]}]
@@ -521,10 +529,8 @@ proc ::BoomFlowCapture::hoverReadPropDirect {obj propName} {
         }
     }
 
-    if {$hasMakeCStr && $hasDelCStr} {
-        catch {DboTclHelper_sDeleteCString $nameCStr}
-        catch {DboTclHelper_sDeleteCString $valCStr}
-    }
+    ::BoomFlowCapture::deleteUntrackedCString $nameCStr $nameOwned
+    ::BoomFlowCapture::deleteUntrackedCString $valCStr $valOwned
 
     return $extracted
 }
@@ -576,14 +582,10 @@ proc ::BoomFlowCapture::hoverCollectEffectivePropsDetailed {obj} {
         }
 
         if {![::BoomFlowCapture::isNullLike $iterObj]} {
-            set hasMakeCStr [expr {[llength [info commands DboTclHelper_sMakeCString]] > 0}]
-            set hasDelCStr [expr {[llength [info commands DboTclHelper_sDeleteCString]] > 0}]
-            set nameCStr [expr {$hasMakeCStr ? [DboTclHelper_sMakeCString ""] : ""}]
-            set valCStr [expr {$hasMakeCStr ? [DboTclHelper_sMakeCString ""] : ""}]
-            set propType ""
-            set editablePtr ""
-            catch {set propType [DboTclHelper_sMakeDboValueType]}
-            catch {set editablePtr [DboTclHelper_sMakeInt]}
+            lassign [::BoomFlowCapture::makeUntrackedCString ""] nameCStr nameOwned
+            lassign [::BoomFlowCapture::makeUntrackedCString ""] valCStr valOwned
+            lassign [::BoomFlowCapture::makeUntrackedDboValueType] propType propTypeOwned
+            lassign [::BoomFlowCapture::makeUntrackedInt 0] editablePtr editableOwned
 
             if {$propType ne "" && $editablePtr ne ""} {
                 set guard 0
@@ -623,16 +625,10 @@ proc ::BoomFlowCapture::hoverCollectEffectivePropsDetailed {obj} {
 
             catch {delete_DboEffectivePropsIter $iterObj}
             catch {$iterObj -delete}
-            if {$hasMakeCStr && $hasDelCStr} {
-                catch {DboTclHelper_sDeleteCString $nameCStr}
-                catch {DboTclHelper_sDeleteCString $valCStr}
-            }
-            if {[llength [info commands DboTclHelper_sDeleteInt]] > 0 && $editablePtr ne ""} {
-                catch {DboTclHelper_sDeleteInt $editablePtr}
-            }
-            if {[llength [info commands DboTclHelper_sDeleteDboValueType]] > 0 && $propType ne ""} {
-                catch {DboTclHelper_sDeleteDboValueType $propType}
-            }
+            ::BoomFlowCapture::deleteUntrackedCString $nameCStr $nameOwned
+            ::BoomFlowCapture::deleteUntrackedCString $valCStr $valOwned
+            ::BoomFlowCapture::deleteUntrackedInt $editablePtr $editableOwned
+            ::BoomFlowCapture::deleteUntrackedDboValueType $propType $propTypeOwned
         }
     }
 
@@ -1055,9 +1051,207 @@ proc ::BoomFlowCapture::emitHoverPartPopupEvent {pObj pSchOcc pName} {
     return 0
 }
 
+proc ::BoomFlowCapture::resolveSingleSelectedHoverPart {} {
+    if {[llength [info commands GetSelectedObjects]] == 0} {
+        return [list "" "" "" ""]
+    }
+    if {[catch {set rawSel [GetSelectedObjects]}] != 0} {
+        return [list "" "" "" ""]
+    }
+    if {[llength $rawSel] == 0} {
+        return [list "" "" "" ""]
+    }
+
+    set status [::BoomFlowCapture::getSharedDboState]
+    set matchedPart ""
+    set matchedOcc ""
+    set matchedKey ""
+    set partCount 0
+
+    foreach selObj $rawSel {
+        if {[::BoomFlowCapture::isNullLike $selObj]} {
+            continue
+        }
+
+        set candidatePart ""
+        set candidateOcc ""
+        set className [::BoomFlowCapture::getDboClassName $selObj]
+
+        if {[string equal -nocase $className "DboInstOccurrence"]} {
+            set candidateOcc $selObj
+            foreach m {GetInst GetPartInst GetPlacedInst GetObject} {
+                lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $selObj $m $status] rc instObj
+                if {$rc == 0 && ![::BoomFlowCapture::isNullLike $instObj]} {
+                    set candidatePart $instObj
+                    break
+                }
+            }
+            if {$candidatePart eq ""} {
+                set candidatePart $selObj
+            }
+        } elseif {[::BoomFlowCapture::isHoverTooltipPartObject $selObj]} {
+            set candidatePart $selObj
+        } elseif {[regexp -nocase {DisplayProp} $className]} {
+            # Clicking a component RefDes/Value label selects DboDisplayProp; promote to owning part
+            lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $selObj GetOwner $status] rc ownerObj
+            if {$rc == 0 && [::BoomFlowCapture::isHoverTooltipPartObject $ownerObj]} {
+                set candidatePart $ownerObj
+            } else {
+                return [list "" "" "" ""]
+            }
+        } else {
+            # Non-part object selected (wire, net alias, port, marquee with wires, etc.)
+            return [list "" "" "" ""]
+        }
+
+        if {[::BoomFlowCapture::isNullLike $candidatePart]} {
+            return [list "" "" "" ""]
+        }
+
+        set objId [::BoomFlowCapture::getHoverPartIdFast $candidatePart]
+        set key [expr {$objId ne "" ? $objId : "$candidatePart"}]
+
+        if {$partCount == 0} {
+            set matchedPart $candidatePart
+            set matchedOcc $candidateOcc
+            set matchedKey $key
+            set partCount 1
+        } elseif {$key ne $matchedKey} {
+            # Ignore multi-component marquee selection in single-click fixed panel mode
+            return [list "" "" "" ""]
+        } elseif {$matchedOcc eq "" && $candidateOcc ne ""} {
+            set matchedOcc $candidateOcc
+        }
+    }
+
+    if {$partCount != 1 || [::BoomFlowCapture::isNullLike $matchedPart]} {
+        return [list "" "" "" ""]
+    }
+
+    set pageObj ""
+    lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $matchedPart GetOwner $status] oRc ownerCandidate
+    if {$oRc == 0 && ![::BoomFlowCapture::isNullLike $ownerCandidate]} {
+        set pageObj $ownerCandidate
+    }
+    if {[::BoomFlowCapture::isNullLike $pageObj]} {
+        set pageObj [::BoomFlowCapture::getActivePageObject]
+    }
+
+    return [list $matchedPart $matchedOcc $pageObj $matchedKey]
+}
+
+proc ::BoomFlowCapture::shouldRunHoverSelectionWatcher {} {
+    variable hoverTooltipEnabled
+    variable hoverTooltipDisplayMode
+    variable hoverTooltipFixedPanelMode
+
+    if {!$hoverTooltipEnabled} {
+        return 0
+    }
+    if {$hoverTooltipDisplayMode ne "popup"} {
+        return 0
+    }
+    if {!$hoverTooltipFixedPanelMode} {
+        return 0
+    }
+    if {![::BoomFlowCapture::isHoverPopupHostAlive]} {
+        return 0
+    }
+    return 1
+}
+
+proc ::BoomFlowCapture::cancelHoverSelectionWatcher {} {
+    variable hoverSelectPollTimerId
+    if {$hoverSelectPollTimerId ne ""} {
+        catch {after cancel $hoverSelectPollTimerId}
+        set hoverSelectPollTimerId ""
+    }
+}
+
+proc ::BoomFlowCapture::syncHoverSelectionWatcher {} {
+    variable hoverSelectPollTimerId
+    variable hoverLastSelectedKey
+
+    if {[::BoomFlowCapture::shouldRunHoverSelectionWatcher]} {
+        if {$hoverSelectPollTimerId eq ""} {
+            # Capture current selection key silently so stale selection does not auto-pop
+            # before a fresh user click; Rust click-up probe handles re-clicking the same part.
+            catch {
+                lassign [::BoomFlowCapture::resolveSingleSelectedHoverPart] _p _o _pg curKey
+                set hoverLastSelectedKey $curKey
+            }
+            set hoverSelectPollTimerId [after 140 ::BoomFlowCapture::pollHoverSelectionChange]
+        }
+    } else {
+        ::BoomFlowCapture::cancelHoverSelectionWatcher
+        set hoverLastSelectedKey ""
+    }
+}
+
+proc ::BoomFlowCapture::pollHoverSelectionChange {} {
+    variable hoverSelectPollTimerId
+    variable hoverLastSelectedKey
+    variable hoverLastPartObj
+    variable hoverLastOccObj
+    variable hoverLastPageObj
+    variable hoverLastObjectId
+    variable hoverLastRefdes
+
+    set hoverSelectPollTimerId ""
+    if {![::BoomFlowCapture::shouldRunHoverSelectionWatcher]} {
+        set hoverLastSelectedKey ""
+        return
+    }
+
+    catch {
+        lassign [::BoomFlowCapture::resolveSingleSelectedHoverPart] partObj occObj pageObj selKey
+        if {$selKey eq ""} {
+            set hoverLastSelectedKey ""
+        } elseif {$selKey ne $hoverLastSelectedKey} {
+            set hoverLastSelectedKey $selKey
+            set hoverLastPartObj $partObj
+            set hoverLastOccObj $occObj
+            set hoverLastPageObj $pageObj
+            set hoverLastObjectId [::BoomFlowCapture::getHoverPartIdFast $partObj]
+            set payloadJson [::BoomFlowCapture::buildHoverPartSnapshotJson $partObj $occObj $pageObj ""]
+            set hoverLastRefdes [::BoomFlowCapture::hoverJsonGetDecodedString $payloadJson "refdes" ""]
+            ::BoomFlowCapture::emitEvent "capture.select.part" $payloadJson
+        }
+    }
+
+    if {[::BoomFlowCapture::shouldRunHoverSelectionWatcher]} {
+        set hoverSelectPollTimerId [after 140 ::BoomFlowCapture::pollHoverSelectionChange]
+    }
+}
+
+proc ::BoomFlowCapture::getSelectedHoverPartJson {{paramsJson "{}"}} {
+    variable hoverLastSelectedKey
+    variable hoverLastPartObj
+    variable hoverLastOccObj
+    variable hoverLastPageObj
+    variable hoverLastObjectId
+    variable hoverLastRefdes
+
+    lassign [::BoomFlowCapture::resolveSingleSelectedHoverPart] partObj occObj pageObj selKey
+    if {$selKey eq "" || [::BoomFlowCapture::isNullLike $partObj]} {
+        set hoverLastSelectedKey ""
+        return "{\"part\":null}"
+    }
+
+    set hoverLastSelectedKey $selKey
+    set hoverLastPartObj $partObj
+    set hoverLastOccObj $occObj
+    set hoverLastPageObj $pageObj
+    set hoverLastObjectId [::BoomFlowCapture::getHoverPartIdFast $partObj]
+    set partJson [::BoomFlowCapture::buildHoverPartSnapshotJson $partObj $occObj $pageObj ""]
+    set hoverLastRefdes [::BoomFlowCapture::hoverJsonGetDecodedString $partJson "refdes" ""]
+    return [::BoomFlowCapture::jsonObject [list "part" $partJson]]
+}
+
 proc ::BoomFlowCapture::getCustomTooltipForPageObjects {pObj pSchOcc pName} {
     variable hoverTooltipEnabled
     variable hoverTooltipDisplayMode
+    variable hoverTooltipFixedPanelMode
 
     if {!$hoverTooltipEnabled} {
         return $pName
@@ -1068,6 +1262,10 @@ proc ::BoomFlowCapture::getCustomTooltipForPageObjects {pObj pSchOcc pName} {
             return $pName
         }
         if {$hoverTooltipDisplayMode eq "popup" && [::BoomFlowCapture::isHoverPopupHostAlive]} {
+            if {$hoverTooltipFixedPanelMode} {
+                # Fixed panel mode: only single-clicking a component updates the property panel.
+                return ""
+            }
             if {[::BoomFlowCapture::emitHoverPartPopupEvent $pObj $pSchOcc $pName]} {
                 # Return empty string so Capture suppresses its duplicate native tooltip via TTM_POP
                 return ""
@@ -1093,6 +1291,7 @@ proc ::BoomFlowCapture::buildHoverTooltipStatusJson {} {
     variable hoverTooltipMaxLines
     variable hoverTooltipShowAllProps
     variable hoverTooltipDisplayMode
+    variable hoverTooltipFixedPanelMode
 
     set fieldItems {}
     foreach field $hoverTooltipFields {
@@ -1105,6 +1304,7 @@ proc ::BoomFlowCapture::buildHoverTooltipStatusJson {} {
     return [::BoomFlowCapture::jsonObject [list \
         "enabled" [expr {$hoverTooltipEnabled ? "true" : "false"}] \
         "displayMode" [::BoomFlowCapture::jsonString $hoverTooltipDisplayMode] \
+        "fixedPanelMode" [expr {$hoverTooltipFixedPanelMode ? "true" : "false"}] \
         "popupHostActive" [expr {$hostAlive ? "true" : "false"}] \
         "registered" [expr {$hoverTooltipRegistered ? "true" : "false"}] \
         "registerActionAvailable" [expr {$hasRegCmd ? "true" : "false"}] \
@@ -1122,6 +1322,7 @@ proc ::BoomFlowCapture::buildHoverTooltipStatusJson {} {
 proc ::BoomFlowCapture::setHoverPopupHostStateJson {paramsJson} {
     variable hoverPopupHostActive
     variable hoverPopupHostLastBeatMs
+    variable hoverTooltipFixedPanelMode
 
     set active [::BoomFlowCapture::jsonGetBoolean $paramsJson "active" 1]
     set hoverPopupHostActive $active
@@ -1130,52 +1331,60 @@ proc ::BoomFlowCapture::setHoverPopupHostStateJson {paramsJson} {
     } else {
         set hoverPopupHostLastBeatMs 0
     }
+    if {[::BoomFlowCapture::jsonHasKey $paramsJson "fixedPanelMode"]} {
+        set hoverTooltipFixedPanelMode [::BoomFlowCapture::jsonGetBoolean $paramsJson "fixedPanelMode" $hoverTooltipFixedPanelMode]
+    }
+    ::BoomFlowCapture::syncHoverSelectionWatcher
     return [::BoomFlowCapture::buildHoverTooltipStatusJson]
 }
 
-proc ::BoomFlowCapture::findHoverTargetPartFast {targetObjectId targetRefdes targetPageName} {
+proc ::BoomFlowCapture::resolveValidatedHoverOcc {partObj pageObj status} {
     variable hoverLastPartObj
     variable hoverLastOccObj
     variable hoverLastPageObj
-    variable hoverLastObjectId
 
+    if {$hoverLastOccObj eq "" || [::BoomFlowCapture::isNullLike $hoverLastOccObj]} {
+        return ""
+    }
+    if {"$partObj" ne "$hoverLastPartObj" || "$pageObj" ne "$hoverLastPageObj"} {
+        return ""
+    }
+    # Verify the cached occurrence handle still belongs to the live part instance
+    # so deleted/rebuilt parts (e.g. after Edit Part -> Update All) never become UAFs.
+    set liveOccs [::BoomFlowCapture::getOccurrencesFromObject $partObj $status]
+    if {[lsearch -exact $liveOccs $hoverLastOccObj] >= 0} {
+        return $hoverLastOccObj
+    }
+    return ""
+}
+
+proc ::BoomFlowCapture::findHoverTargetPartFast {targetObjectId targetRefdes targetPageName} {
     set status [::BoomFlowCapture::getSharedDboState]
 
-    # 1. O(1) cache hit for the part just hovered
-    if {$hoverLastPartObj ne "" && ![::BoomFlowCapture::isNullLike $hoverLastPartObj]} {
-        set cachedId [::BoomFlowCapture::getHoverPartIdFast $hoverLastPartObj]
-        if {$targetObjectId ne "" && $cachedId eq $targetObjectId} {
-            return [list $hoverLastPartObj $hoverLastOccObj $hoverLastPageObj]
-        }
-        if {$targetObjectId eq "" && $targetRefdes ne ""} {
-            set cachedRef [::BoomFlowCapture::resolvePartRefdesLightweight $hoverLastPartObj]
-            if {[string equal -nocase $cachedRef $targetRefdes]} {
-                return [list $hoverLastPartObj $hoverLastOccObj $hoverLastPageObj]
-            }
-        }
-    }
-
-    # 2. Fast active page scan
+    # 1. Live active page scan (never dereference cached raw SWIG pointers directly,
+    #    because Edit Part / delete / page close can invalidate cached C++ pointers)
     set activePage [::BoomFlowCapture::getActivePageObject]
     if {![::BoomFlowCapture::isNullLike $activePage]} {
         set pageParts [::BoomFlowCapture::getPartObjectsFromPage $activePage $status "hoverEditActivePage" 0]
         foreach p $pageParts {
             set pid [::BoomFlowCapture::getHoverPartIdFast $p]
             if {$targetObjectId ne "" && $pid eq $targetObjectId} {
-                return [list $p "" $activePage]
+                set validOcc [::BoomFlowCapture::resolveValidatedHoverOcc $p $activePage $status]
+                return [list $p $validOcc $activePage]
             }
         }
         if {$targetRefdes ne ""} {
             foreach p $pageParts {
                 set pref [::BoomFlowCapture::resolvePartRefdesLightweight $p]
                 if {[string equal -nocase $pref $targetRefdes]} {
-                    return [list $p "" $activePage]
+                    set validOcc [::BoomFlowCapture::resolveValidatedHoverOcc $p $activePage $status]
+                    return [list $p $validOcc $activePage]
                 }
             }
         }
     }
 
-    # 3. Root schematic fallback
+    # 2. Root schematic fallback
     if {[info exists ::DboSession_s_pDboSession] && ![::BoomFlowCapture::isNullLike $::DboSession_s_pDboSession]} {
         set designObj [::BoomFlowCapture::getActiveDesignObject $::DboSession_s_pDboSession $status]
         if {![::BoomFlowCapture::isNullLike $designObj]} {
@@ -1192,12 +1401,14 @@ proc ::BoomFlowCapture::findHoverTargetPartFast {targetObjectId targetRefdes tar
                     foreach p $pgParts {
                         set pid [::BoomFlowCapture::getHoverPartIdFast $p]
                         if {$targetObjectId ne "" && $pid eq $targetObjectId} {
-                            return [list $p "" $pgObj]
+                            set validOcc [::BoomFlowCapture::resolveValidatedHoverOcc $p $pgObj $status]
+                            return [list $p $validOcc $pgObj]
                         }
                         if {$targetRefdes ne ""} {
                             set pref [::BoomFlowCapture::resolvePartRefdesLightweight $p]
                             if {[string equal -nocase $pref $targetRefdes]} {
-                                return [list $p "" $pgObj]
+                                set validOcc [::BoomFlowCapture::resolveValidatedHoverOcc $p $pgObj $status]
+                                return [list $p $validOcc $pgObj]
                             }
                         }
                     }
@@ -1317,6 +1528,7 @@ proc ::BoomFlowCapture::setHoverTooltipConfigJson {paramsJson} {
 
     ::BoomFlowCapture::applyHoverTooltipConfigJson $paramsJson
     ::BoomFlowCapture::syncHoverTooltipRegistration
+    ::BoomFlowCapture::syncHoverSelectionWatcher
 
     # Sync disk signature so the periodic check won't re-read what BoomFlow just pushed
     set cfgPath [::BoomFlowCapture::resolveHoverTooltipConfigPath]

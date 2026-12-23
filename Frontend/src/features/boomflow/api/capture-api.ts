@@ -159,6 +159,7 @@ export const captureApi = {
         config: {
           enabled: true,
           displayMode: "popup",
+          fixedPanelMode: false,
           headerStyle: "banner",
           fields: ["PCB Footprint", "Value", "Description", "Tolerance"],
           skipEmpty: false,
@@ -200,6 +201,7 @@ export const captureApi = {
         config: {
           enabled: true,
           displayMode: "popup",
+          fixedPanelMode: false,
           headerStyle: "banner",
           fields: ["PCB Footprint", "Value", "Description", "Tolerance"],
           skipEmpty: false,
@@ -231,6 +233,11 @@ export const captureApi = {
       fallbackValue: undefined
     }
   ),
+  startCaptureHoverCardDrag: bindApiMethod<[], void>("startCaptureHoverCardDrag", {
+    command: "start_capture_hover_card_drag",
+    useFallback: true,
+    fallbackValue: undefined
+  }),
   hideCaptureHoverCard: bindApiMethod<[], void>("hideCaptureHoverCard", {
     command: "hide_capture_hover_card",
     useFallback: true,

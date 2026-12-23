@@ -56,11 +56,13 @@ import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import {
   CAPTURE_HOVER_FIELDS_SYNC_STORAGE_KEY,
+  CAPTURE_HOVER_FIXED_PANEL_STORAGE_KEY,
   CAPTURE_HOVER_SHOW_ALL_STORAGE_KEY,
   clearStoredHoverAllOrder,
   mergeVisibleOrderIntoGlobal,
   readStoredHoverAllOrder,
   writeStoredHoverAllOrder,
+  writeStoredHoverFixedPanel,
   writeStoredHoverShowAll
 } from "@/features/boomflow/lib/capture-hover-order";
 import { useAppStore } from "@/features/boomflow/store";
@@ -78,6 +80,7 @@ import { cn } from "@/lib/utils";
 const DEFAULT_CONFIG: CaptureHoverTooltipConfig = {
   enabled: true,
   displayMode: "popup",
+  fixedPanelMode: false,
   headerStyle: "banner",
   fields: ["PCB Footprint", "Value", "Description", "Tolerance"],
   skipEmpty: false,
@@ -435,6 +438,11 @@ export function CaptureHoverTooltipView() {
             ? prev
             : { ...prev, showAllProperties: nextShowAll }
         );
+      } else if (event.key === CAPTURE_HOVER_FIXED_PANEL_STORAGE_KEY && event.newValue !== null) {
+        const nextFixed = event.newValue === "true";
+        setConfig((prev) =>
+          prev.fixedPanelMode === nextFixed ? prev : { ...prev, fixedPanelMode: nextFixed }
+        );
       } else if (event.key === CAPTURE_HOVER_FIELDS_SYNC_STORAGE_KEY && event.newValue) {
         try {
           const parsed = JSON.parse(event.newValue);
@@ -629,6 +637,7 @@ export function CaptureHoverTooltipView() {
     };
     clearStoredHoverAllOrder();
     writeStoredHoverShowAll(resetTarget.showAllProperties);
+    writeStoredHoverFixedPanel(resetTarget.fixedPanelMode);
     setConfig(resetTarget);
     void persistConfig(resetTarget, false).then(() => {
       toast.success(t("toastResetDone"));
@@ -1092,6 +1101,28 @@ export function CaptureHoverTooltipView() {
 
         <CardContent>
           <FieldGroup>
+            {isPopupMode ? (
+              <Field orientation="horizontal">
+                <FieldContent>
+                  <FieldLabel htmlFor="capture-hover-fixed-panel-mode" className="cursor-pointer">
+                    {t("fixedPanelModeLabel")}
+                  </FieldLabel>
+                  <FieldDescription>{t("fixedPanelModeDesc")}</FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="capture-hover-fixed-panel-mode"
+                  checked={config.fixedPanelMode}
+                  disabled={busy || loading}
+                  onCheckedChange={(checked) => {
+                    writeStoredHoverFixedPanel(checked);
+                    commitConfig((prev) => ({ ...prev, fixedPanelMode: checked }), {
+                      notify: true
+                    });
+                  }}
+                />
+              </Field>
+            ) : null}
+
             {!isPopupMode ? (
               <Field>
                 <FieldLabel htmlFor="capture-hover-header-style">

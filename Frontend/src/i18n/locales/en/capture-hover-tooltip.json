@@ -92,5 +92,15 @@
   "cardOccurrenceBadge": "Multi-Channel",
   "cardOccurrenceCountBadge": "Reused ×{{count}}",
   "cardDragSortAria": "Drag to reorder property",
-  "cardOrderSaved": "Property order saved"
+  "cardDragWindowAria": "Drag top bar to move popup",
+  "cardOrderSaved": "Property order saved",
+  "cardLockPartAria": "Lock current component",
+  "cardUnlockPartAria": "Unlock component",
+  "cardNoPartFixed": "Click any component in OrCAD Capture to inspect and edit its properties.",
+  "cardFixedModeLabel": "Click Panel",
+  "cardFixedModeHint": "AD-style fixed panel mode: stays fixed where placed and updates only when clicking a component (hover disabled)",
+  "cardFixedModeOnToast": "Click panel mode enabled",
+  "cardFixedModeOffToast": "Switched back to hover mode",
+  "fixedPanelModeLabel": "Fixed Panel Mode (Click to Inspect)",
+  "fixedPanelModeDesc": "AD-style persistent panel: stays fixed where dragged and updates only on component click without hover popups"
 }

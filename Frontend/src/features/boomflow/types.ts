@@ -862,6 +862,7 @@ export type CaptureHoverTooltipDisplayMode = "native" | "popup";
 export interface CaptureHoverTooltipConfig {
   enabled: boolean;
   displayMode: CaptureHoverTooltipDisplayMode;
+  fixedPanelMode: boolean;
   headerStyle: CaptureHoverTooltipHeaderStyle;
   fields: string[];
   skipEmpty: boolean;

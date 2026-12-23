@@ -92,5 +92,15 @@
   "cardOccurrenceBadge": "多通道复用",
   "cardOccurrenceCountBadge": "多通道 ×{{count}}",
   "cardDragSortAria": "拖拽调整属性顺序",
-  "cardOrderSaved": "已保存属性排序"
+  "cardDragWindowAria": "按住顶部拖拽移动悬浮窗",
+  "cardOrderSaved": "已保存属性排序",
+  "cardLockPartAria": "锁定当前器件",
+  "cardUnlockPartAria": "取消锁定器件",
+  "cardNoPartFixed": "单击 OrCAD Capture 原理图中的器件即可查看并编辑属性。",
+  "cardFixedModeLabel": "单击固定模式",
+  "cardFixedModeHint": "类似 AD 固定属性面板：开启后窗口保持固定，仅单击器件时显示属性（悬停不弹窗）",
+  "cardFixedModeOnToast": "已开启单击固定模式",
+  "cardFixedModeOffToast": "已切回悬停弹窗模式",
+  "fixedPanelModeLabel": "固定窗口模式（单击切换）",
+  "fixedPanelModeDesc": "类似 AD 属性面板：窗口固定在拖拽位置，仅单击原理图器件时切换属性，悬停不弹窗"
 }
