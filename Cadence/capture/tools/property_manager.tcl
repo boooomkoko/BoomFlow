@@ -40,7 +40,7 @@ proc ::BoomFlowCapture::getPartEffectivePropsDetailed {partObj} {
         return [dict create props $propDict readOnly $readOnlyDict]
     }
 
-    set status [::BoomFlowCapture::newDboState]
+    set status [::BoomFlowCapture::getSharedDboState]
     set usedEffectiveIter 0
 
     # Primary path: official 4-arg DboEffectivePropsIter (matches Capture's own Property Editor)
@@ -55,12 +55,10 @@ proc ::BoomFlowCapture::getPartEffectivePropsDetailed {partObj} {
         }
 
         if {![::BoomFlowCapture::isNullLike $iterObj]} {
-            set nameCStr [::BoomFlowCapture::makeCString ""]
-            set valCStr [::BoomFlowCapture::makeCString ""]
-            set propType ""
-            set editablePtr ""
-            catch {set propType [DboTclHelper_sMakeDboValueType]}
-            catch {set editablePtr [DboTclHelper_sMakeInt]}
+            lassign [::BoomFlowCapture::makeUntrackedCString ""] nameCStr nameOwned
+            lassign [::BoomFlowCapture::makeUntrackedCString ""] valCStr valOwned
+            lassign [::BoomFlowCapture::makeUntrackedDboValueType] propType propTypeOwned
+            lassign [::BoomFlowCapture::makeUntrackedInt 0] editablePtr editableOwned
 
             if {$propType ne "" && $editablePtr ne ""} {
                 set guard 0
@@ -74,6 +72,7 @@ proc ::BoomFlowCapture::getPartEffectivePropsDetailed {partObj} {
                     if {[catch {set okVal [$retState OK]}] == 0 && [string is integer -strict $okVal] && $okVal == 1} {
                         set isOk 1
                     }
+                    catch {$retState -delete}
                     if {!$isOk} {
                         break
                     }
@@ -101,8 +100,10 @@ proc ::BoomFlowCapture::getPartEffectivePropsDetailed {partObj} {
             }
             catch {delete_DboEffectivePropsIter $iterObj}
             catch {$iterObj -delete}
-            catch {DboTclHelper_sDeleteCString $nameCStr}
-            catch {DboTclHelper_sDeleteCString $valCStr}
+            ::BoomFlowCapture::deleteUntrackedCString $nameCStr $nameOwned
+            ::BoomFlowCapture::deleteUntrackedCString $valCStr $valOwned
+            ::BoomFlowCapture::deleteUntrackedInt $editablePtr $editableOwned
+            ::BoomFlowCapture::deleteUntrackedDboValueType $propType $propTypeOwned
         }
     }
 

@@ -44,6 +44,106 @@ proc ::BoomFlowCapture::makeCString {text} {
     return $text
 }
 
+# Allocate a CString that is NOT registered in Cadence's global
+# DboTclHelper_sReleaseAllCreatedPtrs tracking set.
+# Returns [list $handle $manualFree]. Callers MUST ONLY free via
+# deleteUntrackedCString when $manualFree == 1.
+# Why: DboTclHelper_sDeleteCString deletes the C++ CString without removing it
+# from the global tracking set, causing Double-Free heap corruption when
+# Capture (e.g. capCheckPackageOnPartWindowClose on Edit Part close) later
+# invokes DboTclHelper_sReleaseAllCreatedPtrs.
+proc ::BoomFlowCapture::makeUntrackedCString {text} {
+    if {[llength [info commands DboTclHelper_sMakeCString]] > 0} {
+        if {[catch {set ctext [DboTclHelper_sMakeCString $text 0]}] == 0} {
+            return [list $ctext 1]
+        }
+    }
+    if {[llength [info commands DboTclHelper_sMakeCStringAppOwned]] > 0} {
+        if {[catch {set ctext [DboTclHelper_sMakeCStringAppOwned]}] == 0} {
+            if {$text eq ""} {
+                return [list $ctext 1]
+            }
+            if {[llength [info commands DboTclHelper_sSetCString]] > 0} {
+                if {[catch {DboTclHelper_sSetCString $ctext $text}] == 0} {
+                    return [list $ctext 1]
+                }
+            }
+            if {[llength [info commands DboTclHelper_sDeleteCString]] > 0} {
+                catch {DboTclHelper_sDeleteCString $ctext}
+            }
+        }
+    }
+    if {[llength [info commands DboTclHelper_sMakeCString]] > 0} {
+        if {[catch {set ctext [DboTclHelper_sMakeCString $text]}] == 0} {
+            return [list $ctext 0]
+        }
+    }
+    return [list $text 0]
+}
+
+proc ::BoomFlowCapture::deleteUntrackedCString {handle manualFree} {
+    if {!$manualFree || $handle eq ""} {
+        return
+    }
+    if {[llength [info commands DboTclHelper_sDeleteCString]] > 0} {
+        catch {DboTclHelper_sDeleteCString $handle}
+    }
+}
+
+# Allocate an untracked int* (NOT in DboTclHelper_sReleaseAllCreatedPtrs).
+# NOTE: Both 0-arg `sMakeInt` and 1-arg `sMakeInt 0` register into the global
+# tracking set (bAddToReleaseList defaults to true); only 2-arg `sMakeInt val 0`
+# or `sMakeIntAppOwned` opts out.
+proc ::BoomFlowCapture::makeUntrackedInt {{initialValue 0}} {
+    if {[llength [info commands DboTclHelper_sMakeInt]] > 0} {
+        if {[catch {set ptr [DboTclHelper_sMakeInt $initialValue 0]}] == 0 && $ptr ne ""} {
+            return [list $ptr 1]
+        }
+    }
+    if {$initialValue == 0 && [llength [info commands DboTclHelper_sMakeIntAppOwned]] > 0} {
+        if {[catch {set ptr [DboTclHelper_sMakeIntAppOwned]}] == 0 && $ptr ne ""} {
+            return [list $ptr 1]
+        }
+    }
+    if {[llength [info commands DboTclHelper_sMakeInt]] > 0} {
+        if {[catch {set ptr [DboTclHelper_sMakeInt]}] == 0 && $ptr ne ""} {
+            return [list $ptr 0]
+        }
+    }
+    return [list "" 0]
+}
+
+proc ::BoomFlowCapture::deleteUntrackedInt {handle manualFree} {
+    if {!$manualFree || $handle eq ""} {
+        return
+    }
+    if {[llength [info commands DboTclHelper_sDeleteInt]] > 0} {
+        catch {DboTclHelper_sDeleteInt $handle}
+    }
+}
+
+# Allocate an untracked DboValue::ValueType* (NOT in global tracking set).
+proc ::BoomFlowCapture::makeUntrackedDboValueType {} {
+    if {[llength [info commands DboTclHelper_sMakeDboValueType]] > 0} {
+        if {[catch {set ptr [DboTclHelper_sMakeDboValueType 0]}] == 0 && $ptr ne ""} {
+            return [list $ptr 1]
+        }
+        if {[catch {set ptr [DboTclHelper_sMakeDboValueType]}] == 0 && $ptr ne ""} {
+            return [list $ptr 0]
+        }
+    }
+    return [list "" 0]
+}
+
+proc ::BoomFlowCapture::deleteUntrackedDboValueType {handle manualFree} {
+    if {!$manualFree || $handle eq ""} {
+        return
+    }
+    if {[llength [info commands DboTclHelper_sDeleteDboValueType]] > 0} {
+        catch {DboTclHelper_sDeleteDboValueType $handle}
+    }
+}
+
 proc ::BoomFlowCapture::isDboHandleText {text} {
     set value [string trim "$text"]
     if {$value eq ""} {
@@ -181,28 +281,34 @@ proc ::BoomFlowCapture::getOccurrencesFromObject {obj status} {
 proc ::BoomFlowCapture::tryGetTextByMethod {obj method} {
     set status [::BoomFlowCapture::getSharedDboState]
 
-    set outCString [::BoomFlowCapture::makeCString ""]
+    lassign [::BoomFlowCapture::makeUntrackedCString ""] outCString outOwned
     lassign [::BoomFlowCapture::invokeMethod $obj $method [list $outCString]] rc value
     if {$rc == 0} {
         set text [::BoomFlowCapture::cstringToString $outCString]
         if {$text eq ""} {
             set text [::BoomFlowCapture::cstringToString $value]
         }
+        ::BoomFlowCapture::deleteUntrackedCString $outCString $outOwned
         if {$text ne ""} {
             return $text
         }
+    } else {
+        ::BoomFlowCapture::deleteUntrackedCString $outCString $outOwned
     }
 
-    set outCString [::BoomFlowCapture::makeCString ""]
+    lassign [::BoomFlowCapture::makeUntrackedCString ""] outCString outOwned
     lassign [::BoomFlowCapture::invokeMethod $obj $method [list $outCString $status]] rc value
     if {$rc == 0} {
         set text [::BoomFlowCapture::cstringToString $outCString]
         if {$text eq ""} {
             set text [::BoomFlowCapture::cstringToString $value]
         }
+        ::BoomFlowCapture::deleteUntrackedCString $outCString $outOwned
         if {$text ne ""} {
             return $text
         }
+    } else {
+        ::BoomFlowCapture::deleteUntrackedCString $outCString $outOwned
     }
 
     lassign [::BoomFlowCapture::invokeMethod $obj $method [list $status]] rc value
@@ -237,47 +343,56 @@ proc ::BoomFlowCapture::tryGetObjectName {obj} {
 proc ::BoomFlowCapture::tryGetPropertyValue {partObj propNames} {
     set status [::BoomFlowCapture::getSharedDboState]
     foreach propName $propNames {
-        set nameCString [::BoomFlowCapture::makeCString $propName]
+        lassign [::BoomFlowCapture::makeUntrackedCString $propName] nameCString nameOwned
 
         # Phase 1: Try string-value methods (return string directly)
         foreach method {GetEffectivePropStringValue GetPropStringValue} {
             # (name, outValue)
-            set valueCString [::BoomFlowCapture::makeCString ""]
+            lassign [::BoomFlowCapture::makeUntrackedCString ""] valueCString valOwned
             lassign [::BoomFlowCapture::invokeMethod $partObj $method [list $nameCString $valueCString]] rc retVal
+            set propValue ""
             if {$rc == 0} {
                 set propValue [::BoomFlowCapture::cstringToString $valueCString]
                 if {$propValue eq ""} {
                     set propValue [::BoomFlowCapture::cstringToString $retVal]
                 }
-                if {$propValue ne ""} {
-                    return $propValue
-                }
+            }
+            ::BoomFlowCapture::deleteUntrackedCString $valueCString $valOwned
+            if {$propValue ne ""} {
+                ::BoomFlowCapture::deleteUntrackedCString $nameCString $nameOwned
+                return $propValue
             }
 
             # (name, outValue, status)
-            set valueCString [::BoomFlowCapture::makeCString ""]
+            lassign [::BoomFlowCapture::makeUntrackedCString ""] valueCString valOwned
             lassign [::BoomFlowCapture::invokeMethod $partObj $method [list $nameCString $valueCString $status]] rc retVal
+            set propValue ""
             if {$rc == 0} {
                 set propValue [::BoomFlowCapture::cstringToString $valueCString]
                 if {$propValue eq ""} {
                     set propValue [::BoomFlowCapture::cstringToString $retVal]
                 }
-                if {$propValue ne ""} {
-                    return $propValue
-                }
+            }
+            ::BoomFlowCapture::deleteUntrackedCString $valueCString $valOwned
+            if {$propValue ne ""} {
+                ::BoomFlowCapture::deleteUntrackedCString $nameCString $nameOwned
+                return $propValue
             }
 
             # (name, status, outValue)
-            set valueCString [::BoomFlowCapture::makeCString ""]
+            lassign [::BoomFlowCapture::makeUntrackedCString ""] valueCString valOwned
             lassign [::BoomFlowCapture::invokeMethod $partObj $method [list $nameCString $status $valueCString]] rc retVal
+            set propValue ""
             if {$rc == 0} {
                 set propValue [::BoomFlowCapture::cstringToString $valueCString]
                 if {$propValue eq ""} {
                     set propValue [::BoomFlowCapture::cstringToString $retVal]
                 }
-                if {$propValue ne ""} {
-                    return $propValue
-                }
+            }
+            ::BoomFlowCapture::deleteUntrackedCString $valueCString $valOwned
+            if {$propValue ne ""} {
+                ::BoomFlowCapture::deleteUntrackedCString $nameCString $nameOwned
+                return $propValue
             }
         }
 
@@ -290,12 +405,15 @@ proc ::BoomFlowCapture::tryGetPropertyValue {partObj propNames} {
                     foreach valueMethod {GetStringValue GetEffectiveStringValue GetValue GetDisplayValue} {
                         set propValue [::BoomFlowCapture::tryGetTextByMethod $propObj $valueMethod]
                         if {$propValue ne ""} {
+                            ::BoomFlowCapture::deleteUntrackedCString $nameCString $nameOwned
                             return $propValue
                         }
                     }
                 }
             }
         }
+
+        ::BoomFlowCapture::deleteUntrackedCString $nameCString $nameOwned
     }
     return ""
 }
