@@ -60,13 +60,37 @@ export const useAutoRefDesStore = create<AutoRefDesStoreState>()(
       }),
       merge: (persistedState, currentState) => {
         const persisted = persistedState as Partial<AutoRefDesStoreState> | undefined;
+        const mergedOptions: AutoRefDesOptions = {
+          ...DEFAULT_AUTO_REFDES_OPTIONS,
+          ...(persisted?.options ?? {})
+        };
+        // Normalize renamed "assy_xl" -> shared printable "xl" tier
+        if (mergedOptions.autoFontMinTier === "assy_xl") {
+          mergedOptions.autoFontMinTier = "xl";
+        }
+        if (mergedOptions.autoFontMaxTier === "assy_xl") {
+          mergedOptions.autoFontMaxTier = "xl";
+        }
+        // Smoothly migrate older Assembly configs whose floor/ceiling were silkscreen-sized
+        if (mergedOptions.targetLayer.startsWith("assy_")) {
+          if (
+            persisted?.options &&
+            persisted.options.assyFitInsideBody === undefined &&
+            (mergedOptions.autoFontMinTier === "micro" || mergedOptions.autoFontMinTier === "ultra")
+          ) {
+            mergedOptions.autoFontMinTier = "assy_nano";
+          }
+          if (
+            persisted?.activePreset === "assy_center" &&
+            mergedOptions.autoFontMaxTier === "large"
+          ) {
+            mergedOptions.autoFontMaxTier = "assy_4xl";
+          }
+        }
         return {
           ...currentState,
           ...(persisted ?? {}),
-          options: {
-            ...DEFAULT_AUTO_REFDES_OPTIONS,
-            ...(persisted?.options ?? {})
-          }
+          options: mergedOptions
         };
       }
     }

@@ -232,17 +232,20 @@ prog((bb off offX offY lx ly rx ry cx cy)
 )
 )
 
-; Compute symbol bounding boxes: (bodyBox silkBox pinBox)
+; Compute symbol bounding boxes: (bodyBox silkBox pinBox assyBox)
 ; Priority for bodyBox: PLACE_BOUND > DFA_BOUND > PACKAGE SILKSCREEN > pins > sym->bBox
+; assyBox: exact non-text union of PACKAGE GEOMETRY/ASSEMBLY_<side> (or nil if absent)
 procedure( boomflow_ar_symbol_boxes(sym)
-let((side pbLayer dfaLayer silkLayer pbBox dfaBox silkBox pinBox ch oType lyr uLyr bb bodyBox)
+let((side pbLayer dfaLayer silkLayer assyLayer pbBox dfaBox silkBox assyBox pinBox ch oType lyr uLyr bb bodyBox)
 	side = if(car(errset(sym->isMirrored nil)) then "BOTTOM" else "TOP")
 	pbLayer = strcat("PACKAGE GEOMETRY/PLACE_BOUND_" side)
 	dfaLayer = strcat("PACKAGE GEOMETRY/DFA_BOUND_" side)
 	silkLayer = strcat("PACKAGE GEOMETRY/SILKSCREEN_" side)
+	assyLayer = strcat("PACKAGE GEOMETRY/ASSEMBLY_" side)
 	pbBox = nil
 	dfaBox = nil
 	silkBox = nil
+	assyBox = nil
 	pinBox = nil
 	foreach(ch or(car(errset(sym->children nil)) nil)
 		oType = car(errset(ch->objType nil))
@@ -261,6 +264,9 @@ let((side pbLayer dfaLayer silkLayer pbBox dfaBox silkBox pinBox ch oType lyr uL
 					(uLyr == silkLayer && oType != "text"
 						silkBox = boomflow_ar_bbox_merge(silkBox bb)
 					)
+					(uLyr == assyLayer && oType != "text"
+						assyBox = boomflow_ar_bbox_merge(assyBox bb)
+					)
 				)
 			)
 		)
@@ -273,8 +279,8 @@ let((side pbLayer dfaLayer silkLayer pbBox dfaBox silkBox pinBox ch oType lyr uL
 	)
 	bodyBox = or(pbBox dfaBox silkBox pinBox car(errset(sym->bBox nil)))
 	; Expand bodyBox slightly if pinBox extends beyond PLACE_BOUND? Keep both separately
-	; so Rust solver knows exact PLACE_BOUND AND exact pins union!
-	list(bodyBox or(silkBox bodyBox) or(pinBox bodyBox))
+	; so Rust solver knows exact PLACE_BOUND, pins union, AND exact ASSEMBLY outline!
+	list(bodyBox or(silkBox bodyBox) or(pinBox bodyBox) assyBox)
 )
 )
 
@@ -410,7 +416,7 @@ procedure( boomflow_ar_write_box4(port bb)
 procedure( boomflow_AutoRefDes_ExportBoard(outFile @optional scopeMode)
 prog((dsn unitsInfo unitsStr acc uuPerMil uuPerMm etchGroup etchLayers topEtch botEtch
       port dsnName dsnPath dsnExtents outlines cutouts maxTB tbIdx tbParam tbCount
-      syms symIdx sType ref side sxy srot isFixed boxes bodyBox silkBox pinBox pCount compClass
+      syms symIdx sType ref side sxy srot isFixed boxes bodyBox silkBox pinBox assyBox pCount compClass
       topPinMasks botPinMasks topViaMasks botViaMasks topSmShapes botSmShapes
       topSilkLines botSilkLines topFixedTexts botFixedTexts drills
       topBoardSilk botBoardSilk
@@ -673,6 +679,7 @@ prog((dsn unitsInfo unitsStr acc uuPerMil uuPerMm etchGroup etchLayers topEtch b
 				bodyBox = nth(0 boxes)
 				silkBox = nth(1 boxes)
 				pinBox = nth(2 boxes)
+				assyBox = nth(3 boxes)
 				pCount = length(or(car(errset(sym->pins nil)) nil))
 				compClass = upperCase(or(car(errset(sym->component->class nil)) ""))
 
@@ -697,10 +704,12 @@ prog((dsn unitsInfo unitsStr acc uuPerMil uuPerMm etchGroup etchLayers topEtch b
 				if(boomflow_ar_bbox_p(silkBox) then boomflow_ar_write_box4(port silkBox) else fprintf(port "[%.3f,%.3f,%.3f,%.3f]" float(car(sxy)) float(cadr(sxy)) float(car(sxy)) float(cadr(sxy))))
 				fprintf(port ",\"pinBox\":")
 				if(boomflow_ar_bbox_p(pinBox) then boomflow_ar_write_box4(port pinBox) else fprintf(port "[%.3f,%.3f,%.3f,%.3f]" float(car(sxy)) float(cadr(sxy)) float(car(sxy)) float(cadr(sxy))))
+				fprintf(port ",\"assyBox\":")
+				if(boomflow_ar_bbox_p(assyBox) then boomflow_ar_write_box4(port assyBox) else fprintf(port "null"))
 
 				; Attached RefDes texts (Silkscreen + Assembly)
 				fprintf(port ",\"refTexts\":[")
-				let((fTxt ch lyr uLyr txy trot tmir tjust ttb tbb tfix)
+				let((fTxt ch lyr uLyr txy trot tmir tjust ttb tbb tfixObj tfix)
 					fTxt = t
 					foreach(ch or(car(errset(sym->children nil)) nil)
 						when(car(errset(ch->objType nil)) == "text"
@@ -713,7 +722,8 @@ prog((dsn unitsInfo unitsStr acc uuPerMil uuPerMm etchGroup etchLayers topEtch b
 								tjust = upperCase(or(car(errset(ch->justify nil)) "LEFT"))
 								ttb = atoi(sprintf(nil "%s" or(car(errset(ch->textBlock nil)) "1")))
 								tbb = car(errset(ch->bBox nil))
-								tfix = car(errset(axlDBIsFixed(ch) nil)) != nil
+								tfixObj = car(errset(axlDBIsFixed(ch) nil))
+								tfix = and(tfixObj tfixObj == ch)
 								unless(fTxt fprintf(port ","))
 								fTxt = nil
 								fprintf(port "{\"layer\":%s,\"text\":%s,\"x\":%.3f,\"y\":%.3f,\"rotation\":%.2f,\"mirrored\":%s,\"justify\":%s,\"textBlock\":%d,\"isFixed\":%s,\"box\":"
@@ -1081,16 +1091,73 @@ let((id)
 )
 )
 
-; Find an existing TextBlock matching dimensions within tolerance (mils), or create a new one
-; Returns list(tbIdInt createdBool) or nil
-procedure( boomflow_ar_find_or_create_tb(wMil hMil csMil pwMil lsMil)
-prog((maxTB uuPerMil tol tbIdx p tw th tcs tpw tmplId wUu hUu csUu pwUu lsUu createdRaw createdId)
+; Collect an exact hash table of every TextBlock ID referenced by ANY text in the design
+; (symbols, board geometry, drawing formats, hidden layers) so recycling unused slots is 100% safe.
+; MUST be called outside axlDBCloak.
+procedure( boomflow_ar_collect_used_tb_tbl(dsn)
+let((usedTbl vis savedFF sel ch sym tbId)
+	usedTbl = makeTable("arUsedTb" 0)
+	when(dsn
+		vis = car(errset(axlVisibleGet() nil))
+		savedFF = boomflow_ar_save_find_filter()
+		errset(progn(
+			axlVisibleDesign(t)
+			axlClearSelSet()
+			axlSetFindFilter(?enabled '("NOALL" "TEXT") ?onButtons '("NOALL" "TEXT"))
+			axlAddSelectAll()
+			sel = axlGetSelSet()
+			axlClearSelSet()
+			foreach(ch or(sel nil)
+				tbId = boomflow_ar_parse_tb_id(car(errset(ch->textBlock nil)))
+				when(tbId
+					usedTbl[tbId] = usedTbl[tbId] + 1
+				)
+			)
+			t
+		) nil)
+		when(vis errset(axlVisibleSet(vis) nil))
+		boomflow_ar_restore_find_filter(savedFF)
+
+		; Belt-and-suspenders direct DB walk in case any symbol/board text was not selectable
+		foreach(sym or(car(errset(dsn->symbols nil)) nil)
+			foreach(ch or(car(errset(sym->children nil)) nil)
+				when(car(errset(ch->objType nil)) == "text"
+					tbId = boomflow_ar_parse_tb_id(car(errset(ch->textBlock nil)))
+					when(tbId
+						usedTbl[tbId] = usedTbl[tbId] + 1
+					)
+				)
+			)
+		)
+		foreach(ch or(car(errset(dsn->text nil)) nil)
+			when(car(errset(ch->objType nil)) == "text"
+				tbId = boomflow_ar_parse_tb_id(car(errset(ch->textBlock nil)))
+				when(tbId
+					usedTbl[tbId] = usedTbl[tbId] + 1
+				)
+			)
+		)
+	)
+	usedTbl
+)
+)
+
+; Find an existing TextBlock matching dimensions within tolerance (mils), create a new one,
+; or safely recycle an unused TextBlock slot when Allegro's 64-slot table is full.
+; Returns list(tbIdInt createdOrRecycledBool restoreBackupOrNil) or nil
+procedure( boomflow_ar_find_or_create_tb(wMil hMil csMil pwMil lsMil @optional usedTbTbl)
+prog((maxTB prevMax newMax uuPerMil unitsInfo acc stepMil tol tbIdx p tw th tcs tpw tmplId
+      wUu hUu csUu pwUu lsUu createdRaw createdId restoreEntry)
 	uuPerMil = boomflow_ar_mil_to_uu(1.0)
 	when(uuPerMil <= 0.0 uuPerMil = 1.0)
-	tol = 0.15
+	unitsInfo = car(errset(axlDBGetDesignUnits() nil))
+	acc = if(listp(unitsInfo) && numberp(cadr(unitsInfo)) then fix(cadr(unitsInfo)) else 2)
+	stepMil = if(acc >= 0 then (expt(10.0 -acc) / uuPerMil) else 0.01)
+	tol = max(0.15 (stepMil * 0.65))
 
-	maxTB = car(errset(axlDBControl('maxTextBlock) nil))
-	unless(numberp(maxTB) && maxTB > 0 maxTB = 64)
+	prevMax = car(errset(axlDBControl('maxTextBlock) nil))
+	unless(numberp(prevMax) && prevMax > 0 prevMax = 64)
+	maxTB = prevMax
 	when(maxTB < 64 maxTB = 64)
 	when(maxTB > 128 maxTB = 128)
 
@@ -1104,7 +1171,8 @@ prog((maxTB uuPerMil tol tbIdx p tw th tcs tpw tmplId wUu hUu csUu pwUu lsUu cre
 			tcs = float(or(p->charSpace 0.0)) / uuPerMil
 			tpw = float(or(p->photoWidth 0.0)) / uuPerMil
 			when(abs(tw - wMil) <= tol && abs(th - hMil) <= tol && abs(tcs - csMil) <= tol && abs(tpw - pwMil) <= tol
-				return(list(tbIdx nil))
+				when(usedTbTbl usedTbTbl[tbIdx] = usedTbTbl[tbIdx] + 1)
+				return(list(tbIdx nil nil))
 			)
 		)
 	)
@@ -1115,6 +1183,7 @@ prog((maxTB uuPerMil tol tbIdx p tw th tcs tpw tmplId wUu hUu csUu pwUu lsUu cre
 	pwUu = boomflow_ar_mil_to_uu(pwMil)
 	lsUu = boomflow_ar_mil_to_uu(lsMil)
 
+	; Try native append creation first (succeeds when maxTextBlock < 64)
 	when(getd('axlDBTextBlockCreate)
 		createdRaw = car(errset(axlDBTextBlockCreate(tmplId
 			?width wUu
@@ -1125,17 +1194,51 @@ prog((maxTB uuPerMil tol tbIdx p tw th tcs tpw tmplId wUu hUu csUu pwUu lsUu cre
 		) nil))
 		createdId = boomflow_ar_parse_tb_id(createdRaw)
 		unless(createdId
-			; Some Allegro releases return t; verify highest valid block matching our dimensions
-			maxTB = car(errset(axlDBControl('maxTextBlock) nil))
-			when(numberp(maxTB) && maxTB > 0
-				p = car(errset(axlGetParam(sprintf(nil "paramTextBlock:%d" maxTB)) nil))
-				when(p && numberp(p->height) && abs(float(p->height) / uuPerMil - hMil) <= 0.25
-					createdId = maxTB
+			; Some Allegro releases return t; accept new maxTB ONLY when table actually grew
+			newMax = car(errset(axlDBControl('maxTextBlock) nil))
+			when(numberp(newMax) && newMax > prevMax
+				p = car(errset(axlGetParam(sprintf(nil "paramTextBlock:%d" newMax)) nil))
+				when(p && numberp(p->height) && abs(float(p->height) / uuPerMil - hMil) <= max(0.25 (stepMil * 0.80))
+					createdId = newMax
 				)
 			)
 		)
 		when(createdId
-			return(list(createdId t))
+			when(usedTbTbl usedTbTbl[createdId] = usedTbTbl[createdId] + 1)
+			return(list(createdId t nil))
+		)
+	)
+
+	; Fallback when Allegro's 64-slot TextBlock table is full:
+	; safely recycle the highest-numbered UNUSED slot (preferring 64..17 before factory 16..1)
+	; and record a RESTORE_TB backup entry so 1-click Undo restores its original dimensions.
+	when(usedTbTbl
+		tbIdx = prevMax
+		while(tbIdx >= 1
+			when(usedTbTbl[tbIdx] == 0
+				p = car(errset(axlGetParam(sprintf(nil "paramTextBlock:%d" tbIdx)) nil))
+				when(p
+					restoreEntry = list(
+						"RESTORE_TB"
+						tbIdx
+						float(or(p->width 0.0))
+						float(or(p->height 0.0))
+						float(or(p->charSpace 0.0))
+						float(or(p->photoWidth 0.0))
+						float(or(p->lineSpace 0.0))
+					)
+					p->width = wUu
+					p->height = hUu
+					p->charSpace = csUu
+					p->photoWidth = pwUu
+					p->lineSpace = lsUu
+					when(car(errset(axlSetParam(p) nil))
+						usedTbTbl[tbIdx] = 1
+						return(list(tbIdx t restoreEntry))
+					)
+				)
+			)
+			tbIdx--
 		)
 	)
 	return(nil)
@@ -1143,9 +1246,9 @@ prog((maxTB uuPerMil tol tbIdx p tw th tcs tpw tmplId wUu hUu csUu pwUu lsUu cre
 )
 
 ; Internal batch runner executed inside axlDBCloak + transaction
-procedure( boomflow_ar_execute_ops(ops symTbl)
+procedure( boomflow_ar_execute_ops(ops symTbl @optional usedTbTbl)
 let((op kind tbId p wVal hVal csVal pwVal lsVal ensured slotKey tbSlotTbl tbLookup
-     resolvedTbId resolvedTbStr createdTb
+     resolvedTbId resolvedTbStr createdTb tbFailedCnt
      ref lyr x y rot mir just tbStr createMiss allowFix
      sym oldTxt fixedSym fixedTxt orient created changed backupList
      applied createdCnt removedCnt skippedFixed failed
@@ -1156,6 +1259,7 @@ let((op kind tbId p wVal hVal csVal pwVal lsVal ensured slotKey tbSlotTbl tbLook
 	removedCnt = 0
 	skippedFixed = 0
 	failed = 0
+	tbFailedCnt = 0
 	resolvedTbId = nil
 	resolvedTbStr = nil
 	createdTb = nil
@@ -1168,7 +1272,7 @@ let((op kind tbId p wVal hVal csVal pwVal lsVal ensured slotKey tbSlotTbl tbLook
 	foreach(op ops
 		kind = car(op)
 		cond(
-			; Auto-match or create clean TextBlock: ("TB_ENSURE" slotKey wMil hMil csMil pwMil lsMil)
+			; Auto-match, create, or recycle clean TextBlock: ("TB_ENSURE" slotKey wMil hMil csMil pwMil lsMil)
 			(kind == "TB_ENSURE"
 				slotKey = upperCase(or(nth(1 op) "AUTO"))
 				ensured = boomflow_ar_find_or_create_tb(
@@ -1177,12 +1281,18 @@ let((op kind tbId p wVal hVal csVal pwVal lsVal ensured slotKey tbSlotTbl tbLook
 					float(nth(4 op))
 					float(nth(5 op))
 					float(nth(6 op))
+					usedTbTbl
 				)
-				when(ensured
+				if(ensured then
 					resolvedTbId = car(ensured)
 					resolvedTbStr = sprintf(nil "%d" resolvedTbId)
 					tbSlotTbl[slotKey] = resolvedTbStr
 					when(cadr(ensured) createdTb = t)
+					when(caddr(ensured)
+						backupList = cons(caddr(ensured) backupList)
+					)
+				else
+					tbFailedCnt++
 				)
 			)
 			; TextBlock overwrite op: ("TB" id wMil hMil csMil pwMil lsMil)
@@ -1243,10 +1353,11 @@ let((op kind tbId p wVal hVal csVal pwVal lsVal ensured slotKey tbSlotTbl tbLook
 					if(!oldTxt then
 						failed++
 					else
-						let((isFixSym isFixTxt oxy orot omir ojust otb otxt curTb)
+						let((isFixSym fixTxtObj isFixTxt oxy orot omir ojust otb otxt curTb)
 							isFixSym = car(errset(axlDBIsFixed(sym) nil)) != nil
-							isFixTxt = car(errset(axlDBIsFixed(oldTxt) nil)) != nil
-							if((isFixSym || isFixTxt) && !allowFix then
+							fixTxtObj = car(errset(axlDBIsFixed(oldTxt) nil))
+							isFixTxt = and(fixTxtObj fixTxtObj == oldTxt)
+							if(isFixTxt && !allowFix then
 								skippedFixed++
 							else
 								fixedSym = if(isFixSym then boomflow_ar_unfix_list(sym) else nil)
@@ -1306,10 +1417,11 @@ let((op kind tbId p wVal hVal csVal pwVal lsVal ensured slotKey tbSlotTbl tbLook
 					else
 						oldTxt = boomflow_ar_find_sym_ref_text(sym lyr)
 						when(oldTxt
-							let((isFixSym isFixTxt oxy orot omir ojust otb otxt)
+							let((isFixSym fixTxtObj isFixTxt oxy orot omir ojust otb otxt)
 								isFixSym = car(errset(axlDBIsFixed(sym) nil)) != nil
-								isFixTxt = car(errset(axlDBIsFixed(oldTxt) nil)) != nil
-								if((isFixSym || isFixTxt) && !allowFix then
+								fixTxtObj = car(errset(axlDBIsFixed(oldTxt) nil))
+								isFixTxt = and(fixTxtObj fixTxtObj == oldTxt)
+								if(isFixTxt && !allowFix then
 									skippedFixed++
 								else
 									fixedSym = if(isFixSym then boomflow_ar_unfix_list(sym) else nil)
@@ -1368,10 +1480,11 @@ let((op kind tbId p wVal hVal csVal pwVal lsVal ensured slotKey tbSlotTbl tbLook
 					if(!oldTxt && !createMiss then
 						failed++
 					else
-						let((isFixSym isFixTxt)
+						let((isFixSym fixTxtObj isFixTxt)
 							isFixSym = car(errset(axlDBIsFixed(sym) nil)) != nil
-							isFixTxt = and(oldTxt car(errset(axlDBIsFixed(oldTxt) nil)) != nil)
-							if((isFixSym || isFixTxt) && !allowFix then
+							fixTxtObj = when(oldTxt car(errset(axlDBIsFixed(oldTxt) nil)))
+							isFixTxt = and(fixTxtObj fixTxtObj == oldTxt)
+							if(isFixTxt && !allowFix then
 								skippedFixed++
 							else
 								fixedSym = if(isFixSym then boomflow_ar_unfix_list(sym) else nil)
@@ -1433,13 +1546,14 @@ let((op kind tbId p wVal hVal csVal pwVal lsVal ensured slotKey tbSlotTbl tbLook
 		createdTb
 		list(touchedSilkTop touchedSilkBot touchedAssyTop touchedAssyBot)
 		removedCnt
+		tbFailedCnt
 	)
 )
 )
 
 procedure( boomflow_AutoRefDes_ApplyPlan(planFile)
-prog((dsn dsnName port line parts kind ops symTbl sym sType ref mark attempt res
-      applied createdCnt removedCnt skippedFixed failed backupList resolvedTbId createdTb touchedFlags resolvedTbJson)
+prog((dsn dsnName port line parts kind ops hasEnsure usedTbTbl symTbl sym sType ref mark attempt res
+      applied createdCnt removedCnt skippedFixed failed tbFailedCnt backupList resolvedTbId createdTb touchedFlags resolvedTbJson)
 	dsn = car(errset(axlDBGetDesign() nil))
 	unless(dsn
 		return(boomflow_ar_json_err("No Allegro board design is currently open."))
@@ -1548,6 +1662,14 @@ prog((dsn dsnName port line parts kind ops symTbl sym sType ref mark attempt res
 		)
 	)
 
+	; Collect exact used TextBlock map OUTSIDE axlDBCloak whenever TB_ENSURE ops exist,
+	; so full 64-slot Allegro designs can safely recycle unused slots without touching active text.
+	hasEnsure = nil
+	foreach(op ops
+		when(car(op) == "TB_ENSURE" hasEnsure = t)
+	)
+	usedTbTbl = if(hasEnsure then boomflow_ar_collect_used_tb_tbl(dsn) else nil)
+
 	; Single-transaction atomic execution
 	mark = nil
 	res = nil
@@ -1556,15 +1678,17 @@ prog((dsn dsnName port line parts kind ops symTbl sym sType ref mark attempt res
 		unless(mark error("BoomFlow AutoRefDes: failed to start DB transaction\n"))
 		boomflow_autorefdes_state->tmpOps = ops
 		boomflow_autorefdes_state->tmpSymTbl = symTbl
+		boomflow_autorefdes_state->tmpUsedTbTbl = usedTbTbl
 		boomflow_autorefdes_state->tmpRes = nil
 		if(getd('axlDBCloak) then
 			axlDBCloak('boomflow_ar_cloak_apply_runner() nil)
 			res = boomflow_autorefdes_state->tmpRes
 		else
-			res = boomflow_ar_execute_ops(ops symTbl)
+			res = boomflow_ar_execute_ops(ops symTbl usedTbTbl)
 		)
 		boomflow_autorefdes_state->tmpOps = nil
 		boomflow_autorefdes_state->tmpSymTbl = nil
+		boomflow_autorefdes_state->tmpUsedTbTbl = nil
 		boomflow_autorefdes_state->tmpRes = nil
 		unless(axlDBTransactionCommit(mark)
 			error("BoomFlow AutoRefDes: transaction commit failed\n")
@@ -1577,6 +1701,7 @@ prog((dsn dsnName port line parts kind ops symTbl sym sType ref mark attempt res
 		when(mark errset(axlDBTransactionRollback(mark) nil))
 		boomflow_autorefdes_state->tmpOps = nil
 		boomflow_autorefdes_state->tmpSymTbl = nil
+		boomflow_autorefdes_state->tmpUsedTbTbl = nil
 		boomflow_autorefdes_state->tmpRes = nil
 		return(boomflow_ar_json_err("Failed to apply RefDes placements; transaction rolled back."))
 	)
@@ -1590,6 +1715,11 @@ prog((dsn dsnName port line parts kind ops symTbl sym sType ref mark attempt res
 	createdTb = nth(6 res)
 	touchedFlags = nth(7 res)
 	removedCnt = or(nth(8 res) 0)
+	tbFailedCnt = or(nth(9 res) 0)
+
+	when(applied == 0 && createdCnt == 0 && removedCnt == 0 && tbFailedCnt > 0
+		return(boomflow_ar_json_err("All 64 Allegro TextBlock slots are actively in use; open TextBlock Manager to compact unused blocks or choose an existing TextBlock."))
+	)
 
 	when(backupList
 		boomflow_autorefdes_state->lastBackup = backupList
@@ -1630,6 +1760,7 @@ procedure( boomflow_ar_cloak_apply_runner()
 	boomflow_autorefdes_state->tmpRes = boomflow_ar_execute_ops(
 		boomflow_autorefdes_state->tmpOps
 		boomflow_autorefdes_state->tmpSymTbl
+		boomflow_autorefdes_state->tmpUsedTbTbl
 	)
 	t
 )
@@ -1818,22 +1949,18 @@ prog((dsn targetRef side isAssy sym foundSym txt lyr pad wBox)
 					axlVisibleLayer("REF DES/ASSEMBLY_TOP" t)
 				)
 			else
-				; Silkscreen mode: NEVER show Assembly RefDes layers
+				; Silkscreen mode: clean view without Vias or PLACE_BOUND (NEVER show Assembly RefDes)
 				if(side == "BOTTOM" then
 					axlVisibleLayer("PIN/BOTTOM" t)
 					axlVisibleLayer("PIN/SOLDERMASK_BOTTOM" t)
-					axlVisibleLayer("VIA CLASS/BOTTOM" t)
 					axlVisibleLayer("PACKAGE GEOMETRY/SILKSCREEN_BOTTOM" t)
 					axlVisibleLayer("BOARD GEOMETRY/SILKSCREEN_BOTTOM" t)
-					axlVisibleLayer("PACKAGE GEOMETRY/PLACE_BOUND_BOTTOM" t)
 					axlVisibleLayer("REF DES/SILKSCREEN_BOTTOM" t)
 				else
 					axlVisibleLayer("PIN/TOP" t)
 					axlVisibleLayer("PIN/SOLDERMASK_TOP" t)
-					axlVisibleLayer("VIA CLASS/TOP" t)
 					axlVisibleLayer("PACKAGE GEOMETRY/SILKSCREEN_TOP" t)
 					axlVisibleLayer("BOARD GEOMETRY/SILKSCREEN_TOP" t)
-					axlVisibleLayer("PACKAGE GEOMETRY/PLACE_BOUND_TOP" t)
 					axlVisibleLayer("REF DES/SILKSCREEN_TOP" t)
 				)
 			)
@@ -1981,6 +2108,92 @@ prog((dsn side overlayLayer cnt wUU wantTop wantBot sym sType ref boxes symCtr c
 )
 )
 
+; Safely toggle a layer only if it exists in the active board
+procedure( boomflow_ar_vis_layer_safe(layerName flag)
+	when(boomflow_ar_layer_exists(layerName)
+		errset(axlVisibleLayer(layerName flag) nil)
+	)
+	t
+)
+
+; Public Entrypoint 6B: Sync Allegro Layer Visibility to Active Preset / Target Layer
+; targetLayerKey: "silk_top" | "silk_bottom" | "silk_both" | "assy_top" | "assy_bottom" | "assy_both"
+procedure( boomflow_AutoRefDes_SyncLayerView(targetLayerKey)
+prog((dsn key isAssy wantTop wantBot etchGroup etchLayers topEtch botEtch sidePairs pair side etchSide)
+	dsn = car(errset(axlDBGetDesign() nil))
+	unless(dsn
+		return(boomflow_ar_json_err("No Allegro board design is currently open."))
+	)
+	key = lowerCase(boomflow_ar_trim(if(stringp(targetLayerKey) then targetLayerKey else "silk_top")))
+	isAssy = (strncmp(key "assy_" 5) == 0)
+	wantTop = (key == "silk_top" || key == "silk_both" || key == "assy_top" || key == "assy_both")
+	wantBot = (key == "silk_bottom" || key == "silk_both" || key == "assy_bottom" || key == "assy_both")
+	unless(wantTop || wantBot
+		wantTop = t
+		key = if(isAssy then "assy_top" else "silk_top")
+	)
+
+	; Resolve outer conductive layer names (handles renamed TOP/BOTTOM etch subclasses)
+	etchGroup = car(errset(axlGetParam("paramLayerGroup:ETCH") nil))
+	etchLayers = or(when(etchGroup etchGroup->groupMembers) '("TOP" "BOTTOM"))
+	topEtch = upperCase(or(car(etchLayers) "TOP"))
+	botEtch = upperCase(or(car(last(etchLayers)) "BOTTOM"))
+
+	; Save initial visibility once so 1-click Restore View returns exact original state
+	boomflow_ar_save_vis_once()
+
+	sidePairs = '()
+	when(wantTop sidePairs = cons(list("TOP" topEtch) sidePairs))
+	when(wantBot sidePairs = cons(list("BOTTOM" botEtch) sidePairs))
+	sidePairs = reverse(sidePairs)
+
+	errset(progn(
+		axlVisibleDesign(nil)
+		; Board outline & cutouts for spatial context
+		boomflow_ar_vis_layer_safe("BOARD GEOMETRY/DESIGN_OUTLINE" t)
+		boomflow_ar_vis_layer_safe("BOARD GEOMETRY/OUTLINE" t)
+		boomflow_ar_vis_layer_safe("BOARD GEOMETRY/CUTOUT" t)
+
+		foreach(pair sidePairs
+			side = car(pair)
+			etchSide = cadr(pair)
+			if(isAssy then
+				; Optimal Assembly Drawing View (ADT / ADB)
+				boomflow_ar_vis_layer_safe(strcat("REF DES/ASSEMBLY_" side) t)
+				boomflow_ar_vis_layer_safe(strcat("PACKAGE GEOMETRY/ASSEMBLY_" side) t)
+				boomflow_ar_vis_layer_safe(strcat("BOARD GEOMETRY/ASSEMBLY_" side) t)
+				boomflow_ar_vis_layer_safe(strcat("PACKAGE GEOMETRY/PLACE_BOUND_" side) t)
+				boomflow_ar_vis_layer_safe(strcat("PIN/" etchSide) t)
+			else
+				; Clean Silkscreen Placement View (Silk + Pads/Soldermask + Outline; no Vias or PLACE_BOUND)
+				boomflow_ar_vis_layer_safe(strcat("REF DES/SILKSCREEN_" side) t)
+				boomflow_ar_vis_layer_safe(strcat("PACKAGE GEOMETRY/SILKSCREEN_" side) t)
+				boomflow_ar_vis_layer_safe(strcat("BOARD GEOMETRY/SILKSCREEN_" side) t)
+				boomflow_ar_vis_layer_safe(strcat("PIN/" etchSide) t)
+				boomflow_ar_vis_layer_safe(strcat("PIN/SOLDERMASK_" side) t)
+				boomflow_ar_vis_layer_safe(strcat("PACKAGE GEOMETRY/SOLDERMASK_" side) t)
+				boomflow_ar_vis_layer_safe(strcat("BOARD GEOMETRY/SOLDERMASK_" side) t)
+			)
+		)
+
+		; Keep guide link overlay visible if currently enabled in Silkscreen mode
+		when(!isAssy && boomflow_autorefdes_state->linkSide && boomflow_autorefdes_state->linkSide != "OFF"
+			boomflow_ar_vis_layer_safe("BOARD GEOMETRY/BF_AUTOREF_LINK" t)
+		)
+		t
+	) nil)
+
+	errset(axlVisibleUpdate(t) nil)
+	errset(axlFlushDisplay() nil)
+
+	return(sprintf(nil
+		"{\"ok\":true,\"targetLayer\":%s,\"hasSavedView\":%s}"
+		boomflow_ar_json_str(key)
+		boomflow_ar_json_bool(boomflow_autorefdes_state->savedVis != nil)
+	))
+)
+)
+
 procedure( boomflow_AutoRefDes_ClearOverlay(restoreViewFlag)
 let((removed restored)
 	removed = boomflow_ar_delete_link_lines()
@@ -2014,7 +2227,7 @@ let((removed restored)
 ; ============================================================================
 
 procedure( boomflow_AutoRefDes_UpsertTextBlock(tbId wMil hMil csMil pwMil lsMil)
-prog((dsn targetId wVal hVal csVal pwVal lsVal mark attempt p createdRaw createdId isCreated)
+prog((dsn targetId wVal hVal csVal pwVal lsVal usedTbTbl prevMax newMax tbIdx mark attempt p createdRaw createdId isCreated)
 	dsn = car(errset(axlDBGetDesign() nil))
 	unless(dsn
 		return(boomflow_ar_json_err("No Allegro board design is currently open."))
@@ -2029,6 +2242,9 @@ prog((dsn targetId wVal hVal csVal pwVal lsVal mark attempt p createdRaw created
 		return(boomflow_ar_json_err("TextBlock width and height must be positive."))
 	)
 
+	usedTbTbl = if(targetId <= 0 then boomflow_ar_collect_used_tb_tbl(dsn) else nil)
+	prevMax = or(car(errset(axlDBControl('maxTextBlock) nil)) 64)
+
 	createdId = nil
 	isCreated = nil
 	mark = nil
@@ -2036,22 +2252,44 @@ prog((dsn targetId wVal hVal csVal pwVal lsVal mark attempt p createdRaw created
 		mark = axlDBTransactionStart()
 		unless(mark error("BoomFlow AutoRefDes: failed to start TextBlock transaction\n"))
 		if(targetId <= 0 then
-			unless(getd('axlDBTextBlockCreate)
-				error("BoomFlow AutoRefDes: axlDBTextBlockCreate is not available in this Allegro version.\n")
+			when(getd('axlDBTextBlockCreate)
+				createdRaw = car(errset(axlDBTextBlockCreate(1
+					?width wVal
+					?height hVal
+					?charSpace csVal
+					?photoWidth pwVal
+					?lineSpace lsVal
+				) nil))
+				createdId = boomflow_ar_parse_tb_id(createdRaw)
+				unless(createdId
+					newMax = car(errset(axlDBControl('maxTextBlock) nil))
+					when(numberp(newMax) && newMax > prevMax
+						createdId = newMax
+					)
+				)
 			)
-			createdRaw = axlDBTextBlockCreate(1
-				?width wVal
-				?height hVal
-				?charSpace csVal
-				?photoWidth pwVal
-				?lineSpace lsVal
-			)
-			createdId = boomflow_ar_parse_tb_id(createdRaw)
+			; Recycle highest unused TextBlock slot if Allegro's 64-slot table is full
 			unless(createdId
-				createdId = car(errset(axlDBControl('maxTextBlock) nil))
+				tbIdx = prevMax
+				while(tbIdx >= 1 && !createdId
+					when(usedTbTbl && usedTbTbl[tbIdx] == 0
+						p = car(errset(axlGetParam(sprintf(nil "paramTextBlock:%d" tbIdx)) nil))
+						when(p
+							p->width = wVal
+							p->height = hVal
+							p->charSpace = csVal
+							p->photoWidth = pwVal
+							p->lineSpace = lsVal
+							when(car(errset(axlSetParam(p) nil))
+								createdId = tbIdx
+							)
+						)
+					)
+					tbIdx--
+				)
 			)
 			unless(fixp(createdId) && createdId > 0
-				error("BoomFlow AutoRefDes: failed to create new TextBlock.\n")
+				error("BoomFlow AutoRefDes: all 64 TextBlock slots are in use.\n")
 			)
 			isCreated = t
 		else
@@ -2077,7 +2315,7 @@ prog((dsn targetId wVal hVal csVal pwVal lsVal mark attempt p createdRaw created
 
 	unless(attempt && createdId
 		when(mark errset(axlDBTransactionRollback(mark) nil))
-		return(boomflow_ar_json_err("Failed to save TextBlock parameters in Allegro."))
+		return(boomflow_ar_json_err("Failed to save TextBlock parameters in Allegro (all 64 TextBlocks may be in use)."))
 	)
 
 	errset(axlVisibleUpdate(t) nil)

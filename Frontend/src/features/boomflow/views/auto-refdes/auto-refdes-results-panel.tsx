@@ -61,7 +61,7 @@ export function AutoRefDesResultsPanel({
         case "fallback":
           return item.status === "fallback_center";
         case "issues":
-          return item.status === "unplaced" || item.hasCrossing || item.hasAmbiguity;
+          return item.status === "unplaced" || item.hasCrossing || item.hasAmbiguity || item.exceedsBody;
         case "skipped":
           return item.status.startsWith("skipped_");
         default:
@@ -172,6 +172,14 @@ export function AutoRefDesResultsPanel({
                           className="text-[10px] text-amber-600 dark:text-amber-400"
                         >
                           {t("results.flags.ambiguity")}
+                        </Badge>
+                      )}
+                      {item.exceedsBody && (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] text-amber-600 dark:text-amber-400"
+                        >
+                          {t("results.flags.overflow")}
                         </Badge>
                       )}
                     </div>

@@ -97,10 +97,12 @@ pub struct AutoRefDesOptions {
     /// "auto" | "keep" | "block" | "custom"
     #[serde(default = "default_font_mode")]
     pub font_mode: String,
-    /// Minimum tier for smart auto font mode: "micro" | "compact" | "small" | "normal" | "large"
+    /// Minimum tier for smart auto font mode:
+    /// Assembly: "assy_nano" | "assy_01005" | "assy_0201" | "assy_0402" | "assy_0603" | "ultra" | "micro" | "compact" | "small" | "normal" | "large"
+    /// Silkscreen: "ultra" | "micro" | "compact" | "small" | "normal" | "large"
     #[serde(default = "default_auto_font_min_tier")]
     pub auto_font_min_tier: String,
-    /// Maximum tier for smart auto font mode: "micro" | "compact" | "small" | "normal" | "large"
+    /// Maximum tier for smart auto font mode
     #[serde(default = "default_auto_font_max_tier")]
     pub auto_font_max_tier: String,
     /// Used when font_mode == "block": unify to existing board TextBlock #id
@@ -180,6 +182,10 @@ pub struct AutoRefDesOptions {
     /// Align neighboring rows/columns of same-orientation small passives
     #[serde(default = "default_true")]
     pub align_neighbor_rows: bool,
+    /// Detect Assembly RefDes overflowing component outlines (`PACKAGE GEOMETRY/ASSEMBLY_*`)
+    /// and automatically shrink font size so labels stay inside small 0201/01005 bodies
+    #[serde(default = "default_true")]
+    pub assy_fit_inside_body: bool,
     /// Optional pipe/comma separated RefDes prefixes to ignore (e.g. "TP|MARK|FID")
     #[serde(default)]
     pub ignore_refdes_pattern: String,
@@ -221,6 +227,7 @@ impl Default for AutoRefDesOptions {
             prevent_crossing: true,
             enforce_nearest_parent: true,
             align_neighbor_rows: true,
+            assy_fit_inside_body: true,
             ignore_refdes_pattern: String::new(),
         }
     }
@@ -311,6 +318,9 @@ pub struct AutoRefDesItemResult {
     pub moved_mil: f64,
     pub has_crossing: bool,
     pub has_ambiguity: bool,
+    /// True when an inside-body / Assembly RefDes overflows its component outline (`assyBox` / `bodyBox`)
+    #[serde(default)]
+    pub exceeds_body: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -331,6 +341,9 @@ pub struct AutoRefDesStats {
     pub restored_missing: usize,
     pub crossing_count: usize,
     pub ambiguity_count: usize,
+    /// Number of inside-body / Assembly RefDes labels that overflow their component outline
+    #[serde(default)]
+    pub body_overflow_count: usize,
     pub ripup_swaps: usize,
     pub clean_rate_pct: f64,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
@@ -403,6 +416,24 @@ pub struct AutoRefDesApplyResult {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct AutoRefDesRunPayload {
+    pub options: AutoRefDesOptions,
+    /// When true and a matching dry-run preview is already cached, apply it directly with 0 re-scan & 0 re-solve.
+    #[serde(default)]
+    pub use_cached_preview: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AutoRefDesRunResult {
+    pub solve: AutoRefDesSolveResult,
+    pub apply: AutoRefDesApplyResult,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct AutoRefDesUndoResult {
     pub restored_count: usize,
     pub deleted_created_count: usize,
@@ -446,6 +477,22 @@ pub struct AutoRefDesLinksPayload {
 pub struct AutoRefDesLinksResult {
     pub side: String,
     pub link_count: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AutoRefDesSyncViewPayload {
+    /// "silk_top" | "silk_bottom" | "silk_both" | "assy_top" | "assy_bottom" | "assy_both"
+    pub target_layer: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AutoRefDesSyncViewResult {
+    pub target_layer: String,
+    pub has_saved_view: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -675,6 +722,8 @@ struct RawSymbol {
     silk_box: [f64; 4],
     pin_box: [f64; 4],
     #[serde(default)]
+    assy_box: Option<[f64; 4]>,
+    #[serde(default)]
     ref_texts: Vec<RawRefText>,
 }
 
@@ -719,12 +768,10 @@ struct CachedSnapshot {
     link_side: String,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 struct LastSolvedPlan {
-    design_name: String,
-    options: AutoRefDesOptions,
-    items: Vec<AutoRefDesItemResult>,
+    options_json: String,
+    result: AutoRefDesSolveResult,
 }
 
 pub struct AutoRefDesState {
@@ -1988,13 +2035,13 @@ fn detect_array_groups(
             .map(|w| (w[1] - w[0]) / uu_per_mil.max(1e-6))
             .fold(f64::INFINITY, f64::min);
         let pitch_cap = if min_pitch_mil < 21.0 {
-            0
+            TIER_ULTRA
         } else if min_pitch_mil < 27.0 {
-            1
+            TIER_MICRO
         } else if min_pitch_mil < 35.0 {
-            2
+            TIER_COMPACT
         } else {
-            3
+            TIER_SMALL
         };
         let gid = next_gid;
         next_gid += 1;
@@ -2072,13 +2119,13 @@ fn detect_array_groups(
             .map(|w| (w[1] - w[0]) / uu_per_mil.max(1e-6))
             .fold(f64::INFINITY, f64::min);
         let pitch_cap = if min_pitch_mil < 21.0 {
-            0
+            TIER_ULTRA
         } else if min_pitch_mil < 27.0 {
-            1
+            TIER_MICRO
         } else if min_pitch_mil < 35.0 {
-            2
+            TIER_COMPACT
         } else {
-            3
+            TIER_SMALL
         };
         let gid = next_gid;
         next_gid += 1;
@@ -2174,10 +2221,11 @@ fn generate_candidates(
     }
 
     // 1. Inside-body center candidates ONLY when explicitly opted in AND only for giant open ICs/BGAs
+    let inside_box = assembly_outline_box(sym, uu_per_mil);
     if options.allow_inside_large_body
         && sym.pin_count >= 16
-        && phys_body.width() >= 220.0 * uu_per_mil
-        && phys_body.height() >= 220.0 * uu_per_mil
+        && inside_box.width() >= 220.0 * uu_per_mil
+        && inside_box.height() >= 220.0 * uu_per_mil
     {
         for &(rot, rot_pen) in &[(primary_rot, 0.0), (secondary_rot, 6.0)] {
             let (tw, th) = if normalize_ortho_angle(rot) == 0 {
@@ -2185,9 +2233,9 @@ fn generate_candidates(
             } else {
                 (metrics.ink_h, metrics.ink_w)
             };
-            if phys_body.width() >= tw + clr * 1.5 && phys_body.height() >= th + clr * 1.5 {
-                let step_x = ((phys_body.width() - tw) * 0.25).min(45.0 * uu_per_mil);
-                let step_y = ((phys_body.height() - th) * 0.25).min(45.0 * uu_per_mil);
+            if inside_box.width() >= tw + clr * 1.5 && inside_box.height() >= th + clr * 1.5 {
+                let step_x = ((inside_box.width() - tw) * 0.25).min(45.0 * uu_per_mil);
+                let step_y = ((inside_box.height() - th) * 0.25).min(45.0 * uu_per_mil);
                 let offsets = [
                     (0.0, 0.0, 0.0),
                     (0.0, step_y, 2.0),
@@ -2196,8 +2244,8 @@ fn generate_candidates(
                     (step_x, 0.0, 2.5),
                 ];
                 for &(ox, oy, off_pen) in &offsets {
-                    let cx = phys_body.cx() + ox;
-                    let cy = phys_body.cy() + oy;
+                    let cx = inside_box.cx() + ox;
+                    let cy = inside_box.cy() + oy;
                     let (rect, anchor) = ink_center_to_rect_and_anchor(cx, cy, rot, metrics);
                     cands.push(Candidate {
                         cx,
@@ -2782,8 +2830,70 @@ struct AutoFontTierSpec {
     line_space_mil: f64,
 }
 
-/// Visually cohesive ~20% progressive silkscreen tiers (includes `ultra` 8x12 for dense HDI/SOM 0201 grids).
-const AUTO_FONT_TIERS: [AutoFontTierSpec; 6] = [
+const TIER_ASSY_NANO: usize = 0;
+const TIER_ASSY_01005: usize = 1;
+const TIER_ASSY_0201: usize = 2;
+const TIER_ASSY_0402: usize = 3;
+const TIER_ASSY_0603: usize = 4;
+const TIER_ULTRA: usize = 5;
+const TIER_MICRO: usize = 6;
+const TIER_COMPACT: usize = 7;
+const TIER_SMALL: usize = 8;
+const TIER_NORMAL: usize = 9;
+const TIER_LARGE: usize = 10;
+const TIER_XL: usize = 11;
+const TIER_ASSY_2XL: usize = 12;
+const TIER_ASSY_3XL: usize = 13;
+const TIER_ASSY_4XL: usize = 14;
+const AUTO_FONT_TIER_COUNT: usize = 15;
+
+/// Progressive font tiers:
+/// - Indices `0..5` (`assy_nano` .. `assy_0603`): crisp vector Assembly-only micro tiers (`PW 0.4..1.5 mil`)
+///   engineered to fit 01005 / 0201 / 0402 RefDes cleanly inside outlines.
+/// - Indices `5..12` (`ultra` .. `xl`): printable Silkscreen & medium-large Assembly tiers (`PW 3.0..6.0 mil`).
+/// - Indices `12..15` (`assy_2xl` .. `assy_4xl`): bold Assembly-only giant tiers (`PW 8.0..14.0 mil`)
+///   so big connectors, power jacks, and SoC BGAs stay clearly legible on assembly drawings.
+const AUTO_FONT_TIERS: [AutoFontTierSpec; AUTO_FONT_TIER_COUNT] = [
+    AutoFontTierSpec {
+        key: "assy_nano",
+        width_mil: 1.8,
+        height_mil: 2.8,
+        char_space_mil: 0.45,
+        photo_width_mil: 0.4,
+        line_space_mil: 3.8,
+    },
+    AutoFontTierSpec {
+        key: "assy_01005",
+        width_mil: 2.4,
+        height_mil: 3.8,
+        char_space_mil: 0.6,
+        photo_width_mil: 0.5,
+        line_space_mil: 5.0,
+    },
+    AutoFontTierSpec {
+        key: "assy_0201",
+        width_mil: 3.2,
+        height_mil: 5.0,
+        char_space_mil: 0.8,
+        photo_width_mil: 0.7,
+        line_space_mil: 6.5,
+    },
+    AutoFontTierSpec {
+        key: "assy_0402",
+        width_mil: 4.5,
+        height_mil: 7.0,
+        char_space_mil: 1.1,
+        photo_width_mil: 1.0,
+        line_space_mil: 9.0,
+    },
+    AutoFontTierSpec {
+        key: "assy_0603",
+        width_mil: 6.2,
+        height_mil: 9.5,
+        char_space_mil: 1.5,
+        photo_width_mil: 1.5,
+        line_space_mil: 12.5,
+    },
     AutoFontTierSpec {
         key: "ultra",
         width_mil: 8.0,
@@ -2832,17 +2942,136 @@ const AUTO_FONT_TIERS: [AutoFontTierSpec; 6] = [
         photo_width_mil: 5.0,
         line_space_mil: 40.0,
     },
+    AutoFontTierSpec {
+        key: "xl",
+        width_mil: 32.0,
+        height_mil: 46.0,
+        char_space_mil: 7.5,
+        photo_width_mil: 6.0,
+        line_space_mil: 58.0,
+    },
+    AutoFontTierSpec {
+        key: "assy_2xl",
+        width_mil: 46.0,
+        height_mil: 66.0,
+        char_space_mil: 11.0,
+        photo_width_mil: 8.0,
+        line_space_mil: 82.0,
+    },
+    AutoFontTierSpec {
+        key: "assy_3xl",
+        width_mil: 68.0,
+        height_mil: 96.0,
+        char_space_mil: 16.0,
+        photo_width_mil: 10.0,
+        line_space_mil: 120.0,
+    },
+    AutoFontTierSpec {
+        key: "assy_4xl",
+        width_mil: 100.0,
+        height_mil: 140.0,
+        char_space_mil: 24.0,
+        photo_width_mil: 14.0,
+        line_space_mil: 175.0,
+    },
 ];
 
 fn auto_font_tier_index(key: &str) -> Option<usize> {
     match key.trim().to_ascii_lowercase().as_str() {
-        "ultra" => Some(0),
-        "micro" => Some(1),
-        "compact" => Some(2),
-        "small" => Some(3),
-        "normal" => Some(4),
-        "large" => Some(5),
+        "assy_nano" => Some(TIER_ASSY_NANO),
+        "assy_01005" => Some(TIER_ASSY_01005),
+        "assy_0201" => Some(TIER_ASSY_0201),
+        "assy_0402" => Some(TIER_ASSY_0402),
+        "assy_0603" => Some(TIER_ASSY_0603),
+        "ultra" => Some(TIER_ULTRA),
+        "micro" => Some(TIER_MICRO),
+        "compact" => Some(TIER_COMPACT),
+        "small" => Some(TIER_SMALL),
+        "normal" => Some(TIER_NORMAL),
+        "large" => Some(TIER_LARGE),
+        "xl" | "assy_xl" => Some(TIER_XL),
+        "assy_2xl" => Some(TIER_ASSY_2XL),
+        "assy_3xl" => Some(TIER_ASSY_3XL),
+        "assy_4xl" => Some(TIER_ASSY_4XL),
         _ => None,
+    }
+}
+
+/// Resolve the true visual component outline box used for Assembly RefDes centering & containment checks.
+/// Priority:
+///   1. Valid non-marker `PACKAGE GEOMETRY/ASSEMBLY_{side}` outline (`sym.assy_box`)
+///   2. For 2-pin SMD passives without an assembly outline, tighter `pin_box` vs courtyard `body_box`
+///   3. `body_box` (`PLACE_BOUND` / `DFA_BOUND` / fallback)
+fn assembly_outline_box(sym: &RawSymbol, uu_per_mil: f64) -> Rect {
+    let raw_body = Rect::from_arr(sym.body_box);
+    if let Some(arr) = sym.assy_box {
+        let assy = Rect::from_arr(arr);
+        let min_side = 4.0 * uu_per_mil;
+        if assy.width() >= min_side && assy.height() >= min_side {
+            let rw = raw_body.width();
+            let rh = raw_body.height();
+            let valid_vs_body = if rw > min_side && rh > min_side {
+                let not_tiny_marker = (assy.width() >= rw * 0.25 || assy.height() >= rh * 0.25)
+                    && (assy.width() * assy.height()) >= (rw * rh) * 0.08;
+                let not_stray_huge = assy.width() <= rw * 2.5 && assy.height() <= rh * 2.5;
+                not_tiny_marker && not_stray_huge
+            } else {
+                true
+            };
+            if valid_vs_body {
+                return assy;
+            }
+        }
+    }
+    let (phys_body, _) = symbol_phys_and_hug_boxes(sym, false);
+    if sym.pin_count == 2 && phys_body.width() > 1e-3 && phys_body.height() > 1e-3 {
+        if raw_body.width() > 1e-3 && raw_body.height() > 1e-3 {
+            if phys_body.width() * phys_body.height() < raw_body.width() * raw_body.height() {
+                return phys_body;
+            }
+        } else {
+            return phys_body;
+        }
+    }
+    raw_body
+}
+
+#[inline]
+fn rotated_text_span(m: TextMetrics, rot_deg: f64) -> (f64, f64) {
+    match normalize_ortho_angle(rot_deg) {
+        90 | 270 => (m.ink_h, m.ink_w),
+        _ => (m.ink_w, m.ink_h),
+    }
+}
+
+#[inline]
+fn metrics_fit_inside(
+    m: TextMetrics,
+    rot_deg: f64,
+    avail_w: f64,
+    avail_h: f64,
+    w_ratio: f64,
+    h_ratio: f64,
+) -> bool {
+    let (span_x, span_y) = rotated_text_span(m, rot_deg);
+    let (lim_x, lim_y) = match normalize_ortho_angle(rot_deg) {
+        90 | 270 => (avail_w * h_ratio, avail_h * w_ratio),
+        _ => (avail_w * w_ratio, avail_h * h_ratio),
+    };
+    span_x <= lim_x && span_y <= lim_y
+}
+
+#[inline]
+fn rect_exceeds_outline(rect: Rect, fit_box: Rect, diag_factor: f64, uu_per_mil: f64) -> bool {
+    let eps = 0.25 * uu_per_mil;
+    if diag_factor < 0.999 {
+        rect.width() > fit_box.width() * diag_factor + eps
+            || rect.height() > fit_box.height() * diag_factor + eps
+    } else {
+        rect.lx < fit_box.lx - eps
+            || rect.rx > fit_box.rx + eps
+            || rect.ly < fit_box.ly - eps
+            || rect.ry > fit_box.ry + eps
     }
 }
 
@@ -2944,49 +3173,49 @@ fn classify_preferred_font_tier(
 
     let is_sot_small = fp.contains("SOT") || fp.contains("SC70") || fp.contains("DFN");
 
-    let (raw_pref, raw_floor) = if is_passive_or_tp {
-        if !is_assy {
-            // Silkscreen: UNIFY all standard resistors/capacitors/diodes (01005..1206) to one clean uniform tier!
-            if max_dim < 160.0 {
-                (min_idx, min_idx)
-            } else {
-                // Only oversized power/electrolytic discretes (> 160 mil) step up 1 tier
-                ((min_idx + 1).min(max_idx), min_idx)
-            }
-        } else if pref == "TP" || fp.contains("01005") || fp.contains("0201") || max_dim < 48.0 {
-            (1, 0)
-        } else if fp.contains("0402") || max_dim < 82.0 {
-            (2, 0)
-        } else if max_dim < 150.0 {
-            (3, 1)
+    let (raw_pref, raw_floor) = if is_assy {
+        // Assembly layer: allow proportional scaling from 01005 (1.8x2.8) all the way up to
+        // giant connectors / BGAs (100x140); exact outline containment fitting selects the ideal tier.
+        if max_dim >= 150.0 {
+            (TIER_ASSY_4XL, TIER_ASSY_0402)
+        } else if max_dim >= 82.0 {
+            (TIER_LARGE, TIER_ASSY_0201)
+        } else if max_dim >= 48.0 {
+            (TIER_COMPACT, TIER_ASSY_NANO)
         } else {
-            (3, 2)
+            (TIER_MICRO, TIER_ASSY_NANO)
+        }
+    } else if is_passive_or_tp {
+        // Silkscreen: UNIFY all standard resistors/capacitors/diodes (01005..1206) to one clean uniform tier!
+        if max_dim < 160.0 {
+            (min_idx, min_idx)
+        } else {
+            // Only oversized power/electrolytic discretes (> 160 mil) step up 1 tier
+            ((min_idx + 1).min(max_idx), min_idx)
         }
     } else if is_major_ic_or_conn {
-        (5, 3) // large 22x32, never shrink giant QFN/BGA below small (15x22) unless impossible
+        if max_dim >= 420.0 {
+            (TIER_XL, TIER_SMALL) // giant connectors / SoC BGAs (420+ mil) step up to printable XL 32x46
+        } else {
+            (TIER_LARGE, TIER_SMALL) // large 22x32, never shrink giant QFN/BGA below small (15x22) unless impossible
+        }
     } else if is_sot_small {
-        (3, min_idx) // SOT-23 / SC70 / small DFN -> small (15x22), can shrink cleanly in tight corridors
+        (TIER_SMALL, min_idx) // SOT-23 / SC70 / small DFN -> small (15x22), can shrink cleanly in tight corridors
     } else if is_medium_ic_or_ind {
-        if !is_assy && pref == "L" && sym.pin_count <= 2 && max_dim < 112.0 {
+        if pref == "L" && sym.pin_count <= 2 && max_dim < 112.0 {
             // Compact 2-pin SMD chip inductors (0402/0603/0805/2016, e.g. IND_201610) unify cleanly with R/C passives
             (min_idx, min_idx)
         } else if max_dim >= 135.0 || sym.pin_count >= 10 {
-            (4, 2) // normal 18x26 (large power inductors like 4040, medium ICs), floor compact
+            (TIER_NORMAL, TIER_COMPACT) // normal 18x26 (large power inductors like 4040, medium ICs), floor compact
         } else {
-            (3, min_idx) // small 15x22 (2520+ inductors like L2205, crystals), can shrink to fit narrow channels
+            (TIER_SMALL, min_idx) // small 15x22 (2520+ inductors like L2205, crystals), can shrink to fit narrow channels
         }
-    } else if !is_assy && max_dim < 160.0 {
+    } else if max_dim < 160.0 {
         (min_idx, min_idx)
-    } else if max_dim < 48.0 {
-        (1, 0)
-    } else if max_dim < 82.0 {
-        (2, 0)
-    } else if max_dim < 140.0 {
-        (3, 1)
     } else if max_dim < 240.0 {
-        (4, 2)
+        (TIER_NORMAL, TIER_COMPACT)
     } else {
-        (5, 3)
+        (TIER_LARGE, TIER_SMALL)
     };
 
     let pref_clamped = raw_pref.clamp(min_idx, max_idx);
@@ -3008,18 +3237,18 @@ enum EffectiveFontPlan {
     AutoAdaptive {
         min_idx: usize,
         max_idx: usize,
-        matched_ids: [Option<u32>; 6],
+        matched_ids: [Option<u32>; AUTO_FONT_TIER_COUNT],
     },
 }
 
 fn sanitize_custom_dims(options: &AutoRefDesOptions) -> (f64, f64, f64, f64, f64) {
     let w = if options.custom_width_mil.is_finite() {
-        options.custom_width_mil.clamp(3.0, 200.0)
+        options.custom_width_mil.clamp(1.0, 200.0)
     } else {
         16.0
     };
     let h = if options.custom_height_mil.is_finite() {
-        options.custom_height_mil.clamp(5.0, 300.0)
+        options.custom_height_mil.clamp(1.5, 300.0)
     } else {
         25.0
     };
@@ -3034,9 +3263,9 @@ fn sanitize_custom_dims(options: &AutoRefDesOptions) -> (f64, f64, f64, f64, f64
         4.0
     };
     let ls = if options.custom_line_space_mil.is_finite() && options.custom_line_space_mil > 0.0 {
-        options.custom_line_space_mil.clamp(5.0, 400.0)
+        options.custom_line_space_mil.clamp(2.0, 400.0)
     } else {
-        (h * 1.25).round().max(h + 2.0)
+        (h * 1.25).round().max(h + 1.0)
     };
     (w, h, cs, pw, ls)
 }
@@ -3044,15 +3273,23 @@ fn sanitize_custom_dims(options: &AutoRefDesOptions) -> (f64, f64, f64, f64, f64
 fn resolve_effective_font(
     options: &AutoRefDesOptions,
     text_blocks: &[AutoRefDesTextBlockInfo],
+    is_assy: bool,
 ) -> EffectiveFontPlan {
     let mode = options.font_mode.trim().to_ascii_lowercase();
     match mode.as_str() {
         "auto" => {
-            let lo = auto_font_tier_index(&options.auto_font_min_tier).unwrap_or(2);
-            let hi = auto_font_tier_index(&options.auto_font_max_tier).unwrap_or(5);
+            let default_lo = if is_assy { TIER_ASSY_NANO } else { TIER_COMPACT };
+            let default_hi = if is_assy { TIER_ASSY_4XL } else { TIER_LARGE };
+            let mut lo = auto_font_tier_index(&options.auto_font_min_tier).unwrap_or(default_lo);
+            let mut hi = auto_font_tier_index(&options.auto_font_max_tier).unwrap_or(default_hi);
+            // Silkscreen must stay strictly within fab-printable range (`ultra` 8x12 .. `xl` 32x46 / PW 6.0 mil)
+            if !is_assy {
+                lo = lo.clamp(TIER_ULTRA, TIER_XL);
+                hi = hi.clamp(TIER_ULTRA, TIER_XL);
+            }
             let min_idx = lo.min(hi);
             let max_idx = lo.max(hi);
-            let mut matched_ids = [None; 6];
+            let mut matched_ids = [None; AUTO_FONT_TIER_COUNT];
             for (i, t) in AUTO_FONT_TIERS.iter().enumerate() {
                 matched_ids[i] = match_existing_tb_for_dims(
                     text_blocks,
@@ -3126,7 +3363,7 @@ fn build_text_block_infos(raw: &RawBoardSnapshot, uu_per_mil: f64) -> Vec<AutoRe
         .filter(|tb| {
             let h_mil = tb.height / uu_per_mil;
             let w_mil = tb.width / uu_per_mil;
-            h_mil >= 3.0 && h_mil <= 400.0 && w_mil >= 2.0 && w_mil <= 400.0
+            h_mil >= 1.0 && h_mil <= 400.0 && w_mil >= 0.5 && w_mil <= 400.0
         })
         .map(|tb| AutoRefDesTextBlockInfo {
             id: tb.id,
@@ -3339,20 +3576,20 @@ fn solve_snapshot(
         })
         .map(|tb| tb.id);
 
-    let font_plan = resolve_effective_font(options, &text_blocks);
-    let fixed_override_dims = match &font_plan {
-        EffectiveFontPlan::KeepOriginal => None,
-        EffectiveFontPlan::UseExistingBlock { overwrite_mils, .. } => *overwrite_mils,
-        EffectiveFontPlan::CustomAutoBlock { dims_mils, .. } => Some(*dims_mils),
-        EffectiveFontPlan::AutoAdaptive { .. } => None,
-    };
-
     let target_layer_key = options.target_layer.trim().to_ascii_lowercase();
     let is_assy = target_layer_key.starts_with("assy_");
     let target_sides: Vec<TargetSide> = match target_layer_key.as_str() {
         "silk_top" | "assy_top" => vec![TargetSide::Top],
         "silk_bottom" | "assy_bottom" => vec![TargetSide::Bottom],
         _ => vec![TargetSide::Top, TargetSide::Bottom],
+    };
+
+    let font_plan = resolve_effective_font(options, &text_blocks, is_assy);
+    let fixed_override_dims = match &font_plan {
+        EffectiveFontPlan::KeepOriginal => None,
+        EffectiveFontPlan::UseExistingBlock { overwrite_mils, .. } => *overwrite_mils,
+        EffectiveFontPlan::CustomAutoBlock { dims_mils, .. } => Some(*dims_mils),
+        EffectiveFontPlan::AutoAdaptive { .. } => None,
     };
 
     let selected_set: Option<HashSet<String>> =
@@ -3486,7 +3723,9 @@ fn solve_snapshot(
                 continue;
             }
 
-            let is_locked = sym.is_fixed || existing.map_or(false, |t| t.is_fixed);
+            // Only skip if the RefDes text itself is FIXED; locked components (like connectors/BGAs)
+            // still get their RefDes placed/resized while keeping the component itself FIXED in Allegro.
+            let is_locked = existing.map_or(false, |t| t.is_fixed);
             if options.skip_fixed && is_locked {
                 stats.skipped_fixed += 1;
                 if let Some(rt) = existing {
@@ -3652,57 +3891,188 @@ fn solve_snapshot(
                     moved_mil: 0.0,
                     has_crossing: false,
                     has_ambiguity: false,
+                    exceeds_body: false,
                 });
                 continue;
             }
 
             // Special Mode: Assembly Layer Center / Preferred Center
             if is_assy || options.preferred_position == "center" {
+                let fit_box = if is_assy {
+                    assembly_outline_box(sym, uu_per_mil)
+                } else {
+                    raw_body
+                };
                 let vert_angle = if *side == TargetSide::Bottom {
                     if options.bottom_vertical_angle == 90 { 90.0 } else { 270.0 }
                 } else {
                     90.0
                 };
-                let new_rot = if options.rotate_by_aspect && raw_body.height() > raw_body.width() * 1.08 {
+                let rem_rot = sym.rotation.rem_euclid(90.0);
+                let is_diagonal_sym = rem_rot > 10.0 && rem_rot < 80.0;
+                let diag_factor = if is_diagonal_sym { 0.60 } else { 1.0 };
+                let avail_w = fit_box.width() * diag_factor;
+                let avail_h = fit_box.height() * diag_factor;
+                let fit_major_mil = avail_w.max(avail_h) / uu_per_mil.max(1e-6);
+                let fit_minor_mil = avail_w.min(avail_h) / uu_per_mil.max(1e-6);
+                // Proportional visual fill targets:
+                // - Small SMD passives (<= 120 mil): fill up to 90%x85% to maximize readability inside tiny boxes
+                // - Medium packages (120..260 mil): 82%x72% clean breathing margin around pins/pads
+                // - Large connectors / BGAs (> 260 mil): bold 78% width, 45% height (58% on narrow strip connectors)
+                let (comfort_w_ratio, comfort_h_ratio) = if fit_major_mil <= 120.0 {
+                    (0.90, 0.85)
+                } else if fit_major_mil <= 260.0 {
+                    (0.82, 0.72)
+                } else if fit_minor_mil <= 160.0 {
+                    (0.78, 0.58)
+                } else {
+                    (0.78, 0.45)
+                };
+                let new_rot = if options.rotate_by_aspect && fit_box.height() > fit_box.width() * 1.02 {
                     vert_angle
                 } else {
                     0.0
                 };
-                // In AutoAdaptive mode on Assembly layer, pick the largest font tier that fits cleanly inside body_box!
-                if let EffectiveFontPlan::AutoAdaptive {
-                    min_idx,
-                    matched_ids,
-                    ..
-                } = &font_plan
-                {
-                    if let Some(pref_idx) = chosen_tier_idx {
-                        let body_major = raw_body.width().max(raw_body.height());
-                        let body_minor = raw_body.width().min(raw_body.height());
-                        let mut fitted_idx = *min_idx;
-                        for t_idx in (*min_idx..=pref_idx).rev() {
-                            let dims = auto_font_tier_dims(t_idx);
-                            let m_try = compute_text_metrics(
-                                &sym.refdes,
-                                0,
-                                &tb_map,
-                                Some(dims),
-                                uu_per_mil,
-                            );
-                            if m_try.ink_w <= body_major * 0.90 && m_try.ink_h <= body_minor * 0.88 {
-                                fitted_idx = t_idx;
-                                break;
+
+                // Assembly outline containment detection & automatic inside-outline font fitting
+                match &font_plan {
+                    EffectiveFontPlan::AutoAdaptive {
+                        min_idx,
+                        matched_ids,
+                        ..
+                    } => {
+                        if options.assy_fit_inside_body {
+                            if let Some(pref_idx) = chosen_tier_idx {
+                                // Pass 1: proportional comfortable inside fit
+                                let mut fitted_idx: Option<usize> = None;
+                                for t_idx in (*min_idx..=pref_idx).rev() {
+                                    let dims = auto_font_tier_dims(t_idx);
+                                    let m_try = compute_text_metrics(
+                                        &sym.refdes,
+                                        0,
+                                        &tb_map,
+                                        Some(dims),
+                                        uu_per_mil,
+                                    );
+                                    if metrics_fit_inside(
+                                        m_try,
+                                        new_rot,
+                                        avail_w,
+                                        avail_h,
+                                        comfort_w_ratio,
+                                        comfort_h_ratio,
+                                    ) {
+                                        fitted_idx = Some(t_idx);
+                                        break;
+                                    }
+                                }
+                                // Pass 2: snug strictly-inside fit if comfortable margin failed for all tiers
+                                if fitted_idx.is_none() {
+                                    for t_idx in (*min_idx..=pref_idx).rev() {
+                                        let dims = auto_font_tier_dims(t_idx);
+                                        let m_try = compute_text_metrics(
+                                            &sym.refdes,
+                                            0,
+                                            &tb_map,
+                                            Some(dims),
+                                            uu_per_mil,
+                                        );
+                                        if metrics_fit_inside(m_try, new_rot, avail_w, avail_h, 0.98, 0.96) {
+                                            fitted_idx = Some(t_idx);
+                                            break;
+                                        }
+                                    }
+                                }
+                                let final_idx = fitted_idx.unwrap_or(*min_idx);
+                                let dims = auto_font_tier_dims(final_idx);
+                                chosen_tb = matched_ids[final_idx].unwrap_or(0);
+                                font_tier_str = AUTO_FONT_TIERS[final_idx].key.to_string();
+                                font_size_label = format_font_dims_label(dims.0, dims.1);
+                                metrics = compute_text_metrics(&sym.refdes, 0, &tb_map, Some(dims), uu_per_mil);
                             }
                         }
-                        let dims = auto_font_tier_dims(fitted_idx);
-                        chosen_tb = matched_ids[fitted_idx].unwrap_or(0);
-                        font_tier_str = AUTO_FONT_TIERS[fitted_idx].key.to_string();
-                        font_size_label = format_font_dims_label(dims.0, dims.1);
-                        metrics = compute_text_metrics(&sym.refdes, 0, &tb_map, Some(dims), uu_per_mil);
+                    }
+                    EffectiveFontPlan::KeepOriginal
+                    | EffectiveFontPlan::UseExistingBlock { .. }
+                    | EffectiveFontPlan::CustomAutoBlock { .. } => {
+                        // Even when using Keep / Block / Custom on Assembly, detect overflowing small
+                        // components (like 0201/01005) and auto-shrink ONLY those overflowing labels inside!
+                        if is_assy
+                            && options.assy_fit_inside_body
+                            && !metrics_fit_inside(metrics, new_rot, avail_w, avail_h, 0.98, 0.96)
+                        {
+                            let mut fitted_idx: Option<usize> = None;
+                            for t_idx in (TIER_ASSY_NANO..=TIER_ASSY_4XL).rev() {
+                                let dims = auto_font_tier_dims(t_idx);
+                                let m_try = compute_text_metrics(
+                                    &sym.refdes,
+                                    0,
+                                    &tb_map,
+                                    Some(dims),
+                                    uu_per_mil,
+                                );
+                                // Never grow larger than the user's chosen font
+                                if m_try.ink_w > metrics.ink_w + 1e-3 && m_try.ink_h > metrics.ink_h + 1e-3 {
+                                    continue;
+                                }
+                                if metrics_fit_inside(
+                                    m_try,
+                                    new_rot,
+                                    avail_w,
+                                    avail_h,
+                                    comfort_w_ratio,
+                                    comfort_h_ratio,
+                                ) {
+                                    fitted_idx = Some(t_idx);
+                                    break;
+                                }
+                            }
+                            if fitted_idx.is_none() {
+                                for t_idx in (TIER_ASSY_NANO..=TIER_ASSY_4XL).rev() {
+                                    let dims = auto_font_tier_dims(t_idx);
+                                    let m_try = compute_text_metrics(
+                                        &sym.refdes,
+                                        0,
+                                        &tb_map,
+                                        Some(dims),
+                                        uu_per_mil,
+                                    );
+                                    if m_try.ink_w > metrics.ink_w + 1e-3 && m_try.ink_h > metrics.ink_h + 1e-3 {
+                                        continue;
+                                    }
+                                    if metrics_fit_inside(m_try, new_rot, avail_w, avail_h, 0.98, 0.96) {
+                                        fitted_idx = Some(t_idx);
+                                        break;
+                                    }
+                                }
+                            }
+                            let final_idx = fitted_idx.unwrap_or(TIER_ASSY_NANO);
+                            let dims = auto_font_tier_dims(final_idx);
+                            let m_shrunk = compute_text_metrics(&sym.refdes, 0, &tb_map, Some(dims), uu_per_mil);
+                            if m_shrunk.ink_w < metrics.ink_w - 1e-3 || m_shrunk.ink_h < metrics.ink_h - 1e-3 {
+                                chosen_tb = match_existing_tb_for_dims(
+                                    &text_blocks,
+                                    dims.0,
+                                    dims.1,
+                                    dims.2,
+                                    dims.3,
+                                )
+                                .unwrap_or(0);
+                                font_tier_str = AUTO_FONT_TIERS[final_idx].key.to_string();
+                                font_size_label = format_font_dims_label(dims.0, dims.1);
+                                metrics = m_shrunk;
+                            }
+                        }
                     }
                 }
+
                 let (new_rect, anchor) =
-                    ink_center_to_rect_and_anchor(raw_body.cx(), raw_body.cy(), new_rot, metrics);
+                    ink_center_to_rect_and_anchor(fit_box.cx(), fit_box.cy(), new_rot, metrics);
+                let exceeds_body = rect_exceeds_outline(new_rect, fit_box, diag_factor, uu_per_mil);
                 stats.placed_inside += 1;
+                if exceeds_body {
+                    stats.body_overflow_count += 1;
+                }
                 if existing.is_none() {
                     stats.restored_missing += 1;
                 }
@@ -3716,7 +4086,11 @@ fn solve_snapshot(
                     side: side_str.to_string(),
                     target_layer: layer_name.to_string(),
                     status: "placed_inside".to_string(),
-                    reason: "center_forced".to_string(),
+                    reason: if exceeds_body {
+                        "center_overflow".to_string()
+                    } else {
+                        "center_inside".to_string()
+                    },
                     will_apply: true,
                     created_missing: existing.is_none(),
                     old_x: existing.map_or(sym.x, |t| t.x),
@@ -3733,13 +4107,14 @@ fn solve_snapshot(
                     new_font_tier: font_tier_str,
                     new_font_size_label: font_size_label,
                     new_ink_box: new_rect.to_arr(),
-                    body_box: raw_body.to_arr(),
-                    body_center_x: raw_body.cx(),
-                    body_center_y: raw_body.cy(),
+                    body_box: fit_box.to_arr(),
+                    body_center_x: fit_box.cx(),
+                    body_center_y: fit_box.cy(),
                     distance_mil: 0.0,
                     moved_mil: (moved * 10.0).round() / 10.0,
                     has_crossing: false,
                     has_ambiguity: false,
+                    exceeds_body,
                 });
                 continue;
             }
@@ -4290,7 +4665,7 @@ fn solve_snapshot(
             }
         }
 
-        let auto_matched_ids: Option<[Option<u32>; 6]> = match &font_plan {
+        let auto_matched_ids: Option<[Option<u32>; AUTO_FONT_TIER_COUNT]> = match &font_plan {
             EffectiveFontPlan::AutoAdaptive { matched_ids, .. } => Some(*matched_ids),
             _ => None,
         };
@@ -6599,7 +6974,17 @@ fn solve_snapshot(
                     .round()
                     / 10.0;
 
-                all_items.push(AutoRefDesItemResult {
+                    let exceeds_inside = if rec.cand.inside_body {
+                        let fit_box = assembly_outline_box(sym, uu_per_mil);
+                        let ov = rect_exceeds_outline(rec.cand.rect, fit_box, 1.0, uu_per_mil);
+                        if ov {
+                            stats.body_overflow_count += 1;
+                        }
+                        ov
+                    } else {
+                        false
+                    };
+                    all_items.push(AutoRefDesItemResult {
                     refdes: sym.refdes.clone(),
                     sym_name: sym.sym_name.clone(),
                     side: side_str.to_string(),
@@ -6629,6 +7014,7 @@ fn solve_snapshot(
                     moved_mil,
                     has_crossing: rec.has_crossing,
                     has_ambiguity: rec.has_ambiguity,
+                    exceeds_body: exceeds_inside,
                 });
             } else if let Some((rot, rect, anchor, _)) = fallback_center_by_task[ti] {
                 stats.fallback_center += 1;
@@ -6672,6 +7058,7 @@ fn solve_snapshot(
                     moved_mil,
                     has_crossing: false,
                     has_ambiguity: false,
+                    exceeds_body: false,
                 });
             } else if omit_unplaced {
                 stats.omitted_silk += 1;
@@ -6705,6 +7092,7 @@ fn solve_snapshot(
                     moved_mil: 0.0,
                     has_crossing: false,
                     has_ambiguity: false,
+                    exceeds_body: false,
                 });
             } else {
                 stats.unplaced += 1;
@@ -6738,6 +7126,7 @@ fn solve_snapshot(
                     moved_mil: 0.0,
                     has_crossing: false,
                     has_ambiguity: false,
+                    exceeds_body: false,
                 });
             }
         }
@@ -6752,7 +7141,8 @@ fn solve_snapshot(
         + stats.angle_fixed
         + stats.omitted_silk
         + stats.unplaced;
-    let clean_total = stats.placed_clean + stats.placed_inside + stats.angle_fixed;
+    let clean_total = (stats.placed_clean + stats.placed_inside + stats.angle_fixed)
+        .saturating_sub(stats.body_overflow_count);
     stats.clean_rate_pct = if attempted > 0 {
         ((clean_total as f64 / attempted as f64) * 1000.0).round() / 10.0
     } else {
@@ -6839,6 +7229,7 @@ fn make_skipped_item(
         moved_mil: 0.0,
         has_crossing: false,
         has_ambiguity: false,
+        exceeds_body: false,
     }
 }
 
@@ -7048,9 +7439,8 @@ pub fn scan_and_solve(
     }
     if let Ok(mut guard) = state.last_plan.lock() {
         *guard = Some(LastSolvedPlan {
-            design_name: solved.context.design_name.clone(),
-            options,
-            items: solved.items.clone(),
+            options_json: serde_json::to_string(&options).unwrap_or_default(),
+            result: solved.clone(),
         });
     }
 
@@ -7087,9 +7477,8 @@ pub fn solve_cached(
 
     if let Ok(mut guard) = state.last_plan.lock() {
         *guard = Some(LastSolvedPlan {
-            design_name: solved.context.design_name.clone(),
-            options,
-            items: solved.items.clone(),
+            options_json: serde_json::to_string(&options).unwrap_or_default(),
+            result: solved.clone(),
         });
     }
 
@@ -7187,7 +7576,7 @@ fn execute_plan_lines(
 }
 
 fn append_auto_tier_ensures(lines: &mut Vec<String>, items: &[AutoRefDesItemResult], only_will_apply: bool) {
-    let mut used = [false; 6];
+    let mut used = [false; AUTO_FONT_TIER_COUNT];
     for item in items {
         if item.status == "omitted_silk" {
             continue;
@@ -7218,14 +7607,33 @@ fn append_auto_tier_ensures(lines: &mut Vec<String>, items: &[AutoRefDesItemResu
     }
 }
 
-pub fn apply_plan(
+fn take_cached_plan_if_matching(
     app: &AppHandle,
-    options: AutoRefDesOptions,
-) -> CommandResult<AutoRefDesApplyResult> {
-    let t0 = Instant::now();
-    // Ensure we have a freshly solved plan matching current options
-    let solved = solve_cached(app, options.clone())?;
-    let font_plan = resolve_effective_font(&options, &solved.context.text_blocks);
+    options: &AutoRefDesOptions,
+) -> Option<AutoRefDesSolveResult> {
+    let key = serde_json::to_string(options).ok()?;
+    let state = app.state::<AutoRefDesState>();
+    let guard = state.last_plan.lock().ok()?;
+    let plan = guard.as_ref()?;
+    if !key.is_empty() && plan.options_json == key {
+        Some(plan.result.clone())
+    } else {
+        None
+    }
+}
+
+fn clear_cached_plan(app: &AppHandle) {
+    if let Ok(mut guard) = app.state::<AutoRefDesState>().last_plan.lock() {
+        *guard = None;
+    }
+}
+
+fn build_apply_plan_lines(
+    options: &AutoRefDesOptions,
+    solved: &AutoRefDesSolveResult,
+) -> Vec<String> {
+    let is_assy = options.target_layer.trim().to_ascii_lowercase().starts_with("assy_");
+    let font_plan = resolve_effective_font(options, &solved.context.text_blocks, is_assy);
     let mut lines: Vec<String> = Vec::with_capacity(solved.items.len() + 8);
 
     let tb_override_token: Option<String> = match &font_plan {
@@ -7248,11 +7656,10 @@ pub fn apply_plan(
             ));
             Some("AUTO".to_string())
         }
-        EffectiveFontPlan::AutoAdaptive { .. } => {
-            append_auto_tier_ensures(&mut lines, &solved.items, true);
-            None
-        }
+        EffectiveFontPlan::AutoAdaptive { .. } => None,
     };
+    // Ensure any auto-selected / Assembly outline-shrunk tiers exist in Allegro
+    append_auto_tier_ensures(&mut lines, &solved.items, true);
 
     let allow_fixed = if options.skip_fixed { "0" } else { "1" };
     for item in &solved.items {
@@ -7268,12 +7675,8 @@ pub fn apply_plan(
         }
         let mir = if item.new_mirrored { "1" } else { "0" };
         let create_miss = if item.created_missing { "1" } else { "0" };
-        let tb_str = if matches!(font_plan, EffectiveFontPlan::AutoAdaptive { .. }) {
-            if !item.new_font_tier.is_empty() {
-                format!("AUTO:{}", item.new_font_tier.to_ascii_uppercase())
-            } else {
-                item.new_text_block.to_string()
-            }
+        let tb_str = if !item.new_font_tier.is_empty() {
+            format!("AUTO:{}", item.new_font_tier.to_ascii_uppercase())
         } else {
             tb_override_token
                 .clone()
@@ -7293,27 +7696,27 @@ pub fn apply_plan(
             allow_fixed
         ));
     }
-
-    execute_plan_lines(app, &lines, t0)
+    lines
 }
 
-/// Apply font / TextBlock changes in-place without relocating RefDes positions.
-pub fn apply_font_only(
-    app: &AppHandle,
-    options: AutoRefDesOptions,
-) -> CommandResult<AutoRefDesApplyResult> {
-    let t0 = Instant::now();
-    let solved = solve_cached(app, options.clone())?;
-    let font_plan = resolve_effective_font(&options, &solved.context.text_blocks);
+fn build_font_only_plan_lines(
+    options: &AutoRefDesOptions,
+    solved: &AutoRefDesSolveResult,
+) -> CommandResult<Vec<String>> {
+    let is_assy = options.target_layer.trim().to_ascii_lowercase().starts_with("assy_");
+    let font_plan = resolve_effective_font(options, &solved.context.text_blocks, is_assy);
 
     let mut lines: Vec<String> = Vec::with_capacity(solved.items.len() + 8);
     let fixed_tb_token: Option<String> = match &font_plan {
         EffectiveFontPlan::KeepOriginal => {
-            return Err(CommandError::new(
-                "AUTO_REFDES_FONT_MODE_KEEP",
-                "Select Auto Fit, a target TextBlock, or Custom Font Size before applying font changes.",
-                "",
-            ));
+            if !(is_assy && options.assy_fit_inside_body) {
+                return Err(CommandError::new(
+                    "AUTO_REFDES_FONT_MODE_KEEP",
+                    "Select Auto Fit, a target TextBlock, or Custom Font Size before applying font changes.",
+                    "",
+                ));
+            }
+            None
         }
         EffectiveFontPlan::UseExistingBlock {
             tb_id,
@@ -7333,21 +7736,22 @@ pub fn apply_font_only(
             ));
             Some("AUTO".to_string())
         }
-        EffectiveFontPlan::AutoAdaptive { .. } => {
-            append_auto_tier_ensures(&mut lines, &solved.items, false);
-            None
-        }
+        EffectiveFontPlan::AutoAdaptive { .. } => None,
     };
+    append_auto_tier_ensures(&mut lines, &solved.items, false);
 
     let allow_fixed = if options.skip_fixed { "0" } else { "1" };
     for item in &solved.items {
         if item.status.starts_with("skipped_") || item.created_missing {
             continue;
         }
-        let tb_token = if let Some(ref fixed) = fixed_tb_token {
-            fixed.clone()
-        } else if !item.new_font_tier.is_empty() {
+        let tb_token = if !item.new_font_tier.is_empty() {
             format!("AUTO:{}", item.new_font_tier.to_ascii_uppercase())
+        } else if let Some(ref fixed) = fixed_tb_token {
+            fixed.clone()
+        } else if matches!(font_plan, EffectiveFontPlan::KeepOriginal) {
+            // In Keep + Assembly outline-fit mode, skip items that already fit cleanly
+            continue;
         } else {
             item.new_text_block.to_string()
         };
@@ -7356,8 +7760,96 @@ pub fn apply_font_only(
             item.refdes, item.target_layer, tb_token, allow_fixed
         ));
     }
+    Ok(lines)
+}
 
-    execute_plan_lines(app, &lines, t0)
+/// One-click end-to-end placement:
+/// - If `use_cached_preview` is true and a matching preview is already cached, applies it directly (0 re-scan, 0 re-solve).
+/// - Otherwise runs a single fresh Scan + Solve + Atomic Apply with ZERO redundant post-apply re-solve.
+pub fn run_place(
+    app: &AppHandle,
+    payload: AutoRefDesRunPayload,
+) -> CommandResult<AutoRefDesRunResult> {
+    let t0 = Instant::now();
+    let mut solved = if payload.use_cached_preview {
+        if let Some(cached_plan) = take_cached_plan_if_matching(app, &payload.options) {
+            cached_plan
+        } else {
+            scan_and_solve(app, payload.options.clone())?
+        }
+    } else {
+        scan_and_solve(app, payload.options.clone())?
+    };
+
+    let lines = build_apply_plan_lines(&payload.options, &solved);
+    let apply = execute_plan_lines(app, &lines, t0)?;
+    clear_cached_plan(app);
+    solved.context.has_undo = apply.can_undo;
+    solved.context.has_saved_view = apply.has_saved_view;
+    Ok(AutoRefDesRunResult {
+        solve: solved,
+        apply,
+    })
+}
+
+/// One-click in-place font size update (auto-scans fresh if no matching preview is cached; zero redundant post-solve).
+pub fn run_font_only(
+    app: &AppHandle,
+    payload: AutoRefDesRunPayload,
+) -> CommandResult<AutoRefDesRunResult> {
+    let t0 = Instant::now();
+    let mut solved = if payload.use_cached_preview {
+        if let Some(cached_plan) = take_cached_plan_if_matching(app, &payload.options) {
+            cached_plan
+        } else {
+            scan_and_solve(app, payload.options.clone())?
+        }
+    } else {
+        scan_and_solve(app, payload.options.clone())?
+    };
+
+    let lines = build_font_only_plan_lines(&payload.options, &solved)?;
+    let apply = execute_plan_lines(app, &lines, t0)?;
+    clear_cached_plan(app);
+    solved.context.has_undo = apply.can_undo;
+    solved.context.has_saved_view = apply.has_saved_view;
+    Ok(AutoRefDesRunResult {
+        solve: solved,
+        apply,
+    })
+}
+
+pub fn apply_plan(
+    app: &AppHandle,
+    options: AutoRefDesOptions,
+) -> CommandResult<AutoRefDesApplyResult> {
+    let t0 = Instant::now();
+    let solved = if let Some(cached_plan) = take_cached_plan_if_matching(app, &options) {
+        cached_plan
+    } else {
+        solve_cached(app, options.clone())?
+    };
+    let lines = build_apply_plan_lines(&options, &solved);
+    let res = execute_plan_lines(app, &lines, t0)?;
+    clear_cached_plan(app);
+    Ok(res)
+}
+
+/// Apply font / TextBlock changes in-place without relocating RefDes positions.
+pub fn apply_font_only(
+    app: &AppHandle,
+    options: AutoRefDesOptions,
+) -> CommandResult<AutoRefDesApplyResult> {
+    let t0 = Instant::now();
+    let solved = if let Some(cached_plan) = take_cached_plan_if_matching(app, &options) {
+        cached_plan
+    } else {
+        solve_cached(app, options.clone())?
+    };
+    let lines = build_font_only_plan_lines(&options, &solved)?;
+    let res = execute_plan_lines(app, &lines, t0)?;
+    clear_cached_plan(app);
+    Ok(res)
 }
 
 pub fn upsert_text_block(
@@ -7365,14 +7857,14 @@ pub fn upsert_text_block(
     payload: AutoRefDesUpsertTextBlockPayload,
 ) -> CommandResult<AutoRefDesUpsertTextBlockResult> {
     let tb_id = payload.id.unwrap_or(0);
-    let w = payload.width_mil.clamp(3.0, 200.0);
-    let h = payload.height_mil.clamp(5.0, 300.0);
+    let w = payload.width_mil.clamp(1.0, 200.0);
+    let h = payload.height_mil.clamp(1.5, 300.0);
     let pw = payload.photo_width_mil.clamp(0.0, 50.0);
     let cs = payload.char_space_mil.clamp(0.0, 100.0);
     let ls = if payload.line_space_mil > 0.0 {
-        payload.line_space_mil.clamp(5.0, 400.0)
+        payload.line_space_mil.clamp(2.0, 400.0)
     } else {
-        (h * 1.25).round().max(h + 2.0)
+        (h * 1.25).round().max(h + 1.0)
     };
 
     let res = bridge::execute_allegro_command(
@@ -7514,6 +8006,45 @@ pub fn toggle_links(
     Ok(AutoRefDesLinksResult {
         side,
         link_count: v.get("linkCount").and_then(Value::as_u64).unwrap_or(0) as usize,
+    })
+}
+
+pub fn sync_layer_view(
+    app: &AppHandle,
+    payload: AutoRefDesSyncViewPayload,
+) -> CommandResult<AutoRefDesSyncViewResult> {
+    ensure_overlay_scope_registered(app);
+    let target = payload.target_layer.trim().to_ascii_lowercase();
+    let res = bridge::execute_allegro_command(
+        app,
+        "boomflow_AutoRefDes_SyncLayerView",
+        vec![Value::String(target.clone())],
+        Some(SKILL_TOOL_NAME),
+        false,
+        15_000,
+    )?;
+    let v = parse_ar_json(
+        &res,
+        "AUTO_REFDES_SYNC_VIEW_FAILED",
+        "Failed to sync Allegro layer visibility.",
+    )?;
+    let resolved_target = v
+        .get("targetLayer")
+        .and_then(Value::as_str)
+        .unwrap_or(&target)
+        .to_string();
+    let has_saved_view = v
+        .get("hasSavedView")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if let Ok(mut guard) = app.state::<AutoRefDesState>().snapshot.lock() {
+        if let Some(cached) = guard.as_mut() {
+            cached.has_saved_view = has_saved_view;
+        }
+    }
+    Ok(AutoRefDesSyncViewResult {
+        target_layer: resolved_target,
+        has_saved_view,
     })
 }
 
@@ -7899,6 +8430,7 @@ mod tests {
                 body_box: body,
                 silk_box: body,
                 pin_box: [468.0, cy - 12.0, 532.0, cy + 12.0],
+                assy_box: None,
                 ref_texts: vec![RawRefText {
                     layer: "REF DES/SILKSCREEN_TOP".to_string(),
                     text: format!("R{}", i + 1),
@@ -8046,6 +8578,7 @@ mod tests {
                 body_box: l_body,
                 silk_box: l_body,
                 pin_box: l_body,
+                assy_box: None,
                 ref_texts: vec![
                     RawRefText {
                         layer: "REF DES/SILKSCREEN_TOP".to_string(),
@@ -8088,6 +8621,7 @@ mod tests {
                 body_box: u_body,
                 silk_box: u_body,
                 pin_box: u_body,
+                assy_box: None,
                 ref_texts: vec![
                     RawRefText {
                         layer: "REF DES/SILKSCREEN_TOP".to_string(),
@@ -8130,6 +8664,7 @@ mod tests {
                 body_box: c_body,
                 silk_box: c_body,
                 pin_box: c_body,
+                assy_box: None,
                 ref_texts: vec![
                     RawRefText {
                         layer: "REF DES/SILKSCREEN_TOP".to_string(),
@@ -8257,6 +8792,7 @@ mod tests {
             body_box: bb,
             silk_box: bb,
             pin_box: pb,
+            assy_box: None,
             ref_texts: vec![RawRefText {
                 layer: "REF DES/SILKSCREEN_TOP".to_string(),
                 text: refdes.to_string(),
@@ -8380,6 +8916,7 @@ mod tests {
                 body_box: bb,
                 silk_box: bb,
                 pin_box: pb,
+                assy_box: None,
                 ref_texts: vec![RawRefText {
                     layer: "REF DES/SILKSCREEN_TOP".to_string(),
                     text: format!("C994{}", i + 1),
@@ -8535,6 +9072,7 @@ mod tests {
                 body_box: pb,
                 silk_box: pb,
                 pin_box: pb,
+                assy_box: None,
                 ref_texts: vec![RawRefText {
                     layer: "REF DES/SILKSCREEN_BOTTOM".to_string(),
                     text: format!("C140{}", i + 1),
@@ -8568,6 +9106,7 @@ mod tests {
             body_box: f_pb,
             silk_box: f_pb,
             pin_box: f_pb,
+            assy_box: None,
             ref_texts: vec![RawRefText {
                 layer: "REF DES/SILKSCREEN_BOTTOM".to_string(),
                 text: "C1073".to_string(),
@@ -8695,6 +9234,7 @@ mod tests {
             body_box: bb,
             silk_box: sb,
             pin_box: pb,
+            assy_box: None,
             ref_texts: vec![RawRefText {
                 layer: "REF DES/SILKSCREEN_TOP".to_string(),
                 text: refdes.to_string(),
@@ -8963,7 +9503,7 @@ mod tests {
             ("SILK_TOP ultra SOM omit (3.5mil,40,ultra..normal)", "silk_top", "auto", "ultra", "normal", 3.5, 40.0, false, true),
             ("SILK_BOT ultra SOM omit (3.5mil,40,ultra..normal)", "silk_bottom", "auto", "ultra", "normal", 3.5, 40.0, false, true),
             ("SILK_BOTH ultra SOM omit (3.5mil,40,ultra..normal)", "silk_both", "auto", "ultra", "normal", 3.5, 40.0, false, true),
-            ("ASSY_BOTH auto center", "assy_both", "auto", "micro", "large", 5.0, 45.0, true, false),
+            ("ASSY_BOTH auto center", "assy_both", "auto", "assy_nano", "large", 5.0, 45.0, true, false),
         ] {
             let opts = AutoRefDesOptions {
                 target_layer: layer.to_string(),
@@ -9066,5 +9606,319 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_assembly_0201_fit_inside_outline_and_overflow_detection() {
+        // Verifies:
+        // 1. Standard 0201 (0.6x0.3mm = 23.6x11.8 mil assyBox inside larger 42x24 mil PLACE_BOUND)
+        //    with 5-char C3829 & 6-char C10001 shrinks cleanly inside the exact red ASSEMBLY outline!
+        // 2. Tight imperial 0201 (20x10 mil), vertical 0201 (11.8x23.6 mil), 01005 (15.7x7.9 mil),
+        //    45-deg rotated 0201 (C1007), 0402 (40x20 mil), and large BGA (350x350 mil) all fit inside!
+        // 3. Overflow detection flags exceeds_body=true & body_overflow_count when min tier is too big
+        //    or assy_fit_inside_body=false in Keep/Block mode.
+        // 4. Keep/Block mode with assy_fit_inside_body=true shrinks ONLY overflowing 0201s while leaving
+        //    non-overflowing BGA on the user's chosen TextBlock!
+        // 5. Silkscreen NEVER drops below TIER_ULTRA even if auto_font_min_tier="assy_nano"!
+        let make_assy_sym = |idx: usize,
+                             refdes: &str,
+                             sym_name: &str,
+                             pins: usize,
+                             rot: f64,
+                             body: [f64; 4],
+                             assy: Option<[f64; 4]>| RawSymbol {
+            idx,
+            refdes: refdes.to_string(),
+            sym_name: sym_name.to_string(),
+            side: "TOP".to_string(),
+            x: (body[0] + body[2]) * 0.5,
+            y: (body[1] + body[3]) * 0.5,
+            rotation: rot,
+            is_fixed: false,
+            pin_count: pins,
+            comp_class: "DISCRETE".to_string(),
+            selected: true,
+            body_box: body,
+            silk_box: body,
+            pin_box: body,
+            assy_box: assy,
+            ref_texts: vec![
+                RawRefText {
+                    layer: "REF DES/ASSEMBLY_TOP".to_string(),
+                    text: refdes.to_string(),
+                    x: (body[0] + body[2]) * 0.5,
+                    y: (body[1] + body[3]) * 0.5,
+                    rotation: 0.0,
+                    mirrored: false,
+                    justify: "CENTER".to_string(),
+                    text_block: 1,
+                    is_fixed: false,
+                    bbox: body,
+                },
+                RawRefText {
+                    layer: "REF DES/SILKSCREEN_TOP".to_string(),
+                    text: refdes.to_string(),
+                    x: (body[0] + body[2]) * 0.5,
+                    y: (body[1] + body[3]) * 0.5,
+                    rotation: 0.0,
+                    mirrored: false,
+                    justify: "CENTER".to_string(),
+                    text_block: 1,
+                    is_fixed: false,
+                    bbox: body,
+                },
+            ],
+        };
+
+        let syms = vec![
+            // Standard 0201 (23.6x11.8 mil assyBox, larger 42x24 PLACE_BOUND courtyard)
+            make_assy_sym(
+                0,
+                "C3829",
+                "C0201",
+                2,
+                0.0,
+                [100.0, 100.0, 142.0, 124.0],
+                Some([109.2, 106.1, 132.8, 117.9]),
+            ),
+            // 6-char 0201 (23.6x11.8 mil assyBox)
+            make_assy_sym(
+                1,
+                "C10001",
+                "C0201",
+                2,
+                0.0,
+                [200.0, 100.0, 242.0, 124.0],
+                Some([209.2, 106.1, 232.8, 117.9]),
+            ),
+            // Vertical 0201 (11.8x23.6 mil assyBox)
+            make_assy_sym(
+                2,
+                "R3810",
+                "R0201",
+                2,
+                90.0,
+                [300.0, 100.0, 324.0, 142.0],
+                Some([306.1, 109.2, 317.9, 132.8]),
+            ),
+            // Tight imperial 0201 (20x10 mil)
+            make_assy_sym(
+                3,
+                "C1202",
+                "C0201",
+                2,
+                0.0,
+                [400.0, 100.0, 436.0, 120.0],
+                Some([408.0, 105.0, 428.0, 115.0]),
+            ),
+            // 01005 (15.7x7.9 mil)
+            make_assy_sym(
+                4,
+                "C9001",
+                "C01005",
+                2,
+                0.0,
+                [500.0, 100.0, 530.0, 116.0],
+                Some([507.15, 104.05, 522.85, 111.95]),
+            ),
+            // 45-degree rotated 0201 (world AABB ~25x25 mil)
+            make_assy_sym(
+                5,
+                "C1007",
+                "C0201",
+                2,
+                45.0,
+                [600.0, 100.0, 636.0, 136.0],
+                Some([605.5, 105.5, 630.5, 130.5]),
+            ),
+            // 0402 (40x20 mil)
+            make_assy_sym(
+                6,
+                "R1401",
+                "R0402",
+                2,
+                0.0,
+                [100.0, 250.0, 156.0, 282.0],
+                Some([108.0, 256.0, 148.0, 276.0]),
+            ),
+            // Large BGA (350x350 mil)
+            make_assy_sym(
+                7,
+                "U100",
+                "BGA144",
+                144,
+                0.0,
+                [300.0, 300.0, 650.0, 650.0],
+                Some([305.0, 305.0, 645.0, 645.0]),
+            ),
+            // Large DC power jack J2000 (476x449 mil)
+            make_assy_sym(
+                8,
+                "J2000",
+                "DC3_DC_0007_5P",
+                6,
+                0.0,
+                [100.0, 700.0, 576.0, 1149.0],
+                Some([100.0, 700.0, 576.0, 1149.0]),
+            ),
+            // Giant SoC BGA U1000 (906x906 mil)
+            make_assy_sym(
+                9,
+                "U1000",
+                "BGA1088",
+                1088,
+                0.0,
+                [1000.0, 100.0, 1906.0, 1006.0],
+                Some([1000.0, 100.0, 1906.0, 1006.0]),
+            ),
+        ];
+
+        let raw = RawBoardSnapshot {
+            design: RawDesignInfo {
+                design_name: "test_assy_0201".to_string(),
+                design_path: "test_assy_0201.brd".to_string(),
+                units: "mils".to_string(),
+                accuracy: 2,
+                uu_per_mil: 1.0,
+                uu_per_mm: 39.37007874,
+                extents: Some([0.0, 0.0, 2000.0, 1400.0]),
+            },
+            outlines: vec![vec![
+                [0.0, 0.0],
+                [2000.0, 0.0],
+                [2000.0, 1400.0],
+                [0.0, 1400.0],
+            ]],
+            cutouts: vec![],
+            text_blocks: vec![RawTextBlock {
+                id: 1,
+                width: 15.0,
+                height: 22.0,
+                char_space: 4.0,
+                photo_width: 4.0,
+                line_space: 28.0,
+            }],
+            symbols: syms,
+            obstacles: RawObstacles::default(),
+        };
+
+        // 1. Assembly Auto mode with assy_nano..assy_4xl -> ALL 10 components fit strictly inside their assyBox,
+        //    AND large parts (J2000 476x449, U1000 906x906) scale up cleanly!
+        let assy_auto = AutoRefDesOptions {
+            target_layer: "assy_top".to_string(),
+            font_mode: "auto".to_string(),
+            auto_font_min_tier: "assy_nano".to_string(),
+            auto_font_max_tier: "assy_4xl".to_string(),
+            preferred_position: "center".to_string(),
+            assy_fit_inside_body: true,
+            ..Default::default()
+        };
+        let res = solve_snapshot(&raw, &assy_auto, 0, false, false, "OFF");
+        assert_eq!(res.stats.placed_inside, 10);
+        assert_eq!(
+            res.stats.body_overflow_count, 0,
+            "All 01005/0201/0402/45deg/BGA/connector assembly RefDes must fit cleanly inside their assyBox!"
+        );
+        assert_eq!(res.stats.clean_rate_pct, 100.0);
+        for it in &res.items {
+            assert!(
+                !it.exceeds_body,
+                "{} ({}) unexpectedly exceeded body: ink={:?}, box={:?}, tier={}",
+                it.refdes, it.sym_name, it.new_ink_box, it.body_box, it.new_font_tier
+            );
+        }
+        let c3829 = res.items.iter().find(|i| i.refdes == "C3829").unwrap();
+        let c10001 = res.items.iter().find(|i| i.refdes == "C10001").unwrap();
+        let r3810 = res.items.iter().find(|i| i.refdes == "R3810").unwrap();
+        let c9001 = res.items.iter().find(|i| i.refdes == "C9001").unwrap();
+        let c1007 = res.items.iter().find(|i| i.refdes == "C1007").unwrap();
+        let r1401 = res.items.iter().find(|i| i.refdes == "R1401").unwrap();
+        let u100 = res.items.iter().find(|i| i.refdes == "U100").unwrap();
+        let j2000 = res.items.iter().find(|i| i.refdes == "J2000").unwrap();
+        let u1000 = res.items.iter().find(|i| i.refdes == "U1000").unwrap();
+        assert_eq!(c3829.new_font_tier, "assy_0201");
+        assert_eq!(c10001.new_font_tier, "assy_01005");
+        assert_eq!(r3810.new_font_tier, "assy_0201");
+        assert_eq!(r3810.new_rotation, 90.0);
+        assert_eq!(c9001.new_font_tier, "assy_nano");
+        assert_eq!(c1007.new_font_tier, "assy_nano");
+        assert_eq!(r1401.new_font_tier, "assy_0402");
+        assert_eq!(u100.new_font_tier, "assy_2xl");
+        assert_eq!(j2000.new_font_tier, "assy_2xl");
+        assert_eq!(u1000.new_font_tier, "assy_4xl");
+
+        // 1b. FIXED component (like locked PCIe slot / main SoC) with unlocked RefDes text MUST still update,
+        //     while a FIXED RefDes text itself IS skipped when skip_fixed=true!
+        let mut raw_fixed = raw.clone();
+        raw_fixed.symbols[9].is_fixed = true; // U1000 component locked, text unlocked
+        raw_fixed.symbols[8].ref_texts[0].is_fixed = true; // J2000 assembly text explicitly locked
+        let res_fix = solve_snapshot(&raw_fixed, &assy_auto, 0, false, false, "OFF");
+        let u1000_fix = res_fix.items.iter().find(|i| i.refdes == "U1000").unwrap();
+        let j2000_fix = res_fix.items.iter().find(|i| i.refdes == "J2000").unwrap();
+        assert_eq!(u1000_fix.status, "placed_inside");
+        assert_eq!(u1000_fix.new_font_tier, "assy_4xl");
+        assert_eq!(j2000_fix.status, "skipped_fixed");
+
+        // 2. Overflow detection: if user sets min tier to "micro" (10x15), small parts MUST be flagged!
+        let mut assy_high_floor = assy_auto.clone();
+        assy_high_floor.auto_font_min_tier = "micro".to_string();
+        let res_ov = solve_snapshot(&raw, &assy_high_floor, 0, false, false, "OFF");
+        assert!(
+            res_ov.stats.body_overflow_count >= 6,
+            "Expected 0201/01005/0402 parts to be flagged as exceeding outline at micro floor, got {}",
+            res_ov.stats.body_overflow_count
+        );
+        assert!(res_ov.items.iter().find(|i| i.refdes == "C3829").unwrap().exceeds_body);
+        assert!(!res_ov.items.iter().find(|i| i.refdes == "U100").unwrap().exceeds_body);
+
+        // 3. Keep / Block mode + assy_fit_inside_body=true: shrinks ONLY overflowing parts, leaves U100 on TB#1!
+        let assy_keep_fit = AutoRefDesOptions {
+            target_layer: "assy_top".to_string(),
+            font_mode: "block".to_string(),
+            text_block_id: Some(1),
+            preferred_position: "center".to_string(),
+            assy_fit_inside_body: true,
+            ..Default::default()
+        };
+        let res_kf = solve_snapshot(&raw, &assy_keep_fit, 0, false, false, "OFF");
+        assert_eq!(res_kf.stats.body_overflow_count, 0);
+        let u100_kf = res_kf.items.iter().find(|i| i.refdes == "U100").unwrap();
+        let c3829_kf = res_kf.items.iter().find(|i| i.refdes == "C3829").unwrap();
+        assert_eq!(u100_kf.new_text_block, 1);
+        assert!(u100_kf.new_font_tier.is_empty(), "Non-overflowing BGA must keep TB#1!");
+        assert_eq!(c3829_kf.new_font_tier, "assy_0201", "Overflowing 0201 must auto-shrink inside!");
+
+        // 4. Keep / Block mode + assy_fit_inside_body=false: keeps TB#1 everywhere and flags overflow!
+        let mut assy_keep_nofit = assy_keep_fit.clone();
+        assy_keep_nofit.assy_fit_inside_body = false;
+        let res_knf = solve_snapshot(&raw, &assy_keep_nofit, 0, false, false, "OFF");
+        assert!(res_knf.stats.body_overflow_count >= 7);
+        assert!(res_knf.items.iter().find(|i| i.refdes == "C3829").unwrap().new_font_tier.is_empty());
+
+        // 5. Silkscreen safety guard: even if min="assy_nano" & max="assy_4xl", Silkscreen clamps to ultra..xl!
+        let silk_guard = AutoRefDesOptions {
+            target_layer: "silk_top".to_string(),
+            font_mode: "auto".to_string(),
+            auto_font_min_tier: "assy_nano".to_string(),
+            auto_font_max_tier: "assy_4xl".to_string(),
+            ..Default::default()
+        };
+        let res_silk = solve_snapshot(&raw, &silk_guard, 0, false, false, "OFF");
+        for it in &res_silk.items {
+            if !it.new_font_tier.is_empty() {
+                let idx = auto_font_tier_index(&it.new_font_tier).unwrap();
+                assert!(
+                    (TIER_ULTRA..=TIER_XL).contains(&idx),
+                    "Silkscreen {} must stay strictly within ultra..xl, got {}",
+                    it.refdes,
+                    it.new_font_tier
+                );
+            }
+        }
+        // Giant 906x906 SoC BGA U1000 cleanly scales up to printable XL (32x46) on Silkscreen!
+        assert_eq!(
+            res_silk.items.iter().find(|i| i.refdes == "U1000").unwrap().new_font_tier,
+            "xl"
+        );
     }
 }

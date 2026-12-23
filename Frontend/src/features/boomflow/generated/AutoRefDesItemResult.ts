@@ -4,4 +4,8 @@ export type AutoRefDesItemResult = { refdes: string, symName: string, side: stri
 /**
  * "placed_clean" | "placed_inside" | "fallback_center" | "angle_fixed" | "omitted_silk" | "unplaced" | "skipped_fixed" | "skipped_missing" | "skipped_ignored"
  */
-status: string, reason: string, willApply: boolean, createdMissing: boolean, oldX: number, oldY: number, oldRotation: number, oldTextBlock: number, oldInkBox: [number, number, number, number], newX: number, newY: number, newRotation: number, newMirrored: boolean, newJustify: string, newTextBlock: number, newFontTier: string, newFontSizeLabel: string, newInkBox: [number, number, number, number], bodyBox: [number, number, number, number], bodyCenterX: number, bodyCenterY: number, distanceMil: number, movedMil: number, hasCrossing: boolean, hasAmbiguity: boolean, };
+status: string, reason: string, willApply: boolean, createdMissing: boolean, oldX: number, oldY: number, oldRotation: number, oldTextBlock: number, oldInkBox: [number, number, number, number], newX: number, newY: number, newRotation: number, newMirrored: boolean, newJustify: string, newTextBlock: number, newFontTier: string, newFontSizeLabel: string, newInkBox: [number, number, number, number], bodyBox: [number, number, number, number], bodyCenterX: number, bodyCenterY: number, distanceMil: number, movedMil: number, hasCrossing: boolean, hasAmbiguity: boolean, 
+/**
+ * True when an inside-body / Assembly RefDes overflows its component outline (`assyBox` / `bodyBox`)
+ */
+exceedsBody: boolean, };

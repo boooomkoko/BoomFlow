@@ -350,7 +350,7 @@ export function AutoRefDesTextBlockDialog({
                   type="number"
                   step={step}
                   value={milToUnit(widthMil, unit)}
-                  onChange={(e) => setWidthMil(parseDim(e.target.value, widthMil, 3, 200))}
+                  onChange={(e) => setWidthMil(parseDim(e.target.value, widthMil, 1, 200))}
                 />
               </div>
               <div className="space-y-1">
@@ -362,9 +362,9 @@ export function AutoRefDesTextBlockDialog({
                   step={step}
                   value={milToUnit(heightMil, unit)}
                   onChange={(e) => {
-                    const nextH = parseDim(e.target.value, heightMil, 5, 300);
+                    const nextH = parseDim(e.target.value, heightMil, 1.5, 300);
                     setHeightMil(nextH);
-                    setLineSpaceMil(Math.round(nextH * 1.25));
+                    setLineSpaceMil(Math.max(2, Math.round(nextH * 1.25 * 10) / 10));
                   }}
                 />
               </div>
@@ -398,7 +398,7 @@ export function AutoRefDesTextBlockDialog({
                   type="number"
                   step={step}
                   value={milToUnit(lineSpaceMil, unit)}
-                  onChange={(e) => setLineSpaceMil(parseDim(e.target.value, lineSpaceMil, 5, 400))}
+                  onChange={(e) => setLineSpaceMil(parseDim(e.target.value, lineSpaceMil, 2, 400))}
                 />
               </div>
             </div>

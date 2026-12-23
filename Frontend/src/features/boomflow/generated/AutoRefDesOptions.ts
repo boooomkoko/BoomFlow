@@ -14,11 +14,13 @@ scopeMode: string, selectedRefdes: Array<string>,
  */
 fontMode: string, 
 /**
- * Minimum tier for smart auto font mode: "micro" | "compact" | "small" | "normal" | "large"
+ * Minimum tier for smart auto font mode:
+ * Assembly: "assy_nano" | "assy_01005" | "assy_0201" | "assy_0402" | "assy_0603" | "ultra" | "micro" | "compact" | "small" | "normal" | "large"
+ * Silkscreen: "ultra" | "micro" | "compact" | "small" | "normal" | "large"
  */
 autoFontMinTier: string, 
 /**
- * Maximum tier for smart auto font mode: "micro" | "compact" | "small" | "normal" | "large"
+ * Maximum tier for smart auto font mode
  */
 autoFontMaxTier: string, 
 /**
@@ -113,6 +115,11 @@ enforceNearestParent: boolean,
  * Align neighboring rows/columns of same-orientation small passives
  */
 alignNeighborRows: boolean, 
+/**
+ * Detect Assembly RefDes overflowing component outlines (`PACKAGE GEOMETRY/ASSEMBLY_*`)
+ * and automatically shrink font size so labels stay inside small 0201/01005 bodies
+ */
+assyFitInsideBody: boolean, 
 /**
  * Optional pipe/comma separated RefDes prefixes to ignore (e.g. "TP|MARK|FID")
  */

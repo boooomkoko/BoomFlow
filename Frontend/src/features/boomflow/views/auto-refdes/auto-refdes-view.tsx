@@ -71,7 +71,9 @@ export function AutoRefDesView() {
   const setSelectedRefdes = useAutoRefDesStore((s) => s.setSelectedRefdes);
 
   const [scanning, setScanning] = useState(false);
-  const [solving, setSolving] = useState(false);
+  const [planState, setPlanState] = useState<"idle" | "preview" | "applied" | "stale">(() =>
+    useAutoRefDesStore.getState().result ? "stale" : "idle"
+  );
   const [picking, setPicking] = useState(false);
   const [applying, setApplying] = useState(false);
   const [applyingFont, setApplyingFont] = useState(false);
@@ -89,8 +91,40 @@ export function AutoRefDesView() {
   );
   const resizingRef = useRef(false);
   const seqRef = useRef(0);
-  const solveTimerRef = useRef<number | null>(null);
-  const solveSeqRef = useRef(0);
+  const viewSyncSeqRef = useRef(0);
+  const silentRefreshingRef = useRef(false);
+
+  const handleRefreshBoardSilent = useCallback(async () => {
+    if (!allegroReady || silentRefreshingRef.current) return;
+    silentRefreshingRef.current = true;
+    try {
+      const currentOpts = useAutoRefDesStore.getState().options;
+      const refreshed = await boomflowApi.autoRefdesScan(currentOpts);
+      setResult(refreshed);
+      setHasUndo(refreshed.context.hasUndo);
+      setHasSavedView(refreshed.context.hasSavedView);
+    } finally {
+      silentRefreshingRef.current = false;
+    }
+  }, [allegroReady, setResult]);
+
+  const syncAllegroView = useCallback(
+    (targetLayer: string) => {
+      if (!allegroReady) return;
+      const mySeq = ++viewSyncSeqRef.current;
+      void boomflowApi
+        .autoRefdesSyncView({ targetLayer })
+        .then((res) => {
+          if (viewSyncSeqRef.current === mySeq) {
+            setHasSavedView(res.hasSavedView);
+          }
+        })
+        .catch(() => {
+          // Silent fallback if Allegro is busy or disconnected during quick preset toggling
+        });
+    },
+    [allegroReady]
+  );
 
   useEffect(() => {
     const onResize = () => {
@@ -142,72 +176,54 @@ export function AutoRefDesView() {
     }
     return () => {
       seqRef.current += 1;
-      if (solveTimerRef.current !== null) {
-        window.clearTimeout(solveTimerRef.current);
-      }
       void boomflowApi.autoRefdesDljlExit().catch(() => {});
     };
   }, [runWindowWidthTransition]);
-
-  const scheduleCachedSolve = useCallback(
-    (nextOpts: AutoRefDesOptions) => {
-      if (!useAutoRefDesStore.getState().result) return;
-      if (solveTimerRef.current !== null) {
-        window.clearTimeout(solveTimerRef.current);
-      }
-      solveTimerRef.current = window.setTimeout(async () => {
-        const mySeq = ++solveSeqRef.current;
-        setSolving(true);
-        try {
-          const solved = await boomflowApi.autoRefdesSolve(nextOpts);
-          if (solveSeqRef.current === mySeq) {
-            setResult(solved);
-            setHasUndo(solved.context.hasUndo);
-            setHasSavedView(solved.context.hasSavedView);
-          }
-        } catch (err) {
-          if (solveSeqRef.current === mySeq) {
-            toast.error(extractErrMessage(err));
-          }
-        } finally {
-          if (solveSeqRef.current === mySeq) {
-            setSolving(false);
-          }
-        }
-      }, 90);
-    },
-    [setResult]
-  );
 
   const handleChangeOptions = useCallback(
     (patch: Partial<AutoRefDesOptions>) => {
       setOptions(patch);
       const merged = { ...useAutoRefDesStore.getState().options, ...patch };
-      scheduleCachedSolve(merged);
+      if (useAutoRefDesStore.getState().result) {
+        setPlanState("stale");
+      } else if (patch.fontMode === "block" && allegroReady) {
+        void handleRefreshBoardSilent().catch(() => {});
+      }
+      if (patch.targetLayer !== undefined) {
+        syncAllegroView(merged.targetLayer);
+      }
     },
-    [setOptions, scheduleCachedSolve]
+    [allegroReady, handleRefreshBoardSilent, setOptions, syncAllegroView]
   );
 
   const handleApplyPreset = useCallback(
     (preset: AutoRefDesPresetId) => {
       const next = applyPreset(preset);
-      scheduleCachedSolve(next);
+      if (useAutoRefDesStore.getState().result) {
+        setPlanState("stale");
+      }
+      syncAllegroView(next.targetLayer);
     },
-    [applyPreset, scheduleCachedSolve]
+    [applyPreset, syncAllegroView]
   );
 
   const handleResetDefaults = useCallback(() => {
     resetOptions();
-    scheduleCachedSolve(useAutoRefDesStore.getState().options);
-  }, [resetOptions, scheduleCachedSolve]);
+    const next = useAutoRefDesStore.getState().options;
+    if (useAutoRefDesStore.getState().result) {
+      setPlanState("stale");
+    }
+    syncAllegroView(next.targetLayer);
+  }, [resetOptions, syncAllegroView]);
 
-  const handleScan = useCallback(async () => {
+  const handlePreviewScan = useCallback(async () => {
     if (!allegroReady) return;
     setScanning(true);
     try {
       const currentOpts = useAutoRefDesStore.getState().options;
       const solved = await boomflowApi.autoRefdesScan(currentOpts);
       setResult(solved);
+      setPlanState("preview");
       setHasUndo(solved.context.hasUndo);
       setHasSavedView(solved.context.hasSavedView);
       const ls = solved.context.linkSide.toUpperCase();
@@ -249,75 +265,102 @@ export function AutoRefDesView() {
     }
   }, [allegroReady, handleChangeOptions, t]);
 
-  const handleApplyToAllegro = useCallback(async () => {
+  const handleRunPlace = useCallback(async () => {
     if (!allegroReady) return;
     setApplying(true);
     try {
       const currentOpts = useAutoRefDesStore.getState().options;
-      const res = await boomflowApi.autoRefdesApply(currentOpts);
-      setHasUndo(res.canUndo);
-      setHasSavedView(res.hasSavedView);
-      toast.success(
-        res.removedCount > 0
-          ? t("toast.applyDoneWithRemoved", {
-              applied: res.appliedCount,
-              removed: res.removedCount,
-              created: res.createdCount,
-              ms: res.durationMs
+      const useCachedPreview = planState === "preview";
+      const { solve, apply } = await boomflowApi.autoRefdesRun({
+        options: currentOpts,
+        useCachedPreview
+      });
+      setResult(solve);
+      setHasUndo(apply.canUndo);
+      setHasSavedView(apply.hasSavedView);
+      const totalChanged = apply.appliedCount + apply.createdCount + apply.removedCount;
+      if (totalChanged === 0 && apply.failedCount > 0) {
+        setPlanState("preview");
+        toast.error(t("toast.applyFailedAll", { failed: apply.failedCount }));
+      } else {
+        setPlanState("applied");
+        if (apply.failedCount > 0) {
+          toast.warning(
+            t("toast.applyPartial", {
+              applied: apply.appliedCount,
+              created: apply.createdCount,
+              failed: apply.failedCount,
+              ms: apply.durationMs
             })
-          : t("toast.applyDone", {
-              applied: res.appliedCount,
-              created: res.createdCount,
-              ms: res.durationMs
-            })
-      );
-      const refreshed = await boomflowApi.autoRefdesScan(currentOpts);
-      setResult(refreshed);
-      setHasUndo(refreshed.context.hasUndo || res.canUndo);
-      setHasSavedView(refreshed.context.hasSavedView || res.hasSavedView);
+          );
+        } else {
+          toast.success(
+            apply.removedCount > 0
+              ? t("toast.applyDoneWithRemoved", {
+                  applied: apply.appliedCount,
+                  removed: apply.removedCount,
+                  created: apply.createdCount,
+                  ms: apply.durationMs
+                })
+              : t("toast.applyDone", {
+                  applied: apply.appliedCount,
+                  created: apply.createdCount,
+                  ms: apply.durationMs
+                })
+          );
+        }
+      }
     } catch (err) {
       toast.error(extractErrMessage(err));
     } finally {
       setApplying(false);
     }
-  }, [allegroReady, setResult, t]);
+  }, [allegroReady, planState, setResult, t]);
 
   const handleApplyFontOnly = useCallback(async () => {
     if (!allegroReady) return;
     setApplyingFont(true);
     try {
       const currentOpts = useAutoRefDesStore.getState().options;
-      const res = await boomflowApi.autoRefdesApplyFontOnly(currentOpts);
-      setHasUndo(res.canUndo);
-      setHasSavedView(res.hasSavedView);
+      const useCachedPreview = planState === "preview";
+      const { solve, apply } = await boomflowApi.autoRefdesRunFontOnly({
+        options: currentOpts,
+        useCachedPreview
+      });
+      setResult(solve);
+      setHasUndo(apply.canUndo);
+      setHasSavedView(apply.hasSavedView);
       const tbLabel =
-        res.resolvedTextBlock !== null ? `TB#${res.resolvedTextBlock}` : "";
-      toast.success(
-        t("toast.applyFontDone", {
-          applied: res.appliedCount,
-          tb: tbLabel,
-          ms: res.durationMs
-        })
-      );
-      const refreshed = await boomflowApi.autoRefdesScan(currentOpts);
-      setResult(refreshed);
-      setHasUndo(refreshed.context.hasUndo || res.canUndo);
-      setHasSavedView(refreshed.context.hasSavedView || res.hasSavedView);
+        apply.resolvedTextBlock !== null ? `TB#${apply.resolvedTextBlock}` : "";
+      if (apply.appliedCount === 0 && apply.failedCount > 0) {
+        toast.error(t("toast.applyFailedAll", { failed: apply.failedCount }));
+      } else {
+        setPlanState("applied");
+        if (apply.failedCount > 0) {
+          toast.warning(
+            t("toast.applyPartial", {
+              applied: apply.appliedCount,
+              created: 0,
+              failed: apply.failedCount,
+              ms: apply.durationMs
+            })
+          );
+        } else {
+          toast.success(
+            t("toast.applyFontDone", {
+              applied: apply.appliedCount,
+              tb: tbLabel,
+              ms: apply.durationMs
+            })
+          );
+        }
+      }
     } catch (err) {
       toast.error(extractErrMessage(err));
     } finally {
       setApplyingFont(false);
     }
-  }, [allegroReady, setResult, t]);
-
-  const handleRefreshBoardSilent = useCallback(async () => {
-    if (!allegroReady) return;
-    const currentOpts = useAutoRefDesStore.getState().options;
-    const refreshed = await boomflowApi.autoRefdesScan(currentOpts);
-    setResult(refreshed);
-    setHasUndo(refreshed.context.hasUndo);
-    setHasSavedView(refreshed.context.hasSavedView);
-  }, [allegroReady, setResult]);
+  }, [allegroReady, planState, setResult, t]);
 
   const handleUndo = useCallback(async () => {
     if (!allegroReady) return;
@@ -325,21 +368,21 @@ export function AutoRefDesView() {
     try {
       const res = await boomflowApi.autoRefdesUndo();
       setHasUndo(res.canUndo);
+      if (useAutoRefDesStore.getState().result) {
+        setPlanState("stale");
+      }
       toast.success(
         t("toast.undoDone", {
           restored: res.restoredCount,
           deleted: res.deletedCreatedCount
         })
       );
-      const currentOpts = useAutoRefDesStore.getState().options;
-      const refreshed = await boomflowApi.autoRefdesScan(currentOpts);
-      setResult(refreshed);
     } catch (err) {
       toast.error(extractErrMessage(err));
     } finally {
       setUndoing(false);
     }
-  }, [allegroReady, setResult, t]);
+  }, [allegroReady, t]);
 
   const handleFocusItem = useCallback(
     async (item: AutoRefDesItemResult) => {
@@ -434,7 +477,8 @@ export function AutoRefDesView() {
   const fontOnlyReady =
     options.fontMode === "auto" ||
     options.fontMode === "custom" ||
-    (options.fontMode === "block" && options.textBlockId !== null);
+    (options.fontMode === "block" && options.textBlockId !== null) ||
+    (options.targetLayer.startsWith("assy_") && options.assyFitInsideBody);
 
   const busy = scanning || applying || applyingFont || undoing || picking;
 
@@ -449,7 +493,12 @@ export function AutoRefDesView() {
       onApplyPreset={handleApplyPreset}
       onPickInAllegro={handlePickInAllegro}
       onResetDefaults={handleResetDefaults}
-      onOpenTextBlockManager={() => setTbDialogOpen(true)}
+      onOpenTextBlockManager={() => {
+        setTbDialogOpen(true);
+        if (!result && allegroReady && !busy) {
+          void handleRefreshBoardSilent().catch(() => {});
+        }
+      }}
     />
   );
 
@@ -515,58 +564,74 @@ export function AutoRefDesView() {
             </Alert>
           )}
 
-          {/* Primary Action Bar (uniform sm tier): workflow group + Allegro view helpers */}
+          {/* Primary Action Bar (uniform sm tier): 1-click Place + Optional Dry-Run Preview + Font-Only + Undo */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
                 size="sm"
-                variant={result ? "outline" : "default"}
-                disabled={!allegroReady || busy}
-                onClick={handleScan}
+                variant="default"
+                disabled={
+                  !allegroReady ||
+                  busy ||
+                  (planState === "preview" && applyableCount === 0)
+                }
+                title={
+                  planState === "preview"
+                    ? t("actions.applyPreviewHint")
+                    : t("actions.runPlaceHint")
+                }
+                onClick={handleRunPlace}
               >
                 <IconPlaceholder
-                  lucide={scanning || solving ? "Loader2" : "RefreshCw"}
-                  hugeicons={scanning || solving ? "Loading03Icon" : "RefreshIcon"}
-                  remixicon={scanning || solving ? "RiLoader4Line" : "RiRefreshLine"}
-                  className={cn("size-3.5", (scanning || solving) && "animate-spin")}
+                  lucide={applying ? "Loader2" : planState === "preview" ? "Check" : "Zap"}
+                  hugeicons={
+                    applying
+                      ? "Loading03Icon"
+                      : planState === "preview"
+                        ? "Tick02Icon"
+                        : "ZapIcon"
+                  }
+                  remixicon={
+                    applying
+                      ? "RiLoader4Line"
+                      : planState === "preview"
+                        ? "RiCheckLine"
+                        : "RiFlashlightLine"
+                  }
+                  className={cn("size-3.5", applying && "animate-spin")}
                 />
                 <span>
-                  {scanning
-                    ? t("actions.scanning")
-                    : solving
-                      ? t("actions.solving")
-                      : result
-                        ? t("actions.rescan")
-                        : t("actions.scan")}
+                  {applying
+                    ? t("actions.runningPlace")
+                    : planState === "preview"
+                      ? `${t("actions.applyPreview")}${applyableCount > 0 ? ` (${applyableCount})` : ""}`
+                      : t("actions.runPlace")}
                 </span>
               </Button>
 
               <Button
                 type="button"
                 size="sm"
-                variant={result && applyableCount > 0 ? "default" : "outline"}
-                disabled={!allegroReady || busy || !result || applyableCount === 0}
-                onClick={handleApplyToAllegro}
+                variant="outline"
+                disabled={!allegroReady || busy}
+                title={t("actions.previewScanHint")}
+                onClick={handlePreviewScan}
               >
                 <IconPlaceholder
-                  lucide={applying ? "Loader2" : "Check"}
-                  hugeicons={applying ? "Loading03Icon" : "Tick02Icon"}
-                  remixicon={applying ? "RiLoader4Line" : "RiCheckLine"}
-                  className={cn("size-3.5", applying && "animate-spin")}
+                  lucide={scanning ? "Loader2" : "Search"}
+                  hugeicons={scanning ? "Loading03Icon" : "Search01Icon"}
+                  remixicon={scanning ? "RiLoader4Line" : "RiSearchLine"}
+                  className={cn("size-3.5", scanning && "animate-spin")}
                 />
-                <span>
-                  {applying
-                    ? t("actions.applying")
-                    : `${t("actions.apply")}${applyableCount > 0 ? ` (${applyableCount})` : ""}`}
-                </span>
+                <span>{scanning ? t("actions.previewing") : t("actions.previewScan")}</span>
               </Button>
 
               <Button
                 type="button"
                 size="sm"
                 variant="secondary"
-                disabled={!allegroReady || busy || !result || !fontOnlyReady}
+                disabled={!allegroReady || busy || !fontOnlyReady}
                 title={t("actions.applyFontOnlyHint")}
                 onClick={handleApplyFontOnly}
               >
@@ -636,6 +701,19 @@ export function AutoRefDesView() {
           {/* Live Solve KPI Summary Strip */}
           {result && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {planState === "preview" && (
+                <Badge variant="outline" className="text-amber-600 dark:text-amber-400">
+                  {t("stats.statePreview")}
+                </Badge>
+              )}
+              {planState === "applied" && (
+                <Badge variant="secondary">{t("stats.stateApplied")}</Badge>
+              )}
+              {planState === "stale" && (
+                <Badge variant="outline" className="text-muted-foreground">
+                  {t("stats.stateStale")}
+                </Badge>
+              )}
               <Badge variant="default" className="font-mono">
                 {t("stats.cleanRate")}: {result.stats.cleanRatePct.toFixed(1)}%
               </Badge>
@@ -645,6 +723,11 @@ export function AutoRefDesView() {
               {result.stats.placedInside > 0 && (
                 <Badge variant="secondary" className="font-mono">
                   {t("stats.placedInside")}: {result.stats.placedInside}
+                </Badge>
+              )}
+              {result.stats.bodyOverflowCount > 0 && (
+                <Badge variant="outline" className="font-mono text-amber-600 dark:text-amber-400">
+                  {t("stats.bodyOverflow")}: {result.stats.bodyOverflowCount}
                 </Badge>
               )}
               {result.stats.angleFixed > 0 && (

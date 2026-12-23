@@ -25,7 +25,7 @@ export const DEFAULT_AUTO_REFDES_OPTIONS: AutoRefDesOptions = {
   selectedRefdes: [],
   fontMode: "auto",
   autoFontMinTier: "micro",
-  autoFontMaxTier: "large",
+  autoFontMaxTier: "xl",
   textBlockId: null,
   textBlockPreset: null,
   customWidthMil: 15.0,
@@ -37,7 +37,7 @@ export const DEFAULT_AUTO_REFDES_OPTIONS: AutoRefDesOptions = {
   preferredPosition: "auto",
   minClearanceMil: 5.0,
   textToTextClearanceMil: 5.0,
-  maxSearchDistMil: 45.0,
+  maxSearchDistMil: 55.0,
   allowTextOnTentedVia: true,
   allowTextOnAllVias: false,
   avoidComponentBody: true,
@@ -47,12 +47,13 @@ export const DEFAULT_AUTO_REFDES_OPTIONS: AutoRefDesOptions = {
   bottomVerticalAngle: 270,
   angleOnlyMode: false,
   fallbackToCenter: false,
-  omitUnplacedSilk: true,
+  omitUnplacedSilk: false,
   skipFixed: true,
   restoreMissing: false,
   preventCrossing: true,
   enforceNearestParent: true,
   alignNeighborRows: true,
+  assyFitInsideBody: true,
   ignoreRefdesPattern: ""
 };
 
@@ -73,11 +74,11 @@ export function buildPresetOptions(
         targetLayer: current.targetLayer.startsWith("silk_") ? current.targetLayer : "silk_both",
         fontMode: "auto",
         autoFontMinTier: "micro",
-        autoFontMaxTier: "large",
+        autoFontMaxTier: "xl",
         preferredPosition: "auto",
         minClearanceMil: 5.0,
         textToTextClearanceMil: 5.0,
-        maxSearchDistMil: 45.0,
+        maxSearchDistMil: 55.0,
         allowTextOnTentedVia: true,
         allowTextOnAllVias: false,
         avoidComponentBody: true,
@@ -86,7 +87,7 @@ export function buildPresetOptions(
         rotateByAspect: true,
         angleOnlyMode: false,
         fallbackToCenter: false,
-        omitUnplacedSilk: true,
+        omitUnplacedSilk: false,
         preventCrossing: true,
         enforceNearestParent: true,
         alignNeighborRows: true
@@ -120,15 +121,16 @@ export function buildPresetOptions(
         ...base,
         targetLayer: current.targetLayer.startsWith("assy_") ? current.targetLayer : "assy_both",
         fontMode: "auto",
-        autoFontMinTier: "micro",
-        autoFontMaxTier: "large",
+        autoFontMinTier: "assy_nano",
+        autoFontMaxTier: "assy_4xl",
         preferredPosition: "center",
         allowInsideLargeBody: true,
         rotateByAspect: true,
         angleOnlyMode: false,
         fallbackToCenter: true,
         omitUnplacedSilk: false,
-        restoreMissing: true
+        restoreMissing: true,
+        assyFitInsideBody: true
       };
     case "angle_fix":
       return {
@@ -141,14 +143,44 @@ export function buildPresetOptions(
   }
 }
 
+export const ASSY_ONLY_SMALL_TIER_OPTIONS = [
+  { id: "assy_nano", labelKey: "font.tiers.assy_nano", dims: "1.8×2.8 / 0.4 mil" },
+  { id: "assy_01005", labelKey: "font.tiers.assy_01005", dims: "2.4×3.8 / 0.5 mil" },
+  { id: "assy_0201", labelKey: "font.tiers.assy_0201", dims: "3.2×5.0 / 0.7 mil" },
+  { id: "assy_0402", labelKey: "font.tiers.assy_0402", dims: "4.5×7.0 / 1.0 mil" },
+  { id: "assy_0603", labelKey: "font.tiers.assy_0603", dims: "6.2×9.5 / 1.5 mil" }
+] as const;
+
 export const AUTO_FONT_TIER_OPTIONS = [
   { id: "ultra", labelKey: "font.tiers.ultra", dims: "8×12 / 3.0 mil" },
   { id: "micro", labelKey: "font.tiers.micro", dims: "10×15 / 3.5 mil" },
   { id: "compact", labelKey: "font.tiers.compact", dims: "12×18 / 3.5 mil" },
   { id: "small", labelKey: "font.tiers.small", dims: "15×22 / 4.0 mil" },
   { id: "normal", labelKey: "font.tiers.normal", dims: "18×26 / 4.5 mil" },
-  { id: "large", labelKey: "font.tiers.large", dims: "22×32 / 5.0 mil" }
+  { id: "large", labelKey: "font.tiers.large", dims: "22×32 / 5.0 mil" },
+  { id: "xl", labelKey: "font.tiers.xl", dims: "32×46 / 6.0 mil" }
 ] as const;
+
+export const ASSY_ONLY_LARGE_TIER_OPTIONS = [
+  { id: "assy_2xl", labelKey: "font.tiers.assy_2xl", dims: "46×66 / 8.0 mil" },
+  { id: "assy_3xl", labelKey: "font.tiers.assy_3xl", dims: "68×96 / 10 mil" },
+  { id: "assy_4xl", labelKey: "font.tiers.assy_4xl", dims: "100×140 / 14 mil" }
+] as const;
+
+export const ASSY_FONT_TIER_OPTIONS = [
+  ...ASSY_ONLY_SMALL_TIER_OPTIONS,
+  ...AUTO_FONT_TIER_OPTIONS,
+  ...ASSY_ONLY_LARGE_TIER_OPTIONS
+] as const;
+
+const ASSY_ONLY_TIER_SET = new Set<string>([
+  ...ASSY_ONLY_SMALL_TIER_OPTIONS.map((t) => t.id),
+  ...ASSY_ONLY_LARGE_TIER_OPTIONS.map((t) => t.id)
+]);
+
+export function isAssyOnlyFontTier(id: string): boolean {
+  return ASSY_ONLY_TIER_SET.has(id);
+}
 
 export const CLEARANCE_MIL_PRESETS = [3.5, 5, 6, 8];
 export const SEARCH_DIST_MIL_PRESETS = [25, 35, 45, 65];

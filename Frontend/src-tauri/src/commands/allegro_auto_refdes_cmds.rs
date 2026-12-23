@@ -10,8 +10,10 @@ use crate::{
         AutoRefDesDljlLocatePayload, AutoRefDesDljlLocateResult,
         AutoRefDesDljlUpdateUnplacedPayload, AutoRefDesDljlUpdateUnplacedResult,
         AutoRefDesFocusPayload, AutoRefDesFocusResult, AutoRefDesLinksPayload,
-        AutoRefDesLinksResult, AutoRefDesOptions, AutoRefDesPickResult, AutoRefDesSolveResult,
-        AutoRefDesUndoResult, AutoRefDesUpsertTextBlockPayload, AutoRefDesUpsertTextBlockResult,
+        AutoRefDesLinksResult, AutoRefDesOptions, AutoRefDesPickResult, AutoRefDesRunPayload,
+        AutoRefDesRunResult, AutoRefDesSolveResult, AutoRefDesSyncViewPayload,
+        AutoRefDesSyncViewResult, AutoRefDesUndoResult, AutoRefDesUpsertTextBlockPayload,
+        AutoRefDesUpsertTextBlockResult,
     },
     error::CommandResult,
     util::run_blocking_command,
@@ -36,6 +38,22 @@ pub async fn auto_refdes_solve(
 #[tauri::command]
 pub async fn auto_refdes_pick(app: AppHandle) -> CommandResult<AutoRefDesPickResult> {
     run_blocking_command(move || auto_refdes::pick_symbols(&app)).await
+}
+
+#[tauri::command]
+pub async fn auto_refdes_run(
+    app: AppHandle,
+    payload: AutoRefDesRunPayload,
+) -> CommandResult<AutoRefDesRunResult> {
+    run_blocking_command(move || auto_refdes::run_place(&app, payload)).await
+}
+
+#[tauri::command]
+pub async fn auto_refdes_run_font_only(
+    app: AppHandle,
+    payload: AutoRefDesRunPayload,
+) -> CommandResult<AutoRefDesRunResult> {
+    run_blocking_command(move || auto_refdes::run_font_only(&app, payload)).await
 }
 
 #[tauri::command]
@@ -88,6 +106,14 @@ pub async fn auto_refdes_toggle_links(
     payload: AutoRefDesLinksPayload,
 ) -> CommandResult<AutoRefDesLinksResult> {
     run_blocking_command(move || auto_refdes::toggle_links(&app, payload)).await
+}
+
+#[tauri::command]
+pub async fn auto_refdes_sync_view(
+    app: AppHandle,
+    payload: AutoRefDesSyncViewPayload,
+) -> CommandResult<AutoRefDesSyncViewResult> {
+    run_blocking_command(move || auto_refdes::sync_layer_view(&app, payload)).await
 }
 
 #[tauri::command]

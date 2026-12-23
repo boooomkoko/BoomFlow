@@ -18,7 +18,11 @@ import type {
   AutoRefDesLinksResult,
   AutoRefDesOptions,
   AutoRefDesPickResult,
+  AutoRefDesRunPayload,
+  AutoRefDesRunResult,
   AutoRefDesSolveResult,
+  AutoRefDesSyncViewPayload,
+  AutoRefDesSyncViewResult,
   AutoRefDesUndoResult,
   AutoRefDesUpsertTextBlockPayload,
   AutoRefDesUpsertTextBlockResult
@@ -36,6 +40,17 @@ export const autoRefdesApi = {
   autoRefdesPick: bindApiMethod<[], AutoRefDesPickResult>("autoRefdesPick", {
     command: "auto_refdes_pick"
   }),
+  autoRefdesRun: bindApiMethod<[AutoRefDesRunPayload], AutoRefDesRunResult>("autoRefdesRun", {
+    command: "auto_refdes_run",
+    argKey: "payload"
+  }),
+  autoRefdesRunFontOnly: bindApiMethod<[AutoRefDesRunPayload], AutoRefDesRunResult>(
+    "autoRefdesRunFontOnly",
+    {
+      command: "auto_refdes_run_font_only",
+      argKey: "payload"
+    }
+  ),
   autoRefdesApply: bindApiMethod<[AutoRefDesOptions], AutoRefDesApplyResult>("autoRefdesApply", {
     command: "auto_refdes_apply",
     argKey: "options"
@@ -74,6 +89,13 @@ export const autoRefdesApi = {
     "autoRefdesToggleLinks",
     {
       command: "auto_refdes_toggle_links",
+      argKey: "payload"
+    }
+  ),
+  autoRefdesSyncView: bindApiMethod<[AutoRefDesSyncViewPayload], AutoRefDesSyncViewResult>(
+    "autoRefdesSyncView",
+    {
+      command: "auto_refdes_sync_view",
       argKey: "payload"
     }
   ),

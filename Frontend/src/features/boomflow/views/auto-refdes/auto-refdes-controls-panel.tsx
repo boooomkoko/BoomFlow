@@ -24,9 +24,11 @@ import type {
   AutoRefDesTextBlockInfo
 } from "@/features/boomflow/generated";
 import {
+  ASSY_FONT_TIER_OPTIONS,
   AUTO_FONT_TIER_OPTIONS,
   CLEARANCE_MIL_PRESETS,
   FONT_SIZE_PRESETS,
+  isAssyOnlyFontTier,
   milToUnit,
   SEARCH_DIST_MIL_PRESETS,
   unitToMil,
@@ -74,6 +76,9 @@ export function AutoRefDesControlsPanel({
   const { t } = useTranslation("auto-refdes");
   const [advancedOpen, setAdvancedOpen] = useState(true);
   const [fontUnit, setFontUnit] = useState<FontDisplayUnit>("mil");
+
+  const isAssy = options.targetLayer.startsWith("assy_");
+  const tierOptions = isAssy ? ASSY_FONT_TIER_OPTIONS : AUTO_FONT_TIER_OPTIONS;
 
   const fontMode =
     options.fontMode === "auto" ||
@@ -247,13 +252,31 @@ export function AutoRefDesControlsPanel({
           <Label className="text-xs font-medium">{t("controls.targetLayer")}</Label>
           <Select
             value={options.targetLayer}
-            onValueChange={(v) =>
-              onChangeOptions(
-                v.startsWith("assy_")
-                  ? { targetLayer: v, omitUnplacedSilk: false }
-                  : { targetLayer: v }
-              )
-            }
+            onValueChange={(v) => {
+              const nextIsAssy = v.startsWith("assy_");
+              if (nextIsAssy) {
+                const patch: Partial<AutoRefDesOptions> = {
+                  targetLayer: v,
+                  omitUnplacedSilk: false
+                };
+                if (!isAssy && !isAssyOnlyFontTier(options.autoFontMinTier)) {
+                  patch.autoFontMinTier = "assy_nano";
+                }
+                if (!isAssy && !isAssyOnlyFontTier(options.autoFontMaxTier)) {
+                  patch.autoFontMaxTier = "assy_4xl";
+                }
+                onChangeOptions(patch);
+              } else {
+                const patch: Partial<AutoRefDesOptions> = { targetLayer: v };
+                if (isAssyOnlyFontTier(options.autoFontMinTier)) {
+                  patch.autoFontMinTier = "micro";
+                }
+                if (isAssyOnlyFontTier(options.autoFontMaxTier)) {
+                  patch.autoFontMaxTier = "xl";
+                }
+                onChangeOptions(patch);
+              }
+            }}
           >
             <SelectTrigger className="w-full">
               <SelectValue />
@@ -379,7 +402,7 @@ export function AutoRefDesControlsPanel({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {AUTO_FONT_TIER_OPTIONS.map((tier) => (
+                      {tierOptions.map((tier) => (
                         <SelectItem key={tier.id} value={tier.id}>
                           {t(tier.labelKey)} ({tier.dims})
                         </SelectItem>
@@ -400,7 +423,7 @@ export function AutoRefDesControlsPanel({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {AUTO_FONT_TIER_OPTIONS.map((tier) => (
+                      {tierOptions.map((tier) => (
                         <SelectItem key={tier.id} value={tier.id}>
                           {t(tier.labelKey)} ({tier.dims})
                         </SelectItem>
@@ -411,9 +434,21 @@ export function AutoRefDesControlsPanel({
               </div>
 
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                {t("font.autoSmartHint")}
+                {isAssy ? t("font.autoSmartAssyHint") : t("font.autoSmartHint")}
               </p>
             </div>
+          )}
+
+          {/* Assembly Outline Containment Check & Auto-Shrink */}
+          {isAssy && (
+            <label className="flex items-start gap-2 pt-0.5 text-xs">
+              <Checkbox
+                className="mt-0.5"
+                checked={options.assyFitInsideBody}
+                onCheckedChange={(v) => onChangeOptions({ assyFitInsideBody: Boolean(v) })}
+              />
+              <span className="leading-snug">{t("font.assyFitInsideBody")}</span>
+            </label>
           )}
 
           {/* Existing TextBlock Picker */}
@@ -510,7 +545,7 @@ export function AutoRefDesControlsPanel({
                     value={milToUnit(options.customWidthMil, fontUnit)}
                     onChange={(e) =>
                       onChangeOptions({
-                        customWidthMil: parseFontDim(e.target.value, options.customWidthMil, 3, 200)
+                        customWidthMil: parseFontDim(e.target.value, options.customWidthMil, 1, 200)
                       })
                     }
                   />
@@ -524,10 +559,10 @@ export function AutoRefDesControlsPanel({
                     step={dimStep}
                     value={milToUnit(options.customHeightMil, fontUnit)}
                     onChange={(e) => {
-                      const nextH = parseFontDim(e.target.value, options.customHeightMil, 5, 300);
+                      const nextH = parseFontDim(e.target.value, options.customHeightMil, 1.5, 300);
                       onChangeOptions({
                         customHeightMil: nextH,
-                        customLineSpaceMil: Math.round(nextH * 1.25)
+                        customLineSpaceMil: Math.max(2, Math.round(nextH * 1.25 * 10) / 10)
                       });
                     }}
                   />

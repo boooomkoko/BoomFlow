@@ -143,12 +143,16 @@ fn export_bindings() {
     export_type::<auto_refdes::AutoRefDesPreviewScene>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesSolveResult>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesPickResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesRunPayload>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesRunResult>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesApplyResult>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesUndoResult>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesFocusPayload>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesFocusResult>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesLinksPayload>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesLinksResult>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesSyncViewPayload>(&out_dir, &mut names);
+    export_type::<auto_refdes::AutoRefDesSyncViewResult>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesClearOverlayPayload>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesClearOverlayResult>(&out_dir, &mut names);
     export_type::<auto_refdes::AutoRefDesUpsertTextBlockPayload>(&out_dir, &mut names);
