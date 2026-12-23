@@ -19,6 +19,7 @@ mod layer_view;
 mod lcsc;
 mod lifecycle;
 mod models;
+mod pdf_mirror;
 mod portable;
 mod quick_export;
 mod resource_update;

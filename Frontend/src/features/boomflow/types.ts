@@ -5,15 +5,21 @@ import type {
   QuickExportDiagnostic,
   QuickExportDrillSpan,
   QuickExportDrillStats,
+  QuickExportDxfOptions,
   QuickExportExistingFilm,
   QuickExportFabDrawingOptions,
   QuickExportFabDrawingPayload,
   QuickExportFabDrawingResult,
   QuickExportFileItem,
+  QuickExportFilmLayerOverride,
+  QuickExportGerberFormatOptions,
   QuickExportHoleGroup,
   QuickExportLogResult,
+  QuickExportNamingOptions,
   QuickExportOutlineDetection,
   QuickExportPathPayload,
+  QuickExportPdfOptions,
+  QuickExportPdfSheet,
   QuickExportPreflight,
   QuickExportProgressEvent,
   QuickExportRunPayload,
@@ -426,15 +432,21 @@ export type {
   QuickExportDiagnostic,
   QuickExportDrillSpan,
   QuickExportDrillStats,
+  QuickExportDxfOptions,
   QuickExportExistingFilm,
   QuickExportFabDrawingOptions,
   QuickExportFabDrawingPayload,
   QuickExportFabDrawingResult,
   QuickExportFileItem,
+  QuickExportFilmLayerOverride,
+  QuickExportGerberFormatOptions,
   QuickExportHoleGroup,
   QuickExportLogResult,
+  QuickExportNamingOptions,
   QuickExportOutlineDetection,
   QuickExportPathPayload,
+  QuickExportPdfOptions,
+  QuickExportPdfSheet,
   QuickExportPreflight,
   QuickExportProgressEvent,
   QuickExportRunPayload,
@@ -460,6 +472,14 @@ export type QuickExportIpcClass = QuickExportFabDrawingOptions["ipcClass"];
 export type QuickExportSurfaceFinish = QuickExportFabDrawingOptions["surfaceFinish"];
 export type QuickExportSoldermaskColor = QuickExportFabDrawingOptions["soldermaskColor"];
 export type QuickExportSilkscreenColor = QuickExportFabDrawingOptions["silkscreenColor"];
+export type QuickExportZeroSuppression = QuickExportGerberFormatOptions["zeroSuppression"];
+export type QuickExportDrillZeroSuppression = QuickExportGerberFormatOptions["drillZeroSuppression"];
+export type QuickExportCustomUnits = QuickExportGerberFormatOptions["customUnits"];
+export type QuickExportDxfMode = QuickExportDxfOptions["mode"];
+export type QuickExportDxfUnits = QuickExportDxfOptions["units"];
+export type QuickExportDxfRevision = QuickExportDxfOptions["revision"];
+export type QuickExportPdfOrientation = QuickExportPdfOptions["orientation"];
+export type QuickExportPdfSheetSource = QuickExportPdfSheet["source"];
 
 export interface QuickExportPayload {
   outlineClass: QuickExportOutlineClass;
@@ -950,6 +970,7 @@ export interface SetWindowSizePayload {
   height?: number;
   animate?: boolean;
   durationMs?: number;
+  easing?: "easeInOut" | "easeOut" | "linear";
   backgroundHex?: string;
 }
 

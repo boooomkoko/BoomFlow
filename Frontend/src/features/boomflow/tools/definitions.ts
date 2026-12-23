@@ -293,7 +293,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     searchAliases: "gerber cam gh drl drill smt zip 光绘 钻孔 出图 发板 工艺图",
     icon: { lucide: "FileDown", hugeicons: "FileExportIcon", remixicon: "RiFileDownloadLine" },
     requiresBridge: "allegro",
-    layout: { flexFill: true, fullWidth: true },
+    layout: { flexFill: true, fullWidth: true, forceWide: true },
     loader: () =>
       import("@/features/boomflow/views/quick-export-view").then((m) => ({
         default: m.QuickExportView

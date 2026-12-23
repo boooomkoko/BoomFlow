@@ -51,6 +51,8 @@ export function AppContent({
   const shouldRenderHome = currentView === "home";
   const isFlexFill = currentView === "tool" && Boolean(selectedTool?.layout.flexFill);
   const isFullWidth = currentView === "tool" && Boolean(selectedTool?.layout.fullWidth);
+  const isForceWide = currentView === "tool" && Boolean(selectedTool?.layout.forceWide);
+  const willAutoExpand = isFullWidth && (isForceWide || loadWideModePref(selectedToolId));
   const pageKey = currentView === "tool" ? `tool-${selectedToolId}` : currentView;
 
   const [homeDormant, setHomeDormant] = useState(false);
@@ -125,7 +127,8 @@ export function AppContent({
         await boomflowApi.setWindowSize({
           width: COMPACT_WINDOW_WIDTH,
           animate: true,
-          durationMs: 165,
+          durationMs: 200,
+          easing: "easeInOut",
           backgroundHex
         });
       } catch {
@@ -140,9 +143,25 @@ export function AppContent({
       revealTimerRef.current = window.setTimeout(() => {
         revealTimerRef.current = null;
         setHomeJustRevealed(false);
-      }, 180);
+      }, 220);
     })();
   }, [needsCompactCollapse, pageKey]);
+
+  // If the user leaves a wide tool before its expansion crosses 440px, cancel the in-flight glide cleanly.
+  useEffect(() => {
+    if (isFullWidth || needsCompactCollapse || !isWindowExpandedByTool()) return;
+    setWindowExpandedByTool(false);
+    const backgroundHex = document.documentElement.classList.contains("dark") ? "#0a0a0a" : "#ffffff";
+    void boomflowApi
+      .setWindowSize({
+        width: COMPACT_WINDOW_WIDTH,
+        animate: true,
+        durationMs: 160,
+        easing: "easeInOut",
+        backgroundHex
+      })
+      .catch(() => {});
+  }, [isFullWidth, needsCompactCollapse, pageKey]);
 
   useEffect(() => {
     if (showCompactSkeleton) {
@@ -155,14 +174,14 @@ export function AppContent({
     }
     // If entering a tool that will immediately auto-expand to wide mode, suspend HomeView
     // right away so it does not reflow from 2 columns to 3 columns underneath during expansion.
-    if (isFullWidth && loadWideModePref(selectedToolId)) {
+    if (willAutoExpand) {
       setHomeDormant(true);
       return;
     }
     // Otherwise wait for the 250ms tool enter animation before suspending hidden HomeView.
     const timer = window.setTimeout(() => setHomeDormant(true), 280);
     return () => window.clearTimeout(timer);
-  }, [shouldRenderHome, showCompactSkeleton, isFullWidth, selectedToolId]);
+  }, [shouldRenderHome, showCompactSkeleton, willAutoExpand]);
 
   useEffect(() => {
     return () => {
@@ -202,7 +221,7 @@ export function AppContent({
         <div
           aria-hidden="true"
           style={{ contain: "strict" }}
-          className="absolute inset-0 z-30 flex flex-col gap-3 bg-background p-3"
+          className="animate-in fade-in duration-150 ease-in-out absolute inset-0 z-30 flex flex-col gap-3 bg-background p-3"
         >
           <div className="h-9 w-full shrink-0 rounded-md bg-muted/65" />
           <div className="flex shrink-0 items-center justify-between gap-2">
@@ -224,11 +243,15 @@ export function AppContent({
 
       {/* Keep home mounted in an isolated stacking context so scroll position is preserved and nothing leaks over tool views. */}
       <div
-        style={homeDormant || showCompactSkeleton ? { contentVisibility: "hidden", contain: "strict" } : undefined}
+        style={
+          homeDormant || showCompactSkeleton || willAutoExpand
+            ? { contentVisibility: "hidden", contain: "strict" }
+            : undefined
+        }
         className={cn(
           "absolute inset-0 z-0 isolate",
           !shouldRenderHome && "pointer-events-none",
-          homeJustRevealed && shouldRenderHome && "animate-in fade-in duration-150"
+          homeJustRevealed && shouldRenderHome && "animate-in fade-in duration-200 ease-in-out"
         )}
         aria-hidden={!shouldRenderHome}
       >
@@ -239,21 +262,21 @@ export function AppContent({
         {!shouldRenderHome && (
           <motion.div
             key={pageKey}
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{
               opacity: 1,
               y: 0,
-              transition: { duration: 0.25, ease: [0.2, 0.75, 0.5, 1] }
+              transition: { duration: 0.24, ease: [0.4, 0, 0.2, 1] }
             }}
             exit={{
               opacity: 0,
-              y: 10,
-              transition: { duration: showCompactSkeleton ? 0.01 : 0.2, ease: [0.2, 0.75, 0.5, 1] }
+              y: 8,
+              transition: { duration: showCompactSkeleton ? 0.01 : 0.2, ease: [0.4, 0, 0.2, 1] }
             }}
             style={showCompactSkeleton ? { contentVisibility: "hidden", contain: "strict" } : undefined}
             className={cn(
               "absolute inset-0 z-10 bg-background",
-              homeJustRevealed && !shouldRenderHome && "animate-in fade-in duration-150"
+              homeJustRevealed && !shouldRenderHome && "animate-in fade-in duration-200 ease-in-out"
             )}
           >
             <ScrollArea

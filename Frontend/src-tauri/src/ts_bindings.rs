@@ -78,6 +78,12 @@ fn export_bindings() {
     export_type::<quick_export::QuickExportContext>(&out_dir, &mut names);
     export_type::<quick_export::QuickExportFabDrawingPayload>(&out_dir, &mut names);
     export_type::<quick_export::QuickExportFabDrawingResult>(&out_dir, &mut names);
+    export_type::<quick_export::QuickExportGerberFormatOptions>(&out_dir, &mut names);
+    export_type::<quick_export::QuickExportNamingOptions>(&out_dir, &mut names);
+    export_type::<quick_export::QuickExportPdfSheet>(&out_dir, &mut names);
+    export_type::<quick_export::QuickExportPdfOptions>(&out_dir, &mut names);
+    export_type::<quick_export::QuickExportDxfOptions>(&out_dir, &mut names);
+    export_type::<quick_export::QuickExportFilmLayerOverride>(&out_dir, &mut names);
     export_type::<quick_export::QuickExportRunPayload>(&out_dir, &mut names);
     export_type::<quick_export::QuickExportProgressEvent>(&out_dir, &mut names);
     export_type::<quick_export::QuickExportRunResult>(&out_dir, &mut names);

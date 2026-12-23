@@ -83,6 +83,51 @@ let((parts)
 )
 )
 
+procedure( boomflow_QTE_JsonIntList(items)
+let((parts)
+	parts = '()
+	foreach(item or(items nil)
+		when(numberp(item)
+			parts = append1(parts boomflow_QTE_JsonInt(item))
+		)
+	)
+	strcat("[" buildString(parts ",") "]")
+)
+)
+
+procedure( boomflow_QTE_SplitChar(str sepChar)
+let((out cur len i ch)
+	out = '()
+	if(!stringp(str) then
+		out
+	else
+		cur = ""
+		len = strlen(str)
+		for(i 1 len
+			ch = substring(str i 1)
+			if(ch == sepChar then
+				out = append1(out cur)
+				cur = ""
+			else
+				cur = strcat(cur ch)
+			)
+		)
+		out = append1(out cur)
+		out
+	)
+)
+)
+
+procedure( boomflow_QTE_StripCrLf(str)
+let((s)
+	s = if(stringp(str) then str else "")
+	while(strlen(s) > 0 && (substring(s strlen(s) 1) == "\n" || substring(s strlen(s) 1) == "\r")
+		s = substring(s 1 (strlen(s) - 1))
+	)
+	s
+)
+)
+
 procedure( boomflow_QTE_JsonErr(msg)
 	strcat("{\"ok\":false,\"error\":" boomflow_QTE_JsonStr(msg) "}")
 )
@@ -645,8 +690,8 @@ let((norm port)
 ; art_param.txt & nc_param.txt Generators (RS-274X & Enhanced Excellon)
 ; =============================================================================
 
-procedure( boomflow_QTE_WriteArtParam(workDir gerberUnits intPlaces decPlaces)
-let((norm path port unitsOut iPl dPl targetInt capInt safeInt scaleDec filmLimit)
+procedure( boomflow_QTE_WriteArtParam(workDir gerberUnits intPlaces decPlaces @optional (zeroSupp "leading") (suppEqual t))
+let((norm path port unitsOut iPl dPl targetInt capInt safeInt scaleDec filmLimit zMode leadStr trailStr eqStr)
 	norm = boomflow_QTE_StripTrailingSlash(workDir)
 	path = strcat(norm "/art_param.txt")
 	; Allegro art_param.txt expects "INCHES" or "MM" (NOT "MILLIMETERS")!
@@ -654,7 +699,13 @@ let((norm path port unitsOut iPl dPl targetInt capInt safeInt scaleDec filmLimit
 	iPl = boomflow_QTE_ToInt(intPlaces 4)
 	dPl = boomflow_QTE_ToInt(decPlaces 4)
 	when(iPl < 2 iPl = 2)
+	when(iPl > 5 iPl = 5)
 	when(dPl < 2 dPl = 2)
+	when(dPl > 5 dPl = 5)
+	zMode = lowerCase(if(stringp(zeroSupp) && zeroSupp != "" then zeroSupp else "leading"))
+	leadStr = if(zMode == "leading" then "YES" else "NO")
+	trailStr = if(zMode == "trailing" then "YES" else "NO")
+	eqStr = if(boomflow_QTE_ToBool(suppEqual) then "YES" else "NO")
 	; Compute generous FILM-SIZE (~2000mm x 2000mm or ~80in x 80in) in 10^(-decPlaces) units,
 	; clamped to both format integer width and 32-bit SKILL fixnum safety.
 	targetInt = if(unitsOut == "INCHES" then 80 else 2000)
@@ -671,9 +722,9 @@ let((norm path port unitsOut iPl dPl targetInt capInt safeInt scaleDec filmLimit
 		fprintf(port "ABORT-ON-ERROR        NO\n")
 		fprintf(port "SCALE                 1\n")
 		fprintf(port "OUTPUT-TYPE           POSITIVE\n")
-		fprintf(port "SUPPRESS-LEAD-ZEROES  YES\n")
-		fprintf(port "SUPPRESS-TRAIL-ZEROES NO\n")
-		fprintf(port "SUPPRESS-EQUAL        YES\n")
+		fprintf(port "SUPPRESS-LEAD-ZEROES  %s\n" leadStr)
+		fprintf(port "SUPPRESS-TRAIL-ZEROES %s\n" trailStr)
+		fprintf(port "SUPPRESS-EQUAL        %s\n" eqStr)
 		fprintf(port "UNDEF-APT-CONT        NO\n")
 		close(port)
 	)
@@ -681,16 +732,25 @@ let((norm path port unitsOut iPl dPl targetInt capInt safeInt scaleDec filmLimit
 )
 )
 
-procedure( boomflow_QTE_WriteNcParam(workDir gerberUnits intPlaces decPlaces separatePthNpth)
-let((norm path port unitsOut sepStr)
+procedure( boomflow_QTE_WriteNcParam(workDir gerberUnits intPlaces decPlaces separatePthNpth @optional (zeroSupp "none"))
+let((norm path port unitsOut sepStr iPl dPl zMode leadStr trailStr)
 	norm = boomflow_QTE_StripTrailingSlash(workDir)
 	path = strcat(norm "/nc_param.txt")
 	unitsOut = if(upperCase(gerberUnits) == "INCHES" then "ENGLISH" else "METRIC")
 	sepStr = if(separatePthNpth then "YES" else "NO")
+	iPl = boomflow_QTE_ToInt(intPlaces 4)
+	dPl = boomflow_QTE_ToInt(decPlaces 4)
+	when(iPl < 2 iPl = 2)
+	when(iPl > 5 iPl = 5)
+	when(dPl < 2 dPl = 2)
+	when(dPl > 5 dPl = 5)
+	zMode = lowerCase(if(stringp(zeroSupp) && zeroSupp != "" then zeroSupp else "none"))
+	leadStr = if(zMode == "leading" then "YES" else "NO")
+	trailStr = if(zMode == "trailing" then "YES" else "NO")
 	port = car(errset(outfile(path) nil))
 	when(port
-		fprintf(port "INTEGER-PLACES         %d\n" intPlaces)
-		fprintf(port "DECIMAL-PLACES         %d\n" decPlaces)
+		fprintf(port "INTEGER-PLACES         %d\n" iPl)
+		fprintf(port "DECIMAL-PLACES         %d\n" dPl)
 		fprintf(port "X-OFFSET               0.000000\n")
 		fprintf(port "Y-OFFSET               0.000000\n")
 		fprintf(port "FEEDRATE               1\n")
@@ -698,8 +758,8 @@ let((norm path port unitsOut sepStr)
 		fprintf(port "OUTPUT-UNITS           %s\n" unitsOut)
 		fprintf(port "TOOL-ORDER             INCREASING\n")
 		fprintf(port "REPEAT-CODES           YES\n")
-		fprintf(port "SUPPRESS-LEAD-ZEROES   NO\n")
-		fprintf(port "SUPPRESS-TRAIL-ZEROES  NO\n")
+		fprintf(port "SUPPRESS-LEAD-ZEROES   %s\n" leadStr)
+		fprintf(port "SUPPRESS-TRAIL-ZEROES  %s\n" trailStr)
 		fprintf(port "SUPPRESS-EQUAL         NO\n")
 		fprintf(port "TOOL-SELECT            YES\n")
 		fprintf(port "OPTIMIZE_DRILLING      YES\n")
@@ -726,6 +786,88 @@ let((norm path port unitsOut sepStr)
 		close(port)
 	)
 	path
+)
+)
+
+/* Enumerate all existing CLASS/SUBCLASS names in the active board for custom layer pickers. */
+procedure( boomflow_QTE_ListAvailableLayers()
+let((classes seen out subs full)
+	classes = '(
+		"BOARD GEOMETRY"
+		"PACKAGE GEOMETRY"
+		"ETCH"
+		"PIN"
+		"VIA CLASS"
+		"REF DES"
+		"COMPONENT VALUE"
+		"DEVICE TYPE"
+		"MANUFACTURING"
+		"DRAWING FORMAT"
+		"ROUTE KEEPIN"
+		"ROUTE KEEPOUT"
+		"PACKAGE KEEPIN"
+		"PACKAGE KEEPOUT"
+		"VIA KEEPOUT"
+		"ANTI ETCH"
+		"BOUNDARY"
+		"RIGID FLEX"
+	)
+	seen = makeTable("qteAvailLyr" nil)
+	out = '()
+	foreach(cls classes
+		subs = car(errset(axlSubclasses(cls) nil))
+		foreach(sub or(subs nil)
+			when(stringp(sub) && sub != ""
+				full = strcat(cls "/" sub)
+				unless(seen[upperCase(full)]
+					seen[upperCase(full)] = t
+					out = append1(out full)
+				)
+			)
+		)
+	)
+	out
+)
+)
+
+/* Read optional tab-delimited film layer override spec: FILM_NAME\tLAYER1|LAYER2|... */
+procedure( boomflow_QTE_ReadFilmOverrides(specPath)
+let((tbl port raw line parts fname layersStr layers)
+	tbl = makeTable("qteFilmOvr" nil)
+	when(stringp(specPath) && specPath != "" && isFile(axlOSSlash(specPath))
+		port = car(errset(infile(axlOSSlash(specPath)) nil))
+		when(port
+			while(gets(raw port)
+				line = boomflow_QTE_StripCrLf(raw)
+				when(line != ""
+					parts = boomflow_QTE_SplitChar(line "\t")
+					when(length(parts) >= 2
+						fname = upperCase(car(parts))
+						layersStr = cadr(parts)
+						when(fname != "" && layersStr != ""
+							layers = parseString(layersStr "|")
+							when(length(layers) > 0
+								tbl[fname] = layers
+							)
+						)
+					)
+				)
+			)
+			close(port)
+		)
+	)
+	tbl
+)
+)
+
+procedure( boomflow_QTE_ResolveFilmLayers(overrideTbl filmName defaultLayers)
+let((ovr)
+	ovr = when(overrideTbl overrideTbl[upperCase(filmName)])
+	if(ovr && length(ovr) > 0 then
+		boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(ovr filmName))
+	else
+		boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(defaultLayers filmName))
+	)
 )
 )
 
@@ -1487,6 +1629,7 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 		"\"copperLayers\":[" buildString(copperParts ",") "],"
 		"\"stackup\":[" buildString(stackupParts ",") "],"
 		"\"existingFilms\":[" buildString(filmParts ",") "],"
+		"\"availableLayers\":" boomflow_QTE_JsonStrList(boomflow_QTE_ListAvailableLayers()) ","
 		"\"subclasses\":{"
 			"\"hasAssemblyTop\":" boomflow_QTE_JsonBool(hasAsmTop) ","
 			"\"hasAssemblyBottom\":" boomflow_QTE_JsonBool(hasAsmBot) ","
@@ -1793,8 +1936,8 @@ let((oClass ncLayers msc)
 )
 
 /* Step: Write RS-274X art_param.txt and configure Gerber films. */
-procedure( boomflow_QTE_Step_SetGerber(outlineClass lineWidthMil filmMode includeRefDesInSilk includeViaSoldermask assemblySource includeOutlineInAllFilms includeBoardPaste vectorBasedPad gerberUnits intPlaces decPlaces)
-prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc incOutAll incBPaste vecPad gUnits iPl dPl
+procedure( boomflow_QTE_Step_SetGerber(outlineClass lineWidthMil filmMode includeRefDesInSilk includeViaSoldermask assemblySource includeOutlineInAllFilms includeBoardPaste vectorBasedPad gerberUnits intPlaces decPlaces @optional (zeroSupp "leading") (suppEqual t) (filmOverridesPath ""))
+prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc incOutAll incBPaste vecPad gUnits iPl dPl zSupp sEq overrideTbl
       curDesignAcc curUnwidth bgOutline optOutline filmOutline vecFlag
       n filmName layers artPlotMode createdFilms
       asmTopLayers asmBotLayers silkTopLayers silkBotLayers soldTopLayers soldBotLayers pastTopLayers pastBotLayers ncLayers)
@@ -1817,8 +1960,11 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 	gUnits = if(stringp(gerberUnits) && gerberUnits != "" then upperCase(gerberUnits) else "MILLIMETERS")
 	iPl = boomflow_QTE_ToInt(intPlaces 4)
 	dPl = boomflow_QTE_ToInt(decPlaces 4)
+	zSupp = if(stringp(zeroSupp) && zeroSupp != "" then lowerCase(zeroSupp) else "leading")
+	sEq = boomflow_QTE_ToBool(suppEqual)
+	overrideTbl = boomflow_QTE_ReadFilmOverrides(filmOverridesPath)
 
-	artParamPath = boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl)
+	artParamPath = boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl zSupp sEq)
 
 	if(fMode == "keep_existing" then
 		; Even in keep_existing mode, ensure any BoomFlow Fab Drawing layers are wired into the DRILL/FAB film
@@ -1869,11 +2015,11 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 	createdFilms = '()
 
 	; ALL overview helper film
-	layers = boomflow_QTE_FilterExistingLayers(append(optOutline list(
+	layers = boomflow_QTE_FilterExistingLayers(or(overrideTbl["ALL"] append(optOutline list(
 		"BOARD GEOMETRY/SILKSCREEN_TOP" "BOARD GEOMETRY/SILKSCREEN_BOTTOM"
 		"PACKAGE GEOMETRY/SILKSCREEN_TOP" "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM"
 		"PIN/TOP" "PIN/BOTTOM"
-	)))
+	))))
 	axlfcreate("ALL" list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) layers)
 	createdFilms = append1(createdFilms "ALL")
 
@@ -1914,11 +2060,11 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 			)
 		)
 	)
-	layers = boomflow_QTE_FilterExistingLayers(append(optOutline cons("PIN/TOP" asmTopLayers)))
+	layers = boomflow_QTE_FilterExistingLayers(or(overrideTbl["ADT"] append(optOutline cons("PIN/TOP" asmTopLayers))))
 	axlfcreate("ADT" list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) layers)
 	createdFilms = append1(createdFilms "ADT")
 
-	layers = boomflow_QTE_FilterExistingLayers(append(optOutline cons("PIN/BOTTOM" asmBotLayers)))
+	layers = boomflow_QTE_FilterExistingLayers(or(overrideTbl["ADB"] append(optOutline cons("PIN/BOTTOM" asmBotLayers))))
 	axlfcreate("ADB" list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) layers)
 	createdFilms = append1(createdFilms "ADB")
 
@@ -1928,15 +2074,14 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 	; Copper layers (preserving stackup order and negative plane polarity)
 	foreach(sub or(axlSubclasses("ETCH") nil)
 		filmName = sprintf(nil "%02d_%s" n++ sub)
-		layers = boomflow_QTE_FilterExistingLayers(
-			boomflow_QTE_AttachFilmExtras(
-				append(filmOutline list(
-					strcat("ETCH/" sub)
-					strcat("PIN/" sub)
-					strcat("VIA CLASS/" sub)
-				))
-				filmName
-			)
+		layers = boomflow_QTE_ResolveFilmLayers(
+			overrideTbl
+			filmName
+			append(filmOutline list(
+				strcat("ETCH/" sub)
+				strcat("PIN/" sub)
+				strcat("VIA CLASS/" sub)
+			))
 		)
 		artPlotMode = if(boomflow_QTE_IsEtchNegative(sub) then 0 else 1)
 		axlfcreate(filmName list(0 0 0 curUnwidth 0 artPlotMode 0 0 0 0 0 0 vecFlag) layers)
@@ -1945,7 +2090,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 
 	; Board outline film
 	filmName = sprintf(nil "%02d_OUTLINE" n++)
-	layers = boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(optOutline filmName))
+	layers = boomflow_QTE_ResolveFilmLayers(overrideTbl filmName optOutline)
 	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) layers)
 	createdFilms = append1(createdFilms filmName)
 
@@ -1965,16 +2110,15 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		ncLayers = append1(ncLayers "DRAWING FORMAT/BF_SHEET_FRAME")
 	)
 	filmName = sprintf(nil "%02d_DRILL" n++)
-	ncLayers = boomflow_QTE_FilterExistingLayers(
-		boomflow_QTE_AttachFilmExtras(
-			append(ncLayers append(optOutline list(
-				"BOARD GEOMETRY/DIMENSION"
-				"BOARD GEOMETRY/DIMENSION_MM"
-				"MANUFACTURING/NCDRILL_LEGEND"
-				"MANUFACTURING/NCDRILL_FIGURE"
-			)))
-			filmName
-		)
+	ncLayers = boomflow_QTE_ResolveFilmLayers(
+		overrideTbl
+		filmName
+		append(ncLayers append(optOutline list(
+			"BOARD GEOMETRY/DIMENSION"
+			"BOARD GEOMETRY/DIMENSION_MM"
+			"MANUFACTURING/NCDRILL_LEGEND"
+			"MANUFACTURING/NCDRILL_FIGURE"
+		)))
 	)
 	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) ncLayers)
 	createdFilms = append1(createdFilms filmName)
@@ -1985,7 +2129,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		silkTopLayers = append1(silkTopLayers "REF DES/SILKSCREEN_TOP")
 	)
 	filmName = sprintf(nil "%02d_SILK_TOP" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(silkTopLayers filmName)))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName silkTopLayers))
 	createdFilms = append1(createdFilms filmName)
 
 	silkBotLayers = append(optOutline list("PACKAGE GEOMETRY/SILKSCREEN_BOTTOM" "BOARD GEOMETRY/SILKSCREEN_BOTTOM"))
@@ -1993,7 +2137,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		silkBotLayers = append1(silkBotLayers "REF DES/SILKSCREEN_BOTTOM")
 	)
 	filmName = sprintf(nil "%02d_SILK_BOTTOM" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(silkBotLayers filmName)))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName silkBotLayers))
 	createdFilms = append1(createdFilms filmName)
 
 	; Top & Bottom Soldermask (with optional VIA CLASS/SOLDERMASK_* for untented vias!)
@@ -2002,7 +2146,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		soldTopLayers = append1(soldTopLayers "VIA CLASS/SOLDERMASK_TOP")
 	)
 	filmName = sprintf(nil "%02d_SOLD_TOP" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(soldTopLayers filmName)))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName soldTopLayers))
 	createdFilms = append1(createdFilms filmName)
 
 	soldBotLayers = append(filmOutline list("PIN/SOLDERMASK_BOTTOM" "PACKAGE GEOMETRY/SOLDERMASK_BOTTOM" "BOARD GEOMETRY/SOLDERMASK_BOTTOM"))
@@ -2010,7 +2154,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		soldBotLayers = append1(soldBotLayers "VIA CLASS/SOLDERMASK_BOTTOM")
 	)
 	filmName = sprintf(nil "%02d_SOLD_BOTTOM" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(soldBotLayers filmName)))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName soldBotLayers))
 	createdFilms = append1(createdFilms filmName)
 
 	; Top & Bottom Pastemask (with optional BOARD GEOMETRY/PASTEMASK_*)
@@ -2019,7 +2163,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		pastTopLayers = append1(pastTopLayers "BOARD GEOMETRY/PASTEMASK_TOP")
 	)
 	filmName = sprintf(nil "%02d_PAST_TOP" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(pastTopLayers filmName)))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName pastTopLayers))
 	createdFilms = append1(createdFilms filmName)
 
 	pastBotLayers = append(filmOutline list("PIN/PASTEMASK_BOTTOM" "PACKAGE GEOMETRY/PASTEMASK_BOTTOM"))
@@ -2027,7 +2171,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		pastBotLayers = append1(pastBotLayers "BOARD GEOMETRY/PASTEMASK_BOTTOM")
 	)
 	filmName = sprintf(nil "%02d_PAST_BOTTOM" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(pastBotLayers filmName)))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName pastBotLayers))
 	createdFilms = append1(createdFilms filmName)
 
 	axlUIWPrint(nil "------------BoomFlow Gerber films configured------------")
@@ -2058,8 +2202,9 @@ prog((designPath saved)
 )
 
 /* Step: Export CAM Gerber artwork, NC Drill and NC Route into absolute artDir. */
-procedure( boomflow_QTE_Step_ExportGerber(artDir pcbname runDbDoctor gerberUnits intPlaces decPlaces separatePthNpth disabledFilmsCsv)
+procedure( boomflow_QTE_Step_ExportGerber(artDir pcbname runDbDoctor gerberUnits intPlaces decPlaces separatePthNpth disabledFilmsCsv @optional (zeroSupp "leading") (suppEqual t) (drillUnits "") (drillIntPlaces nil) (drillDecPlaces nil) (drillZeroSupp "none"))
 prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
+      zSupp sEq dUnits dIPl dDPl dZSupp
       disabledList disabledTbl members cmdString movePatterns renderedFilms
       dbDocOk artworkOk nctapeOk ncrouteRan ncrouteOk ncDrillOut ncRouteOut
       hasRoutePathObjs hasSlotHoles needsRoute rouCreated)
@@ -2081,6 +2226,12 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 	dPl = boomflow_QTE_ToInt(decPlaces 4)
 	sepPth = boomflow_QTE_ToBool(separatePthNpth)
 	doDbDoc = boomflow_QTE_ToBool(runDbDoctor)
+	zSupp = if(stringp(zeroSupp) && zeroSupp != "" then lowerCase(zeroSupp) else "leading")
+	sEq = boomflow_QTE_ToBool(suppEqual)
+	dUnits = if(stringp(drillUnits) && drillUnits != "" then upperCase(drillUnits) else gUnits)
+	dIPl = if(drillIntPlaces then boomflow_QTE_ToInt(drillIntPlaces iPl) else iPl)
+	dDPl = if(drillDecPlaces then boomflow_QTE_ToInt(drillDecPlaces dPl) else dPl)
+	dZSupp = if(stringp(drillZeroSupp) && drillZeroSupp != "" then lowerCase(drillZeroSupp) else "none")
 
 	disabledTbl = makeTable("qteDisabledFilms" nil)
 	when(stringp(disabledFilmsCsv) && disabledFilmsCsv != ""
@@ -2092,11 +2243,11 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 		)
 	)
 
-	boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl)
-	boomflow_QTE_WriteNcParam(workDir gUnits iPl dPl sepPth)
+	boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl zSupp sEq)
+	boomflow_QTE_WriteNcParam(workDir dUnits dIPl dDPl sepPth dZSupp)
 	; Allegro 17.2+ artwork/nctape/ncroute reads art_param.txt & nc_param.txt inside ads_sdart!
-	boomflow_QTE_WriteArtParam(artNorm gUnits iPl dPl)
-	boomflow_QTE_WriteNcParam(artNorm gUnits iPl dPl sepPth)
+	boomflow_QTE_WriteArtParam(artNorm gUnits iPl dPl zSupp sEq)
+	boomflow_QTE_WriteNcParam(artNorm dUnits dIPl dDPl sepPth dZSupp)
 
 	errset(axlShell("set noconfirm") nil)
 
@@ -2189,8 +2340,8 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 )
 
 /* Step: Export Assembly Gerber artwork (ADT / ADB) into absolute asmDir. */
-procedure( boomflow_QTE_Step_ExportAsm(asmDir @optional (gerberUnits "MILLIMETERS") (intPlaces 4) (decPlaces 4))
-prog((asmNorm workDir designPath designDir logDir gUnits iPl dPl targetFilms fFound cmd movePats ok)
+procedure( boomflow_QTE_Step_ExportAsm(asmDir @optional (gerberUnits "MILLIMETERS") (intPlaces 4) (decPlaces 4) (zeroSupp "leading") (suppEqual t))
+prog((asmNorm workDir designPath designDir logDir gUnits iPl dPl zSupp sEq targetFilms fFound cmd movePats ok)
 	unless(axlDBGetDesign()
 		return(boomflow_QTE_JsonErr("No design is open."))
 	)
@@ -2207,6 +2358,8 @@ prog((asmNorm workDir designPath designDir logDir gUnits iPl dPl targetFilms fFo
 	gUnits = if(stringp(gerberUnits) && gerberUnits != "" then upperCase(gerberUnits) else "MILLIMETERS")
 	iPl = boomflow_QTE_ToInt(intPlaces 4)
 	dPl = boomflow_QTE_ToInt(decPlaces 4)
+	zSupp = if(stringp(zeroSupp) && zeroSupp != "" then lowerCase(zeroSupp) else "leading")
+	sEq = boomflow_QTE_ToBool(suppEqual)
 
 	targetFilms = '()
 	foreach(f '("ADT" "ADB")
@@ -2221,10 +2374,8 @@ prog((asmNorm workDir designPath designDir logDir gUnits iPl dPl targetFilms fFo
 
 	errset(axlShell("set noconfirm") nil)
 	boomflow_QTE_SetArtworkDir(asmNorm)
-	unless(isFile(strcat(workDir "/art_param.txt"))
-		boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl)
-	)
-	boomflow_QTE_CopyTextFile(strcat(workDir "/art_param.txt") strcat(asmNorm "/art_param.txt"))
+	boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl zSupp sEq)
+	boomflow_QTE_WriteArtParam(asmNorm gUnits iPl dPl zSupp sEq)
 	movePats = '()
 	cmd = "artwork"
 	foreach(f targetFilms
@@ -2462,8 +2613,8 @@ let((dsn scale port comps firstItem cnt sym xy ctr cx cy ox oy rot side valStr f
 )
 
 /* Step: Export SMT paste Gerbers, placement text, BOM reports, and structured JSON. */
-procedure( boomflow_QTE_Step_ExportSmt(smtDir pcbname @optional (gerberUnits "MILLIMETERS") (intPlaces 4) (decPlaces 4))
-prog((smtNorm workDir designPath designDir logDir gUnits iPl dPl
+procedure( boomflow_QTE_Step_ExportSmt(smtDir pcbname @optional (gerberUnits "MILLIMETERS") (intPlaces 4) (decPlaces 4) (zeroSupp "leading") (suppEqual t))
+prog((smtNorm workDir designPath designDir logDir gUnits iPl dPl zSupp sEq
       pasteTop pasteBot pastePats pasteCmd pasteOk plctxtOk bomHtmlOk bomCsvOk
       plctxtDummy placeFile htmlFile csvFile compJsonPath compCnt)
 	unless(axlDBGetDesign()
@@ -2482,6 +2633,8 @@ prog((smtNorm workDir designPath designDir logDir gUnits iPl dPl
 	gUnits = if(stringp(gerberUnits) && gerberUnits != "" then upperCase(gerberUnits) else "MILLIMETERS")
 	iPl = boomflow_QTE_ToInt(intPlaces 4)
 	dPl = boomflow_QTE_ToInt(decPlaces 4)
+	zSupp = if(stringp(zeroSupp) && zeroSupp != "" then lowerCase(zeroSupp) else "leading")
+	sEq = boomflow_QTE_ToBool(suppEqual)
 
 	errset(axlShell("set noconfirm") nil)
 
@@ -2501,10 +2654,8 @@ prog((smtNorm workDir designPath designDir logDir gUnits iPl dPl
 			pastePats = append1(pastePats strcat("^" pasteBot "\\.art$"))
 		)
 		boomflow_QTE_SetArtworkDir(smtNorm)
-		unless(isFile(strcat(workDir "/art_param.txt"))
-			boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl)
-		)
-		boomflow_QTE_CopyTextFile(strcat(workDir "/art_param.txt") strcat(smtNorm "/art_param.txt"))
+		boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl zSupp sEq)
+		boomflow_QTE_WriteArtParam(smtNorm gUnits iPl dPl zSupp sEq)
 		boomflow_QTE_DeleteOutputs(workDir pastePats)
 		pasteCmd = sprintf(nil "%s %%s" pasteCmd)
 		pasteOk = boomflow_QTE_RunBatchWithTempDb("artwork" pasteCmd "photoplot.log")
@@ -2606,9 +2757,81 @@ prog((outNorm workDir designPath logDir members targetFilm ef outBase outPdf ok 
 )
 )
 
-/* Step: Export Dual-Side (Top & Bottom) PDF assembly drawings. */
-procedure( boomflow_QTE_Step_ExportPdf(pdfDir pcbname pdfMode)
-prog((pdfNorm workDir designPath logDir mode adtFilm adbFilm allFilm jobs outFiles okAll job film outBase outPdf)
+/* Snapshot existing PDF filenames in a directory (lowercased hash table). */
+procedure( boomflow_QTE_SnapshotPdfFiles(dirNorm)
+let((tbl)
+	tbl = makeTable("qtePdfSnap" nil)
+	when(isDir(dirNorm)
+		foreach(fn or(getDirFiles(dirNorm) nil)
+			when(rexMatchp("\\.[Pp][Dd][Ff]$" fn)
+				tbl[lowerCase(fn)] = t
+			)
+		)
+	)
+	tbl
+)
+)
+
+/* Normalize newly generated PDF filename (handles Allegro global filename affixes). */
+procedure( boomflow_QTE_NormalizePdfOutput(dirNorm expectedPdf prevSnap)
+let((found full)
+	if(isFile(expectedPdf) then
+		expectedPdf
+	else
+		found = nil
+		when(isDir(dirNorm)
+			foreach(fn or(getDirFiles(dirNorm) nil)
+				when(!found && rexMatchp("\\.[Pp][Dd][Ff]$" fn) && !prevSnap[lowerCase(fn)]
+					full = strcat(dirNorm "/" fn)
+					when(isFile(full)
+						found = full
+					)
+				)
+			)
+		)
+		if(found then
+			when(isFile(expectedPdf) errset(deleteFile(expectedPdf) nil))
+			if(errset(renameFile(found expectedPdf) nil) && isFile(expectedPdf) then
+				expectedPdf
+			else
+				found
+			)
+		else
+			nil
+		)
+	)
+)
+)
+
+/* Allocate a clean non-colliding temporary film name for custom PDF sheets. */
+procedure( boomflow_QTE_AllocTempFilmName(baseHint usedTbl seqIdx)
+let((tag cand)
+	tag = boomflow_QTE_SanitizeLayerTag(baseHint)
+	when(tag == "" tag = sprintf(nil "SHEET_%d" seqIdx))
+	cand = tag
+	when(usedTbl[upperCase(cand)]
+		cand = strcat("PDF_" tag)
+	)
+	when(usedTbl[upperCase(cand)]
+		cand = sprintf(nil "BF_PDF_%d" seqIdx)
+	)
+	while(usedTbl[upperCase(cand)]
+		seqIdx++
+		cand = sprintf(nil "BF_PDF_%d" seqIdx)
+	)
+	usedTbl[upperCase(cand)] = t
+	cand
+)
+)
+
+/* Step: Export Dual-Side / Custom-Layer PDF drawings (supports temporary custom-layer films,
+   separate or merged multi-page PDF, styling flags, and per-sheet mirror metadata). */
+procedure( boomflow_QTE_Step_ExportPdf(pdfDir pcbname pdfMode @optional (specPath "") (flagsStr "-r -p") (mergeSingle nil) (pdfCfgPath ""))
+prog((pdfNorm workDir logDir mode flags cfgArg doMerge
+      existingMembers usedFilmTbl tempFilms jobs outFiles mirrorFiles mirrorPages skippedSheets
+      curAcc uw port raw line parts outStem srcKind targetOrLayers mirFlag
+      resolvedFilm validLayers jobIdx adtFilm adbFilm allFilm
+      okAll job film outBase outPdf prevSnap finalPdf mergedBase mergedPdf filmFlags cmd pageIdx)
 	unless(axlDBGetDesign()
 		return(boomflow_QTE_JsonErr("No design is open."))
 	)
@@ -2618,47 +2841,167 @@ prog((pdfNorm workDir designPath logDir mode adtFilm adbFilm allFilm jobs outFil
 	boomflow_QTE_CleanDirFiles(pdfNorm)
 
 	workDir = boomflow_QTE_StripTrailingSlash(boomflow_QTE_WorkDir())
-	designPath = boomflow_QTE_DesignPath()
 	logDir = strcat(workDir "/LogFile")
 	mode = lowerCase(if(stringp(pdfMode) && pdfMode != "" then pdfMode else "both"))
-	adtFilm = boomflow_QTE_FilmBySuffix("ADT")
-	adbFilm = boomflow_QTE_FilmBySuffix("ADB")
-	allFilm = boomflow_QTE_FilmBySuffix("ALL")
+	flags = if(stringp(flagsStr) then flagsStr else "-r -p")
+	doMerge = boomflow_QTE_ToBool(mergeSingle)
+	cfgArg = if(stringp(pdfCfgPath) && pdfCfgPath != "" && isFile(axlOSSlash(pdfCfgPath)) then
+		sprintf(nil " -c \"%s\"" axlOSSlash(pdfCfgPath))
+	else
+		""
+	)
 
+	existingMembers = or(car(errset(axlGetParam("artwork")->groupMembers nil)) nil)
+	usedFilmTbl = makeTable("qtePdfUsedFilms" nil)
+	foreach(ef existingMembers
+		usedFilmTbl[upperCase(ef)] = t
+	)
+	tempFilms = '()
 	jobs = '()
-	cond(
-		(mode == "top"
-			when(adtFilm jobs = append1(jobs list(adtFilm strcat(pdfNorm "/" pcbname "_ASM_TOP"))))
+	skippedSheets = '()
+	curAcc = boomflow_QTE_ToInt(car(errset(axlGetParam("paramDesign")->accuracy nil)) 2)
+	uw = fix(boomflow_QTE_ToFloat(axlMKSConvert(6.0 "mil") 6.0) * expt(10 curAcc))
+
+	if(stringp(specPath) && specPath != "" && isFile(axlOSSlash(specPath)) then
+		jobIdx = 0
+		port = car(errset(infile(axlOSSlash(specPath)) nil))
+		when(port
+			while(gets(raw port)
+				line = boomflow_QTE_StripCrLf(raw)
+				when(line != ""
+					parts = boomflow_QTE_SplitChar(line "\t")
+					when(length(parts) >= 4
+						jobIdx++
+						outStem = nth(0 parts)
+						srcKind = upperCase(nth(1 parts))
+						targetOrLayers = nth(2 parts)
+						mirFlag = boomflow_QTE_ToBool(nth(3 parts))
+						resolvedFilm = nil
+						if(srcKind == "LAYERS" then
+							validLayers = boomflow_QTE_FilterExistingLayers(parseString(targetOrLayers "|"))
+							if(length(validLayers) > 0 then
+								resolvedFilm = boomflow_QTE_AllocTempFilmName(outStem usedFilmTbl jobIdx)
+								when(car(errset(axlfcreate(resolvedFilm list(0 0 0 uw 0 1 0 0 0 0 0 0 0) validLayers) nil))
+									tempFilms = append1(tempFilms resolvedFilm)
+								)
+							else
+								skippedSheets = append1(skippedSheets outStem)
+							)
+						else
+							resolvedFilm = boomflow_QTE_FilmBySuffix(targetOrLayers)
+							unless(resolvedFilm
+								foreach(ef existingMembers
+									when(!resolvedFilm && upperCase(ef) == upperCase(targetOrLayers)
+										resolvedFilm = ef
+									)
+								)
+							)
+							unless(resolvedFilm
+								skippedSheets = append1(skippedSheets outStem)
+							)
+						)
+						when(resolvedFilm
+							jobs = append1(jobs list(resolvedFilm strcat(pdfNorm "/" outStem) mirFlag outStem))
+						)
+					)
+				)
+			)
+			close(port)
 		)
-		(mode == "bottom"
-			when(adbFilm jobs = append1(jobs list(adbFilm strcat(pdfNorm "/" pcbname "_ASM_BOTTOM"))))
-		)
-		(mode == "all_films"
-			when(adtFilm jobs = append1(jobs list(adtFilm strcat(pdfNorm "/" pcbname "_ASM_TOP"))))
-			when(adbFilm jobs = append1(jobs list(adbFilm strcat(pdfNorm "/" pcbname "_ASM_BOTTOM"))))
-			when(allFilm jobs = append1(jobs list(allFilm strcat(pdfNorm "/" pcbname "_ALL"))))
-		)
-		(t
-			when(adtFilm jobs = append1(jobs list(adtFilm strcat(pdfNorm "/" pcbname "_ASM_TOP"))))
-			when(adbFilm jobs = append1(jobs list(adbFilm strcat(pdfNorm "/" pcbname "_ASM_BOTTOM"))))
+	else
+		adtFilm = boomflow_QTE_FilmBySuffix("ADT")
+		adbFilm = boomflow_QTE_FilmBySuffix("ADB")
+		allFilm = boomflow_QTE_FilmBySuffix("ALL")
+		cond(
+			(mode == "top"
+				when(adtFilm jobs = append1(jobs list(adtFilm strcat(pdfNorm "/" pcbname "_ASM_TOP") nil "ASM_TOP")))
+			)
+			(mode == "bottom"
+				when(adbFilm jobs = append1(jobs list(adbFilm strcat(pdfNorm "/" pcbname "_ASM_BOTTOM") nil "ASM_BOTTOM")))
+			)
+			(mode == "all_films"
+				when(adtFilm jobs = append1(jobs list(adtFilm strcat(pdfNorm "/" pcbname "_ASM_TOP") nil "ASM_TOP")))
+				when(adbFilm jobs = append1(jobs list(adbFilm strcat(pdfNorm "/" pcbname "_ASM_BOTTOM") nil "ASM_BOTTOM")))
+				when(allFilm jobs = append1(jobs list(allFilm strcat(pdfNorm "/" pcbname "_ALL") nil "ALL")))
+			)
+			(t
+				when(adtFilm jobs = append1(jobs list(adtFilm strcat(pdfNorm "/" pcbname "_ASM_TOP") nil "ASM_TOP")))
+				when(adbFilm jobs = append1(jobs list(adbFilm strcat(pdfNorm "/" pcbname "_ASM_BOTTOM") nil "ASM_BOTTOM")))
+			)
 		)
 	)
+
 	when(length(jobs) == 0
-		return(boomflow_QTE_JsonErr("Required assembly films (ADT/ADB) not found for PDF export."))
+		foreach(tf tempFilms
+			let((fp)
+				fp = car(errset(axlGetParam(strcat("artwork:" tf)) nil))
+				when(fp errset(axlDeleteObject(fp) nil))
+			)
+		)
+		return(boomflow_QTE_JsonErr("No valid PDF sheets or artwork films found for PDF export."))
 	)
 
 	errset(axlShell("set noconfirm") nil)
 	okAll = t
 	outFiles = '()
-	foreach(job jobs
-		film = car(job)
-		outBase = cadr(job)
-		outPdf = strcat(outBase ".pdf")
-		when(isFile(outPdf) errset(deleteFile(outPdf) nil))
-		if(boomflow_QTE_RunBatchWithTempDb("pdf_out" sprintf(nil "pdf_out %%s -o \"%s\" -f %s -r -p" outBase film) "pdf_out.log") then
-			outFiles = append1(outFiles outPdf)
+	mirrorFiles = '()
+	mirrorPages = '()
+
+	if(doMerge then
+		mergedBase = strcat(pdfNorm "/" pcbname "_PDF")
+		mergedPdf = strcat(mergedBase ".pdf")
+		when(isFile(mergedPdf) errset(deleteFile(mergedPdf) nil))
+		prevSnap = boomflow_QTE_SnapshotPdfFiles(pdfNorm)
+		filmFlags = ""
+		pageIdx = 0
+		foreach(job jobs
+			filmFlags = strcat(filmFlags sprintf(nil " -f %s" car(job)))
+			when(caddr(job)
+				mirrorPages = append1(mirrorPages pageIdx)
+			)
+			pageIdx++
+		)
+		cmd = sprintf(nil "pdf_out %%s -o \"%s\"%s %s%s" mergedBase filmFlags flags cfgArg)
+		if(boomflow_QTE_RunBatchWithTempDb("pdf_out" cmd "pdf_out.log") then
+			finalPdf = boomflow_QTE_NormalizePdfOutput(pdfNorm mergedPdf prevSnap)
+			if(finalPdf then
+				outFiles = append1(outFiles finalPdf)
+			else
+				okAll = nil
+			)
 		else
 			okAll = nil
+		)
+	else
+		foreach(job jobs
+			film = car(job)
+			outBase = cadr(job)
+			mirFlag = caddr(job)
+			outPdf = strcat(outBase ".pdf")
+			when(isFile(outPdf) errset(deleteFile(outPdf) nil))
+			prevSnap = boomflow_QTE_SnapshotPdfFiles(pdfNorm)
+			cmd = sprintf(nil "pdf_out %%s -o \"%s\" -f %s %s%s" outBase film flags cfgArg)
+			if(boomflow_QTE_RunBatchWithTempDb("pdf_out" cmd "pdf_out.log") then
+				finalPdf = boomflow_QTE_NormalizePdfOutput(pdfNorm outPdf prevSnap)
+				if(finalPdf then
+					outFiles = append1(outFiles finalPdf)
+					when(mirFlag
+						mirrorFiles = append1(mirrorFiles finalPdf)
+					)
+				else
+					okAll = nil
+				)
+			else
+				okAll = nil
+			)
+		)
+	)
+
+	; Guaranteed cleanup of temporary in-memory PDF films (never pollutes user's artwork records!)
+	foreach(tf tempFilms
+		let((fp)
+			fp = car(errset(axlGetParam(strcat("artwork:" tf)) nil))
+			when(fp errset(axlDeleteObject(fp) nil))
 		)
 	)
 	errset(axlShell("unset noconfirm") nil)
@@ -2666,17 +3009,108 @@ prog((pdfNorm workDir designPath logDir mode adtFilm adbFilm allFilm jobs outFil
 	return(strcat(
 		"{"
 		"\"ok\":" boomflow_QTE_JsonBool(okAll && length(outFiles) > 0) ","
+		"\"merged\":" boomflow_QTE_JsonBool(doMerge) ","
 		"\"exportedCount\":" boomflow_QTE_JsonInt(length(outFiles)) ","
 		"\"files\":" boomflow_QTE_JsonStrList(outFiles) ","
+		"\"mirrorFiles\":" boomflow_QTE_JsonStrList(mirrorFiles) ","
+		"\"mirrorPages\":" boomflow_QTE_JsonIntList(mirrorPages) ","
+		"\"skippedSheets\":" boomflow_QTE_JsonStrList(skippedSheets) ","
 		"\"logDir\":" boomflow_QTE_JsonStr(logDir)
 		"}"
 	))
 )
 )
 
-/* Step: Export Top + Bottom DXF with tracked non-destructive hole outlines, fixed oval slots, cutout & optional place_bound. */
-procedure( boomflow_QTE_Step_ExportDxf(dxfDir pcbname outlineClass includeCutout includePlaceBound)
-prog((dxfNorm workDir designPath logDir oClass incCut incPb createdShapes cnvPath outPort dxfFile okAll outFiles side)
+/* Build a clean, collision-free AutoCAD DXF layer name (<= 30 chars, R12/R14 safe). */
+procedure( boomflow_QTE_DxfLayerName(clsName subName usedTbl)
+let((clsUp pfx subClean cand idx)
+	clsUp = upperCase(clsName)
+	pfx = cond(
+		(clsUp == "BOARD GEOMETRY" "BG")
+		(clsUp == "PACKAGE GEOMETRY" "PG")
+		(clsUp == "REF DES" "RD")
+		(clsUp == "COMPONENT VALUE" "CV")
+		(clsUp == "DEVICE TYPE" "DT")
+		(clsUp == "MANUFACTURING" "MFG")
+		(clsUp == "DRAWING FORMAT" "DF")
+		(clsUp == "VIA CLASS" "VIA")
+		(clsUp == "ROUTE KEEPIN" "RKI")
+		(clsUp == "ROUTE KEEPOUT" "RKO")
+		(clsUp == "PACKAGE KEEPIN" "PKI")
+		(clsUp == "PACKAGE KEEPOUT" "PKO")
+		(clsUp == "VIA KEEPOUT" "VKO")
+		(clsUp == "ANTI ETCH" "AE")
+		(clsUp == "BOUNDARY" "BND")
+		(clsUp == "RIGID FLEX" "RF")
+		(clsUp == "ETCH" "ETCH")
+		(clsUp == "PIN" "PIN")
+		(t boomflow_QTE_SanitizeLayerTag(clsUp))
+	)
+	subClean = boomflow_QTE_SanitizeLayerTag(subName)
+	when(strlen(pfx) > 6 pfx = substring(pfx 1 6))
+	cand = strcat(pfx "_" subClean)
+	when(strlen(cand) > 30 cand = substring(cand 1 30))
+	idx = 1
+	while(usedTbl[upperCase(cand)]
+		idx++
+		cand = strcat(substring(cand 1 min(27 strlen(cand))) sprintf(nil "_%d" idx))
+	)
+	usedTbl[upperCase(cand)] = t
+	cand
+)
+)
+
+/* Write an Allegro a2dxf .cnv file from an arbitrary list of CLASS/SUBCLASS strings. */
+procedure( boomflow_QTE_WriteDxfCnv(cnvPath layerList holeLayer)
+let((grouped clsOrder clsTbl usedDxf ly parts cls sub existingSubs outPort dxfName)
+	clsOrder = '()
+	clsTbl = makeTable("qteDxfCls" nil)
+	usedDxf = makeTable("qteDxfUsed" nil)
+	foreach(ly boomflow_QTE_FilterExistingLayers(layerList)
+		parts = boomflow_QTE_SplitChar(ly "/")
+		when(length(parts) >= 2
+			cls = car(parts)
+			sub = buildString(cdr(parts) "/")
+			unless(clsTbl[cls]
+				clsOrder = append1(clsOrder cls)
+				clsTbl[cls] = '()
+			)
+			existingSubs = clsTbl[cls]
+			unless(member(sub existingSubs)
+				clsTbl[cls] = append1(existingSubs sub)
+			)
+		)
+	)
+	outPort = car(errset(outfile(cnvPath) nil))
+	when(outPort
+		fprintf(outPort "#This is the Layer Conversion File used for\n")
+		fprintf(outPort "#exporting DXF data from Allegro/APD.\n\n")
+		fprintf(outPort "#CLASS!            SUBCLASS!                           DXF_LAYER!\n\n")
+		foreach(cls clsOrder
+			fprintf(outPort "%s!\n" cls)
+			foreach(sub clsTbl[cls]
+				dxfName = if(stringp(holeLayer) && upperCase(strcat(cls "/" sub)) == upperCase(holeLayer) then
+					progn(usedDxf["DRILL_HOLES"] = t "DRILL_HOLES")
+				else
+					boomflow_QTE_DxfLayerName(cls sub usedDxf)
+				)
+				fprintf(outPort "                   %s!                  %s!\n" sub dxfName)
+			)
+			fprintf(outPort "\n")
+		)
+		fprintf(outPort "#END\n")
+		close(outPort)
+	)
+	length(clsOrder)
+)
+)
+
+/* Step: Export Mechanical DXF (supports custom layers, modes: both/top/bottom/merged,
+   custom units, R14/R12, optional drill/slot hole outlines, shape/pad fill). */
+procedure( boomflow_QTE_Step_ExportDxf(dxfDir pcbname outlineClass includeCutout includePlaceBound @optional (specPath "") (dxfUnits "MM") (dxfRev "14") (includeDrillHoles t) (fillShapes t) (fillPads nil))
+prog((dxfNorm workDir logDir oClass incCut incPb uArg revArg incHoles fShapes fPads
+      holeLayer createdShapes cnvPath okAll outFiles dxfJobs port raw line parts jobStem jobLayers
+      side layers job dxfFile fillFlags fillVal cnvClasses)
 	unless(axlDBGetDesign()
 		return(boomflow_QTE_JsonErr("No design is open."))
 	)
@@ -2686,55 +3120,104 @@ prog((dxfNorm workDir designPath logDir oClass incCut incPb createdShapes cnvPat
 	boomflow_QTE_CleanDirFiles(dxfNorm)
 
 	workDir = boomflow_QTE_StripTrailingSlash(boomflow_QTE_WorkDir())
-	designPath = boomflow_QTE_DesignPath()
 	logDir = strcat(workDir "/LogFile")
 	oClass = boomflow_QTE_ResolveOutlineClass(outlineClass)
 	incCut = boomflow_QTE_ToBool(includeCutout)
 	incPb = boomflow_QTE_ToBool(includePlaceBound)
+	uArg = upperCase(if(stringp(dxfUnits) && dxfUnits != "" then dxfUnits else "MM"))
+	unless(member(uArg '("MM" "MILS" "INCHES" "CM" "MICRONS"))
+		uArg = "MM"
+	)
+	revArg = if(stringp(dxfRev) && dxfRev == "12" then "12" else "14")
+	incHoles = boomflow_QTE_ToBool(includeDrillHoles)
+	fShapes = boomflow_QTE_ToBool(fillShapes)
+	fPads = boomflow_QTE_ToBool(fillPads)
 
-	; Create temporary hole outline shapes and track EXACT dbids for safe cleanup
-	createdShapes = boomflow_QTE_DrawHolesTracked()
+	; Create temporary hole outline shapes ONLY when requested, tracking EXACT dbids for safe cleanup
+	holeLayer = nil
+	createdShapes = '()
+	when(incHoles
+		if(boomflow_QTE_EnsureNonConductorLayer("MANUFACTURING/BF_DXF_HOLES") then
+			holeLayer = "MANUFACTURING/BF_DXF_HOLES"
+		else
+			holeLayer = "REF DES/DISPLAY_TOP"
+		)
+		createdShapes = boomflow_QTE_DrawHolesTracked(holeLayer)
+	)
+
+	; Build DXF export job list: list of (outStem layerList)
+	dxfJobs = '()
+	if(stringp(specPath) && specPath != "" && isFile(axlOSSlash(specPath)) then
+		port = car(errset(infile(axlOSSlash(specPath)) nil))
+		when(port
+			while(gets(raw port)
+				line = boomflow_QTE_StripCrLf(raw)
+				when(line != ""
+					parts = boomflow_QTE_SplitChar(line "\t")
+					when(length(parts) >= 2
+						jobStem = car(parts)
+						jobLayers = parseString(cadr(parts) "|")
+						when(incHoles && holeLayer && length(createdShapes) > 0
+							jobLayers = append1(jobLayers holeLayer)
+						)
+						dxfJobs = append1(dxfJobs list(jobStem jobLayers))
+					)
+				)
+			)
+			close(port)
+		)
+	else
+		foreach(side '("TOP" "BOTTOM")
+			layers = list(strcat("BOARD GEOMETRY/" oClass))
+			when(incCut
+				layers = append1(layers "BOARD GEOMETRY/CUTOUT")
+			)
+			layers = append(layers list(
+				strcat("BOARD GEOMETRY/SILKSCREEN_" side)
+				strcat("PACKAGE GEOMETRY/SILKSCREEN_" side)
+			))
+			when(incPb
+				layers = append1(layers strcat("PACKAGE GEOMETRY/PLACE_BOUND_" side))
+			)
+			layers = append(layers list(
+				strcat("REF DES/SILKSCREEN_" side)
+				strcat("PIN/" side)
+			))
+			when(incHoles && holeLayer && length(createdShapes) > 0
+				layers = append1(layers holeLayer)
+			)
+			dxfJobs = append1(dxfJobs list(strcat(pcbname "_" side) layers))
+		)
+	)
+
+	fillVal = if(revArg == "12" then "0.05" else "0.001")
+	fillFlags = ""
+	when(fShapes
+		fillFlags = strcat(fillFlags " -s " fillVal)
+	)
+	when(fPads
+		fillFlags = strcat(fillFlags " -p " fillVal)
+	)
+
 	cnvPath = strcat(dxfNorm "/_boomflow_dxf.cnv")
 	okAll = t
 	outFiles = '()
 
 	errset(progn(
 		axlShell("set noconfirm")
-		foreach(side '("TOP" "BOTTOM")
-			outPort = outfile(cnvPath)
-			fprintf(outPort "#This is the Layer Conversion File used for\n")
-			fprintf(outPort "#exporting DXF data from Allegro/APD.\n\n")
-			fprintf(outPort "#CLASS!            SUBCLASS!                           DXF_LAYER!\n\n")
-			fprintf(outPort "BOARD GEOMETRY!\n")
-			fprintf(outPort "                   %s!                            BG_%s!\n\n" oClass oClass)
-			when(incCut && boomflow_QTE_LayerExists("BOARD GEOMETRY/CUTOUT")
-				fprintf(outPort "BOARD GEOMETRY!\n")
-				fprintf(outPort "                   CUTOUT!                             BG_CUTOUT!\n\n")
-			)
-			fprintf(outPort "BOARD GEOMETRY!\n")
-			fprintf(outPort "                   SILKSCREEN_%s!                  BO_SILKSCREEN_%s!\n\n" side side)
-			fprintf(outPort "PACKAGE GEOMETRY!\n")
-			fprintf(outPort "                   SILKSCREEN_%s!                  PG_SILKSCREEN_%s!\n" side side)
-			when(incPb && boomflow_QTE_LayerExists(strcat("PACKAGE GEOMETRY/PLACE_BOUND_" side))
-				fprintf(outPort "PACKAGE GEOMETRY!\n")
-				fprintf(outPort "                   PLACE_BOUND_%s!                 PG_PLACE_BOUND_%s!\n" side side)
-			)
-			fprintf(outPort "REF DES!\n")
-			fprintf(outPort "                   SILKSCREEN_%s!                  RE_SILKSCREEN_%s!\n" side side)
-			fprintf(outPort "REF DES!\n")
-			fprintf(outPort "                   DISPLAY_TOP!                    RE_DISPLAY_TOP!\n\n")
-			fprintf(outPort "PIN!\n")
-			fprintf(outPort "                   %s!                             PIN_%s!\n\n" side side)
-			fprintf(outPort "#END\n")
-			close(outPort)
-
-			dxfFile = strcat(dxfNorm "/" pcbname "_" side ".dxf")
-			; Use TempDb (?noUnload nil) so a2dxf reads the in-memory temporary hole outlines
-			; on REF DES/DISPLAY_TOP without modifying the user's .brd file on disk!
-			if(boomflow_QTE_RunBatchWithTempDb("a2dxf" sprintf(nil "a2dxf -$ -u MM -f 14 -s 0.001 \"%s\" \"%s\" %%s" cnvPath dxfFile) "a2dxf.log") then
-				outFiles = append1(outFiles dxfFile)
-			else
-				okAll = nil
+		foreach(job dxfJobs
+			jobStem = car(job)
+			jobLayers = cadr(job)
+			cnvClasses = boomflow_QTE_WriteDxfCnv(cnvPath jobLayers holeLayer)
+			when(cnvClasses > 0
+				dxfFile = strcat(dxfNorm "/" jobStem ".dxf")
+				; Use TempDb (?noUnload nil) so a2dxf reads in-memory temporary hole outlines
+				; without modifying the user's .brd file on disk!
+				if(boomflow_QTE_RunBatchWithTempDb("a2dxf" sprintf(nil "a2dxf -$ -u %s -f %s%s \"%s\" \"%s\" %%s" uArg revArg fillFlags cnvPath dxfFile) "a2dxf.log") then
+					outFiles = append1(outFiles dxfFile)
+				else
+					okAll = nil
+				)
 			)
 			when(isFile(cnvPath) errset(deleteFile(cnvPath) nil))
 		)
@@ -2789,10 +3272,11 @@ prog((ipcNorm workDir designPath logDir outBase outFile ok)
 ; Tracked Temporary Hole Drawing for DXF (Fixed Horizontal + Vertical Oval Slots)
 ; =============================================================================
 
-procedure( boomflow_QTE_DrawHolesTracked()
-let((dsn piVal created sym pin padstack_ x y x_offset y_offset r rad cx cy dia w h sh)
+procedure( boomflow_QTE_DrawHolesTracked(@optional (targetLayer "REF DES/DISPLAY_TOP"))
+let((dsn piVal created sym pin padstack_ x y x_offset y_offset r rad cx cy dia w h sh lyr)
 	piVal = 3.141592653589793
 	created = '()
+	lyr = if(stringp(targetLayer) && targetLayer != "" then targetLayer else "REF DES/DISPLAY_TOP")
 	dsn = car(errset(axlDBGetDesign() nil))
 	when(dsn
 		foreach(sym or(car(errset(dsn->symbols nil)) nil)
@@ -2813,21 +3297,21 @@ let((dsn piVal created sym pin padstack_ x y x_offset y_offset r rad cx cy dia w
 							("circle_drill"
 								dia = boomflow_QTE_ToFloat(padstack_->drillDiameter 0.0)
 								when(dia > 0.0
-									sh = boomflow_QTE_draw_circle(cx cy dia)
+									sh = boomflow_QTE_draw_circle(cx cy dia lyr)
 								)
 							)
 							("oval_slot"
 								w = boomflow_QTE_ToFloat(padstack_->drillSizeWidth 0.0)
 								h = boomflow_QTE_ToFloat(padstack_->drillSizeHeight 0.0)
 								when(w > 0.0 && h > 0.0
-									sh = boomflow_QTE_draw_oval_slot(cx cy w h r)
+									sh = boomflow_QTE_draw_oval_slot(cx cy w h r lyr)
 								)
 							)
 							("rectangle_slot"
 								w = boomflow_QTE_ToFloat(padstack_->drillSizeWidth 0.0)
 								h = boomflow_QTE_ToFloat(padstack_->drillSizeHeight 0.0)
 								when(w > 0.0 && h > 0.0
-									sh = boomflow_QTE_draw_rect_slot(cx cy w h r)
+									sh = boomflow_QTE_draw_rect_slot(cx cy w h r lyr)
 								)
 							)
 						)
@@ -2858,11 +3342,12 @@ procedure( boomflow_QTE_DeleteTrackedShapes(shapeList)
 	t
 )
 
-/* Draw a circular hole outline as a shape on REF DES/DISPLAY_TOP. Returns created dbid. */
-procedure( boomflow_QTE_draw_circle(x y dia)
-let((mycirpath openSh res)
+/* Draw a circular hole outline as a shape on targetLayer. Returns created dbid. */
+procedure( boomflow_QTE_draw_circle(x y dia @optional (targetLayer "REF DES/DISPLAY_TOP"))
+let((mycirpath openSh res lyr)
+	lyr = if(stringp(targetLayer) && targetLayer != "" then targetLayer else "REF DES/DISPLAY_TOP")
 	mycirpath = axlPathStartCircle(list(x:y dia / 2.0) 0.0)
-	openSh = car(errset(axlDBCreateOpenShape(mycirpath t "REF DES/DISPLAY_TOP" nil) nil))
+	openSh = car(errset(axlDBCreateOpenShape(mycirpath t lyr nil) nil))
 	if(openSh then
 		res = car(errset(axlDBCreateCloseShape(openSh) nil))
 		or(res openSh)
@@ -2873,14 +3358,15 @@ let((mycirpath openSh res)
 )
 
 /* Draw an oval (obround) slot outline cleanly for BOTH vertical (h >= w) and horizontal (w > h) slots! */
-procedure( boomflow_QTE_draw_oval_slot(x y w h r)
-let((piVal rad c s halfW halfStraight ll ul ur lr mypath openSh res)
+procedure( boomflow_QTE_draw_oval_slot(x y w h r @optional (targetLayer "REF DES/DISPLAY_TOP"))
+let((piVal rad c s halfW halfStraight ll ul ur lr mypath openSh res lyr)
+	lyr = if(stringp(targetLayer) && targetLayer != "" then targetLayer else "REF DES/DISPLAY_TOP")
 	if(abs(w - h) < 1e-4 then
-		boomflow_QTE_draw_circle(x y w)
+		boomflow_QTE_draw_circle(x y w lyr)
 	else
 		if(w > h then
 			; Rotate 90 degrees and swap w/h so straight axis is always along local Y
-			boomflow_QTE_draw_oval_slot(x y h w (r + 90.0))
+			boomflow_QTE_draw_oval_slot(x y h w (r + 90.0) lyr)
 		else
 			piVal = 3.141592653589793
 			rad = piVal * float(r) / 180.0
@@ -2898,7 +3384,7 @@ let((piVal rad c s halfW halfStraight ll ul ur lr mypath openSh res)
 			mypath = axlPathArcAngle(mypath 0.0 ur t 180)
 			mypath = axlPathLine(mypath 0.0 lr)
 			mypath = axlPathArcAngle(mypath 0.0 ll t 180)
-			openSh = car(errset(axlDBCreateOpenShape(mypath t "REF DES/DISPLAY_TOP" nil) nil))
+			openSh = car(errset(axlDBCreateOpenShape(mypath t lyr nil) nil))
 			if(openSh then
 				res = car(errset(axlDBCreateCloseShape(openSh) nil))
 				or(res openSh)
@@ -2910,9 +3396,10 @@ let((piVal rad c s halfW halfStraight ll ul ur lr mypath openSh res)
 )
 )
 
-/* Draw a rectangular slot outline as a shape on REF DES/DISPLAY_TOP. Returns created dbid. */
-procedure( boomflow_QTE_draw_rect_slot(x y w h r)
-let((piVal rad c s halfW halfH ll ul ur lr mypath openSh res)
+/* Draw a rectangular slot outline as a shape on targetLayer. Returns created dbid. */
+procedure( boomflow_QTE_draw_rect_slot(x y w h r @optional (targetLayer "REF DES/DISPLAY_TOP"))
+let((piVal rad c s halfW halfH ll ul ur lr mypath openSh res lyr)
+	lyr = if(stringp(targetLayer) && targetLayer != "" then targetLayer else "REF DES/DISPLAY_TOP")
 	piVal = 3.141592653589793
 	rad = piVal * float(r) / 180.0
 	c = cos(rad)
@@ -2928,7 +3415,7 @@ let((piVal rad c s halfW halfH ll ul ur lr mypath openSh res)
 	mypath = axlPathLine(mypath 0.0 ur)
 	mypath = axlPathLine(mypath 0.0 lr)
 	mypath = axlPathLine(mypath 0.0 ll)
-	openSh = car(errset(axlDBCreateOpenShape(mypath t "REF DES/DISPLAY_TOP" nil) nil))
+	openSh = car(errset(axlDBCreateOpenShape(mypath t lyr nil) nil))
 	if(openSh then
 		res = car(errset(axlDBCreateCloseShape(openSh) nil))
 		or(res openSh)

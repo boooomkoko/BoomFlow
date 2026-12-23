@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
-import { COMPACT_WINDOW_WIDTH, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { boomflowApi, isNativeBridgeAvailable } from "@/features/boomflow/api/boomflow-api";
+import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import { useToolAction } from "@/features/boomflow/hooks/use-tool-action";
 import { buildToolRoutePath } from "@/features/boomflow/router";
 import { useAppStore } from "@/features/boomflow/store";
@@ -24,8 +24,7 @@ import type {
   ResolvedError
 } from "@/features/boomflow/types";
 import {
-  loadWideModePref,
-  saveWideModePref,
+  getLogicalWindowWidth,
   setWindowExpandedByTool,
   toFiniteNumber
 } from "@/features/boomflow/utils";
@@ -38,17 +37,23 @@ import { ExportProgressResults } from "./export-progress-results";
 import { PreflightCard } from "./preflight-card";
 import {
   buildRunPayload,
+  extractProfileSnapshot,
   isLegacyAllegro16,
+  loadCustomExportProfiles,
   loadQuickExportConfig,
+  NAMING_PRESET_TEMPLATES,
+  parseCustomProfileJson,
+  persistCustomExportProfiles,
   persistQuickExportConfig,
   SCENE_PRESETS,
+  serializeCustomProfileJson,
+  type QuickExportCustomProfile,
   type QuickExportScenePresetId,
   type QuickExportUiConfig
 } from "./quick-export-presets";
 
 const WIDE_WINDOW_WIDTH = 980;
 const WIDE_BREAKPOINT_PX = 780;
-const WIDE_PREF_TOOL_ID = "quick-export";
 
 const STEP_KEYS: Array<keyof QuickExportSteps> = [
   "drill",
@@ -87,6 +92,9 @@ export function QuickExportWorkbench() {
   const runToolAction = useToolAction();
 
   const [config, setConfig] = useState<QuickExportUiConfig>(() => loadQuickExportConfig());
+  const [customProfiles, setCustomProfiles] = useState<QuickExportCustomProfile[]>(() =>
+    loadCustomExportProfiles()
+  );
   const [context, setContext] = useState<QuickExportContext | null>(null);
   const [loadingContext, setLoadingContext] = useState(false);
 
@@ -100,22 +108,38 @@ export function QuickExportWorkbench() {
 
   const [narrowTab, setNarrowTab] = useState<"config" | "output">("config");
   const [isWide, setIsWide] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= WIDE_BREAKPOINT_PX : false
+    typeof window !== "undefined"
+      ? isNativeBridgeAvailable() || getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX
+      : true
   );
+  const [windowTransition, setWindowTransition] = useState<"expanding" | null>(() =>
+    typeof window !== "undefined" &&
+    isNativeBridgeAvailable() &&
+    getLogicalWindowWidth() < WIDE_BREAKPOINT_PX
+      ? "expanding"
+      : null
+  );
+  const [justRevealed, setJustRevealed] = useState(false);
 
   const activeRunIdRef = useRef<string | null>(null);
   const runningRef = useRef(false);
   const mountedRef = useRef(true);
   const resizingRef = useRef(false);
+  const windowTransitionSeqRef = useRef(0);
+  const revealTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     runningRef.current = running;
   }, [running]);
 
-  // Persist config changes
+  // Persist config & custom profiles
   useEffect(() => {
     persistQuickExportConfig(config);
   }, [config]);
+
+  useEffect(() => {
+    persistCustomExportProfiles(customProfiles);
+  }, [customProfiles]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -124,47 +148,93 @@ export function QuickExportWorkbench() {
     };
   }, []);
 
-  // Track window width & restore wide preference on mount
+  // Track manual window resizes while idle
   useEffect(() => {
     const onResize = () => {
       if (resizingRef.current) return;
-      setIsWide(window.innerWidth >= WIDE_BREAKPOINT_PX);
+      setIsWide(getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX);
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const applyWindowWidth = useCallback(async (nextWide: boolean, persist: boolean) => {
-    if (persist) {
-      saveWideModePref(WIDE_PREF_TOOL_ID, nextWide);
+  // Always force wide workbench on entry with smooth ease-in-out glide & skeleton reveal
+  useEffect(() => {
+    const seq = ++windowTransitionSeqRef.current;
+    setWindowExpandedByTool(true);
+
+    const currentWidth = getLogicalWindowWidth();
+    const needsWideGlide =
+      isNativeBridgeAvailable() && currentWidth < WIDE_WINDOW_WIDTH - 20;
+
+    if (!needsWideGlide) {
+      setWindowTransition(null);
+      setIsWide(isNativeBridgeAvailable() || currentWidth >= WIDE_BREAKPOINT_PX);
+      return () => {
+        windowTransitionSeqRef.current += 1;
+        if (revealTimerRef.current !== null) {
+          window.clearTimeout(revealTimerRef.current);
+          revealTimerRef.current = null;
+        }
+      };
     }
-    setWindowExpandedByTool(nextWide);
+
+    const crossesBreakpoint = currentWidth < WIDE_BREAKPOINT_PX;
     const backgroundHex = document.documentElement.classList.contains("dark")
       ? "#0a0a0a"
       : "#ffffff";
-    resizingRef.current = true;
-    try {
-      await boomflowApi.setWindowSize({
-        width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
-        animate: true,
-        durationMs: 175,
-        backgroundHex
-      });
-    } catch {
-      // ignore in browser preview
-    } finally {
-      resizingRef.current = false;
-      if (mountedRef.current) {
-        setIsWide(nextWide);
-      }
-    }
-  }, []);
 
-  useEffect(() => {
-    if (loadWideModePref(WIDE_PREF_TOOL_ID)) {
-      void applyWindowWidth(true, false);
+    resizingRef.current = true;
+    if (crossesBreakpoint) {
+      setWindowTransition("expanding");
     }
-  }, [applyWindowWidth]);
+
+    void (async () => {
+      if (crossesBreakpoint) {
+        await new Promise<void>((resolve) =>
+          window.requestAnimationFrame(() =>
+            window.requestAnimationFrame(() => resolve())
+          )
+        );
+        if (windowTransitionSeqRef.current !== seq) return;
+      }
+
+      try {
+        await boomflowApi.setWindowSize({
+          width: WIDE_WINDOW_WIDTH,
+          animate: true,
+          durationMs: crossesBreakpoint ? 220 : 185,
+          easing: "easeInOut",
+          backgroundHex
+        });
+      } catch {
+        // Ignore in browser preview
+      }
+
+      if (windowTransitionSeqRef.current !== seq) return;
+      resizingRef.current = false;
+      setIsWide(
+        isNativeBridgeAvailable() || getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX
+      );
+      if (crossesBreakpoint) {
+        setWindowTransition(null);
+        setJustRevealed(true);
+        revealTimerRef.current = window.setTimeout(() => {
+          revealTimerRef.current = null;
+          setJustRevealed(false);
+        }, 220);
+      }
+    })();
+
+    return () => {
+      windowTransitionSeqRef.current += 1;
+      resizingRef.current = false;
+      if (revealTimerRef.current !== null) {
+        window.clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Subscribe to real-time Rust pipeline progress events
   useEffect(() => {
@@ -252,13 +322,146 @@ export function QuickExportWorkbench() {
   const applyPreset = useCallback((presetId: QuickExportScenePresetId) => {
     const found = SCENE_PRESETS.find((p) => p.id === presetId);
     if (!found) return;
-    setConfig((prev) => ({
-      ...prev,
-      ...found.patch,
-      activePreset: presetId,
-      disabledFilms: []
-    }));
+    setConfig((prev) => {
+      const targetFab = found.patch.fabPreset ?? prev.fabPreset;
+      const tpl = NAMING_PRESET_TEMPLATES[targetFab] ?? NAMING_PRESET_TEMPLATES.jlcpcb;
+      return {
+        ...prev,
+        ...found.patch,
+        activePreset: presetId,
+        activeCustomProfileId: null,
+        disabledFilms: [],
+        filmLayerOverrides: [],
+        namingOptions: {
+          ...tpl,
+          boardPrefixOverride: prev.namingOptions.boardPrefixOverride,
+          appendRevisionToFiles: prev.namingOptions.appendRevisionToFiles,
+          gerberZipTemplate: prev.namingOptions.gerberZipTemplate
+        }
+      };
+    });
   }, []);
+
+  const handleApplyCustomProfile = useCallback(
+    (profile: QuickExportCustomProfile) => {
+      setConfig((prev) => ({
+        ...prev,
+        ...profile.config,
+        activePreset: "custom",
+        activeCustomProfileId: profile.id,
+        outlineTouchedByUser: false
+      }));
+      toast.success(t("profiles.toastApplied", { name: profile.name }));
+    },
+    [t]
+  );
+
+  const handleSaveCustomProfile = useCallback(
+    (name: string, description: string) => {
+      const id = `profile-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const nextProfile: QuickExportCustomProfile = {
+        id,
+        name,
+        description: description || undefined,
+        updatedAt: new Date().toISOString(),
+        config: extractProfileSnapshot(config)
+      };
+      setCustomProfiles((prev) => [nextProfile, ...prev]);
+      setConfig((prev) => ({
+        ...prev,
+        activePreset: "custom",
+        activeCustomProfileId: id
+      }));
+      toast.success(t("profiles.toastSaved", { name }));
+    },
+    [config, t]
+  );
+
+  const handleUpdateActiveProfile = useCallback(() => {
+    const targetId = config.activeCustomProfileId;
+    if (!targetId) return;
+    const snap = extractProfileSnapshot(config);
+    let updatedName = "";
+    setCustomProfiles((prev) =>
+      prev.map((p) => {
+        if (p.id !== targetId) return p;
+        updatedName = p.name;
+        return {
+          ...p,
+          updatedAt: new Date().toISOString(),
+          config: snap
+        };
+      })
+    );
+    if (updatedName) {
+      toast.success(t("profiles.toastUpdated", { name: updatedName }));
+    }
+  }, [config, t]);
+
+  const handleDeleteCustomProfile = useCallback(
+    (id: string) => {
+      setCustomProfiles((prev) => prev.filter((p) => p.id !== id));
+      setConfig((prev) =>
+        prev.activeCustomProfileId === id ? { ...prev, activeCustomProfileId: null } : prev
+      );
+      toast.info(t("profiles.toastDeleted"));
+    },
+    [t]
+  );
+
+  const handleExportCustomProfile = useCallback(
+    async (profile: QuickExportCustomProfile) => {
+      const content = serializeCustomProfileJson(profile);
+      const safeName =
+        profile.name.replace(/[\\/:*?"<>|]/g, "_").trim() || "boomflow-gerber-profile";
+      const defaultFile = `${safeName}.boomflow-gerber.json`;
+      try {
+        const picked = await boomflowApi.pickSaveJsonPath(defaultFile);
+        if (picked) {
+          await boomflowApi.writeTextFile({ path: picked, content });
+          toast.success(t("profiles.toastExported", { name: profile.name }));
+          return;
+        }
+      } catch {
+        // Fallback to browser download below
+      }
+      try {
+        const blob = new Blob([content], { type: "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = defaultFile;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        toast.success(t("profiles.toastExported", { name: profile.name }));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [t]
+  );
+
+  const handleImportCustomProfileJson = useCallback(
+    (rawJson: string) => {
+      const parsed = parseCustomProfileJson(rawJson);
+      if (!parsed) {
+        toast.error(t("profiles.toastImportInvalid"));
+        return;
+      }
+      setCustomProfiles((prev) => [parsed, ...prev]);
+      setConfig((prev) => ({
+        ...prev,
+        ...parsed.config,
+        activePreset: "custom",
+        activeCustomProfileId: parsed.id,
+        outlineTouchedByUser: false
+      }));
+      toast.success(t("profiles.toastImported", { name: parsed.name }));
+    },
+    [t]
+  );
 
   const toggleStep = useCallback((key: keyof QuickExportSteps, checked: boolean) => {
     setConfig((prev) => ({
@@ -606,9 +809,11 @@ export function QuickExportWorkbench() {
     ? t("actions.exporting", { percent: Math.max(2, Math.min(99, progress?.percent ?? 5)) })
     : t("actions.runExport");
 
+  const isWindowResizing = windowTransition !== null;
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col gap-2.5">
-      {/* Compact Header Bar */}
+      {/* Compact Header Bar (forced wide mode — no compact toggle button) */}
       <div
         className={cn(
           "flex shrink-0 items-center justify-between gap-2 border border-border/70 bg-card/85 px-3 py-2",
@@ -621,28 +826,66 @@ export function QuickExportWorkbench() {
           </h2>
           <p className="truncate text-[11px] text-muted-foreground">{t("subtitle")}</p>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          onClick={() => void applyWindowWidth(!isWide, true)}
-        >
-          <IconPlaceholder
-            lucide={isWide ? "Minimize2" : "Maximize2"}
-            hugeicons={isWide ? "ArrowShrink01Icon" : "ArrowExpand01Icon"}
-            remixicon={isWide ? "RiFullscreenExitLine" : "RiFullscreenLine"}
-            className="size-3.5"
-          />
-          <span className="hidden sm:inline">
-            {isWide ? t("collapseCompact") : t("expandWide")}
-          </span>
-        </Button>
       </div>
 
-      {/* Responsive Body: 2-column Wide Workbench vs Compact Tabbed Layout */}
-      {isWide ? (
-        <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+      {/* Main Workbench with Lightweight Expanding Skeleton & Ease-In-Out Reveal */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {isWindowResizing && (
+          <div
+            aria-hidden="true"
+            style={{ contain: "strict" }}
+            className="animate-in fade-in duration-150 ease-in-out absolute inset-0 z-20 grid grid-cols-12 gap-3 bg-background"
+          >
+            <div
+              className={cn(
+                "col-span-7 flex flex-col gap-2.5 border border-border/70 bg-card p-3",
+                SHADCN_PANEL_RADIUS
+              )}
+            >
+              <div className="h-14 shrink-0 rounded-md bg-muted/55" />
+              <div className="grid shrink-0 grid-cols-2 gap-2">
+                <div className="h-14 rounded-md bg-muted/45" />
+                <div className="h-14 rounded-md bg-muted/45" />
+              </div>
+              <div className="flex flex-1 flex-col gap-2 overflow-hidden">
+                <div className="h-11 rounded-md bg-muted/40" />
+                <div className="h-11 rounded-md bg-muted/35" />
+                <div className="h-11 rounded-md bg-muted/35" />
+                <div className="h-11 rounded-md bg-muted/30" />
+              </div>
+            </div>
+            <div className="col-span-5 flex flex-col gap-2.5">
+              <div
+                className={cn(
+                  "flex flex-1 flex-col items-center justify-center gap-2 border border-border/70 bg-card p-3",
+                  SHADCN_PANEL_RADIUS
+                )}
+              >
+                <div className="h-2.5 w-32 rounded-full bg-muted/60" />
+                <span className="text-xs text-muted-foreground">{t("expandingWorkbench")}</span>
+              </div>
+              <div
+                className={cn(
+                  "h-14 shrink-0 border border-border/70 bg-card p-2",
+                  SHADCN_PANEL_RADIUS
+                )}
+              >
+                <div className="h-full w-full rounded-md bg-muted/55" />
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div
+          style={isWindowResizing ? { contentVisibility: "hidden", contain: "strict" } : undefined}
+          className={cn(
+            "flex min-h-0 flex-1 flex-col",
+            isWindowResizing && "pointer-events-none select-none",
+            justRevealed && "animate-in fade-in duration-200 ease-in-out"
+          )}
+        >
+          {isWide ? (
+            <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
           {/* Left Column: Pre-flight & Configuration */}
           <ScrollArea className="col-span-7 min-h-0 [&_[data-slot=scroll-area-viewport]>div]:!block">
             <div className="space-y-3 p-0.5 pr-2 pb-1">
@@ -658,10 +901,17 @@ export function QuickExportWorkbench() {
               <ExportConfigPanel
                 config={config}
                 context={context}
+                customProfiles={customProfiles}
                 disabled={isInteractionLocked}
                 fabBusy={fabBusy}
                 onPatchConfig={patchConfig}
                 onApplyPreset={applyPreset}
+                onApplyCustomProfile={handleApplyCustomProfile}
+                onSaveCustomProfile={handleSaveCustomProfile}
+                onUpdateActiveProfile={handleUpdateActiveProfile}
+                onDeleteCustomProfile={handleDeleteCustomProfile}
+                onExportCustomProfile={(p) => void handleExportCustomProfile(p)}
+                onImportCustomProfileJson={handleImportCustomProfileJson}
                 onToggleStep={toggleStep}
                 onPickOutputDir={() => void handlePickOutputDir()}
                 onPlaceFabDrawing={() => void handlePlaceFabDrawing()}
@@ -743,10 +993,17 @@ export function QuickExportWorkbench() {
                   <ExportConfigPanel
                     config={config}
                     context={context}
+                    customProfiles={customProfiles}
                     disabled={isInteractionLocked}
                     fabBusy={fabBusy}
                     onPatchConfig={patchConfig}
                     onApplyPreset={applyPreset}
+                    onApplyCustomProfile={handleApplyCustomProfile}
+                    onSaveCustomProfile={handleSaveCustomProfile}
+                    onUpdateActiveProfile={handleUpdateActiveProfile}
+                    onDeleteCustomProfile={handleDeleteCustomProfile}
+                    onExportCustomProfile={(p) => void handleExportCustomProfile(p)}
+                    onImportCustomProfileJson={handleImportCustomProfileJson}
                     onToggleStep={toggleStep}
                     onPickOutputDir={() => void handlePickOutputDir()}
                     onPlaceFabDrawing={() => void handlePlaceFabDrawing()}
@@ -799,7 +1056,9 @@ export function QuickExportWorkbench() {
             </Button>
           </div>
         </div>
-      )}
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -411,6 +411,7 @@ dependencies = [
  "cfb",
  "clipboard-win",
  "encoding_rs",
+ "flate2",
  "hex",
  "hmac",
  "iana-time-zone",

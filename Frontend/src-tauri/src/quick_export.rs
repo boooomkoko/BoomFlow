@@ -3,7 +3,7 @@
 //! fabrication README generation, ZIP packaging, and post-export verification.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -19,6 +19,7 @@ use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 use crate::{
     bridge,
     error::{CommandError, CommandResult},
+    pdf_mirror,
     util::{parse_skill_json_ok, run_blocking_command},
 };
 
@@ -262,6 +263,8 @@ pub struct QuickExportContext {
     #[serde(default)]
     pub existing_films: Vec<QuickExportExistingFilm>,
     #[serde(default)]
+    pub available_layers: Vec<String>,
+    #[serde(default)]
     pub subclasses: QuickExportSubclasses,
     #[serde(default)]
     pub drill_stats: QuickExportDrillStats,
@@ -430,6 +433,258 @@ pub struct QuickExportFabDrawingResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct QuickExportGerberFormatOptions {
+    #[serde(default = "default_gerber_custom_units")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"MILLIMETERS\" | \"INCHES\""))]
+    pub custom_units: String,
+    #[serde(default = "default_int_places")]
+    pub custom_int_places: i32,
+    #[serde(default = "default_dec_places")]
+    pub custom_dec_places: i32,
+    #[serde(default = "default_zero_suppression")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"leading\" | \"trailing\" | \"none\""))]
+    pub zero_suppression: String,
+    #[serde(default = "default_true")]
+    pub suppress_equal: bool,
+    #[serde(default = "default_true")]
+    pub drill_follow_gerber_format: bool,
+    #[serde(default = "default_gerber_custom_units")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"MILLIMETERS\" | \"INCHES\""))]
+    pub drill_units: String,
+    #[serde(default = "default_int_places")]
+    pub drill_int_places: i32,
+    #[serde(default = "default_dec_places")]
+    pub drill_dec_places: i32,
+    #[serde(default = "default_drill_zero_suppression")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"none\" | \"leading\" | \"trailing\""))]
+    pub drill_zero_suppression: String,
+}
+
+impl Default for QuickExportGerberFormatOptions {
+    fn default() -> Self {
+        Self {
+            custom_units: default_gerber_custom_units(),
+            custom_int_places: default_int_places(),
+            custom_dec_places: default_dec_places(),
+            zero_suppression: default_zero_suppression(),
+            suppress_equal: true,
+            drill_follow_gerber_format: true,
+            drill_units: default_gerber_custom_units(),
+            drill_int_places: default_int_places(),
+            drill_dec_places: default_dec_places(),
+            drill_zero_suppression: default_drill_zero_suppression(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct QuickExportNamingOptions {
+    #[serde(default)]
+    pub board_prefix_override: String,
+    #[serde(default)]
+    pub append_revision_to_files: bool,
+    #[serde(default)]
+    pub gerber_zip_template: String,
+    #[serde(default = "default_top_copper_tpl")]
+    pub top_copper: String,
+    #[serde(default = "default_inner_signal_tpl")]
+    pub inner_signal: String,
+    #[serde(default = "default_inner_plane_tpl")]
+    pub inner_plane: String,
+    #[serde(default = "default_bottom_copper_tpl")]
+    pub bottom_copper: String,
+    #[serde(default = "default_outline_tpl")]
+    pub outline: String,
+    #[serde(default = "default_drill_drawing_tpl")]
+    pub drill_drawing: String,
+    #[serde(default = "default_silk_top_tpl")]
+    pub silk_top: String,
+    #[serde(default = "default_silk_bottom_tpl")]
+    pub silk_bottom: String,
+    #[serde(default = "default_soldermask_top_tpl")]
+    pub soldermask_top: String,
+    #[serde(default = "default_soldermask_bottom_tpl")]
+    pub soldermask_bottom: String,
+    #[serde(default = "default_pastemask_top_tpl")]
+    pub pastemask_top: String,
+    #[serde(default = "default_pastemask_bottom_tpl")]
+    pub pastemask_bottom: String,
+    #[serde(default = "default_nc_drill_tpl")]
+    pub nc_drill: String,
+    #[serde(default = "default_nc_route_tpl")]
+    pub nc_route: String,
+    #[serde(default = "default_other_film_tpl")]
+    pub other_film: String,
+}
+
+impl Default for QuickExportNamingOptions {
+    fn default() -> Self {
+        Self {
+            board_prefix_override: String::new(),
+            append_revision_to_files: false,
+            gerber_zip_template: String::new(),
+            top_copper: default_top_copper_tpl(),
+            inner_signal: default_inner_signal_tpl(),
+            inner_plane: default_inner_plane_tpl(),
+            bottom_copper: default_bottom_copper_tpl(),
+            outline: default_outline_tpl(),
+            drill_drawing: default_drill_drawing_tpl(),
+            silk_top: default_silk_top_tpl(),
+            silk_bottom: default_silk_bottom_tpl(),
+            soldermask_top: default_soldermask_top_tpl(),
+            soldermask_bottom: default_soldermask_bottom_tpl(),
+            pastemask_top: default_pastemask_top_tpl(),
+            pastemask_bottom: default_pastemask_bottom_tpl(),
+            nc_drill: default_nc_drill_tpl(),
+            nc_route: default_nc_route_tpl(),
+            other_film: default_other_film_tpl(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct QuickExportPdfSheet {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub mirror: bool,
+    #[serde(default = "default_pdf_sheet_source")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"layers\" | \"film\""))]
+    pub source: String,
+    #[serde(default)]
+    pub film_name: String,
+    #[serde(default)]
+    pub layers: Vec<String>,
+}
+
+impl Default for QuickExportPdfSheet {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            mirror: false,
+            source: default_pdf_sheet_source(),
+            film_name: String::new(),
+            layers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct QuickExportPdfOptions {
+    #[serde(default)]
+    pub mirror_bottom: bool,
+    #[serde(default)]
+    pub black_and_white: bool,
+    #[serde(default = "default_true")]
+    pub filled_pads: bool,
+    #[serde(default = "default_true")]
+    pub filled_shapes: bool,
+    #[serde(default = "default_true")]
+    pub include_outlines: bool,
+    #[serde(default)]
+    pub hide_header_footer: bool,
+    #[serde(default)]
+    pub merge_into_single_pdf: bool,
+    #[serde(default = "default_pdf_orientation")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"auto\" | \"landscape\" | \"portrait\""))]
+    pub orientation: String,
+    #[serde(default)]
+    pub use_custom_sheets: bool,
+    #[serde(default)]
+    pub sheets: Vec<QuickExportPdfSheet>,
+}
+
+impl Default for QuickExportPdfOptions {
+    fn default() -> Self {
+        Self {
+            mirror_bottom: false,
+            black_and_white: false,
+            filled_pads: true,
+            filled_shapes: true,
+            include_outlines: true,
+            hide_header_footer: false,
+            merge_into_single_pdf: false,
+            orientation: default_pdf_orientation(),
+            use_custom_sheets: false,
+            sheets: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct QuickExportDxfOptions {
+    #[serde(default = "default_dxf_mode")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"both\" | \"top\" | \"bottom\" | \"merged\""))]
+    pub mode: String,
+    #[serde(default = "default_dxf_units")]
+    #[cfg_attr(
+        feature = "ts-export",
+        ts(type = "\"MM\" | \"MILS\" | \"INCHES\" | \"CM\" | \"MICRONS\"")
+    )]
+    pub units: String,
+    #[serde(default = "default_dxf_revision")]
+    #[cfg_attr(feature = "ts-export", ts(type = "\"14\" | \"12\""))]
+    pub revision: String,
+    #[serde(default = "default_true")]
+    pub include_drill_holes: bool,
+    #[serde(default = "default_true")]
+    pub fill_shapes: bool,
+    #[serde(default)]
+    pub fill_pads: bool,
+    #[serde(default)]
+    pub use_custom_layers: bool,
+    #[serde(default)]
+    pub common_layers: Vec<String>,
+    #[serde(default)]
+    pub top_layers: Vec<String>,
+    #[serde(default)]
+    pub bottom_layers: Vec<String>,
+}
+
+impl Default for QuickExportDxfOptions {
+    fn default() -> Self {
+        Self {
+            mode: default_dxf_mode(),
+            units: default_dxf_units(),
+            revision: default_dxf_revision(),
+            include_drill_holes: true,
+            fill_shapes: true,
+            fill_pads: false,
+            use_custom_layers: false,
+            common_layers: Vec::new(),
+            top_layers: Vec::new(),
+            bottom_layers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct QuickExportFilmLayerOverride {
+    #[serde(default)]
+    pub film_name: String,
+    #[serde(default)]
+    pub layers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct QuickExportRunPayload {
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -461,9 +716,11 @@ pub struct QuickExportRunPayload {
     #[serde(default = "default_gerber_format")]
     #[cfg_attr(
         feature = "ts-export",
-        ts(type = "\"auto\" | \"mm_4_4\" | \"inch_2_5\" | \"legacy_5_5\"")
+        ts(type = "\"auto\" | \"mm_4_4\" | \"mm_3_5\" | \"mm_4_5\" | \"inch_2_5\" | \"inch_2_4\" | \"legacy_5_5\" | \"custom\"")
     )]
     pub gerber_format: String,
+    #[serde(default)]
+    pub gerber_format_options: QuickExportGerberFormatOptions,
     #[serde(default = "default_true")]
     pub include_ref_des_in_silk: bool,
     #[serde(default = "default_true")]
@@ -481,21 +738,32 @@ pub struct QuickExportRunPayload {
     pub separate_pth_npth: bool,
     #[serde(default)]
     pub disabled_films: Vec<String>,
+    #[serde(default)]
+    pub film_layer_overrides: Vec<QuickExportFilmLayerOverride>,
     #[serde(default = "default_pdf_mode")]
     #[cfg_attr(feature = "ts-export", ts(type = "\"both\" | \"top\" | \"bottom\" | \"all_films\""))]
     pub pdf_mode: String,
+    #[serde(default)]
+    pub pdf_options: QuickExportPdfOptions,
     #[serde(default = "default_true")]
     pub dxf_include_cutout: bool,
     #[serde(default)]
     pub dxf_include_place_bound: bool,
+    #[serde(default)]
+    pub dxf_options: QuickExportDxfOptions,
     #[serde(default = "default_true")]
     pub smt_exclude_dnp: bool,
     #[serde(default = "default_smt_unit")]
     #[cfg_attr(feature = "ts-export", ts(type = "\"mm\" | \"mil\""))]
     pub smt_unit: String,
     #[serde(default = "default_fab_preset")]
-    #[cfg_attr(feature = "ts-export", ts(type = "\"jlcpcb\" | \"hqpcb\" | \"protel\" | \"allegro_raw\""))]
+    #[cfg_attr(
+        feature = "ts-export",
+        ts(type = "\"jlcpcb\" | \"hqpcb\" | \"protel\" | \"altium_gp\" | \"gerber_gbr\" | \"kicad_gbr\" | \"allegro_raw\" | \"allegro_clean\" | \"custom\"")
+    )]
     pub fab_preset: String,
+    #[serde(default)]
+    pub naming_options: QuickExportNamingOptions,
     #[serde(default)]
     pub keep_raw_art_files: bool,
     #[serde(default = "default_true")]
@@ -729,6 +997,81 @@ fn default_sm_color() -> String {
 }
 fn default_silk_color() -> String {
     "white".to_string()
+}
+fn default_gerber_custom_units() -> String {
+    "MILLIMETERS".to_string()
+}
+fn default_int_places() -> i32 {
+    4
+}
+fn default_dec_places() -> i32 {
+    4
+}
+fn default_zero_suppression() -> String {
+    "leading".to_string()
+}
+fn default_drill_zero_suppression() -> String {
+    "none".to_string()
+}
+fn default_pdf_sheet_source() -> String {
+    "layers".to_string()
+}
+fn default_pdf_orientation() -> String {
+    "auto".to_string()
+}
+fn default_dxf_mode() -> String {
+    "both".to_string()
+}
+fn default_dxf_units() -> String {
+    "MM".to_string()
+}
+fn default_dxf_revision() -> String {
+    "14".to_string()
+}
+fn default_top_copper_tpl() -> String {
+    "{board}.GTL".to_string()
+}
+fn default_inner_signal_tpl() -> String {
+    "{board}.G{index}L".to_string()
+}
+fn default_inner_plane_tpl() -> String {
+    "{board}.G{index}L".to_string()
+}
+fn default_bottom_copper_tpl() -> String {
+    "{board}.GBL".to_string()
+}
+fn default_outline_tpl() -> String {
+    "{board}.GKO".to_string()
+}
+fn default_drill_drawing_tpl() -> String {
+    "{board}.GDD".to_string()
+}
+fn default_silk_top_tpl() -> String {
+    "{board}.GTO".to_string()
+}
+fn default_silk_bottom_tpl() -> String {
+    "{board}.GBO".to_string()
+}
+fn default_soldermask_top_tpl() -> String {
+    "{board}.GTS".to_string()
+}
+fn default_soldermask_bottom_tpl() -> String {
+    "{board}.GBS".to_string()
+}
+fn default_pastemask_top_tpl() -> String {
+    "{board}.GTP".to_string()
+}
+fn default_pastemask_bottom_tpl() -> String {
+    "{board}.GBP".to_string()
+}
+fn default_nc_drill_tpl() -> String {
+    "{drill}.DRL".to_string()
+}
+fn default_nc_route_tpl() -> String {
+    "{drill}.ROU".to_string()
+}
+fn default_other_film_tpl() -> String {
+    "{orig}".to_string()
 }
 
 // =============================================================================
@@ -1253,8 +1596,20 @@ fn run_pipeline(
     // the user's original pcbenv/env on exit or error.
     let mut env_guard = PcbEnvAdsSdartGuard::new(&context.pcb_env_path);
 
-    let (gerber_units, int_places, dec_places) =
-        resolve_gerber_format(&payload.gerber_format, &context.design_units);
+    let (gerber_units, int_places, dec_places) = resolve_gerber_format_with_options(
+        &payload.gerber_format,
+        &context.design_units,
+        &payload.gerber_format_options,
+    );
+    let (drill_units, drill_int_places, drill_dec_places) = resolve_drill_format(
+        gerber_units,
+        int_places,
+        dec_places,
+        &payload.gerber_format_options,
+    );
+    let zero_suppression = normalize_zero_suppression(&payload.gerber_format_options.zero_suppression, "leading");
+    let suppress_equal = payload.gerber_format_options.suppress_equal;
+    let drill_zero_suppression = normalize_zero_suppression(&payload.gerber_format_options.drill_zero_suppression, "none");
 
     let mut overall_ok = true;
     let mut backup_path: Option<String> = None;
@@ -1262,6 +1617,7 @@ fn run_pipeline(
     let mut full_archive_zip_path: Option<String> = None;
     let mut readme_path: Option<String> = None;
     let mut fab_drawing_pdf_path: Option<String> = None;
+    let mut renamed_roles_map: HashMap<String, (String, CanonicalCamRole)> = HashMap::new();
 
     // 1. Optional Backup .brd before any modification
     if payload.backup_before_export {
@@ -1337,8 +1693,8 @@ fn run_pipeline(
                 app,
                 "boomflow_QTE_Step_AddDrill",
                 vec![
-                    json!(int_places),
-                    json!(dec_places),
+                    json!(drill_int_places),
+                    json!(drill_dec_places),
                     json!(payload.separate_pth_npth),
                     Value::String(scr_str),
                     Value::String(sent_str),
@@ -1411,7 +1767,12 @@ fn run_pipeline(
     // 4. Configure Gerber Films & RS-274X art_param.txt
     if steps.set_gerber {
         let st = tracker.start_step("setGerber", "Configuring RS-274X artwork films...");
-        match call_skill_json(
+        let film_ovr_path = write_film_overrides_spec(&payload.film_layer_overrides, outline_class);
+        let film_ovr_arg = film_ovr_path
+            .as_deref()
+            .map(to_forward_slash)
+            .unwrap_or_default();
+        let set_res = call_skill_json(
             app,
             "boomflow_QTE_Step_SetGerber",
             vec![
@@ -1427,9 +1788,16 @@ fn run_pipeline(
                 Value::String(gerber_units.to_string()),
                 json!(int_places),
                 json!(dec_places),
+                Value::String(zero_suppression.to_string()),
+                json!(suppress_equal),
+                Value::String(film_ovr_arg),
             ],
             60_000,
-        ) {
+        );
+        if let Some(p) = &film_ovr_path {
+            let _ = fs::remove_file(p);
+        }
+        match set_res {
             Ok(val) => {
                 let film_cnt = val
                     .get("films")
@@ -1471,6 +1839,12 @@ fn run_pipeline(
                 json!(dec_places),
                 json!(payload.separate_pth_npth),
                 Value::String(disabled_csv),
+                Value::String(zero_suppression.to_string()),
+                json!(suppress_equal),
+                Value::String(drill_units.to_string()),
+                json!(drill_int_places),
+                json!(drill_dec_places),
+                Value::String(drill_zero_suppression.to_string()),
             ],
             300_000,
         ) {
@@ -1555,6 +1929,8 @@ fn run_pipeline(
                 Value::String(gerber_units.to_string()),
                 json!(int_places),
                 json!(dec_places),
+                Value::String(zero_suppression.to_string()),
+                json!(suppress_equal),
             ],
             120_000,
         ) {
@@ -1588,6 +1964,8 @@ fn run_pipeline(
                 Value::String(gerber_units.to_string()),
                 json!(int_places),
                 json!(dec_places),
+                Value::String(zero_suppression.to_string()),
+                json!(suppress_equal),
             ],
             180_000,
         ) {
@@ -1649,36 +2027,151 @@ fn run_pipeline(
         }
     }
 
-    // 9. Dual-Side Assembly PDFs (ADT + ADB)
+    // 9. Assembly / Custom-Layer PDFs (with optional Bottom-Layer Horizontal Mirroring)
     if steps.pdf {
-        let st = tracker.start_step("pdf", "Exporting assembly PDFs...");
+        let st = tracker.start_step("pdf", "Exporting assembly & custom PDFs...");
         let _ = fs::create_dir_all(&pdf_dir);
-        match call_skill_json(
+        let pdf_spec_path = write_pdf_jobs_spec(
+            &pcbname,
+            &payload.pdf_mode,
+            &payload.pdf_options,
+            &payload.assembly_source,
+            outline_class,
+            &context,
+            steps.set_gerber,
+        );
+        let pdf_cfg_path = write_pdf_config_file(&payload.pdf_options);
+        let pdf_flags = build_pdf_cli_flags(&payload.pdf_options);
+        let pdf_res = call_skill_json(
             app,
             "boomflow_QTE_Step_ExportPdf",
             vec![
                 Value::String(to_forward_slash(&pdf_dir)),
                 Value::String(pcbname.clone()),
                 Value::String(payload.pdf_mode.clone()),
+                Value::String(
+                    pdf_spec_path
+                        .as_deref()
+                        .map(to_forward_slash)
+                        .unwrap_or_default(),
+                ),
+                Value::String(pdf_flags),
+                json!(payload.pdf_options.merge_into_single_pdf),
+                Value::String(
+                    pdf_cfg_path
+                        .as_deref()
+                        .map(to_forward_slash)
+                        .unwrap_or_default(),
+                ),
             ],
             180_000,
-        ) {
+        );
+        if let Some(p) = &pdf_spec_path {
+            let _ = fs::remove_file(p);
+        }
+        if let Some(p) = &pdf_cfg_path {
+            let _ = fs::remove_file(p);
+        }
+        match pdf_res {
             Ok(val) => {
                 let log_dir = val.get("logDir").and_then(Value::as_str).unwrap_or("");
                 let log_diags = parse_allegro_log_file(log_dir, "pdf_out.log");
-                let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
+                let mut warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
                 tracker.extend_diags("pdf", log_diags);
+
+                // Post-process horizontal mirroring on designated Bottom/custom PDF pages
+                let merged = val.get("merged").and_then(Value::as_bool).unwrap_or(false);
+                let mut mirrored_total = 0usize;
+                if merged {
+                    let mirror_pages: Vec<usize> = val
+                        .get("mirrorPages")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_u64().map(|n| n as usize))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let first_file = val
+                        .get("files")
+                        .and_then(Value::as_array)
+                        .and_then(|arr| arr.first())
+                        .and_then(Value::as_str);
+                    if !mirror_pages.is_empty() {
+                        if let Some(file_str) = first_file {
+                            match pdf_mirror::mirror_pdf_file_pages(
+                                Path::new(file_str),
+                                &mirror_pages,
+                            ) {
+                                Ok(n) => mirrored_total += n,
+                                Err(e) => {
+                                    warns += 1;
+                                    tracker.push_diag(
+                                        "pdf",
+                                        "warning",
+                                        "pdf-mirror",
+                                        format!("Failed to mirror bottom PDF page(s): {e}"),
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let mirror_files: Vec<String> = val
+                        .get("mirrorFiles")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for mf in mirror_files {
+                        match pdf_mirror::mirror_pdf_file_pages(Path::new(&mf), &[0]) {
+                            Ok(n) => mirrored_total += n,
+                            Err(e) => {
+                                warns += 1;
+                                tracker.push_diag(
+                                    "pdf",
+                                    "warning",
+                                    "pdf-mirror",
+                                    format!("Failed to mirror PDF '{mf}': {e}"),
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                }
+
+                if let Some(skipped) = val.get("skippedSheets").and_then(Value::as_array) {
+                    if !skipped.is_empty() {
+                        let names: Vec<&str> = skipped.iter().filter_map(Value::as_str).collect();
+                        if !names.is_empty() {
+                            warns += 1;
+                            tracker.push_diag(
+                                "pdf",
+                                "warning",
+                                "pdf",
+                                format!(
+                                    "Skipped PDF sheet(s) with no matching layers/films on board: {}",
+                                    names.join(", ")
+                                ),
+                                None,
+                            );
+                        }
+                    }
+                }
+
                 let cnt = val.get("exportedCount").and_then(Value::as_u64).unwrap_or(0);
                 let status = step_status_from_counts(warns, errs);
-                tracker.finish_step(
-                    "pdf",
-                    st,
-                    status,
-                    format!("{cnt} PDF file(s) exported"),
-                    warns,
-                    errs,
-                );
+                let summary = if mirrored_total > 0 {
+                    format!("{cnt} PDF file(s) exported ({mirrored_total} mirrored)")
+                } else {
+                    format!("{cnt} PDF file(s) exported")
+                };
+                tracker.finish_step("pdf", st, status, summary, warns, errs);
             }
             Err(err) => {
                 tracker.push_diag("pdf", "warning", "pdf", err.message.clone(), None);
@@ -1744,11 +2237,18 @@ fn run_pipeline(
         }
     }
 
-    // 10. Mechanical DXF (Top & Bottom + Tracked Holes + Cutout + Optional PlaceBound)
+    // 10. Mechanical DXF (Custom layers, modes: both/top/bottom/merged, units, R14/R12, holes)
     if steps.dxf {
-        let st = tracker.start_step("dxf", "Exporting Top & Bottom DXF...");
+        let st = tracker.start_step("dxf", "Exporting Mechanical DXF...");
         let _ = fs::create_dir_all(&dxf_dir);
-        match call_skill_json(
+        let dxf_spec_path = write_dxf_jobs_spec(
+            &pcbname,
+            outline_class,
+            payload.dxf_include_cutout,
+            payload.dxf_include_place_bound,
+            &payload.dxf_options,
+        );
+        let dxf_res = call_skill_json(
             app,
             "boomflow_QTE_Step_ExportDxf",
             vec![
@@ -1757,9 +2257,24 @@ fn run_pipeline(
                 Value::String(outline_class.to_string()),
                 json!(payload.dxf_include_cutout),
                 json!(payload.dxf_include_place_bound),
+                Value::String(
+                    dxf_spec_path
+                        .as_deref()
+                        .map(to_forward_slash)
+                        .unwrap_or_default(),
+                ),
+                Value::String(payload.dxf_options.units.clone()),
+                Value::String(payload.dxf_options.revision.clone()),
+                json!(payload.dxf_options.include_drill_holes),
+                json!(payload.dxf_options.fill_shapes),
+                json!(payload.dxf_options.fill_pads),
             ],
             240_000,
-        ) {
+        );
+        if let Some(p) = &dxf_spec_path {
+            let _ = fs::remove_file(p);
+        }
+        match dxf_res {
             Ok(val) => {
                 let log_dir = val.get("logDir").and_then(Value::as_str).unwrap_or("");
                 let log_diags = parse_allegro_log_file(log_dir, "a2dxf.log");
@@ -1767,15 +2282,18 @@ fn run_pipeline(
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
                 tracker.extend_diags("dxf", log_diags);
                 let holes = val.get("holeShapesDrawn").and_then(Value::as_u64).unwrap_or(0);
+                let file_cnt = val
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .map(|a| a.len())
+                    .unwrap_or(0);
                 let status = step_status_from_counts(warns, errs);
-                tracker.finish_step(
-                    "dxf",
-                    st,
-                    status,
-                    format!("TOP & BOTTOM DXF ({holes} hole outlines)"),
-                    warns,
-                    errs,
-                );
+                let summary = if payload.dxf_options.include_drill_holes {
+                    format!("{file_cnt} DXF file(s) ({holes} hole outlines)")
+                } else {
+                    format!("{file_cnt} DXF file(s)")
+                };
+                tracker.finish_step("dxf", st, status, summary, warns, errs);
             }
             Err(err) => {
                 tracker.push_diag("dxf", "warning", "dxf", err.message.clone(), None);
@@ -1820,14 +2338,19 @@ fn run_pipeline(
         let mut mapped_table: Vec<(String, String)> = Vec::new();
 
         if steps.gerber && cam_dir.is_dir() {
-            match apply_fab_gerber_renaming(
+            match apply_fab_gerber_renaming_with_options(
                 &cam_dir,
                 &pcbname,
+                &rev_clean,
                 &payload.fab_preset,
+                &payload.naming_options,
                 &context.copper_layers,
                 payload.keep_raw_art_files,
             ) {
-                Ok(mappings) => mapped_table = mappings,
+                Ok((mappings, roles_map)) => {
+                    mapped_table = mappings;
+                    renamed_roles_map = roles_map;
+                }
                 Err(e) => {
                     post_warns += 1;
                     tracker.push_diag("postProcess", "warning", "postProcess", format!("Gerber rename warning: {e}"), None);
@@ -1874,9 +2397,11 @@ fn run_pipeline(
         };
 
         if payload.create_gerber_zip && steps.gerber && cam_dir.is_dir() {
-            let zip_name = format!(
-                "{pcbname}{rev_part}_Gerber_{}.zip",
-                payload.fab_preset.to_uppercase()
+            let zip_name = resolve_gerber_zip_name(
+                &pcbname,
+                &rev_clean,
+                &payload.fab_preset,
+                &payload.naming_options,
             );
             let target_zip = output_root.join(&zip_name);
             match create_gerber_zip_from_cam(&cam_dir, &target_zip) {
@@ -1966,12 +2491,13 @@ fn run_pipeline(
     .flatten()
     .map(PathBuf::from)
     .collect();
-    let (files, verify_diags) = verify_outputs_scoped(
+    let (files, verify_diags) = verify_outputs_scoped_with_roles(
         &output_root,
         &scoped_dirs,
         &scoped_root_files,
         &context,
         steps,
+        &renamed_roles_map,
     );
     let verify_warns = verify_diags.iter().filter(|d| d.severity == "warning").count();
     let verify_errs = verify_diags.iter().filter(|d| d.severity == "error").count();
@@ -2195,7 +2721,20 @@ fn is_imperial_design_units(design_units: &str) -> bool {
     low == "mil" || low == "mils" || low.contains("inch") || low == "in"
 }
 
+#[allow(dead_code)]
 pub fn resolve_gerber_format(format_id: &str, design_units: &str) -> (&'static str, i32, i32) {
+    resolve_gerber_format_with_options(
+        format_id,
+        design_units,
+        &QuickExportGerberFormatOptions::default(),
+    )
+}
+
+pub fn resolve_gerber_format_with_options(
+    format_id: &str,
+    design_units: &str,
+    opts: &QuickExportGerberFormatOptions,
+) -> (&'static str, i32, i32) {
     let is_imperial = is_imperial_design_units(design_units);
     match format_id {
         "auto" => {
@@ -2206,13 +2745,28 @@ pub fn resolve_gerber_format(format_id: &str, design_units: &str) -> (&'static s
             }
         }
         "inch_2_5" => ("INCHES", 2, 5),
+        "inch_2_4" => ("INCHES", 2, 4),
         "mm_4_4" => ("MILLIMETERS", 4, 4),
+        "mm_3_5" => ("MILLIMETERS", 3, 5),
+        "mm_4_5" => ("MILLIMETERS", 4, 5),
         "legacy_5_5" => {
             if is_imperial {
                 ("INCHES", 5, 5)
             } else {
                 ("MILLIMETERS", 5, 5)
             }
+        }
+        "custom" => {
+            let units = if opts.custom_units.eq_ignore_ascii_case("INCHES") {
+                "INCHES"
+            } else {
+                "MILLIMETERS"
+            };
+            (
+                units,
+                opts.custom_int_places.clamp(2, 5),
+                opts.custom_dec_places.clamp(2, 5),
+            )
         }
         _ => {
             if is_imperial {
@@ -2224,14 +2778,630 @@ pub fn resolve_gerber_format(format_id: &str, design_units: &str) -> (&'static s
     }
 }
 
+pub fn resolve_drill_format(
+    gerber_units: &'static str,
+    gerber_int: i32,
+    gerber_dec: i32,
+    opts: &QuickExportGerberFormatOptions,
+) -> (&'static str, i32, i32) {
+    if opts.drill_follow_gerber_format {
+        return (gerber_units, gerber_int, gerber_dec);
+    }
+    let units = if opts.drill_units.eq_ignore_ascii_case("INCHES") {
+        "INCHES"
+    } else {
+        "MILLIMETERS"
+    };
+    (
+        units,
+        opts.drill_int_places.clamp(2, 5),
+        opts.drill_dec_places.clamp(2, 5),
+    )
+}
+
+fn normalize_zero_suppression<'a>(raw: &str, fallback: &'a str) -> &'a str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "leading" => "leading",
+        "trailing" => "trailing",
+        "none" => "none",
+        _ => fallback,
+    }
+}
+
+fn expand_outline_placeholder(layer: &str, outline_class: &str) -> String {
+    let trimmed = layer.trim();
+    if trimmed.eq_ignore_ascii_case("{OUTLINE}") {
+        format!("BOARD GEOMETRY/{outline_class}")
+    } else {
+        trimmed
+            .replace("{OUTLINE}", outline_class)
+            .replace("{outline}", outline_class)
+    }
+}
+
+fn write_temp_spec_file(prefix: &str, content: &str) -> Option<PathBuf> {
+    if content.trim().is_empty() {
+        return None;
+    }
+    let tmp_dir = crate::util::ascii_temp_dir().join("boomflow_qte");
+    let _ = fs::create_dir_all(&tmp_dir);
+    let uid = uuid::Uuid::new_v4().simple();
+    let path = tmp_dir.join(format!("{prefix}_{uid}.txt"));
+    fs::write(&path, content.as_bytes()).ok()?;
+    Some(path)
+}
+
+fn write_film_overrides_spec(
+    overrides: &[QuickExportFilmLayerOverride],
+    outline_class: &str,
+) -> Option<PathBuf> {
+    let mut lines = Vec::new();
+    for ovr in overrides {
+        let fname = ovr.film_name.trim();
+        if fname.is_empty() || ovr.layers.is_empty() {
+            continue;
+        }
+        let resolved: Vec<String> = ovr
+            .layers
+            .iter()
+            .map(|l| expand_outline_placeholder(l, outline_class))
+            .filter(|l| !l.is_empty())
+            .collect();
+        if !resolved.is_empty() {
+            lines.push(format!("{fname}\t{}", resolved.join("|")));
+        }
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        write_temp_spec_file("film_ovr", &lines.join("\n"))
+    }
+}
+
+fn build_pdf_cli_flags(opts: &QuickExportPdfOptions) -> String {
+    let mut flags = Vec::new();
+    if opts.include_outlines {
+        flags.push("-r");
+    }
+    if opts.filled_pads {
+        flags.push("-p");
+    }
+    if !opts.filled_shapes {
+        flags.push("-U");
+    }
+    if opts.black_and_white {
+        flags.push("-B");
+    }
+    if opts.hide_header_footer {
+        flags.push("-a");
+    }
+    flags.join(" ")
+}
+
+fn write_pdf_config_file(opts: &QuickExportPdfOptions) -> Option<PathBuf> {
+    let orient = opts.orientation.trim().to_ascii_lowercase();
+    if orient != "landscape" && orient != "portrait" {
+        return None;
+    }
+    let body = format!("page_setup/orientation={orient}\npage_setup/scale_factor=fit_page\n");
+    write_temp_spec_file("pdf_cfg", &body)
+}
+
+fn default_assembly_side_layers(
+    side: &str,
+    assembly_source: &str,
+    outline_class: &str,
+    context: &QuickExportContext,
+) -> Vec<String> {
+    let mut layers = vec![
+        format!("BOARD GEOMETRY/{outline_class}"),
+        "BOARD GEOMETRY/CUTOUT".to_string(),
+        format!("PIN/{side}"),
+    ];
+    let has_asm = if side == "TOP" {
+        context.subclasses.has_assembly_top
+    } else {
+        context.subclasses.has_assembly_bottom
+    };
+    let has_ref_asm = if side == "TOP" {
+        context.subclasses.has_ref_des_assembly_top
+    } else {
+        context.subclasses.has_ref_des_assembly_bottom
+    };
+    match assembly_source {
+        "silkscreen" => {
+            layers.push(format!("PACKAGE GEOMETRY/SILKSCREEN_{side}"));
+            layers.push(format!("REF DES/SILKSCREEN_{side}"));
+            layers.push(format!("BOARD GEOMETRY/SILKSCREEN_{side}"));
+        }
+        "both" => {
+            layers.push(format!("PACKAGE GEOMETRY/ASSEMBLY_{side}"));
+            layers.push(format!("REF DES/ASSEMBLY_{side}"));
+            layers.push(format!("BOARD GEOMETRY/ASSEMBLY_{side}"));
+            layers.push(format!("PACKAGE GEOMETRY/SILKSCREEN_{side}"));
+            layers.push(format!("REF DES/SILKSCREEN_{side}"));
+        }
+        _ => {
+            if has_asm {
+                layers.push(format!("PACKAGE GEOMETRY/ASSEMBLY_{side}"));
+                if has_ref_asm {
+                    layers.push(format!("REF DES/ASSEMBLY_{side}"));
+                } else {
+                    layers.push(format!("REF DES/SILKSCREEN_{side}"));
+                }
+                layers.push(format!("BOARD GEOMETRY/ASSEMBLY_{side}"));
+            } else {
+                layers.push(format!("PACKAGE GEOMETRY/SILKSCREEN_{side}"));
+                layers.push(format!("REF DES/SILKSCREEN_{side}"));
+                layers.push(format!("BOARD GEOMETRY/SILKSCREEN_{side}"));
+            }
+        }
+    }
+    layers
+}
+
+fn write_pdf_jobs_spec(
+    pcbname: &str,
+    pdf_mode: &str,
+    opts: &QuickExportPdfOptions,
+    assembly_source: &str,
+    outline_class: &str,
+    context: &QuickExportContext,
+    set_gerber_enabled: bool,
+) -> Option<PathBuf> {
+    let mut lines: Vec<String> = Vec::new();
+    let has_film = |suffix: &str| -> bool {
+        set_gerber_enabled
+            || context.existing_films.iter().any(|f| {
+                let u = f.name.to_ascii_uppercase();
+                u == suffix || u.ends_with(&format!("_{suffix}"))
+            })
+    };
+
+    if opts.use_custom_sheets && !opts.sheets.is_empty() {
+        for (idx, sheet) in opts.sheets.iter().enumerate() {
+            if !sheet.enabled {
+                continue;
+            }
+            let raw_name = sheet.name.trim();
+            let fallback_name = format!("SHEET_{}", idx + 1);
+            let suffix = sanitize_tag(if raw_name.is_empty() {
+                &fallback_name
+            } else {
+                raw_name
+            });
+            let stem = format!("{pcbname}_{suffix}");
+            let mir = if sheet.mirror { "1" } else { "0" };
+            if sheet.source.eq_ignore_ascii_case("film") {
+                let fname = sheet.film_name.trim();
+                if !fname.is_empty() {
+                    lines.push(format!("{stem}\tFILM\t{fname}\t{mir}"));
+                }
+            } else {
+                let layers: Vec<String> = sheet
+                    .layers
+                    .iter()
+                    .map(|l| expand_outline_placeholder(l, outline_class))
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                if !layers.is_empty() {
+                    lines.push(format!("{stem}\tLAYERS\t{}\t{mir}", layers.join("|")));
+                }
+            }
+        }
+    } else {
+        let mode = pdf_mode.trim().to_ascii_lowercase();
+        let mir_bot = if opts.mirror_bottom { "1" } else { "0" };
+        let include_top = mode != "bottom";
+        let include_bot = mode != "top";
+        let include_all = mode == "all_films";
+
+        if include_top {
+            if has_film("ADT") {
+                lines.push(format!("{pcbname}_ASM_TOP\tFILM\tADT\t0"));
+            } else {
+                let layers =
+                    default_assembly_side_layers("TOP", assembly_source, outline_class, context);
+                lines.push(format!(
+                    "{pcbname}_ASM_TOP\tLAYERS\t{}\t0",
+                    layers.join("|")
+                ));
+            }
+        }
+        if include_bot {
+            if has_film("ADB") {
+                lines.push(format!("{pcbname}_ASM_BOTTOM\tFILM\tADB\t{mir_bot}"));
+            } else {
+                let layers =
+                    default_assembly_side_layers("BOTTOM", assembly_source, outline_class, context);
+                lines.push(format!(
+                    "{pcbname}_ASM_BOTTOM\tLAYERS\t{}\t{mir_bot}",
+                    layers.join("|")
+                ));
+            }
+        }
+        if include_all {
+            if has_film("ALL") {
+                lines.push(format!("{pcbname}_ALL\tFILM\tALL\t0"));
+            } else {
+                let layers = vec![
+                    format!("BOARD GEOMETRY/{outline_class}"),
+                    "BOARD GEOMETRY/CUTOUT".to_string(),
+                    "BOARD GEOMETRY/SILKSCREEN_TOP".to_string(),
+                    "BOARD GEOMETRY/SILKSCREEN_BOTTOM".to_string(),
+                    "PACKAGE GEOMETRY/SILKSCREEN_TOP".to_string(),
+                    "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM".to_string(),
+                    "PIN/TOP".to_string(),
+                    "PIN/BOTTOM".to_string(),
+                ];
+                lines.push(format!("{pcbname}_ALL\tLAYERS\t{}\t0", layers.join("|")));
+            }
+        }
+    }
+
+    if lines.is_empty() {
+        None
+    } else {
+        write_temp_spec_file("pdf_jobs", &lines.join("\n"))
+    }
+}
+
+fn dedup_layers(layers: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for ly in layers {
+        let trimmed = ly.trim().to_string();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen.insert(trimmed.to_ascii_uppercase()) {
+            out.push(trimmed);
+        }
+    }
+    out
+}
+
+fn write_dxf_jobs_spec(
+    pcbname: &str,
+    outline_class: &str,
+    legacy_cutout: bool,
+    legacy_place_bound: bool,
+    opts: &QuickExportDxfOptions,
+) -> Option<PathBuf> {
+    let (common, top, bottom) = if opts.use_custom_layers {
+        let c: Vec<String> = opts
+            .common_layers
+            .iter()
+            .map(|l| expand_outline_placeholder(l, outline_class))
+            .collect();
+        let t: Vec<String> = opts
+            .top_layers
+            .iter()
+            .map(|l| expand_outline_placeholder(l, outline_class))
+            .collect();
+        let b: Vec<String> = opts
+            .bottom_layers
+            .iter()
+            .map(|l| expand_outline_placeholder(l, outline_class))
+            .collect();
+        (c, t, b)
+    } else {
+        let mut c = vec![format!("BOARD GEOMETRY/{outline_class}")];
+        if legacy_cutout {
+            c.push("BOARD GEOMETRY/CUTOUT".to_string());
+        }
+        let build_side = |side: &str| {
+            let mut s = vec![
+                format!("BOARD GEOMETRY/SILKSCREEN_{side}"),
+                format!("PACKAGE GEOMETRY/SILKSCREEN_{side}"),
+                format!("REF DES/SILKSCREEN_{side}"),
+                format!("PIN/{side}"),
+            ];
+            if legacy_place_bound {
+                s.push(format!("PACKAGE GEOMETRY/PLACE_BOUND_{side}"));
+            }
+            s
+        };
+        (c, build_side("TOP"), build_side("BOTTOM"))
+    };
+
+    let mode = opts.mode.trim().to_ascii_lowercase();
+    let mut lines = Vec::new();
+    match mode.as_str() {
+        "top" => {
+            let layers = dedup_layers(common.into_iter().chain(top).collect());
+            if !layers.is_empty() {
+                lines.push(format!("{pcbname}_TOP\t{}", layers.join("|")));
+            }
+        }
+        "bottom" => {
+            let layers = dedup_layers(common.into_iter().chain(bottom).collect());
+            if !layers.is_empty() {
+                lines.push(format!("{pcbname}_BOTTOM\t{}", layers.join("|")));
+            }
+        }
+        "merged" => {
+            let layers = dedup_layers(
+                common
+                    .into_iter()
+                    .chain(top)
+                    .chain(bottom)
+                    .collect(),
+            );
+            if !layers.is_empty() {
+                lines.push(format!("{pcbname}\t{}", layers.join("|")));
+            }
+        }
+        _ => {
+            let top_all = dedup_layers(common.iter().cloned().chain(top).collect());
+            let bot_all = dedup_layers(common.into_iter().chain(bottom).collect());
+            if !top_all.is_empty() {
+                lines.push(format!("{pcbname}_TOP\t{}", top_all.join("|")));
+            }
+            if !bot_all.is_empty() {
+                lines.push(format!("{pcbname}_BOTTOM\t{}", bot_all.join("|")));
+            }
+        }
+    }
+
+    if lines.is_empty() {
+        None
+    } else {
+        write_temp_spec_file("dxf_jobs", &lines.join("\n"))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CanonicalCamRole {
+    TopCopper,
+    InnerSignal,
+    InnerPlane,
+    BottomCopper,
+    Outline,
+    DrillDrawing,
+    SilkTop,
+    SilkBottom,
+    SoldermaskTop,
+    SoldermaskBottom,
+    PastemaskTop,
+    PastemaskBottom,
+    NcDrill,
+    NcRoute,
+    Ipc,
+    Pdf,
+    OtherFilm,
+}
+
+impl CanonicalCamRole {
+    pub fn category(self) -> &'static str {
+        match self {
+            Self::NcDrill | Self::NcRoute => "drill",
+            Self::Ipc => "ipc",
+            Self::Pdf => "pdf",
+            _ => "cam",
+        }
+    }
+}
+
+pub fn preset_naming_options(fab_preset: &str) -> QuickExportNamingOptions {
+    match fab_preset {
+        "altium_gp" => QuickExportNamingOptions {
+            top_copper: "{board}.GTL".into(),
+            inner_signal: "{board}.G{signal}".into(),
+            inner_plane: "{board}.GP{plane}".into(),
+            bottom_copper: "{board}.GBL".into(),
+            outline: "{board}.GM1".into(),
+            drill_drawing: "{board}.GDD".into(),
+            silk_top: "{board}.GTO".into(),
+            silk_bottom: "{board}.GBO".into(),
+            soldermask_top: "{board}.GTS".into(),
+            soldermask_bottom: "{board}.GBS".into(),
+            pastemask_top: "{board}.GTP".into(),
+            pastemask_bottom: "{board}.GBP".into(),
+            nc_drill: "{drill}.TXT".into(),
+            nc_route: "{drill}.ROU".into(),
+            other_film: "{orig}".into(),
+            ..Default::default()
+        },
+        "gerber_gbr" => QuickExportNamingOptions {
+            top_copper: "{board}_{seq}_{layer}.gbr".into(),
+            inner_signal: "{board}_{seq}_{layer}.gbr".into(),
+            inner_plane: "{board}_{seq}_{layer}.gbr".into(),
+            bottom_copper: "{board}_{seq}_{layer}.gbr".into(),
+            outline: "{board}_{seq}_OUTLINE.gbr".into(),
+            drill_drawing: "{board}_{seq}_DRILL.gbr".into(),
+            silk_top: "{board}_{seq}_SILK_TOP.gbr".into(),
+            silk_bottom: "{board}_{seq}_SILK_BOTTOM.gbr".into(),
+            soldermask_top: "{board}_{seq}_SOLD_TOP.gbr".into(),
+            soldermask_bottom: "{board}_{seq}_SOLD_BOTTOM.gbr".into(),
+            pastemask_top: "{board}_{seq}_PAST_TOP.gbr".into(),
+            pastemask_bottom: "{board}_{seq}_PAST_BOTTOM.gbr".into(),
+            nc_drill: "{drill}.drl".into(),
+            nc_route: "{drill}.rou".into(),
+            other_film: "{board}_{layer}.gbr".into(),
+            ..Default::default()
+        },
+        "kicad_gbr" => QuickExportNamingOptions {
+            top_copper: "{board}-F_Cu.gbr".into(),
+            inner_signal: "{board}-In{inner}_Cu.gbr".into(),
+            inner_plane: "{board}-In{inner}_Cu.gbr".into(),
+            bottom_copper: "{board}-B_Cu.gbr".into(),
+            outline: "{board}-Edge_Cuts.gbr".into(),
+            drill_drawing: "{board}-Drill_Drawing.gbr".into(),
+            silk_top: "{board}-F_Silkscreen.gbr".into(),
+            silk_bottom: "{board}-B_Silkscreen.gbr".into(),
+            soldermask_top: "{board}-F_Mask.gbr".into(),
+            soldermask_bottom: "{board}-B_Mask.gbr".into(),
+            pastemask_top: "{board}-F_Paste.gbr".into(),
+            pastemask_bottom: "{board}-B_Paste.gbr".into(),
+            nc_drill: "{drill}.drl".into(),
+            nc_route: "{drill}.rou".into(),
+            other_film: "{board}-{layer}.gbr".into(),
+            ..Default::default()
+        },
+        "allegro_clean" => QuickExportNamingOptions {
+            top_copper: "{layer}.art".into(),
+            inner_signal: "{layer}.art".into(),
+            inner_plane: "{layer}.art".into(),
+            bottom_copper: "{layer}.art".into(),
+            outline: "OUTLINE.art".into(),
+            drill_drawing: "DRILL.art".into(),
+            silk_top: "SILK_TOP.art".into(),
+            silk_bottom: "SILK_BOTTOM.art".into(),
+            soldermask_top: "SOLD_TOP.art".into(),
+            soldermask_bottom: "SOLD_BOTTOM.art".into(),
+            pastemask_top: "PAST_TOP.art".into(),
+            pastemask_bottom: "PAST_BOTTOM.art".into(),
+            nc_drill: "{drill}.drl".into(),
+            nc_route: "{drill}.rou".into(),
+            other_film: "{layer}.art".into(),
+            ..Default::default()
+        },
+        "allegro_raw" => QuickExportNamingOptions {
+            top_copper: "{orig}".into(),
+            inner_signal: "{orig}".into(),
+            inner_plane: "{orig}".into(),
+            bottom_copper: "{orig}".into(),
+            outline: "{orig}".into(),
+            drill_drawing: "{orig}".into(),
+            silk_top: "{orig}".into(),
+            silk_bottom: "{orig}".into(),
+            soldermask_top: "{orig}".into(),
+            soldermask_bottom: "{orig}".into(),
+            pastemask_top: "{orig}".into(),
+            pastemask_bottom: "{orig}".into(),
+            nc_drill: "{orig}".into(),
+            nc_route: "{orig}".into(),
+            other_film: "{orig}".into(),
+            ..Default::default()
+        },
+        _ => QuickExportNamingOptions::default(),
+    }
+}
+
+pub fn effective_naming_options(
+    fab_preset: &str,
+    user_opts: &QuickExportNamingOptions,
+) -> QuickExportNamingOptions {
+    if fab_preset == "custom" {
+        return user_opts.clone();
+    }
+    let mut base = preset_naming_options(fab_preset);
+    base.board_prefix_override = user_opts.board_prefix_override.clone();
+    base.append_revision_to_files = user_opts.append_revision_to_files;
+    base.gerber_zip_template = user_opts.gerber_zip_template.clone();
+    base
+}
+
+fn clean_rendered_filename(raw: &str, fallback: &str) -> String {
+    let mut s = raw.trim().to_string();
+    while s.contains("__") {
+        s = s.replace("__", "_");
+    }
+    while s.contains("--") {
+        s = s.replace("--", "-");
+    }
+    s = s.replace("_.", ".").replace("-.", ".");
+    let s = s.trim_start_matches(['_', '-']).to_string();
+    sanitize_filename(&s, fallback)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_naming_template(
+    template: &str,
+    board: &str,
+    rev: &str,
+    layer: &str,
+    seq: &str,
+    index: usize,
+    inner: usize,
+    signal: usize,
+    plane: usize,
+    drill: &str,
+    orig: &str,
+) -> String {
+    let tpl = template.trim();
+    if tpl.is_empty() {
+        return orig.to_string();
+    }
+    let rendered = tpl
+        .replace("{board}", board)
+        .replace("{rev}", rev)
+        .replace("{layer}", layer)
+        .replace("{seq}", seq)
+        .replace("{index}", &index.to_string())
+        .replace("{inner}", &inner.to_string())
+        .replace("{signal}", &signal.to_string())
+        .replace("{plane}", &plane.to_string())
+        .replace("{drill}", drill)
+        .replace("{orig}", orig);
+    clean_rendered_filename(&rendered, orig)
+}
+
+pub fn resolve_gerber_zip_name(
+    pcbname: &str,
+    rev_clean: &str,
+    fab_preset: &str,
+    naming_opts: &QuickExportNamingOptions,
+) -> String {
+    let base_board = if !naming_opts.board_prefix_override.trim().is_empty() {
+        sanitize_tag(&naming_opts.board_prefix_override)
+    } else {
+        pcbname.to_string()
+    };
+    let rev_part = if rev_clean.is_empty() {
+        String::new()
+    } else {
+        format!("_{rev_clean}")
+    };
+    let fallback = format!(
+        "{base_board}{rev_part}_Gerber_{}.zip",
+        fab_preset.to_ascii_uppercase()
+    );
+    let tpl = naming_opts.gerber_zip_template.trim();
+    if tpl.is_empty() {
+        return fallback;
+    }
+    let rendered = tpl
+        .replace("{board}", &base_board)
+        .replace("{rev}", rev_clean)
+        .replace("{preset}", &fab_preset.to_ascii_uppercase());
+    let mut name = clean_rendered_filename(&rendered, &fallback);
+    if !name.to_ascii_lowercase().ends_with(".zip") {
+        name.push_str(".zip");
+    }
+    name
+}
+
 /// Maps an Allegro CAM filename (e.g. `01_TOP.art`, `02_GND.art`, `07_SILK_TOP.art`, `board.drl`)
 /// into the target fab-standard filename + human-readable layer role.
+#[allow(dead_code)]
 pub fn map_gerber_filename(
     file_name: &str,
     pcbname: &str,
     fab_preset: &str,
     copper_layers: &[QuickExportCopperLayer],
 ) -> (String, String) {
+    let (mapped, role, _) = map_gerber_filename_with_options(
+        file_name,
+        pcbname,
+        "",
+        fab_preset,
+        &QuickExportNamingOptions::default(),
+        copper_layers,
+    );
+    (mapped, role)
+}
+
+pub fn map_gerber_filename_with_options(
+    file_name: &str,
+    pcbname: &str,
+    rev_clean: &str,
+    fab_preset: &str,
+    user_naming_opts: &QuickExportNamingOptions,
+    copper_layers: &[QuickExportCopperLayer],
+) -> (String, String, CanonicalCamRole) {
+    let opts = effective_naming_options(fab_preset, user_naming_opts);
     let lower = file_name.to_ascii_lowercase();
     let stem = Path::new(file_name)
         .file_stem()
@@ -2239,34 +3409,64 @@ pub fn map_gerber_filename(
         .unwrap_or(file_name);
     let upper_stem = stem.to_ascii_uppercase();
 
-    // Strip optional NN_ numeric prefix
-    let stripped = if upper_stem.len() > 3
-        && upper_stem.as_bytes()[0].is_ascii_digit()
-        && upper_stem.as_bytes()[1].is_ascii_digit()
-        && upper_stem.as_bytes()[2] == b'_'
+    // Extract optional NN_ numeric prefix while preserving original case of layer name
+    let (seq, raw_layer) = if stem.len() > 3
+        && stem.as_bytes()[0].is_ascii_digit()
+        && stem.as_bytes()[1].is_ascii_digit()
+        && stem.as_bytes()[2] == b'_'
     {
-        &upper_stem[3..]
+        (&stem[..2], &stem[3..])
     } else {
-        upper_stem.as_str()
+        ("", stem)
+    };
+    let stripped = raw_layer.to_ascii_uppercase();
+
+    let base_board = if !opts.board_prefix_override.trim().is_empty() {
+        sanitize_tag(&opts.board_prefix_override)
+    } else {
+        pcbname.to_string()
+    };
+    let effective_board = if opts.append_revision_to_files && !rev_clean.is_empty() {
+        format!("{base_board}_{rev_clean}")
+    } else {
+        base_board.clone()
     };
 
-    let use_protel = matches!(fab_preset, "jlcpcb" | "hqpcb" | "protel");
+    // Preserve HDI / PTH-NPTH suffixes on drill/route stem (e.g. `Main-1-4-np` -> `Prefix_V1-1-4-np`)
+    let drill_stem = if !pcbname.is_empty()
+        && stem
+            .to_ascii_lowercase()
+            .starts_with(&pcbname.to_ascii_lowercase())
+        && (effective_board != pcbname)
+    {
+        format!("{effective_board}{}", &stem[pcbname.len()..])
+    } else {
+        stem.to_string()
+    };
 
     // NC Drill & Route files
     if lower.ends_with(".drl") {
-        let role = if upper_stem.contains("NPTH") {
+        let role = if upper_stem.contains("NPTH") || upper_stem.ends_with("-NP") {
             "NC Drill (NPTH)".to_string()
         } else if upper_stem.contains("PTH") {
             "NC Drill (PTH)".to_string()
         } else {
             "NC Drill (Excellon)".to_string()
         };
-        let mapped = if use_protel {
-            format!("{stem}.DRL")
-        } else {
-            file_name.to_string()
-        };
-        return (mapped, role);
+        let mapped = render_naming_template(
+            &opts.nc_drill,
+            &effective_board,
+            rev_clean,
+            raw_layer,
+            seq,
+            0,
+            0,
+            0,
+            0,
+            &drill_stem,
+            file_name,
+        );
+        return (mapped, role, CanonicalCamRole::NcDrill);
     }
     if lower.ends_with(".rou") {
         let role = if upper_stem.contains("PLATED") {
@@ -2274,15 +3474,27 @@ pub fn map_gerber_filename(
         } else {
             "NC Route / Milling & Slots"
         };
-        let mapped = if use_protel {
-            format!("{stem}.ROU")
-        } else {
-            file_name.to_string()
-        };
-        return (mapped, role.to_string());
+        let mapped = render_naming_template(
+            &opts.nc_route,
+            &effective_board,
+            rev_clean,
+            raw_layer,
+            seq,
+            0,
+            0,
+            0,
+            0,
+            &drill_stem,
+            file_name,
+        );
+        return (mapped, role.to_string(), CanonicalCamRole::NcRoute);
     }
     if lower.ends_with(".ipc") {
-        return (file_name.to_string(), "IPC-356 Netlist".to_string());
+        return (
+            file_name.to_string(),
+            "IPC-356 Netlist".to_string(),
+            CanonicalCamRole::Ipc,
+        );
     }
     if lower.ends_with(".pdf") {
         let role = if lower.contains("fab_drawing") {
@@ -2290,86 +3502,193 @@ pub fn map_gerber_filename(
         } else {
             "Reference Drawing (PDF)"
         };
-        return (file_name.to_string(), role.to_string());
+        return (file_name.to_string(), role.to_string(), CanonicalCamRole::Pdf);
     }
 
     if !lower.ends_with(".art") {
-        return (file_name.to_string(), classify_generic_role(file_name));
+        return (
+            file_name.to_string(),
+            classify_generic_role(file_name),
+            CanonicalCamRole::OtherFilm,
+        );
     }
 
     // Standard non-copper CAM films
-    let fixed_map: Option<(&str, &str)> = match stripped {
-        "OUTLINE" | "BOARD_OUTLINE" | "DESIGN_OUTLINE" => Some(("GKO", "Board Outline (GKO)")),
-        "DRILL" | "NC_DRILL" | "DRILL_DRAWING" | "FAB_DRAWING" => {
-            Some(("GDD", "Drill & Fabrication Drawing (GDD)"))
+    let fixed_map: Option<(&str, &str, CanonicalCamRole)> = match stripped.as_str() {
+        "OUTLINE" | "BOARD_OUTLINE" | "DESIGN_OUTLINE" => {
+            Some((&opts.outline, "Board Outline (GKO)", CanonicalCamRole::Outline))
         }
-        "SILK_TOP" | "SILKSCREEN_TOP" | "SST" => Some(("GTO", "Top Silkscreen (GTO)")),
-        "SILK_BOTTOM" | "SILKSCREEN_BOTTOM" | "SSB" => Some(("GBO", "Bottom Silkscreen (GBO)")),
-        "SOLD_TOP" | "SOLDERMASK_TOP" | "SMT" => Some(("GTS", "Top Soldermask (GTS)")),
-        "SOLD_BOTTOM" | "SOLDERMASK_BOTTOM" | "SMB" => Some(("GBS", "Bottom Soldermask (GBS)")),
-        "PAST_TOP" | "PASTEMASK_TOP" | "PMT" => Some(("GTP", "Top Paste / Stencil (GTP)")),
-        "PAST_BOTTOM" | "PASTEMASK_BOTTOM" | "PMB" => Some(("GBP", "Bottom Paste / Stencil (GBP)")),
+        "DRILL" | "NC_DRILL" | "DRILL_DRAWING" | "FAB_DRAWING" => Some((
+            &opts.drill_drawing,
+            "Drill & Fabrication Drawing (GDD)",
+            CanonicalCamRole::DrillDrawing,
+        )),
+        "SILK_TOP" | "SILKSCREEN_TOP" | "SST" => Some((
+            &opts.silk_top,
+            "Top Silkscreen (GTO)",
+            CanonicalCamRole::SilkTop,
+        )),
+        "SILK_BOTTOM" | "SILKSCREEN_BOTTOM" | "SSB" => Some((
+            &opts.silk_bottom,
+            "Bottom Silkscreen (GBO)",
+            CanonicalCamRole::SilkBottom,
+        )),
+        "SOLD_TOP" | "SOLDERMASK_TOP" | "SMT" => Some((
+            &opts.soldermask_top,
+            "Top Soldermask (GTS)",
+            CanonicalCamRole::SoldermaskTop,
+        )),
+        "SOLD_BOTTOM" | "SOLDERMASK_BOTTOM" | "SMB" => Some((
+            &opts.soldermask_bottom,
+            "Bottom Soldermask (GBS)",
+            CanonicalCamRole::SoldermaskBottom,
+        )),
+        "PAST_TOP" | "PASTEMASK_TOP" | "PMT" => Some((
+            &opts.pastemask_top,
+            "Top Paste / Stencil (GTP)",
+            CanonicalCamRole::PastemaskTop,
+        )),
+        "PAST_BOTTOM" | "PASTEMASK_BOTTOM" | "PMB" => Some((
+            &opts.pastemask_bottom,
+            "Bottom Paste / Stencil (GBP)",
+            CanonicalCamRole::PastemaskBottom,
+        )),
         _ => None,
     };
 
-    if let Some((ext, role)) = fixed_map {
-        let mapped = if use_protel {
-            format!("{pcbname}.{ext}")
-        } else {
-            file_name.to_string()
-        };
-        return (mapped, role.to_string());
+    if let Some((tpl, role, canonical)) = fixed_map {
+        let mapped = render_naming_template(
+            tpl,
+            &effective_board,
+            rev_clean,
+            raw_layer,
+            seq,
+            0,
+            0,
+            0,
+            0,
+            &drill_stem,
+            file_name,
+        );
+        return (mapped, role.to_string(), canonical);
     }
 
-    // Copper layer matching against stackup order
+    // Copper layer matching against stackup order (computing inner/signal/plane ordinal indices)
     let total_copper = copper_layers.len();
-    if let Some((pos, ly)) = copper_layers
-        .iter()
-        .enumerate()
-        .find(|(_, l)| l.name.eq_ignore_ascii_case(stripped))
-    {
+    let mut inner_sig_count = 0usize;
+    let mut inner_pln_count = 0usize;
+    for (pos, ly) in copper_layers.iter().enumerate() {
         let layer_num = pos + 1;
-        let (ext, role) = if layer_num == 1 {
-            ("GTL".to_string(), format!("Top Copper · {} (GTL)", ly.name))
-        } else if layer_num == total_copper && total_copper >= 2 {
-            (
-                "GBL".to_string(),
-                format!("Bottom Copper · {} (GBL)", ly.name),
-            )
-        } else {
-            let ext = format!("G{layer_num}L");
-            let pol = if ly.is_negative { "Neg" } else { "Pos" };
-            (ext.clone(), format!("Inner L{layer_num} · {} ({ext}, {pol})", ly.name))
-        };
-        let mapped = if use_protel {
-            format!("{pcbname}.{ext}")
-        } else {
-            file_name.to_string()
-        };
-        return (mapped, role);
+        let is_top = layer_num == 1;
+        let is_bottom = layer_num == total_copper && total_copper >= 2;
+        let is_plane = ly.is_negative || ly.subclass_type.eq_ignore_ascii_case("PLANE");
+        if !is_top && !is_bottom {
+            if is_plane {
+                inner_pln_count += 1;
+            } else {
+                inner_sig_count += 1;
+            }
+        }
+        if ly.name.eq_ignore_ascii_case(&stripped) {
+            let inner_idx = if is_top || is_bottom { 0 } else { pos };
+            let (tpl, role, canonical) = if is_top {
+                (
+                    opts.top_copper.as_str(),
+                    format!("Top Copper · {} (GTL)", ly.name),
+                    CanonicalCamRole::TopCopper,
+                )
+            } else if is_bottom {
+                (
+                    opts.bottom_copper.as_str(),
+                    format!("Bottom Copper · {} (GBL)", ly.name),
+                    CanonicalCamRole::BottomCopper,
+                )
+            } else if is_plane {
+                let pol = if ly.is_negative { "Neg" } else { "Pos" };
+                (
+                    opts.inner_plane.as_str(),
+                    format!("Inner L{layer_num} · {} (G{layer_num}L, {pol})", ly.name),
+                    CanonicalCamRole::InnerPlane,
+                )
+            } else {
+                (
+                    opts.inner_signal.as_str(),
+                    format!("Inner L{layer_num} · {} (G{layer_num}L, Pos)", ly.name),
+                    CanonicalCamRole::InnerSignal,
+                )
+            };
+            let mapped = render_naming_template(
+                tpl,
+                &effective_board,
+                rev_clean,
+                &ly.name,
+                seq,
+                layer_num,
+                inner_idx,
+                inner_sig_count,
+                inner_pln_count,
+                &drill_stem,
+                file_name,
+            );
+            return (mapped, role, canonical);
+        }
     }
 
     // Fallback for TOP / BOTTOM without stackup list
     if stripped == "TOP" {
-        let mapped = if use_protel {
-            format!("{pcbname}.GTL")
-        } else {
-            file_name.to_string()
-        };
-        return (mapped, "Top Copper (GTL)".to_string());
+        let mapped = render_naming_template(
+            &opts.top_copper,
+            &effective_board,
+            rev_clean,
+            raw_layer,
+            seq,
+            1,
+            0,
+            0,
+            0,
+            &drill_stem,
+            file_name,
+        );
+        return (mapped, "Top Copper (GTL)".to_string(), CanonicalCamRole::TopCopper);
     }
     if stripped == "BOTTOM" {
-        let mapped = if use_protel {
-            format!("{pcbname}.GBL")
-        } else {
-            file_name.to_string()
-        };
-        return (mapped, "Bottom Copper (GBL)".to_string());
+        let mapped = render_naming_template(
+            &opts.bottom_copper,
+            &effective_board,
+            rev_clean,
+            raw_layer,
+            seq,
+            total_copper.max(2),
+            0,
+            0,
+            0,
+            &drill_stem,
+            file_name,
+        );
+        return (
+            mapped,
+            "Bottom Copper (GBL)".to_string(),
+            CanonicalCamRole::BottomCopper,
+        );
     }
 
-    (file_name.to_string(), format!("Gerber Film ({stem})"))
+    let mapped = render_naming_template(
+        &opts.other_film,
+        &effective_board,
+        rev_clean,
+        raw_layer,
+        seq,
+        0,
+        0,
+        0,
+        0,
+        &drill_stem,
+        file_name,
+    );
+    (mapped, format!("Gerber Film ({stem})"), CanonicalCamRole::OtherFilm)
 }
 
+#[allow(dead_code)]
 pub fn apply_fab_gerber_renaming(
     cam_dir: &Path,
     pcbname: &str,
@@ -2377,6 +3696,27 @@ pub fn apply_fab_gerber_renaming(
     copper_layers: &[QuickExportCopperLayer],
     keep_raw_art: bool,
 ) -> Result<Vec<(String, String)>, String> {
+    let (mapped, _) = apply_fab_gerber_renaming_with_options(
+        cam_dir,
+        pcbname,
+        "",
+        fab_preset,
+        &QuickExportNamingOptions::default(),
+        copper_layers,
+        keep_raw_art,
+    )?;
+    Ok(mapped)
+}
+
+pub fn apply_fab_gerber_renaming_with_options(
+    cam_dir: &Path,
+    pcbname: &str,
+    rev_clean: &str,
+    fab_preset: &str,
+    naming_opts: &QuickExportNamingOptions,
+    copper_layers: &[QuickExportCopperLayer],
+    keep_raw_art: bool,
+) -> Result<(Vec<(String, String)>, HashMap<String, (String, CanonicalCamRole)>), String> {
     let mut entries: Vec<PathBuf> = fs::read_dir(cam_dir)
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)
@@ -2385,13 +3725,11 @@ pub fn apply_fab_gerber_renaming(
         .collect();
     entries.sort();
 
-    let use_protel = matches!(fab_preset, "jlcpcb" | "hqpcb" | "protel");
     let raw_backup_dir = cam_dir.join("Raw_ART");
-    if use_protel && keep_raw_art {
-        fs::create_dir_all(&raw_backup_dir).map_err(|e| e.to_string())?;
-    }
+    let mut raw_backup_created = false;
 
     let mut mapped_list: Vec<(String, String)> = Vec::new();
+    let mut roles_map: HashMap<String, (String, CanonicalCamRole)> = HashMap::new();
     let mut used_targets: HashSet<String> = HashSet::new();
 
     for path in entries {
@@ -2407,8 +3745,14 @@ pub fn apply_fab_gerber_renaming(
         {
             continue;
         }
-        let (mut target_name, role) =
-            map_gerber_filename(&orig_name, pcbname, fab_preset, copper_layers);
+        let (mut target_name, role, canonical) = map_gerber_filename_with_options(
+            &orig_name,
+            pcbname,
+            rev_clean,
+            fab_preset,
+            naming_opts,
+            copper_layers,
+        );
 
         // Guard against duplicate destination filenames
         if !used_targets.insert(target_name.to_ascii_lowercase()) {
@@ -2416,8 +3760,12 @@ pub fn apply_fab_gerber_renaming(
             used_targets.insert(target_name.to_ascii_lowercase());
         }
 
-        if use_protel && orig_name != target_name {
+        if orig_name != target_name {
             if keep_raw_art && orig_name.to_ascii_lowercase().ends_with(".art") {
+                if !raw_backup_created {
+                    fs::create_dir_all(&raw_backup_dir).map_err(|e| e.to_string())?;
+                    raw_backup_created = true;
+                }
                 let _ = fs::copy(&path, raw_backup_dir.join(&orig_name));
             }
             let dest = cam_dir.join(&target_name);
@@ -2431,10 +3779,11 @@ pub fn apply_fab_gerber_renaming(
             fs::rename(&path, &dest).map_err(|e| format!("{orig_name} -> {target_name}: {e}"))?;
         }
 
+        roles_map.insert(target_name.to_ascii_lowercase(), (role.clone(), canonical));
         mapped_list.push((target_name, role));
     }
 
-    Ok(mapped_list)
+    Ok((mapped_list, roles_map))
 }
 
 // =============================================================================
@@ -2908,15 +4257,48 @@ pub fn build_fabrication_readme(
     if context.board_thickness_mm > 0.0 {
         out.push_str(&format!("Board Thickness   : {:.2} mm\r\n", context.board_thickness_mm));
     }
+    let zero_supp_label = match payload
+        .gerber_format_options
+        .zero_suppression
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "trailing" => "Trailing Zero Suppression",
+        "none" => "No Zero Suppression",
+        _ => "Leading Zero Suppression",
+    };
+    let (d_units, d_int, d_dec) = resolve_drill_format(
+        if gerber_units == "INCHES" {
+            "INCHES"
+        } else {
+            "MILLIMETERS"
+        },
+        int_places,
+        dec_places,
+        &payload.gerber_format_options,
+    );
+    let drill_zero_label = match payload
+        .gerber_format_options
+        .drill_zero_suppression
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "leading" => "Leading Zero Suppression",
+        "trailing" => "Trailing Zero Suppression",
+        _ => "No Zero Suppression",
+    };
     out.push_str(&format!(
-        "Gerber Format     : RS-274X, {}, Format {}:{}, Leading Zero Suppression\r\n",
-        gerber_units, int_places, dec_places
+        "Gerber Format     : RS-274X, {}, Format {}:{}, {}\r\n",
+        gerber_units, int_places, dec_places, zero_supp_label
     ));
     out.push_str(&format!(
-        "NC Drill Format   : Enhanced Excellon, {}, Format {}:{}\r\n",
-        if gerber_units == "INCHES" { "ENGLISH" } else { "METRIC" },
-        int_places,
-        dec_places
+        "NC Drill Format   : Enhanced Excellon, {}, Format {}:{}, {}\r\n",
+        if d_units == "INCHES" { "ENGLISH" } else { "METRIC" },
+        d_int,
+        d_dec,
+        drill_zero_label
     ));
     out.push_str(&format!(
         "Naming Standard   : {}\r\n",
@@ -3179,15 +4561,16 @@ pub fn verify_outputs(
 ) -> (Vec<QuickExportFileItem>, Vec<QuickExportDiagnostic>) {
     let mut raw_files = Vec::new();
     collect_files_recursive(output_root, &mut raw_files);
-    verify_file_list(output_root, raw_files, context, steps)
+    verify_file_list(output_root, raw_files, context, steps, &HashMap::new())
 }
 
-pub fn verify_outputs_scoped(
+pub fn verify_outputs_scoped_with_roles(
     output_root: &Path,
     scoped_dirs: &[&Path],
     scoped_root_files: &[PathBuf],
     context: &QuickExportContext,
     steps: &QuickExportSteps,
+    renamed_roles: &HashMap<String, (String, CanonicalCamRole)>,
 ) -> (Vec<QuickExportFileItem>, Vec<QuickExportDiagnostic>) {
     let mut raw_files = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -3211,7 +4594,7 @@ pub fn verify_outputs_scoped(
             }
         }
     }
-    verify_file_list(output_root, raw_files, context, steps)
+    verify_file_list(output_root, raw_files, context, steps, renamed_roles)
 }
 
 fn verify_file_list(
@@ -3219,6 +4602,7 @@ fn verify_file_list(
     mut raw_files: Vec<PathBuf>,
     context: &QuickExportContext,
     steps: &QuickExportSteps,
+    renamed_roles: &HashMap<String, (String, CanonicalCamRole)>,
 ) -> (Vec<QuickExportFileItem>, Vec<QuickExportDiagnostic>) {
     raw_files.sort();
 
@@ -3257,7 +4641,19 @@ fn verify_file_list(
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs());
-        let (category, layer_role) = classify_output_file(&name, &rel);
+
+        let low = name.to_ascii_lowercase();
+        let in_raw_art = rel.to_ascii_lowercase().contains("/raw_art/");
+        let mapped_role = if !in_raw_art {
+            renamed_roles.get(&low)
+        } else {
+            None
+        };
+        let (category, layer_role) = if let Some((role_label, canonical)) = mapped_role {
+            (canonical.category().to_string(), role_label.clone())
+        } else {
+            classify_output_file(&name, &rel)
+        };
 
         let is_empty_warning = size_bytes == 0
             || (matches!(category.as_str(), "cam" | "drill") && size_bytes < 64);
@@ -3272,12 +4668,23 @@ fn verify_file_list(
             });
         }
 
-        let low = name.to_ascii_lowercase();
-        let in_raw_art = rel.to_ascii_lowercase().contains("/raw_art/");
         if !in_raw_art {
             if matches!(category.as_str(), "cam" | "drill") {
                 if let Some(secs) = mtime_secs {
                     cam_mtimes.push((secs, name.clone()));
+                }
+            }
+            if let Some((_, canonical)) = mapped_role {
+                match canonical {
+                    CanonicalCamRole::TopCopper => has_top_copper = true,
+                    CanonicalCamRole::BottomCopper => has_bottom_copper = true,
+                    CanonicalCamRole::Outline => has_outline = true,
+                    CanonicalCamRole::SoldermaskTop | CanonicalCamRole::SoldermaskBottom => {
+                        has_soldermask = true;
+                    }
+                    CanonicalCamRole::NcDrill => has_drill = true,
+                    CanonicalCamRole::NcRoute => has_route = true,
+                    _ => {}
                 }
             }
             let first_copper = context
@@ -3290,6 +4697,7 @@ fn verify_file_list(
                 .map(|l| format!("_{}.art", l.name.to_ascii_lowercase()));
             if low.ends_with(".gtl")
                 || low.contains("_top.art")
+                || low == "top.art"
                 || first_copper
                     .as_deref()
                     .map(|suf| low.ends_with(suf))
@@ -3299,6 +4707,7 @@ fn verify_file_list(
             }
             if low.ends_with(".gbl")
                 || low.contains("_bottom.art")
+                || low == "bottom.art"
                 || last_copper
                     .as_deref()
                     .map(|suf| low.ends_with(suf))
@@ -3306,13 +4715,19 @@ fn verify_file_list(
             {
                 has_bottom_copper = true;
             }
-            if low.ends_with(".gko") || low.contains("_outline.art") {
+            if low.ends_with(".gko")
+                || low.ends_with(".gm1")
+                || low.contains("_outline.art")
+                || low == "outline.art"
+            {
                 has_outline = true;
             }
             if low.ends_with(".gts")
                 || low.ends_with(".gbs")
                 || low.contains("_sold_top.art")
                 || low.contains("_sold_bottom.art")
+                || low == "sold_top.art"
+                || low == "sold_bottom.art"
             {
                 has_soldermask = true;
             }
@@ -3524,7 +4939,7 @@ fn classify_output_file(name: &str, rel_path: &str) -> (String, String) {
         let role = match ext_up.as_str() {
             "GTL" => Some("Top Copper (GTL)"),
             "GBL" => Some("Bottom Copper (GBL)"),
-            "GKO" => Some("Board Outline (GKO)"),
+            "GKO" | "GM1" => Some("Board Outline (GKO)"),
             "GTO" => Some("Top Silkscreen (GTO)"),
             "GBO" => Some("Bottom Silkscreen (GBO)"),
             "GTS" => Some("Top Soldermask (GTS)"),
@@ -3532,7 +4947,7 @@ fn classify_output_file(name: &str, rel_path: &str) -> (String, String) {
             "GTP" => Some("Top Paste / Stencil (GTP)"),
             "GBP" => Some("Bottom Paste / Stencil (GBP)"),
             "GDD" => Some("Drill Drawing (GDD)"),
-            "ART" => Some("Gerber Artwork (.art)"),
+            "ART" | "GBR" | "GER" | "PHO" => Some("Gerber Artwork"),
             _ if ext_up.starts_with('G')
                 && ext_up.ends_with('L')
                 && ext_up.len() >= 3
@@ -3916,6 +5331,7 @@ mod tests {
             run_db_doctor: false,
             film_mode: "rebuild".into(),
             gerber_format: "mm_4_4".into(),
+            gerber_format_options: QuickExportGerberFormatOptions::default(),
             include_ref_des_in_silk: true,
             include_via_soldermask: true,
             assembly_source: "assembly".into(),
@@ -3924,12 +5340,16 @@ mod tests {
             vector_based_pad: false,
             separate_pth_npth: false,
             disabled_films: vec![],
+            film_layer_overrides: vec![],
             pdf_mode: "both".into(),
+            pdf_options: QuickExportPdfOptions::default(),
             dxf_include_cutout: true,
             dxf_include_place_bound: false,
+            dxf_options: QuickExportDxfOptions::default(),
             smt_exclude_dnp: true,
             smt_unit: "mm".into(),
             fab_preset: "jlcpcb".into(),
+            naming_options: QuickExportNamingOptions::default(),
             keep_raw_art_files: false,
             create_gerber_zip: true,
             create_full_archive_zip: false,
@@ -4089,6 +5509,7 @@ SUMMARY:
             run_db_doctor: false,
             film_mode: "rebuild".into(),
             gerber_format: "auto".into(),
+            gerber_format_options: QuickExportGerberFormatOptions::default(),
             include_ref_des_in_silk: true,
             include_via_soldermask: true,
             assembly_source: "assembly".into(),
@@ -4097,12 +5518,16 @@ SUMMARY:
             vector_based_pad: false,
             separate_pth_npth: false,
             disabled_films: vec![],
+            film_layer_overrides: vec![],
             pdf_mode: "both".into(),
+            pdf_options: QuickExportPdfOptions::default(),
             dxf_include_cutout: true,
             dxf_include_place_bound: false,
+            dxf_options: QuickExportDxfOptions::default(),
             smt_exclude_dnp: true,
             smt_unit: "mm".into(),
             fab_preset: "jlcpcb".into(),
+            naming_options: QuickExportNamingOptions::default(),
             keep_raw_art_files: false,
             create_gerber_zip: true,
             create_full_archive_zip: false,
@@ -4172,6 +5597,7 @@ SUMMARY:
             run_db_doctor: false,
             film_mode: "rebuild".into(),
             gerber_format: "auto".into(),
+            gerber_format_options: QuickExportGerberFormatOptions::default(),
             include_ref_des_in_silk: true,
             include_via_soldermask: true,
             assembly_source: "assembly".into(),
@@ -4180,12 +5606,16 @@ SUMMARY:
             vector_based_pad: false,
             separate_pth_npth: false,
             disabled_films: vec![],
+            film_layer_overrides: vec![],
             pdf_mode: "both".into(),
+            pdf_options: QuickExportPdfOptions::default(),
             dxf_include_cutout: true,
             dxf_include_place_bound: false,
+            dxf_options: QuickExportDxfOptions::default(),
             smt_exclude_dnp: true,
             smt_unit: "mm".into(),
             fab_preset: "allegro_raw".into(),
+            naming_options: QuickExportNamingOptions::default(),
             keep_raw_art_files: false,
             create_gerber_zip: false,
             create_full_archive_zip: false,
@@ -4300,5 +5730,196 @@ SUMMARY:
         assert!(diag.message.contains("420s"));
         assert!(diag.message.contains("Board.GTL"));
         assert!(diag.message.contains("Board.DRL"));
+    }
+
+    #[test]
+    fn test_custom_gerber_formats_and_independent_drill_format() {
+        let mut opts = QuickExportGerberFormatOptions::default();
+        assert_eq!(
+            resolve_gerber_format_with_options("mm_3_5", "mils", &opts),
+            ("MILLIMETERS", 3, 5)
+        );
+        assert_eq!(
+            resolve_gerber_format_with_options("mm_4_5", "mm", &opts),
+            ("MILLIMETERS", 4, 5)
+        );
+        assert_eq!(
+            resolve_gerber_format_with_options("inch_2_4", "mm", &opts),
+            ("INCHES", 2, 4)
+        );
+
+        opts.custom_units = "INCHES".into();
+        opts.custom_int_places = 3;
+        opts.custom_dec_places = 5;
+        assert_eq!(
+            resolve_gerber_format_with_options("custom", "mm", &opts),
+            ("INCHES", 3, 5)
+        );
+
+        assert_eq!(
+            resolve_drill_format("MILLIMETERS", 4, 4, &opts),
+            ("MILLIMETERS", 4, 4)
+        );
+        opts.drill_follow_gerber_format = false;
+        opts.drill_units = "INCHES".into();
+        opts.drill_int_places = 2;
+        opts.drill_dec_places = 5;
+        assert_eq!(
+            resolve_drill_format("MILLIMETERS", 4, 4, &opts),
+            ("INCHES", 2, 5)
+        );
+    }
+
+    #[test]
+    fn test_naming_presets_and_custom_templates_with_verifier() {
+        let layers = vec![
+            QuickExportCopperLayer {
+                index: 1,
+                name: "TOP".into(),
+                is_negative: false,
+                subclass_type: "CONDUCTOR".into(),
+            },
+            QuickExportCopperLayer {
+                index: 2,
+                name: "GND02".into(),
+                is_negative: true,
+                subclass_type: "PLANE".into(),
+            },
+            QuickExportCopperLayer {
+                index: 3,
+                name: "SIG03".into(),
+                is_negative: false,
+                subclass_type: "CONDUCTOR".into(),
+            },
+            QuickExportCopperLayer {
+                index: 4,
+                name: "PWR04".into(),
+                is_negative: true,
+                subclass_type: "PLANE".into(),
+            },
+            QuickExportCopperLayer {
+                index: 5,
+                name: "BOTTOM".into(),
+                is_negative: false,
+                subclass_type: "CONDUCTOR".into(),
+            },
+        ];
+
+        // Altium GP preset distinguishes inner signal (.G1) vs inner plane (.GP1/.GP2) & .GM1/.TXT
+        assert_eq!(
+            map_gerber_filename("02_GND02.art", "Main", "altium_gp", &layers).0,
+            "Main.GP1"
+        );
+        assert_eq!(
+            map_gerber_filename("03_SIG03.art", "Main", "altium_gp", &layers).0,
+            "Main.G1"
+        );
+        assert_eq!(
+            map_gerber_filename("04_PWR04.art", "Main", "altium_gp", &layers).0,
+            "Main.GP2"
+        );
+        assert_eq!(
+            map_gerber_filename("06_OUTLINE.art", "Main", "altium_gp", &layers).0,
+            "Main.GM1"
+        );
+        assert_eq!(
+            map_gerber_filename("Main-1-5.drl", "Main", "altium_gp", &layers).0,
+            "Main-1-5.TXT"
+        );
+
+        // KiCad & Allegro Clean presets
+        assert_eq!(
+            map_gerber_filename("01_TOP.art", "Main", "kicad_gbr", &layers).0,
+            "Main-F_Cu.gbr"
+        );
+        assert_eq!(
+            map_gerber_filename("02_GND02.art", "Main", "kicad_gbr", &layers).0,
+            "Main-In1_Cu.gbr"
+        );
+        assert_eq!(
+            map_gerber_filename("01_TOP.art", "Main", "allegro_clean", &layers).0,
+            "TOP.art"
+        );
+
+        // Custom company naming + prefix override + revision + verifier role tracking
+        let custom_opts = QuickExportNamingOptions {
+            board_prefix_override: "ACME_MB".into(),
+            append_revision_to_files: true,
+            gerber_zip_template: "{board}_{rev}_CAM_PKG.zip".into(),
+            top_copper: "{board}_L{index}_{layer}.ger".into(),
+            inner_signal: "{board}_L{index}_{layer}.ger".into(),
+            inner_plane: "{board}_L{index}_{layer}.ger".into(),
+            bottom_copper: "{board}_L{index}_{layer}.ger".into(),
+            outline: "{board}_BOARD_OUTLINE.ger".into(),
+            soldermask_top: "{board}_SM_TOP.ger".into(),
+            nc_drill: "{drill}_DRILL.txt".into(),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            resolve_gerber_zip_name("Main", "V2", "custom", &custom_opts),
+            "ACME_MB_V2_CAM_PKG.zip"
+        );
+
+        let tmp = std::env::temp_dir().join(format!(
+            "bf_custom_naming_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let cam = tmp.join("Main_CAM");
+        fs::create_dir_all(&cam).unwrap();
+        fs::write(cam.join("01_TOP.art"), vec![b'A'; 128]).unwrap();
+        fs::write(cam.join("05_BOTTOM.art"), vec![b'B'; 128]).unwrap();
+        fs::write(cam.join("06_OUTLINE.art"), vec![b'O'; 128]).unwrap();
+        fs::write(cam.join("10_SOLD_TOP.art"), vec![b'S'; 128]).unwrap();
+        fs::write(cam.join("Main-1-5.drl"), vec![b'D'; 128]).unwrap();
+
+        let (mapped, roles_map) = apply_fab_gerber_renaming_with_options(
+            &cam,
+            "Main",
+            "V2",
+            "custom",
+            &custom_opts,
+            &layers,
+            false,
+        )
+        .unwrap();
+        assert!(mapped.iter().any(|(f, _)| f == "ACME_MB_V2_L1_TOP.ger"));
+        assert!(mapped.iter().any(|(f, _)| f == "ACME_MB_V2_L5_BOTTOM.ger"));
+        assert!(mapped.iter().any(|(f, _)| f == "ACME_MB_V2_BOARD_OUTLINE.ger"));
+        assert!(mapped.iter().any(|(f, _)| f == "ACME_MB_V2-1-5_DRILL.txt"));
+
+        let ctx = QuickExportContext {
+            design_name: "Main".into(),
+            copper_layers: layers,
+            drill_stats: QuickExportDrillStats {
+                plated_count: 10,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let steps = QuickExportSteps {
+            gerber: true,
+            ..Default::default()
+        };
+        let (items, diags) = verify_outputs_scoped_with_roles(
+            &tmp,
+            &[cam.as_path()],
+            &[],
+            &ctx,
+            &steps,
+            &roles_map,
+        );
+        assert!(
+            diags.is_empty(),
+            "Custom-named Gerber & TXT drill files must pass verifier with 0 false warnings, got: {diags:?}"
+        );
+        assert!(items
+            .iter()
+            .any(|i| i.name == "ACME_MB_V2-1-5_DRILL.txt" && i.category == "drill"));
+        assert!(items
+            .iter()
+            .any(|i| i.name == "ACME_MB_V2_L1_TOP.ger" && i.category == "cam"));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

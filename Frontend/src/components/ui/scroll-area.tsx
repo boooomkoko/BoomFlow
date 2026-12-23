@@ -30,7 +30,7 @@ function ScrollArea({
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
-      className={cn("cn-scroll-area relative flex flex-col overflow-hidden", className)}
+      className={cn("cn-scroll-area relative flex min-w-0 flex-col overflow-hidden", className)}
       {...props}
     >
       <ScrollAreaPrimitive.Viewport

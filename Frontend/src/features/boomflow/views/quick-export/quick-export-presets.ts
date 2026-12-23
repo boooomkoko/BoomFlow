@@ -1,12 +1,19 @@
 import type {
   QuickExportAssemblySource,
   QuickExportContext,
+  QuickExportCopperLayer,
+  QuickExportDxfOptions,
   QuickExportFabDrawingOptions,
   QuickExportFabPreset,
+  QuickExportFilmLayerOverride,
   QuickExportFilmMode,
   QuickExportGerberFormat,
+  QuickExportGerberFormatOptions,
+  QuickExportNamingOptions,
   QuickExportOutlineClass,
   QuickExportPdfMode,
+  QuickExportPdfOptions,
+  QuickExportPdfSheet,
   QuickExportRunPayload,
   QuickExportSmtUnit,
   QuickExportSteps
@@ -21,6 +28,7 @@ export type QuickExportScenePresetId =
 
 export interface QuickExportUiConfig {
   activePreset: QuickExportScenePresetId | "custom";
+  activeCustomProfileId: string | null;
   outlineClass: QuickExportOutlineClass;
   outlineTouchedByUser: boolean;
   lineWidth: string;
@@ -34,6 +42,7 @@ export interface QuickExportUiConfig {
   runDbDoctor: boolean;
   filmMode: QuickExportFilmMode;
   gerberFormat: QuickExportGerberFormat;
+  gerberFormatOptions: QuickExportGerberFormatOptions;
   includeRefDesInSilk: boolean;
   includeViaSoldermask: boolean;
   assemblySource: QuickExportAssemblySource;
@@ -42,12 +51,16 @@ export interface QuickExportUiConfig {
   vectorBasedPad: boolean;
   separatePthNpth: boolean;
   disabledFilms: string[];
+  filmLayerOverrides: QuickExportFilmLayerOverride[];
   pdfMode: QuickExportPdfMode;
+  pdfOptions: QuickExportPdfOptions;
   dxfIncludeCutout: boolean;
   dxfIncludePlaceBound: boolean;
+  dxfOptions: QuickExportDxfOptions;
   smtExcludeDnp: boolean;
   smtUnit: QuickExportSmtUnit;
   fabPreset: QuickExportFabPreset;
+  namingOptions: QuickExportNamingOptions;
   keepRawArtFiles: boolean;
   createGerberZip: boolean;
   createFullArchiveZip: boolean;
@@ -55,15 +68,33 @@ export interface QuickExportUiConfig {
   fabDrawing: QuickExportFabDrawingOptions;
 }
 
+export type QuickExportProfileSnapshot = Omit<
+  QuickExportUiConfig,
+  "activePreset" | "activeCustomProfileId" | "outlineTouchedByUser"
+>;
+
+export interface QuickExportCustomProfile {
+  id: string;
+  name: string;
+  description?: string;
+  updatedAt: string;
+  config: QuickExportProfileSnapshot;
+}
+
 export interface PlannedFilmItem {
   name: string;
+  mappedName: string;
   mappedExt: string;
   isNegative: boolean;
   isHelper: boolean;
+  isOverridden: boolean;
   layers: string[];
+  defaultLayers: string[];
 }
 
 const STORAGE_KEY = "boomflow.quick-export.config.v2";
+const PROFILES_STORAGE_KEY = "boomflow.quick-export.profiles.v1";
+const PROFILE_BUNDLE_SCHEMA = "boomflow.quick-export.profile.v1";
 
 export const DEFAULT_FAB_DRAWING_OPTIONS: QuickExportFabDrawingOptions = {
   enabled: false,
@@ -84,8 +115,486 @@ export const DEFAULT_FAB_DRAWING_OPTIONS: QuickExportFabDrawingOptions = {
   keepNonFunctionalPads: true
 };
 
+export const DEFAULT_GERBER_FORMAT_OPTIONS: QuickExportGerberFormatOptions = {
+  customUnits: "MILLIMETERS",
+  customIntPlaces: 4,
+  customDecPlaces: 4,
+  zeroSuppression: "leading",
+  suppressEqual: true,
+  drillFollowGerberFormat: true,
+  drillUnits: "MILLIMETERS",
+  drillIntPlaces: 4,
+  drillDecPlaces: 4,
+  drillZeroSuppression: "none"
+};
+
+export const DEFAULT_NAMING_OPTIONS: QuickExportNamingOptions = {
+  boardPrefixOverride: "",
+  appendRevisionToFiles: false,
+  gerberZipTemplate: "",
+  topCopper: "{board}.GTL",
+  innerSignal: "{board}.G{index}L",
+  innerPlane: "{board}.G{index}L",
+  bottomCopper: "{board}.GBL",
+  outline: "{board}.GKO",
+  drillDrawing: "{board}.GDD",
+  silkTop: "{board}.GTO",
+  silkBottom: "{board}.GBO",
+  soldermaskTop: "{board}.GTS",
+  soldermaskBottom: "{board}.GBS",
+  pastemaskTop: "{board}.GTP",
+  pastemaskBottom: "{board}.GBP",
+  ncDrill: "{drill}.DRL",
+  ncRoute: "{drill}.ROU",
+  otherFilm: "{orig}"
+};
+
+export const NAMING_PRESET_TEMPLATES: Record<QuickExportFabPreset, QuickExportNamingOptions> = {
+  jlcpcb: { ...DEFAULT_NAMING_OPTIONS },
+  hqpcb: { ...DEFAULT_NAMING_OPTIONS },
+  protel: { ...DEFAULT_NAMING_OPTIONS },
+  altium_gp: {
+    ...DEFAULT_NAMING_OPTIONS,
+    innerSignal: "{board}.G{signal}",
+    innerPlane: "{board}.GP{plane}",
+    outline: "{board}.GM1",
+    ncDrill: "{drill}.TXT"
+  },
+  gerber_gbr: {
+    ...DEFAULT_NAMING_OPTIONS,
+    topCopper: "{board}_{seq}_{layer}.gbr",
+    innerSignal: "{board}_{seq}_{layer}.gbr",
+    innerPlane: "{board}_{seq}_{layer}.gbr",
+    bottomCopper: "{board}_{seq}_{layer}.gbr",
+    outline: "{board}_{seq}_OUTLINE.gbr",
+    drillDrawing: "{board}_{seq}_DRILL.gbr",
+    silkTop: "{board}_{seq}_SILK_TOP.gbr",
+    silkBottom: "{board}_{seq}_SILK_BOTTOM.gbr",
+    soldermaskTop: "{board}_{seq}_SOLD_TOP.gbr",
+    soldermaskBottom: "{board}_{seq}_SOLD_BOTTOM.gbr",
+    pastemaskTop: "{board}_{seq}_PAST_TOP.gbr",
+    pastemaskBottom: "{board}_{seq}_PAST_BOTTOM.gbr",
+    ncDrill: "{drill}.drl",
+    ncRoute: "{drill}.rou",
+    otherFilm: "{board}_{layer}.gbr"
+  },
+  kicad_gbr: {
+    ...DEFAULT_NAMING_OPTIONS,
+    topCopper: "{board}-F_Cu.gbr",
+    innerSignal: "{board}-In{inner}_Cu.gbr",
+    innerPlane: "{board}-In{inner}_Cu.gbr",
+    bottomCopper: "{board}-B_Cu.gbr",
+    outline: "{board}-Edge_Cuts.gbr",
+    drillDrawing: "{board}-Drill_Drawing.gbr",
+    silkTop: "{board}-F_Silkscreen.gbr",
+    silkBottom: "{board}-B_Silkscreen.gbr",
+    soldermaskTop: "{board}-F_Mask.gbr",
+    soldermaskBottom: "{board}-B_Mask.gbr",
+    pastemaskTop: "{board}-F_Paste.gbr",
+    pastemaskBottom: "{board}-B_Paste.gbr",
+    ncDrill: "{drill}.drl",
+    ncRoute: "{drill}.rou",
+    otherFilm: "{board}-{layer}.gbr"
+  },
+  allegro_clean: {
+    ...DEFAULT_NAMING_OPTIONS,
+    topCopper: "{layer}.art",
+    innerSignal: "{layer}.art",
+    innerPlane: "{layer}.art",
+    bottomCopper: "{layer}.art",
+    outline: "OUTLINE.art",
+    drillDrawing: "DRILL.art",
+    silkTop: "SILK_TOP.art",
+    silkBottom: "SILK_BOTTOM.art",
+    soldermaskTop: "SOLD_TOP.art",
+    soldermaskBottom: "SOLD_BOTTOM.art",
+    pastemaskTop: "PAST_TOP.art",
+    pastemaskBottom: "PAST_BOTTOM.art",
+    ncDrill: "{drill}.drl",
+    ncRoute: "{drill}.rou",
+    otherFilm: "{layer}.art"
+  },
+  allegro_raw: {
+    ...DEFAULT_NAMING_OPTIONS,
+    topCopper: "{orig}",
+    innerSignal: "{orig}",
+    innerPlane: "{orig}",
+    bottomCopper: "{orig}",
+    outline: "{orig}",
+    drillDrawing: "{orig}",
+    silkTop: "{orig}",
+    silkBottom: "{orig}",
+    soldermaskTop: "{orig}",
+    soldermaskBottom: "{orig}",
+    pastemaskTop: "{orig}",
+    pastemaskBottom: "{orig}",
+    ncDrill: "{orig}",
+    ncRoute: "{orig}",
+    otherFilm: "{orig}"
+  },
+  custom: { ...DEFAULT_NAMING_OPTIONS }
+};
+
+export const DEFAULT_PDF_SHEETS: QuickExportPdfSheet[] = [
+  {
+    id: "asm-top",
+    name: "ASM_TOP",
+    enabled: true,
+    mirror: false,
+    source: "layers",
+    filmName: "",
+    layers: [
+      "BOARD GEOMETRY/{OUTLINE}",
+      "BOARD GEOMETRY/CUTOUT",
+      "PIN/TOP",
+      "PACKAGE GEOMETRY/ASSEMBLY_TOP",
+      "REF DES/ASSEMBLY_TOP",
+      "BOARD GEOMETRY/ASSEMBLY_TOP"
+    ]
+  },
+  {
+    id: "asm-bottom",
+    name: "ASM_BOTTOM",
+    enabled: true,
+    mirror: true,
+    source: "layers",
+    filmName: "",
+    layers: [
+      "BOARD GEOMETRY/{OUTLINE}",
+      "BOARD GEOMETRY/CUTOUT",
+      "PIN/BOTTOM",
+      "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM",
+      "REF DES/ASSEMBLY_BOTTOM",
+      "BOARD GEOMETRY/ASSEMBLY_BOTTOM"
+    ]
+  }
+];
+
+export const PDF_SHEET_PRESET_TEMPLATES: Array<{
+  key: string;
+  sheet: Omit<QuickExportPdfSheet, "id">;
+}> = [
+  {
+    key: "asmTop",
+    sheet: {
+      name: "ASM_TOP",
+      enabled: true,
+      mirror: false,
+      source: "layers",
+      filmName: "",
+      layers: [
+        "BOARD GEOMETRY/{OUTLINE}",
+        "BOARD GEOMETRY/CUTOUT",
+        "PIN/TOP",
+        "PACKAGE GEOMETRY/ASSEMBLY_TOP",
+        "REF DES/ASSEMBLY_TOP",
+        "BOARD GEOMETRY/ASSEMBLY_TOP"
+      ]
+    }
+  },
+  {
+    key: "asmBottomMirror",
+    sheet: {
+      name: "ASM_BOTTOM",
+      enabled: true,
+      mirror: true,
+      source: "layers",
+      filmName: "",
+      layers: [
+        "BOARD GEOMETRY/{OUTLINE}",
+        "BOARD GEOMETRY/CUTOUT",
+        "PIN/BOTTOM",
+        "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM",
+        "REF DES/ASSEMBLY_BOTTOM",
+        "BOARD GEOMETRY/ASSEMBLY_BOTTOM"
+      ]
+    }
+  },
+  {
+    key: "silkTop",
+    sheet: {
+      name: "SILK_TOP",
+      enabled: true,
+      mirror: false,
+      source: "layers",
+      filmName: "",
+      layers: [
+        "BOARD GEOMETRY/{OUTLINE}",
+        "BOARD GEOMETRY/CUTOUT",
+        "PIN/TOP",
+        "PACKAGE GEOMETRY/SILKSCREEN_TOP",
+        "BOARD GEOMETRY/SILKSCREEN_TOP",
+        "REF DES/SILKSCREEN_TOP"
+      ]
+    }
+  },
+  {
+    key: "silkBottomMirror",
+    sheet: {
+      name: "SILK_BOTTOM",
+      enabled: true,
+      mirror: true,
+      source: "layers",
+      filmName: "",
+      layers: [
+        "BOARD GEOMETRY/{OUTLINE}",
+        "BOARD GEOMETRY/CUTOUT",
+        "PIN/BOTTOM",
+        "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM",
+        "BOARD GEOMETRY/SILKSCREEN_BOTTOM",
+        "REF DES/SILKSCREEN_BOTTOM"
+      ]
+    }
+  },
+  {
+    key: "topCopper",
+    sheet: {
+      name: "TOP_ETCH",
+      enabled: true,
+      mirror: false,
+      source: "layers",
+      filmName: "",
+      layers: [
+        "BOARD GEOMETRY/{OUTLINE}",
+        "ETCH/TOP",
+        "PIN/TOP",
+        "VIA CLASS/TOP",
+        "REF DES/SILKSCREEN_TOP"
+      ]
+    }
+  },
+  {
+    key: "bottomCopperMirror",
+    sheet: {
+      name: "BOTTOM_ETCH",
+      enabled: true,
+      mirror: true,
+      source: "layers",
+      filmName: "",
+      layers: [
+        "BOARD GEOMETRY/{OUTLINE}",
+        "ETCH/BOTTOM",
+        "PIN/BOTTOM",
+        "VIA CLASS/BOTTOM",
+        "REF DES/SILKSCREEN_BOTTOM"
+      ]
+    }
+  },
+  {
+    key: "drillDrawing",
+    sheet: {
+      name: "DRILL",
+      enabled: true,
+      mirror: false,
+      source: "layers",
+      filmName: "",
+      layers: [
+        "BOARD GEOMETRY/{OUTLINE}",
+        "BOARD GEOMETRY/CUTOUT",
+        "BOARD GEOMETRY/DIMENSION",
+        "MANUFACTURING/NCDRILL_LEGEND",
+        "MANUFACTURING/NCDRILL_FIGURE"
+      ]
+    }
+  }
+];
+
+export const DEFAULT_PDF_OPTIONS: QuickExportPdfOptions = {
+  mirrorBottom: false,
+  blackAndWhite: false,
+  filledPads: true,
+  filledShapes: true,
+  includeOutlines: true,
+  hideHeaderFooter: false,
+  mergeIntoSinglePdf: false,
+  orientation: "auto",
+  useCustomSheets: false,
+  sheets: DEFAULT_PDF_SHEETS.map((s) => ({ ...s, layers: [...s.layers] }))
+};
+
+export const DEFAULT_DXF_COMMON_LAYERS: string[] = [
+  "BOARD GEOMETRY/{OUTLINE}",
+  "BOARD GEOMETRY/CUTOUT"
+];
+
+export const DEFAULT_DXF_TOP_LAYERS: string[] = [
+  "BOARD GEOMETRY/SILKSCREEN_TOP",
+  "PACKAGE GEOMETRY/SILKSCREEN_TOP",
+  "REF DES/SILKSCREEN_TOP",
+  "PIN/TOP"
+];
+
+export const DEFAULT_DXF_BOTTOM_LAYERS: string[] = [
+  "BOARD GEOMETRY/SILKSCREEN_BOTTOM",
+  "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM",
+  "REF DES/SILKSCREEN_BOTTOM",
+  "PIN/BOTTOM"
+];
+
+export const DXF_LAYER_PRESETS: Record<
+  "standard" | "mechanical" | "assembly" | "copper",
+  { common: string[]; top: string[]; bottom: string[]; includeDrillHoles: boolean }
+> = {
+  standard: {
+    common: ["BOARD GEOMETRY/{OUTLINE}", "BOARD GEOMETRY/CUTOUT"],
+    top: [
+      "BOARD GEOMETRY/SILKSCREEN_TOP",
+      "PACKAGE GEOMETRY/SILKSCREEN_TOP",
+      "REF DES/SILKSCREEN_TOP",
+      "PIN/TOP"
+    ],
+    bottom: [
+      "BOARD GEOMETRY/SILKSCREEN_BOTTOM",
+      "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM",
+      "REF DES/SILKSCREEN_BOTTOM",
+      "PIN/BOTTOM"
+    ],
+    includeDrillHoles: true
+  },
+  mechanical: {
+    common: [
+      "BOARD GEOMETRY/{OUTLINE}",
+      "BOARD GEOMETRY/CUTOUT",
+      "BOARD GEOMETRY/DIMENSION",
+      "BOARD GEOMETRY/NCROUTE_PATH"
+    ],
+    top: ["PACKAGE GEOMETRY/PLACE_BOUND_TOP", "PACKAGE GEOMETRY/ASSEMBLY_TOP"],
+    bottom: ["PACKAGE GEOMETRY/PLACE_BOUND_BOTTOM", "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM"],
+    includeDrillHoles: true
+  },
+  assembly: {
+    common: ["BOARD GEOMETRY/{OUTLINE}", "BOARD GEOMETRY/CUTOUT"],
+    top: [
+      "PACKAGE GEOMETRY/ASSEMBLY_TOP",
+      "REF DES/ASSEMBLY_TOP",
+      "BOARD GEOMETRY/ASSEMBLY_TOP",
+      "PIN/TOP"
+    ],
+    bottom: [
+      "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM",
+      "REF DES/ASSEMBLY_BOTTOM",
+      "BOARD GEOMETRY/ASSEMBLY_BOTTOM",
+      "PIN/BOTTOM"
+    ],
+    includeDrillHoles: true
+  },
+  copper: {
+    common: ["BOARD GEOMETRY/{OUTLINE}", "BOARD GEOMETRY/CUTOUT"],
+    top: ["ETCH/TOP", "PIN/TOP", "VIA CLASS/TOP", "PACKAGE GEOMETRY/SILKSCREEN_TOP"],
+    bottom: ["ETCH/BOTTOM", "PIN/BOTTOM", "VIA CLASS/BOTTOM", "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM"],
+    includeDrillHoles: true
+  }
+};
+
+export const DEFAULT_DXF_OPTIONS: QuickExportDxfOptions = {
+  mode: "both",
+  units: "MM",
+  revision: "14",
+  includeDrillHoles: true,
+  fillShapes: true,
+  fillPads: false,
+  useCustomLayers: false,
+  commonLayers: [...DEFAULT_DXF_COMMON_LAYERS],
+  topLayers: [...DEFAULT_DXF_TOP_LAYERS],
+  bottomLayers: [...DEFAULT_DXF_BOTTOM_LAYERS]
+};
+
+export const DEFAULT_ALLEGRO_LAYERS: string[] = [
+  "BOARD GEOMETRY/{OUTLINE}",
+  "BOARD GEOMETRY/DESIGN_OUTLINE",
+  "BOARD GEOMETRY/OUTLINE",
+  "BOARD GEOMETRY/CUTOUT",
+  "BOARD GEOMETRY/DIMENSION",
+  "BOARD GEOMETRY/SILKSCREEN_TOP",
+  "BOARD GEOMETRY/SILKSCREEN_BOTTOM",
+  "BOARD GEOMETRY/ASSEMBLY_TOP",
+  "BOARD GEOMETRY/ASSEMBLY_BOTTOM",
+  "BOARD GEOMETRY/SOLDERMASK_TOP",
+  "BOARD GEOMETRY/SOLDERMASK_BOTTOM",
+  "BOARD GEOMETRY/PASTEMASK_TOP",
+  "BOARD GEOMETRY/PASTEMASK_BOTTOM",
+  "BOARD GEOMETRY/NCROUTE_PATH",
+  "BOARD GEOMETRY/NCROUTE_PLATED",
+  "PACKAGE GEOMETRY/SILKSCREEN_TOP",
+  "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM",
+  "PACKAGE GEOMETRY/ASSEMBLY_TOP",
+  "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM",
+  "PACKAGE GEOMETRY/PLACE_BOUND_TOP",
+  "PACKAGE GEOMETRY/PLACE_BOUND_BOTTOM",
+  "PACKAGE GEOMETRY/DFA_BOUND_TOP",
+  "PACKAGE GEOMETRY/DFA_BOUND_BOTTOM",
+  "PACKAGE GEOMETRY/SOLDERMASK_TOP",
+  "PACKAGE GEOMETRY/SOLDERMASK_BOTTOM",
+  "PACKAGE GEOMETRY/PASTEMASK_TOP",
+  "PACKAGE GEOMETRY/PASTEMASK_BOTTOM",
+  "PACKAGE GEOMETRY/BODY_CENTER",
+  "REF DES/SILKSCREEN_TOP",
+  "REF DES/SILKSCREEN_BOTTOM",
+  "REF DES/ASSEMBLY_TOP",
+  "REF DES/ASSEMBLY_BOTTOM",
+  "REF DES/DISPLAY_TOP",
+  "REF DES/DISPLAY_BOTTOM",
+  "COMPONENT VALUE/SILKSCREEN_TOP",
+  "COMPONENT VALUE/SILKSCREEN_BOTTOM",
+  "COMPONENT VALUE/ASSEMBLY_TOP",
+  "COMPONENT VALUE/ASSEMBLY_BOTTOM",
+  "ETCH/TOP",
+  "ETCH/BOTTOM",
+  "PIN/TOP",
+  "PIN/BOTTOM",
+  "PIN/SOLDERMASK_TOP",
+  "PIN/SOLDERMASK_BOTTOM",
+  "PIN/PASTEMASK_TOP",
+  "PIN/PASTEMASK_BOTTOM",
+  "VIA CLASS/TOP",
+  "VIA CLASS/BOTTOM",
+  "VIA CLASS/SOLDERMASK_TOP",
+  "VIA CLASS/SOLDERMASK_BOTTOM",
+  "MANUFACTURING/NCDRILL_LEGEND",
+  "MANUFACTURING/NCDRILL_FIGURE",
+  "MANUFACTURING/XSECTION_CHART",
+  "ROUTE KEEPIN/ALL",
+  "PACKAGE KEEPIN/ALL",
+  "ROUTE KEEPOUT/ALL",
+  "ROUTE KEEPOUT/TOP",
+  "ROUTE KEEPOUT/BOTTOM",
+  "PACKAGE KEEPOUT/ALL",
+  "PACKAGE KEEPOUT/TOP",
+  "PACKAGE KEEPOUT/BOTTOM",
+  "VIA KEEPOUT/ALL",
+  "DRAWING FORMAT/OUTLINE"
+];
+
+export function collectSelectableAllegroLayers(context: QuickExportContext | null): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (layer: string) => {
+    const trimmed = layer.trim();
+    if (!trimmed) return;
+    const key = trimmed.toUpperCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(trimmed);
+    }
+  };
+  push("BOARD GEOMETRY/{OUTLINE}");
+  if (context?.availableLayers?.length) {
+    for (const l of context.availableLayers) push(l);
+  }
+  if (context?.copperLayers?.length) {
+    for (const cu of context.copperLayers) {
+      push(`ETCH/${cu.name}`);
+      push(`PIN/${cu.name}`);
+      push(`VIA CLASS/${cu.name}`);
+    }
+  }
+  for (const fallback of DEFAULT_ALLEGRO_LAYERS) push(fallback);
+  return out;
+}
+
 export const DEFAULT_QUICK_EXPORT_CONFIG: QuickExportUiConfig = {
   activePreset: "jlcpcb_smt",
+  activeCustomProfileId: null,
   outlineClass: "OUTLINE",
   outlineTouchedByUser: false,
   lineWidth: "6",
@@ -108,6 +617,7 @@ export const DEFAULT_QUICK_EXPORT_CONFIG: QuickExportUiConfig = {
   runDbDoctor: false,
   filmMode: "rebuild",
   gerberFormat: "auto",
+  gerberFormatOptions: { ...DEFAULT_GERBER_FORMAT_OPTIONS },
   includeRefDesInSilk: true,
   includeViaSoldermask: true,
   assemblySource: "assembly",
@@ -116,12 +626,24 @@ export const DEFAULT_QUICK_EXPORT_CONFIG: QuickExportUiConfig = {
   vectorBasedPad: false,
   separatePthNpth: false,
   disabledFilms: [],
+  filmLayerOverrides: [],
   pdfMode: "both",
+  pdfOptions: {
+    ...DEFAULT_PDF_OPTIONS,
+    sheets: DEFAULT_PDF_SHEETS.map((s) => ({ ...s, layers: [...s.layers] }))
+  },
   dxfIncludeCutout: true,
   dxfIncludePlaceBound: false,
+  dxfOptions: {
+    ...DEFAULT_DXF_OPTIONS,
+    commonLayers: [...DEFAULT_DXF_COMMON_LAYERS],
+    topLayers: [...DEFAULT_DXF_TOP_LAYERS],
+    bottomLayers: [...DEFAULT_DXF_BOTTOM_LAYERS]
+  },
   smtExcludeDnp: true,
   smtUnit: "mm",
   fabPreset: "jlcpcb",
+  namingOptions: { ...DEFAULT_NAMING_OPTIONS },
   keepRawArtFiles: false,
   createGerberZip: true,
   createFullArchiveZip: false,
@@ -271,36 +793,101 @@ export const SCENE_PRESETS: ScenePresetDefinition[] = [
   }
 ];
 
+function normalizeUiConfig(parsed: Partial<QuickExportUiConfig>): QuickExportUiConfig {
+  const validPresetIds = new Set<string>(SCENE_PRESETS.map((p) => p.id));
+  const normalizedPreset: QuickExportUiConfig["activePreset"] =
+    parsed.activePreset && validPresetIds.has(parsed.activePreset)
+      ? parsed.activePreset
+      : parsed.activePreset === "custom"
+        ? "custom"
+        : parsed.activePreset
+          ? "custom"
+          : DEFAULT_QUICK_EXPORT_CONFIG.activePreset;
+
+  const pdfOpts = parsed.pdfOptions
+    ? {
+        ...DEFAULT_PDF_OPTIONS,
+        ...parsed.pdfOptions,
+        sheets:
+          Array.isArray(parsed.pdfOptions.sheets) && parsed.pdfOptions.sheets.length > 0
+            ? parsed.pdfOptions.sheets.map((s, idx) => ({
+                id: s.id || `sheet-${idx + 1}`,
+                name: s.name || `SHEET_${idx + 1}`,
+                enabled: s.enabled !== false,
+                mirror: Boolean(s.mirror),
+                source: s.source === "film" ? ("film" as const) : ("layers" as const),
+                filmName: s.filmName || "",
+                layers: Array.isArray(s.layers) ? s.layers.filter((x) => typeof x === "string") : []
+              }))
+            : DEFAULT_PDF_SHEETS.map((s) => ({ ...s, layers: [...s.layers] }))
+      }
+    : {
+        ...DEFAULT_PDF_OPTIONS,
+        sheets: DEFAULT_PDF_SHEETS.map((s) => ({ ...s, layers: [...s.layers] }))
+      };
+
+  const dxfOpts = parsed.dxfOptions
+    ? {
+        ...DEFAULT_DXF_OPTIONS,
+        ...parsed.dxfOptions,
+        commonLayers: Array.isArray(parsed.dxfOptions.commonLayers)
+          ? parsed.dxfOptions.commonLayers
+          : [...DEFAULT_DXF_COMMON_LAYERS],
+        topLayers: Array.isArray(parsed.dxfOptions.topLayers)
+          ? parsed.dxfOptions.topLayers
+          : [...DEFAULT_DXF_TOP_LAYERS],
+        bottomLayers: Array.isArray(parsed.dxfOptions.bottomLayers)
+          ? parsed.dxfOptions.bottomLayers
+          : [...DEFAULT_DXF_BOTTOM_LAYERS]
+      }
+    : {
+        ...DEFAULT_DXF_OPTIONS,
+        commonLayers: [...DEFAULT_DXF_COMMON_LAYERS],
+        topLayers: [...DEFAULT_DXF_TOP_LAYERS],
+        bottomLayers: [...DEFAULT_DXF_BOTTOM_LAYERS]
+      };
+
+  return {
+    ...DEFAULT_QUICK_EXPORT_CONFIG,
+    ...parsed,
+    activePreset: normalizedPreset,
+    activeCustomProfileId:
+      typeof parsed.activeCustomProfileId === "string" ? parsed.activeCustomProfileId : null,
+    outlineTouchedByUser: false,
+    disabledFilms: Array.isArray(parsed.disabledFilms) ? parsed.disabledFilms : [],
+    filmLayerOverrides: Array.isArray(parsed.filmLayerOverrides)
+      ? parsed.filmLayerOverrides.filter(
+          (o): o is QuickExportFilmLayerOverride =>
+            Boolean(o) && typeof o.filmName === "string" && Array.isArray(o.layers)
+        )
+      : [],
+    steps: {
+      ...DEFAULT_QUICK_EXPORT_CONFIG.steps,
+      ...(parsed.steps ?? {})
+    },
+    gerberFormatOptions: {
+      ...DEFAULT_GERBER_FORMAT_OPTIONS,
+      ...(parsed.gerberFormatOptions ?? {})
+    },
+    namingOptions: {
+      ...DEFAULT_NAMING_OPTIONS,
+      ...(parsed.namingOptions ?? {})
+    },
+    pdfOptions: pdfOpts,
+    dxfOptions: dxfOpts,
+    fabDrawing: {
+      ...DEFAULT_FAB_DRAWING_OPTIONS,
+      ...(parsed.fabDrawing ?? {})
+    }
+  };
+}
+
 export function loadQuickExportConfig(): QuickExportUiConfig {
   if (typeof window === "undefined") return DEFAULT_QUICK_EXPORT_CONFIG;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_QUICK_EXPORT_CONFIG;
-    const parsed = JSON.parse(raw) as Partial<QuickExportUiConfig>;
-    const validPresetIds = new Set<string>(SCENE_PRESETS.map((p) => p.id));
-    const normalizedPreset: QuickExportUiConfig["activePreset"] =
-      parsed.activePreset && validPresetIds.has(parsed.activePreset)
-        ? parsed.activePreset
-        : parsed.activePreset === "custom"
-          ? "custom"
-          : parsed.activePreset
-            ? "custom"
-            : DEFAULT_QUICK_EXPORT_CONFIG.activePreset;
-    return {
-      ...DEFAULT_QUICK_EXPORT_CONFIG,
-      ...parsed,
-      activePreset: normalizedPreset,
-      outlineTouchedByUser: false,
-      disabledFilms: Array.isArray(parsed.disabledFilms) ? parsed.disabledFilms : [],
-      steps: {
-        ...DEFAULT_QUICK_EXPORT_CONFIG.steps,
-        ...(parsed.steps ?? {})
-      },
-      fabDrawing: {
-        ...DEFAULT_FAB_DRAWING_OPTIONS,
-        ...(parsed.fabDrawing ?? {})
-      }
-    };
+    return normalizeUiConfig(JSON.parse(raw) as Partial<QuickExportUiConfig>);
   } catch {
     return DEFAULT_QUICK_EXPORT_CONFIG;
   }
@@ -312,6 +899,95 @@ export function persistQuickExportConfig(config: QuickExportUiConfig): void {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
   } catch {
     // ignore storage quota errors
+  }
+}
+
+export function extractProfileSnapshot(config: QuickExportUiConfig): QuickExportProfileSnapshot {
+  const {
+    activePreset: _a,
+    activeCustomProfileId: _b,
+    outlineTouchedByUser: _c,
+    ...rest
+  } = config;
+  return JSON.parse(JSON.stringify(rest)) as QuickExportProfileSnapshot;
+}
+
+export function loadCustomExportProfiles(): QuickExportCustomProfile[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(PROFILES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is QuickExportCustomProfile =>
+          Boolean(item) &&
+          typeof item.id === "string" &&
+          typeof item.name === "string" &&
+          Boolean(item.config) &&
+          typeof item.config === "object"
+      )
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        description: typeof item.description === "string" ? item.description : undefined,
+        updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : new Date().toISOString(),
+        config: extractProfileSnapshot(normalizeUiConfig(item.config))
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function persistCustomExportProfiles(list: QuickExportCustomProfile[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function serializeCustomProfileJson(profile: QuickExportCustomProfile): string {
+  return JSON.stringify(
+    {
+      schema: PROFILE_BUNDLE_SCHEMA,
+      exportedAt: new Date().toISOString(),
+      profile
+    },
+    null,
+    2
+  );
+}
+
+export function parseCustomProfileJson(rawJson: string): QuickExportCustomProfile | null {
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    const maybeProfile =
+      parsed.profile && typeof parsed.profile === "object"
+        ? (parsed.profile as Record<string, unknown>)
+        : parsed;
+    const rawConfig =
+      maybeProfile.config && typeof maybeProfile.config === "object"
+        ? (maybeProfile.config as Partial<QuickExportUiConfig>)
+        : (maybeProfile as Partial<QuickExportUiConfig>);
+    const name =
+      typeof maybeProfile.name === "string" && maybeProfile.name.trim()
+        ? maybeProfile.name.trim()
+        : "Imported Profile";
+    const description =
+      typeof maybeProfile.description === "string" ? maybeProfile.description.trim() : undefined;
+    return {
+      id: `profile-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      description,
+      updatedAt: new Date().toISOString(),
+      config: extractProfileSnapshot(normalizeUiConfig(rawConfig))
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -333,6 +1009,7 @@ export function buildRunPayload(
     runDbDoctor: config.runDbDoctor,
     filmMode: config.filmMode,
     gerberFormat: config.gerberFormat,
+    gerberFormatOptions: { ...config.gerberFormatOptions },
     includeRefDesInSilk: config.includeRefDesInSilk,
     includeViaSoldermask: config.includeViaSoldermask,
     assemblySource: config.assemblySource,
@@ -341,12 +1018,30 @@ export function buildRunPayload(
     vectorBasedPad: config.vectorBasedPad,
     separatePthNpth: config.separatePthNpth,
     disabledFilms: config.disabledFilms,
+    filmLayerOverrides: config.filmLayerOverrides.map((o) => ({
+      filmName: o.filmName,
+      layers: [...o.layers]
+    })),
     pdfMode: config.pdfMode,
+    pdfOptions: {
+      ...config.pdfOptions,
+      sheets: config.pdfOptions.sheets.map((s) => ({
+        ...s,
+        layers: [...s.layers]
+      }))
+    },
     dxfIncludeCutout: config.dxfIncludeCutout,
     dxfIncludePlaceBound: config.dxfIncludePlaceBound,
+    dxfOptions: {
+      ...config.dxfOptions,
+      commonLayers: [...config.dxfOptions.commonLayers],
+      topLayers: [...config.dxfOptions.topLayers],
+      bottomLayers: [...config.dxfOptions.bottomLayers]
+    },
     smtExcludeDnp: config.smtExcludeDnp,
     smtUnit: config.smtUnit,
     fabPreset: config.fabPreset,
+    namingOptions: { ...config.namingOptions },
     keepRawArtFiles: config.keepRawArtFiles,
     createGerberZip: config.createGerberZip,
     createFullArchiveZip: config.createFullArchiveZip,
@@ -355,11 +1050,202 @@ export function buildRunPayload(
   };
 }
 
-function mapCopperExt(index: number, total: number, preset: QuickExportFabPreset): string {
-  if (preset === "allegro_raw") return ".art";
-  if (index === 1) return ".GTL";
-  if (index === total && total >= 2) return ".GBL";
-  return `.G${index}L`;
+// =============================================================================
+// 1:1 Client-Side Naming Engine Preview (Mirrors Rust quick_export.rs)
+// =============================================================================
+
+function sanitizeTagClient(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[^A-Za-z0-9._-]/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function cleanRenderedFilenameClient(raw: string, fallback: string): string {
+  let s = raw.trim();
+  while (s.includes("__")) s = s.replace(/__/g, "_");
+  while (s.includes("--")) s = s.replace(/--/g, "-");
+  s = s.replace(/_\./g, ".").replace(/-\./g, ".").replace(/^[_-]+/, "");
+  s = s.replace(/[\\/:*?"<>|]/g, "");
+  return s || fallback;
+}
+
+export function getEffectiveNamingOptions(
+  fabPreset: QuickExportFabPreset,
+  userOpts: QuickExportNamingOptions
+): QuickExportNamingOptions {
+  if (fabPreset === "custom") return userOpts;
+  const preset = NAMING_PRESET_TEMPLATES[fabPreset] ?? DEFAULT_NAMING_OPTIONS;
+  return {
+    ...preset,
+    boardPrefixOverride: userOpts.boardPrefixOverride,
+    appendRevisionToFiles: userOpts.appendRevisionToFiles,
+    gerberZipTemplate: userOpts.gerberZipTemplate
+  };
+}
+
+function renderTemplateClient(
+  template: string,
+  tokens: {
+    board: string;
+    rev: string;
+    layer: string;
+    seq: string;
+    index: number;
+    inner: number;
+    signal: number;
+    plane: number;
+    drill: string;
+    orig: string;
+  }
+): string {
+  const tpl = template.trim();
+  if (!tpl) return tokens.orig;
+  const rendered = tpl
+    .replace(/\{board\}/g, tokens.board)
+    .replace(/\{rev\}/g, tokens.rev)
+    .replace(/\{layer\}/g, tokens.layer)
+    .replace(/\{seq\}/g, tokens.seq)
+    .replace(/\{index\}/g, String(tokens.index))
+    .replace(/\{inner\}/g, String(tokens.inner))
+    .replace(/\{signal\}/g, String(tokens.signal))
+    .replace(/\{plane\}/g, String(tokens.plane))
+    .replace(/\{drill\}/g, tokens.drill)
+    .replace(/\{orig\}/g, tokens.orig);
+  return cleanRenderedFilenameClient(rendered, tokens.orig);
+}
+
+export function previewGerberFilename(
+  origFileName: string,
+  pcbname: string,
+  revision: string,
+  fabPreset: QuickExportFabPreset,
+  userNamingOpts: QuickExportNamingOptions,
+  copperLayers: QuickExportCopperLayer[]
+): string {
+  const opts = getEffectiveNamingOptions(fabPreset, userNamingOpts);
+  const revClean = sanitizeTagClient(revision);
+  const baseBoard = opts.boardPrefixOverride.trim()
+    ? sanitizeTagClient(opts.boardPrefixOverride)
+    : pcbname || "Board";
+  const effectiveBoard =
+    opts.appendRevisionToFiles && revClean ? `${baseBoard}_${revClean}` : baseBoard;
+
+  const dotIdx = origFileName.lastIndexOf(".");
+  const stem = dotIdx > 0 ? origFileName.slice(0, dotIdx) : origFileName;
+  const extLow = dotIdx > 0 ? origFileName.slice(dotIdx).toLowerCase() : "";
+  const seqMatch = /^(\d{2})_(.+)$/.exec(stem);
+  const seq = seqMatch ? seqMatch[1] : "";
+  const rawLayer = seqMatch ? seqMatch[2] : stem;
+  const stripped = rawLayer.toUpperCase();
+
+  const drillStem =
+    pcbname &&
+    stem.toLowerCase().startsWith(pcbname.toLowerCase()) &&
+    effectiveBoard !== pcbname
+      ? `${effectiveBoard}${stem.slice(pcbname.length)}`
+      : stem;
+
+  const baseTokens = {
+    board: effectiveBoard,
+    rev: revClean,
+    layer: rawLayer,
+    seq,
+    index: 0,
+    inner: 0,
+    signal: 0,
+    plane: 0,
+    drill: drillStem,
+    orig: origFileName
+  };
+
+  if (extLow === ".drl") {
+    return renderTemplateClient(opts.ncDrill, baseTokens);
+  }
+  if (extLow === ".rou") {
+    return renderTemplateClient(opts.ncRoute, baseTokens);
+  }
+
+  const fixedMap: Record<string, string> = {
+    OUTLINE: opts.outline,
+    BOARD_OUTLINE: opts.outline,
+    DESIGN_OUTLINE: opts.outline,
+    DRILL: opts.drillDrawing,
+    NC_DRILL: opts.drillDrawing,
+    DRILL_DRAWING: opts.drillDrawing,
+    FAB_DRAWING: opts.drillDrawing,
+    SILK_TOP: opts.silkTop,
+    SILKSCREEN_TOP: opts.silkTop,
+    SILK_BOTTOM: opts.silkBottom,
+    SILKSCREEN_BOTTOM: opts.silkBottom,
+    SOLD_TOP: opts.soldermaskTop,
+    SOLDERMASK_TOP: opts.soldermaskTop,
+    SOLD_BOTTOM: opts.soldermaskBottom,
+    SOLDERMASK_BOTTOM: opts.soldermaskBottom,
+    PAST_TOP: opts.pastemaskTop,
+    PASTEMASK_TOP: opts.pastemaskTop,
+    PAST_BOTTOM: opts.pastemaskBottom,
+    PASTEMASK_BOTTOM: opts.pastemaskBottom
+  };
+  if (fixedMap[stripped]) {
+    return renderTemplateClient(fixedMap[stripped], baseTokens);
+  }
+
+  const totalCu = copperLayers.length;
+  let sigIdx = 0;
+  let plnIdx = 0;
+  for (let i = 0; i < totalCu; i++) {
+    const ly = copperLayers[i];
+    const layerNum = i + 1;
+    const isTop = layerNum === 1;
+    const isBot = layerNum === totalCu && totalCu >= 2;
+    const isPlane = ly.isNegative || ly.subclassType.toUpperCase() === "PLANE";
+    if (!isTop && !isBot) {
+      if (isPlane) plnIdx += 1;
+      else sigIdx += 1;
+    }
+    if (ly.name.toUpperCase() === stripped) {
+      const tpl = isTop
+        ? opts.topCopper
+        : isBot
+          ? opts.bottomCopper
+          : isPlane
+            ? opts.innerPlane
+            : opts.innerSignal;
+      return renderTemplateClient(tpl, {
+        ...baseTokens,
+        layer: ly.name,
+        index: layerNum,
+        inner: isTop || isBot ? 0 : i,
+        signal: sigIdx,
+        plane: plnIdx
+      });
+    }
+  }
+
+  return renderTemplateClient(opts.otherFilm, baseTokens);
+}
+
+export function previewGerberZipName(
+  pcbname: string,
+  revision: string,
+  fabPreset: QuickExportFabPreset,
+  namingOpts: QuickExportNamingOptions
+): string {
+  const revClean = sanitizeTagClient(revision);
+  const baseBoard = namingOpts.boardPrefixOverride.trim()
+    ? sanitizeTagClient(namingOpts.boardPrefixOverride)
+    : pcbname || "Board";
+  const revPart = revClean ? `_${revClean}` : "";
+  const fallback = `${baseBoard}${revPart}_Gerber_${fabPreset.toUpperCase()}.zip`;
+  const tpl = namingOpts.gerberZipTemplate.trim();
+  if (!tpl) return fallback;
+  const rendered = tpl
+    .replace(/\{board\}/g, baseBoard)
+    .replace(/\{rev\}/g, revClean)
+    .replace(/\{preset\}/g, fabPreset.toUpperCase());
+  const cleaned = cleanRenderedFilenameClient(rendered, fallback);
+  return cleaned.toLowerCase().endsWith(".zip") ? cleaned : `${cleaned}.zip`;
 }
 
 export function isLegacyAllegro16(version?: string): boolean {
@@ -367,21 +1253,54 @@ export function isLegacyAllegro16(version?: string): boolean {
   return Number.isFinite(parsed) && parsed > 0 && parsed < 17.2;
 }
 
+function extBadgeFromFilename(fileName: string): string {
+  const dot = fileName.lastIndexOf(".");
+  return dot >= 0 ? fileName.slice(dot) : fileName;
+}
+
 export function buildPlannedFilms(
   context: QuickExportContext | null,
   config: QuickExportUiConfig
 ): PlannedFilmItem[] {
-  const isRaw = config.fabPreset === "allegro_raw";
+  const pcbname = context?.designName || "Board";
+  const copperLayers =
+    context && context.copperLayers.length > 0
+      ? context.copperLayers
+      : [
+          { index: 1, name: "TOP", isNegative: false, subclassType: "CONDUCTOR" },
+          { index: 2, name: "BOTTOM", isNegative: false, subclassType: "CONDUCTOR" }
+        ];
+
+  const overrideMap = new Map<string, string[]>();
+  for (const ovr of config.filmLayerOverrides) {
+    if (ovr.filmName && ovr.layers.length > 0) {
+      overrideMap.set(ovr.filmName.toUpperCase(), ovr.layers);
+    }
+  }
+
   if (config.filmMode === "keep_existing" && context) {
     return context.existingFilms.map((film) => {
       const upper = film.name.toUpperCase();
       const isHelper = upper === "ALL" || upper === "ADT" || upper === "ADB";
+      const mappedName = isHelper
+        ? `${film.name}.art`
+        : previewGerberFilename(
+            `${film.name}.art`,
+            pcbname,
+            config.revision,
+            config.fabPreset,
+            config.namingOptions,
+            copperLayers
+          );
       return {
         name: film.name,
-        mappedExt: isRaw ? ".art" : ".art",
+        mappedName,
+        mappedExt: isHelper ? ".art / .pdf" : extBadgeFromFilename(mappedName),
         isNegative: film.isNegative,
         isHelper,
-        layers: film.layers
+        isOverridden: false,
+        layers: film.layers,
+        defaultLayers: film.layers
       };
     });
   }
@@ -398,36 +1317,46 @@ export function buildPlannedFilms(
   const optOutline = includeCutoutLayer ? [bgOutline, "BOARD GEOMETRY/CUTOUT"] : [bgOutline];
   const filmOutline = config.includeOutlineInAllFilms ? optOutline : [];
 
-  const copperLayers =
-    context && context.copperLayers.length > 0
-      ? context.copperLayers
-      : [
-          { index: 1, name: "TOP", isNegative: false, subclassType: "CONDUCTOR" },
-          { index: 2, name: "BOTTOM", isNegative: false, subclassType: "CONDUCTOR" }
-        ];
-
   const items: PlannedFilmItem[] = [];
   let seq = 1;
   const pad2 = (n: number) => String(n).padStart(2, "0");
 
+  const pushFilm = (name: string, isNegative: boolean, isHelper: boolean, defaultLayers: string[]) => {
+    const ovr = overrideMap.get(name.toUpperCase());
+    const layers = ovr ?? defaultLayers;
+    const mappedName = isHelper
+      ? `${name}.art`
+      : previewGerberFilename(
+          `${name}.art`,
+          pcbname,
+          config.revision,
+          config.fabPreset,
+          config.namingOptions,
+          copperLayers
+        );
+    items.push({
+      name,
+      mappedName,
+      mappedExt: isHelper ? ".art / .pdf" : extBadgeFromFilename(mappedName),
+      isNegative,
+      isHelper,
+      isOverridden: Boolean(ovr),
+      layers,
+      defaultLayers
+    });
+  };
+
   for (let i = 0; i < copperLayers.length; i++) {
     const ly = copperLayers[i];
-    items.push({
-      name: `${pad2(seq++)}_${ly.name}`,
-      mappedExt: mapCopperExt(i + 1, copperLayers.length, config.fabPreset),
-      isNegative: ly.isNegative,
-      isHelper: false,
-      layers: [...filmOutline, `ETCH/${ly.name}`, `PIN/${ly.name}`, `VIA CLASS/${ly.name}`]
-    });
+    pushFilm(`${pad2(seq++)}_${ly.name}`, ly.isNegative, false, [
+      ...filmOutline,
+      `ETCH/${ly.name}`,
+      `PIN/${ly.name}`,
+      `VIA CLASS/${ly.name}`
+    ]);
   }
 
-  items.push({
-    name: `${pad2(seq++)}_OUTLINE`,
-    mappedExt: isRaw ? ".art" : ".GKO",
-    isNegative: false,
-    isHelper: false,
-    layers: [...optOutline]
-  });
+  pushFilm(`${pad2(seq++)}_OUTLINE`, false, false, [...optOutline]);
 
   const fabActive = config.fabDrawing.enabled;
   const fabDrillLayers: string[] = fabActive
@@ -447,99 +1376,57 @@ export function buildPlannedFilms(
       ]
     : [];
 
-  items.push({
-    name: `${pad2(seq++)}_DRILL`,
-    mappedExt: isRaw ? ".art" : ".GDD",
-    isNegative: false,
-    isHelper: false,
-    layers: [
-      ...optOutline,
-      "BOARD GEOMETRY/DIMENSION",
-      "MANUFACTURING/NCDRILL_LEGEND",
-      "MANUFACTURING/NCDRILL_FIGURE",
-      ...fabDrillLayers
-    ]
-  });
+  pushFilm(`${pad2(seq++)}_DRILL`, false, false, [
+    ...optOutline,
+    "BOARD GEOMETRY/DIMENSION",
+    "MANUFACTURING/NCDRILL_LEGEND",
+    "MANUFACTURING/NCDRILL_FIGURE",
+    ...fabDrillLayers
+  ]);
 
-  items.push({
-    name: `${pad2(seq++)}_SILK_TOP`,
-    mappedExt: isRaw ? ".art" : ".GTO",
-    isNegative: false,
-    isHelper: false,
-    layers: [
-      ...optOutline,
-      "PACKAGE GEOMETRY/SILKSCREEN_TOP",
-      "BOARD GEOMETRY/SILKSCREEN_TOP",
-      ...(config.includeRefDesInSilk ? ["REF DES/SILKSCREEN_TOP"] : [])
-    ]
-  });
+  pushFilm(`${pad2(seq++)}_SILK_TOP`, false, false, [
+    ...optOutline,
+    "PACKAGE GEOMETRY/SILKSCREEN_TOP",
+    "BOARD GEOMETRY/SILKSCREEN_TOP",
+    ...(config.includeRefDesInSilk ? ["REF DES/SILKSCREEN_TOP"] : [])
+  ]);
 
-  items.push({
-    name: `${pad2(seq++)}_SILK_BOTTOM`,
-    mappedExt: isRaw ? ".art" : ".GBO",
-    isNegative: false,
-    isHelper: false,
-    layers: [
-      ...optOutline,
-      "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM",
-      "BOARD GEOMETRY/SILKSCREEN_BOTTOM",
-      ...(config.includeRefDesInSilk ? ["REF DES/SILKSCREEN_BOTTOM"] : [])
-    ]
-  });
+  pushFilm(`${pad2(seq++)}_SILK_BOTTOM`, false, false, [
+    ...optOutline,
+    "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM",
+    "BOARD GEOMETRY/SILKSCREEN_BOTTOM",
+    ...(config.includeRefDesInSilk ? ["REF DES/SILKSCREEN_BOTTOM"] : [])
+  ]);
 
-  items.push({
-    name: `${pad2(seq++)}_SOLD_TOP`,
-    mappedExt: isRaw ? ".art" : ".GTS",
-    isNegative: false,
-    isHelper: false,
-    layers: [
-      ...filmOutline,
-      "PIN/SOLDERMASK_TOP",
-      "PACKAGE GEOMETRY/SOLDERMASK_TOP",
-      "BOARD GEOMETRY/SOLDERMASK_TOP",
-      ...(config.includeViaSoldermask ? ["VIA CLASS/SOLDERMASK_TOP"] : [])
-    ]
-  });
+  pushFilm(`${pad2(seq++)}_SOLD_TOP`, false, false, [
+    ...filmOutline,
+    "PIN/SOLDERMASK_TOP",
+    "PACKAGE GEOMETRY/SOLDERMASK_TOP",
+    "BOARD GEOMETRY/SOLDERMASK_TOP",
+    ...(config.includeViaSoldermask ? ["VIA CLASS/SOLDERMASK_TOP"] : [])
+  ]);
 
-  items.push({
-    name: `${pad2(seq++)}_SOLD_BOTTOM`,
-    mappedExt: isRaw ? ".art" : ".GBS",
-    isNegative: false,
-    isHelper: false,
-    layers: [
-      ...filmOutline,
-      "PIN/SOLDERMASK_BOTTOM",
-      "PACKAGE GEOMETRY/SOLDERMASK_BOTTOM",
-      "BOARD GEOMETRY/SOLDERMASK_BOTTOM",
-      ...(config.includeViaSoldermask ? ["VIA CLASS/SOLDERMASK_BOTTOM"] : [])
-    ]
-  });
+  pushFilm(`${pad2(seq++)}_SOLD_BOTTOM`, false, false, [
+    ...filmOutline,
+    "PIN/SOLDERMASK_BOTTOM",
+    "PACKAGE GEOMETRY/SOLDERMASK_BOTTOM",
+    "BOARD GEOMETRY/SOLDERMASK_BOTTOM",
+    ...(config.includeViaSoldermask ? ["VIA CLASS/SOLDERMASK_BOTTOM"] : [])
+  ]);
 
-  items.push({
-    name: `${pad2(seq++)}_PAST_TOP`,
-    mappedExt: isRaw ? ".art" : ".GTP",
-    isNegative: false,
-    isHelper: false,
-    layers: [
-      ...filmOutline,
-      "PIN/PASTEMASK_TOP",
-      "PACKAGE GEOMETRY/PASTEMASK_TOP",
-      ...(config.includeBoardPaste ? ["BOARD GEOMETRY/PASTEMASK_TOP"] : [])
-    ]
-  });
+  pushFilm(`${pad2(seq++)}_PAST_TOP`, false, false, [
+    ...filmOutline,
+    "PIN/PASTEMASK_TOP",
+    "PACKAGE GEOMETRY/PASTEMASK_TOP",
+    ...(config.includeBoardPaste ? ["BOARD GEOMETRY/PASTEMASK_TOP"] : [])
+  ]);
 
-  items.push({
-    name: `${pad2(seq++)}_PAST_BOTTOM`,
-    mappedExt: isRaw ? ".art" : ".GBP",
-    isNegative: false,
-    isHelper: false,
-    layers: [
-      ...filmOutline,
-      "PIN/PASTEMASK_BOTTOM",
-      "PACKAGE GEOMETRY/PASTEMASK_BOTTOM",
-      ...(config.includeBoardPaste ? ["BOARD GEOMETRY/PASTEMASK_BOTTOM"] : [])
-    ]
-  });
+  pushFilm(`${pad2(seq++)}_PAST_BOTTOM`, false, false, [
+    ...filmOutline,
+    "PIN/PASTEMASK_BOTTOM",
+    "PACKAGE GEOMETRY/PASTEMASK_BOTTOM",
+    ...(config.includeBoardPaste ? ["BOARD GEOMETRY/PASTEMASK_BOTTOM"] : [])
+  ]);
 
   if (config.steps.asm || config.steps.pdf) {
     const topAsmLayers =
@@ -555,20 +1442,8 @@ export function buildPlannedFilms(
           : ["PACKAGE GEOMETRY/ASSEMBLY_TOP", "REF DES/ASSEMBLY_TOP"];
     const botAsmLayers = topAsmLayers.map((l) => l.replace(/_TOP/g, "_BOTTOM"));
 
-    items.push({
-      name: "ADT",
-      mappedExt: ".art / .pdf",
-      isNegative: false,
-      isHelper: true,
-      layers: [...optOutline, "PIN/TOP", ...topAsmLayers]
-    });
-    items.push({
-      name: "ADB",
-      mappedExt: ".art / .pdf",
-      isNegative: false,
-      isHelper: true,
-      layers: [...optOutline, "PIN/BOTTOM", ...botAsmLayers]
-    });
+    pushFilm("ADT", false, true, [...optOutline, "PIN/TOP", ...topAsmLayers]);
+    pushFilm("ADB", false, true, [...optOutline, "PIN/BOTTOM", ...botAsmLayers]);
   }
 
   return items;

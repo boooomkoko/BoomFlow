@@ -466,12 +466,33 @@ fn apply_window_bounds_on_main_sync(window: &WebviewWindow, x: i32, y: i32, w: i
     }
 }
 
+fn apply_window_resize_easing(t: f64, easing: &str) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    match easing {
+        "easeOut" | "easeOutCubic" => 1.0 - (1.0 - t).powi(3),
+        "linear" => t,
+        // Default & "easeInOut" / "easeInOutCubic": smooth acceleration + deceleration
+        _ => {
+            if t < 0.5 {
+                4.0 * t * t * t
+            } else {
+                1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandResult<()> {
     let width_logical = number_field(&payload, "width", COMPACT_WINDOW_WIDTH)
         .clamp(COMPACT_WINDOW_WIDTH, 1600.0);
     let animate = bool_field(&payload, "animate", true);
-    let duration_ms = (number_field(&payload, "durationMs", 180.0).clamp(0.0, 450.0)) as u64;
+    let duration_ms = (number_field(&payload, "durationMs", 200.0).clamp(0.0, 450.0)) as u64;
+    let easing = payload
+        .get("easing")
+        .and_then(Value::as_str)
+        .unwrap_or("easeInOut")
+        .to_string();
     let bg_color = payload
         .get("backgroundHex")
         .and_then(Value::as_str)
@@ -595,7 +616,7 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
                 return Ok(());
             }
             let t = (started.elapsed().as_secs_f64() / total.as_secs_f64()).min(1.0);
-            let eased = 1.0 - (1.0 - t).powi(3);
+            let eased = apply_window_resize_easing(t, &easing);
             let cur_x = if t >= 1.0 {
                 target_x
             } else {
@@ -624,4 +645,24 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
         Ok(())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_window_resize_easing;
+
+    #[test]
+    fn ease_in_out_cubic_is_symmetric_and_monotonic() {
+        assert!((apply_window_resize_easing(0.0, "easeInOut") - 0.0).abs() < 1e-9);
+        assert!((apply_window_resize_easing(0.5, "easeInOut") - 0.5).abs() < 1e-9);
+        assert!((apply_window_resize_easing(1.0, "easeInOut") - 1.0).abs() < 1e-9);
+        // Symmetric S-curve: f(0.25) + f(0.75) == 1.0 and slower at start than linear
+        let q1 = apply_window_resize_easing(0.25, "easeInOut");
+        let q3 = apply_window_resize_easing(0.75, "easeInOut");
+        assert!(q1 < 0.25);
+        assert!(q3 > 0.75);
+        assert!((q1 + q3 - 1.0).abs() < 1e-9);
+        // Backwards-compatible explicit easeOut remains faster at start
+        assert!(apply_window_resize_easing(0.25, "easeOut") > 0.25);
+    }
 }

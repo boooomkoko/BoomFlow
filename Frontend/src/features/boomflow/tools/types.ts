@@ -16,6 +16,8 @@ export interface ToolLayoutSpec {
   flexFill?: boolean;
   /** Remove max-w-5xl container constraint and allow wide mode (formerly FULL_WIDTH_TOOL_IDS). */
   fullWidth?: boolean;
+  /** Always expand to wide mode automatically on entry without a compact toggle. */
+  forceWide?: boolean;
   /** Reserved for P2 pop-out floating window support. */
   popoutable?: boolean;
 }
