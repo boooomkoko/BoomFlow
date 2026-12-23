@@ -465,6 +465,7 @@ export type QuickExportGerberFormat = QuickExportRunPayload["gerberFormat"];
 export type QuickExportFilmMode = QuickExportRunPayload["filmMode"];
 export type QuickExportAssemblySource = QuickExportRunPayload["assemblySource"];
 export type QuickExportPdfMode = QuickExportRunPayload["pdfMode"];
+export type QuickExportSmtFormat = QuickExportRunPayload["smtFormat"];
 export type QuickExportSmtUnit = QuickExportRunPayload["smtUnit"];
 export type QuickExportStepStateKind = QuickExportStepStatus["status"];
 export type QuickExportFileCategory = QuickExportFileItem["category"];
@@ -1516,6 +1517,7 @@ export interface LcscProgressEvent {
   stage: string;
   current: number;
   total: number;
+  percent: number;
   lcscCode: string;
   message: string;
 }

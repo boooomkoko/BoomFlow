@@ -492,6 +492,7 @@ pub struct LcscProgressEvent {
     pub stage: String,
     pub current: usize,
     pub total: usize,
+    pub percent: u8,
     pub lcsc_code: String,
     pub message: String,
 }

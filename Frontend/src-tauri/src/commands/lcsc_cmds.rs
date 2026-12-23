@@ -8,7 +8,7 @@ use std::{
 
 use regex::Regex;
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 use crate::{
     ai_recognizer, bridge, edif,
@@ -174,6 +174,7 @@ pub async fn create_symbol(payload: Value) -> CommandResult<Value> {
         }
 
         let generated = edif::generate_edif(payload)?;
+
         Ok(json!({
           "ok": true,
           "via": "local",
@@ -341,6 +342,26 @@ pub async fn lcsc_place_in_capture(app: AppHandle, payload: Value) -> CommandRes
             ));
         }
 
+        let lcsc_code = string_field(&payload, "lcscCode", "");
+        let emit_capture_progress = |percent: u8, message: String| {
+            let _ = app.emit(
+                "lcsc-job-progress",
+                lcsc::ir::LcscProgressEvent {
+                    stage: "capture".to_string(),
+                    current: 1,
+                    total: 1,
+                    percent,
+                    lcsc_code: lcsc_code.clone(),
+                    message,
+                },
+            );
+        };
+
+        emit_capture_progress(
+            88,
+            format!("已通知 OrCAD Capture 加载 {part_number}，请切换到原理图点击放置（Esc 结束）..."),
+        );
+
         let bridge_result = bridge::capture_command(
             &app,
             "placeFromLibrary",
@@ -389,6 +410,15 @@ pub async fn lcsc_place_in_capture(app: AppHandle, payload: Value) -> CommandRes
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+
+        emit_capture_progress(
+            100,
+            if placed {
+                format!("已调起 OrCAD Capture 放置: {part_number}")
+            } else {
+                format!("已取消 Capture 放置: {part_number}")
+            },
+        );
 
         Ok(json!({
             "ok": bridge_result.ok,

@@ -56,12 +56,14 @@ import type {
   ExternalComponentSearchResult,
   LcscComponentIr,
   LcscModel3dMesh,
+  LcscProgressEvent,
 } from "@/features/boomflow/types";
 import { LcscSymbolPreviewSvg } from "./lcsc-symbol-preview-svg";
 import { LcscFootprintPreviewSvg } from "./lcsc-footprint-preview-svg";
 import { LcscModel3dPreview } from "./lcsc-model-3d-preview";
 import { LcscPhotoPreview } from "./lcsc-photo-preview";
 import { LcscGenerateDialog } from "./lcsc-generate-dialog";
+import { LcscProgressPanel, type LcscStageId } from "./lcsc-progress-panel";
 import {
   buildQuickPlaceGeneratePayload,
   hasConfiguredOutputTarget,
@@ -79,6 +81,8 @@ interface QueueEntry {
   datasheetUrl: string;
   checked: boolean;
 }
+
+const QUICK_PLACE_STAGES: LcscStageId[] = ["fetch", "olb", "capture"];
 
 export function SearchFlow() {
   const captureBridgeReady = useAppStore((s) =>
@@ -118,11 +122,45 @@ export function SearchFlow() {
   const [quickPlacePathMode, setQuickPlacePathMode] = useState<"new" | "append">("new");
   const [quickPlacePathValue, setQuickPlacePathValue] = useState("");
   const [quickPlacing, setQuickPlacing] = useState(false);
+  const [quickPlaceProgress, setQuickPlaceProgress] =
+    useState<LcscProgressEvent | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
 
   useEffect(() => {
     void refreshCadenceEnv({ silent: true });
   }, [refreshCadenceEnv]);
+
+  useEffect(() => {
+    if (!quickPlacing) return;
+    const unlisten = boomflowApi.onLcscProgress((entry) => {
+      if (!entry || typeof entry !== "object") return;
+      const evt = entry as LcscProgressEvent;
+      if (evt.stage === "capture") {
+        setQuickPlaceProgress({
+          ...evt,
+          percent: Math.max(85, evt.percent ?? 85),
+        });
+        return;
+      }
+      if (evt.stage === "done") {
+        setQuickPlaceProgress({
+          stage: "olb",
+          current: 1,
+          total: 1,
+          percent: 82,
+          lcscCode: evt.lcscCode,
+          message: "原理图符号 (.olb) 编译完成，正在连接 OrCAD Capture...",
+        });
+        return;
+      }
+      const scaled = Math.max(2, Math.min(78, Math.round((evt.percent ?? 0) * 0.78)));
+      setQuickPlaceProgress({
+        ...evt,
+        percent: scaled,
+      });
+    });
+    return unlisten;
+  }, [quickPlacing]);
 
   const loadPreview = useCallback(
     async (lcscCode: string, forceRefresh = false) => {
@@ -329,6 +367,14 @@ export function SearchFlow() {
     async (code: string, prefs: LcscPersistedPrefs) => {
       if (quickPlacing) return;
       setQuickPlacing(true);
+      setQuickPlaceProgress({
+        stage: "init",
+        current: 0,
+        total: 1,
+        percent: 3,
+        lcscCode: code,
+        message: `正在准备下载 ${code} 并生成原理图符号 (.olb)...`,
+      });
       const toastId = toast.loading(`正在生成 ${code} 原理图符号 (.olb) 并准备放入 Capture...`);
       try {
         const payload = buildQuickPlaceGeneratePayload(code, prefs, cadenceEnv?.root);
@@ -356,6 +402,14 @@ export function SearchFlow() {
           return;
         }
 
+        setQuickPlaceProgress({
+          stage: "capture",
+          current: 1,
+          total: 1,
+          percent: 84,
+          lcscCode: code,
+          message: `正在连接 OrCAD Capture 加载 ${first.symbolName}...`,
+        });
         toast.info(
           `已调起 OrCAD Capture 放置 ${first.symbolName}，请切换到原理图点击放置（多 Part 器件将自动切换下一 Part，Esc 结束）`,
           { id: toastId }
@@ -363,6 +417,7 @@ export function SearchFlow() {
         const placeRes = await boomflowApi.lcscPlaceInCapture({
           olbPath: resolvedOlbPath,
           symbolName: first.symbolName,
+          lcscCode: code,
         });
         if (placeRes.placed === false) {
           toast.info(`已取消放置：${first.symbolName}`);
@@ -380,6 +435,7 @@ export function SearchFlow() {
         });
       } finally {
         setQuickPlacing(false);
+        setQuickPlaceProgress(null);
       }
     },
     [quickPlacing, cadenceEnv?.root]
@@ -864,67 +920,76 @@ export function SearchFlow() {
             </CardContent>
 
             {/* Unified Primary Action Footer */}
-            <CardFooter className="flex-col items-stretch gap-2 border-t bg-muted/30 sm:flex-row sm:items-center sm:justify-between">
-              <span className="min-w-0 truncate text-xs text-muted-foreground">
-                {checkedCodes.length > 0
-                  ? `已选队列 ${checkedCodes.length} 个`
-                  : activePreviewCode
-                    ? activePreviewCode
-                    : "选择器件后一键生成"}
-              </span>
-              <div className="flex w-full shrink-0 items-center justify-end gap-1.5 sm:w-auto">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="flex-1 sm:flex-none"
-                  disabled={!quickPlaceCode || !captureBridgeReady || quickPlacing}
-                  title={
-                    !quickPlaceCode
-                      ? "请先选择器件"
-                      : captureBridgeReady
-                        ? `仅生成 ${quickPlaceCode} 原理图符号 (.olb) 并直接放入当前 OrCAD 原理图（不编译 PCB 封装与 3D）`
-                        : "请先启动 OrCAD Capture 并打开原理图页面"
-                  }
-                  onClick={() => void handleQuickGenerateAndPlace()}
-                >
-                  {quickPlacing ? (
+            <CardFooter className="flex-col items-stretch gap-2 border-t bg-muted/30">
+              {quickPlacing && quickPlaceProgress && (
+                <LcscProgressPanel
+                  progress={quickPlaceProgress}
+                  stages={QUICK_PLACE_STAGES}
+                  className="bg-background/85"
+                />
+              )}
+              <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <span className="min-w-0 truncate text-xs text-muted-foreground">
+                  {checkedCodes.length > 0
+                    ? `已选队列 ${checkedCodes.length} 个`
+                    : activePreviewCode
+                      ? activePreviewCode
+                      : "选择器件后一键生成"}
+                </span>
+                <div className="flex w-full shrink-0 items-center justify-end gap-1.5 sm:w-auto">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="flex-1 sm:flex-none"
+                    disabled={!quickPlaceCode || !captureBridgeReady || quickPlacing}
+                    title={
+                      !quickPlaceCode
+                        ? "请先选择器件"
+                        : captureBridgeReady
+                          ? `仅生成 ${quickPlaceCode} 原理图符号 (.olb) 并直接放入当前 OrCAD 原理图（不编译 PCB 封装与 3D）`
+                          : "请先启动 OrCAD Capture 并打开原理图页面"
+                    }
+                    onClick={() => void handleQuickGenerateAndPlace()}
+                  >
+                    {quickPlacing ? (
+                      <IconPlaceholder
+                        lucide="Loader2"
+                        hugeicons="Loading01Icon"
+                        remixicon="RiLoader4Line"
+                        className="animate-spin"
+                      />
+                    ) : (
+                      <IconPlaceholder
+                        lucide="Component"
+                        hugeicons="Chip01Icon"
+                        remixicon="RiCpuLine"
+                      />
+                    )}
+                    <span>{quickPlacing ? "处理中..." : "放入 Capture"}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="flex-1 sm:flex-none"
+                    disabled={targetGenerateCodes.length === 0 || quickPlacing}
+                    onClick={() => {
+                      setGenerateDialogOpen(true);
+                    }}
+                  >
                     <IconPlaceholder
-                      lucide="Loader2"
-                      hugeicons="Loading01Icon"
-                      remixicon="RiLoader4Line"
-                      className="animate-spin"
+                      lucide="Download"
+                      hugeicons="Download01Icon"
+                      remixicon="RiDownloadLine"
                     />
-                  ) : (
-                    <IconPlaceholder
-                      lucide="Component"
-                      hugeicons="Chip01Icon"
-                      remixicon="RiCpuLine"
-                    />
-                  )}
-                  <span>{quickPlacing ? "放置中..." : "放入 Capture"}</span>
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="flex-1 sm:flex-none"
-                  disabled={targetGenerateCodes.length === 0 || quickPlacing}
-                  onClick={() => {
-                    setGenerateDialogOpen(true);
-                  }}
-                >
-                  <IconPlaceholder
-                    lucide="Download"
-                    hugeicons="Download01Icon"
-                    remixicon="RiDownloadLine"
-                  />
-                  <span>
-                    生成封装库
-                    {targetGenerateCodes.length > 1
-                      ? ` (${targetGenerateCodes.length})`
-                      : ""}
-                  </span>
-                </Button>
+                    <span>
+                      生成封装库
+                      {targetGenerateCodes.length > 1
+                        ? ` (${targetGenerateCodes.length})`
+                        : ""}
+                    </span>
+                  </Button>
+                </div>
               </div>
             </CardFooter>
           </Tabs>

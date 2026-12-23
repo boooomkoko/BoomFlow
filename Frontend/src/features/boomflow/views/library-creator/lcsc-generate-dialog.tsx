@@ -56,6 +56,7 @@ import {
   saveLcscPrefs,
   type LcscPersistedPrefs,
 } from "./lcsc-prefs";
+import { LcscProgressPanel, type LcscStageId } from "./lcsc-progress-panel";
 
 interface LcscGenerateDialogProps {
   open: boolean;
@@ -89,6 +90,27 @@ export function LcscGenerateDialog({
   const [progress, setProgress] = useState<LcscProgressEvent | null>(null);
   const [result, setResult] = useState<LcscGenerateResult | null>(null);
   const [placingCode, setPlacingCode] = useState<string | null>(null);
+  const [placeProgress, setPlaceProgress] = useState<LcscProgressEvent | null>(null);
+
+  const willAutoPlace =
+    autoPlace && captureBridgeReady && lcscCodes.length === 1 && prefs.generateOlb;
+
+  const plannedStages = useMemo<LcscStageId[]>(() => {
+    const stages: LcscStageId[] = ["fetch"];
+    if (prefs.downloadStep) stages.push("step");
+    if (prefs.downloadDatasheet) stages.push("datasheet");
+    if (prefs.generateOlb) stages.push("olb");
+    if (prefs.generateAllegro) stages.push("allegro");
+    stages.push("finalize");
+    if (willAutoPlace) stages.push("capture");
+    return stages;
+  }, [
+    prefs.downloadStep,
+    prefs.downloadDatasheet,
+    prefs.generateOlb,
+    prefs.generateAllegro,
+    willAutoPlace,
+  ]);
 
   useEffect(() => {
     if (open) {
@@ -99,6 +121,7 @@ export function LcscGenerateDialog({
       setAutoPlace(autoPlaceAfterGenerate && captureBridgeReady);
       setResult(null);
       setProgress(null);
+      setPlaceProgress(null);
       void refreshCadenceEnv({ silent: true });
     }
   }, [open, autoPlaceAfterGenerate, captureBridgeReady, refreshCadenceEnv]);
@@ -110,12 +133,35 @@ export function LcscGenerateDialog({
   useEffect(() => {
     if (!open) return;
     const unlisten = boomflowApi.onLcscProgress((entry) => {
-      if (entry && typeof entry === "object") {
-        setProgress(entry as LcscProgressEvent);
+      if (!entry || typeof entry !== "object") return;
+      const evt = entry as LcscProgressEvent;
+      if (evt.stage === "capture") {
+        setPlaceProgress(evt);
+        if (busy) {
+          setProgress(evt);
+        }
+        return;
+      }
+      if (willAutoPlace && busy) {
+        const scaled =
+          evt.stage === "done"
+            ? 84
+            : Math.max(2, Math.min(82, Math.round((evt.percent ?? 0) * 0.82)));
+        setProgress({
+          ...evt,
+          stage: evt.stage === "done" ? "finalize" : evt.stage,
+          percent: scaled,
+          message:
+            evt.stage === "done"
+              ? "封装库编译完成，正在准备调起 OrCAD Capture..."
+              : evt.message,
+        });
+      } else {
+        setProgress(evt);
       }
     });
     return unlisten;
-  }, [open]);
+  }, [open, busy, willAutoPlace]);
 
   const patch = useCallback(
     <K extends keyof LcscPersistedPrefs>(key: K, value: LcscPersistedPrefs[K]) => {
@@ -206,11 +252,23 @@ export function LcscGenerateDialog({
   const handlePlaceInCapture = useCallback(
     async (olbPath: string, symbolName: string, lcscCode: string) => {
       setPlacingCode(lcscCode);
+      setPlaceProgress({
+        stage: "capture",
+        current: 1,
+        total: 1,
+        percent: 35,
+        lcscCode,
+        message: `正在连接 OrCAD Capture 并加载 ${symbolName}，请切换到原理图点击放置（Esc 结束）...`,
+      });
       toast.info(
         `已调起 OrCAD Capture 放置 ${symbolName}，请切换到原理图点击放置（多 Part 器件将自动切换下一 Part，Esc 结束）`
       );
       try {
-        const res = await boomflowApi.lcscPlaceInCapture({ olbPath, symbolName });
+        const res = await boomflowApi.lcscPlaceInCapture({
+          olbPath,
+          symbolName,
+          lcscCode,
+        });
         if (res.placed === false) {
           toast.info(`已取消放置：${symbolName}`);
         } else {
@@ -225,6 +283,7 @@ export function LcscGenerateDialog({
         });
       } finally {
         setPlacingCode(null);
+        setPlaceProgress(null);
       }
     },
     []
@@ -282,8 +341,9 @@ export function LcscGenerateDialog({
       stage: "init",
       current: 0,
       total: lcscCodes.length,
+      percent: 2,
       lcscCode: "",
-      message: "准备生成任务...",
+      message: "正在准备生成任务...",
     });
 
     const payload = buildLcscGeneratePayload(
@@ -963,22 +1023,18 @@ export function LcscGenerateDialog({
 
         {/* Pinned live progress bar: always visible above footer without scrolling */}
         {!result && busy && progress && (
-          <div className={cn("shrink-0 border bg-muted/40 px-3 py-2 space-y-1", SHADCN_ITEM_RADIUS)}>
-            <div className="flex items-center justify-between gap-2 text-xs font-medium">
-              <div className="flex min-w-0 items-center gap-2">
-                <IconPlaceholder
-                  lucide="Loader2"
-                  hugeicons="Loading01Icon"
-                  remixicon="RiLoader4Line"
-                  className="size-3.5 shrink-0 animate-spin text-primary"
-                />
-                <span className="truncate">{progress.message}</span>
-              </div>
-              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                {progress.current}/{progress.total}
-              </span>
-            </div>
-          </div>
+          <LcscProgressPanel
+            progress={progress}
+            stages={plannedStages}
+            className="shrink-0"
+          />
+        )}
+        {result && placingCode && placeProgress && (
+          <LcscProgressPanel
+            progress={placeProgress}
+            stages={["capture"]}
+            className="shrink-0"
+          />
         )}
 
         <DialogFooter className="shrink-0 flex-row justify-end gap-2">

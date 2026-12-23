@@ -24,7 +24,64 @@ use super::{
     olb_builder, parser_std, step_cleaner,
 };
 
-const PROGRESS_EVENT: &str = "lcsc-job-progress";
+pub(crate) const PROGRESS_EVENT: &str = "lcsc-job-progress";
+
+/// Maps enabled pipeline stages into monotonically increasing 0..=100 percentages.
+#[derive(Debug, Clone)]
+struct StageProgressPlan {
+    ranges: BTreeMap<&'static str, (f32, f32)>,
+}
+
+impl StageProgressPlan {
+    fn new(
+        download_step: bool,
+        download_datasheet: bool,
+        generate_olb: bool,
+        generate_allegro: bool,
+    ) -> Self {
+        let mut stages: Vec<(&'static str, f32)> = vec![("fetch", 22.0)];
+        if download_step {
+            stages.push(("step", 18.0));
+        }
+        if download_datasheet {
+            stages.push(("datasheet", 10.0));
+        }
+        if generate_olb {
+            stages.push(("olb", 26.0));
+        }
+        if generate_allegro {
+            stages.push(("allegro", 36.0));
+        }
+        stages.push(("finalize", 5.0));
+
+        let sum: f32 = stages.iter().map(|(_, w)| *w).sum();
+        let mut ranges = BTreeMap::new();
+        let mut cursor = 2.0_f32;
+        let span = 97.0_f32; // 2%..99%; done emits 100%
+        for (name, weight) in stages {
+            let delta = (weight / sum) * span;
+            let end = (cursor + delta).min(99.0);
+            ranges.insert(name, (cursor, end));
+            cursor = end;
+        }
+        Self { ranges }
+    }
+
+    fn percent(&self, stage: &str, fraction: f32) -> u8 {
+        if stage == "done" {
+            return 100;
+        }
+        if stage == "init" {
+            return 2;
+        }
+        let clamped = fraction.clamp(0.0, 1.0);
+        if let Some((start, end)) = self.ranges.get(stage) {
+            (start + (end - start) * clamped).round().clamp(1.0, 99.0) as u8
+        } else {
+            50
+        }
+    }
+}
 
 pub fn run_generate_job(
     app: &AppHandle,
@@ -50,6 +107,23 @@ pub fn run_generate_job(
     };
 
     // Resolve output paths
+    let progress_plan = StageProgressPlan::new(
+        payload.options.download_step,
+        payload.options.download_datasheet,
+        payload.options.generate_olb,
+        payload.options.generate_allegro,
+    );
+    let total = payload.lcsc_codes.len();
+    emit_progress(
+        app,
+        "init",
+        0,
+        total,
+        progress_plan.percent("init", 0.0),
+        "",
+        "正在检查输出路径与本机 Cadence 环境...",
+    );
+
     let (output_root, target_olb, pcb_dir, step_dir, datasheet_dir, devices_dir) =
         resolve_output_paths(&payload, &lib_name, append_mode)?;
 
@@ -73,22 +147,43 @@ pub fn run_generate_job(
     }
 
     // 1. Fetch & parse all selected components
-    let total = payload.lcsc_codes.len();
+    let need_3d_calibrate = payload.options.generate_allegro || payload.options.download_step;
     let mut components: Vec<LcscComponentIr> = Vec::new();
     for (idx, raw_code) in payload.lcsc_codes.iter().enumerate() {
         let code = client::normalize_lcsc_code(raw_code)?;
+        let base_frac = idx as f32 / total.max(1) as f32;
+        let step_span = 1.0 / total.max(1) as f32;
         emit_progress(
             app,
             "fetch",
             idx + 1,
             total,
+            progress_plan.percent("fetch", base_frac + step_span * 0.15),
             &code,
-            format!("正在拉取与解析 {code} ({}/{total})", idx + 1),
+            format!("正在下载立创器件资源 {code} ({}/{total})...", idx + 1),
         );
         let bundle = client::fetch_component_raw(app, &code, false)?;
+        emit_progress(
+            app,
+            "fetch",
+            idx + 1,
+            total,
+            progress_plan.percent("fetch", base_frac + step_span * 0.55),
+            &code,
+            format!("正在解析与规范化符号/封装 {code} ({}/{total})...", idx + 1),
+        );
         let mut ir = parser_std::parse_standard_component(&code, &bundle)?;
         fixer::normalize_and_repair(&mut ir);
-        if payload.options.generate_allegro || payload.options.download_step {
+        if need_3d_calibrate {
+            emit_progress(
+                app,
+                "fetch",
+                idx + 1,
+                total,
+                progress_plan.percent("fetch", base_frac + step_span * 0.8),
+                &code,
+                format!("正在下载并校准 {code} 3D 模型坐标 ({}/{total})...", idx + 1),
+            );
             super::calibrate_step_model(app, &mut ir);
         }
         if payload.options.name_compat_31 {
@@ -112,14 +207,17 @@ pub fn run_generate_job(
             )
         })?;
         for (idx, comp) in components.iter().enumerate() {
+            let base_frac = idx as f32 / total.max(1) as f32;
+            let step_span = 1.0 / total.max(1) as f32;
             if let Some(step_meta) = &comp.step_model {
                 emit_progress(
                     app,
                     "step",
                     idx + 1,
                     total,
+                    progress_plan.percent("step", base_frac + step_span * 0.25),
                     &comp.lcsc_code,
-                    format!("下载 3D STEP: {}", comp.mpn),
+                    format!("正在下载 3D STEP 模型: {} ({}/{total})...", comp.mpn, idx + 1),
                 );
                 match client::ensure_step_model(app, &comp.lcsc_code, &step_meta.uuid) {
                     Ok(cached_step) => {
@@ -129,6 +227,19 @@ pub fn run_generate_job(
                         let mut removed_logo_bodies = 0usize;
                         if !skip_copy {
                             if payload.options.strip_lceda_logo {
+                                emit_progress(
+                                    app,
+                                    "step",
+                                    idx + 1,
+                                    total,
+                                    progress_plan.percent("step", base_frac + step_span * 0.75),
+                                    &comp.lcsc_code,
+                                    format!(
+                                        "正在清理 3D STEP Logo 并写入: {} ({}/{total})...",
+                                        comp.mpn,
+                                        idx + 1
+                                    ),
+                                );
                                 if let Ok(raw_bytes) = fs::read(&cached_step) {
                                     let (cleaned, report) =
                                         step_cleaner::clean_lceda_logo_from_step_bytes(&raw_bytes);
@@ -168,6 +279,15 @@ pub fn run_generate_job(
                     }
                 }
             } else {
+                emit_progress(
+                    app,
+                    "step",
+                    idx + 1,
+                    total,
+                    progress_plan.percent("step", base_frac + step_span),
+                    &comp.lcsc_code,
+                    format!("{} 无可用 3D STEP 模型 ({}/{total})", comp.mpn, idx + 1),
+                );
                 step_status_by_code.insert(comp.lcsc_code.clone(), "unavailable".to_string());
             }
         }
@@ -177,11 +297,22 @@ pub fn run_generate_job(
     let mut datasheet_status_by_code: BTreeMap<String, String> = BTreeMap::new();
     if payload.options.download_datasheet {
         let _ = fs::create_dir_all(&datasheet_dir);
-        for comp in &components {
+        for (idx, comp) in components.iter().enumerate() {
+            let base_frac = idx as f32 / total.max(1) as f32;
+            let step_span = 1.0 / total.max(1) as f32;
             if comp.datasheet_url.is_empty() {
                 datasheet_status_by_code.insert(comp.lcsc_code.clone(), "unavailable".to_string());
                 continue;
             }
+            emit_progress(
+                app,
+                "datasheet",
+                idx + 1,
+                total,
+                progress_plan.percent("datasheet", base_frac + step_span * 0.35),
+                &comp.lcsc_code,
+                format!("正在下载 PDF 数据手册: {} ({}/{total})...", comp.mpn, idx + 1),
+            );
             let pdf_name = format!("{}_{}.pdf", comp.lcsc_code, comp.symbol_name);
             let dest = datasheet_dir.join(pdf_name);
             match client::download_datasheet_pdf_to_path(&dest, &comp.lcsc_code, &comp.datasheet_url)
@@ -231,14 +362,16 @@ pub fn run_generate_job(
                 let stems = assign_component_olb_stems(&components);
                 let skip_existing = payload.duplicate_policy.eq_ignore_ascii_case("skip");
                 for (idx, (comp, stem)) in components.iter().zip(stems.iter()).enumerate() {
+                    let olb_frac = (idx as f32 + 0.35) / total.max(1) as f32;
                     emit_progress(
                         app,
                         "olb",
                         idx + 1,
                         total,
+                        progress_plan.percent("olb", olb_frac),
                         &comp.lcsc_code,
                         format!(
-                            "正在编译独立 .olb ({}/{total}): {stem}.olb...",
+                            "正在通过 Capture Tcl 编译独立 .olb ({}/{total}): {stem}.olb...",
                             idx + 1
                         ),
                     );
@@ -296,9 +429,13 @@ pub fn run_generate_job(
                     app,
                     "olb",
                     1,
-                    1,
-                    "",
-                    "正在编译 OrCAD Capture 原理图库 (.olb)...",
+                    total,
+                    progress_plan.percent("olb", 0.35),
+                    components.first().map(|c| c.lcsc_code.as_str()).unwrap_or(""),
+                    format!(
+                        "正在通过 Capture Tcl 编译 OrCAD 原理图库 (.olb，共 {} 个器件)...",
+                        components.len()
+                    ),
                 );
                 match olb_builder::build_or_append_olb(
                     &tc,
@@ -341,6 +478,15 @@ pub fn run_generate_job(
                 }
             }
         } else {
+            emit_progress(
+                app,
+                "olb",
+                total,
+                total,
+                progress_plan.percent("olb", 0.6),
+                "",
+                "未检测到 Capture Tcl，正在生成 EDIF (.edf) 降级文件...",
+            );
             fallback_edf_paths = emit_edif_fallbacks(&components, &output_root);
             for comp in &components {
                 olb_status_by_code.insert(comp.lcsc_code.clone(), "fallback_edif".to_string());
@@ -362,10 +508,11 @@ pub fn run_generate_job(
                 app,
                 "allegro",
                 1,
-                1,
+                total,
+                progress_plan.percent("allegro", 0.05),
                 "",
                 format!(
-                    "正在通过 Allegro ({}) 批量编译 {} 个 PCB 封装...",
+                    "准备通过 Allegro ({}) 批量编译 {} 个 PCB 封装...",
                     mode_label,
                     components.len()
                 ),
@@ -376,7 +523,18 @@ pub fn run_generate_job(
             } else {
                 work_dir.join("allegro")
             };
-            match allegro_builder::build_allegro_batch(
+            let on_allegro_progress = |fraction: f32, msg: &str| {
+                emit_progress(
+                    app,
+                    "allegro",
+                    1,
+                    total,
+                    progress_plan.percent("allegro", fraction),
+                    "",
+                    msg,
+                );
+            };
+            match allegro_builder::build_allegro_batch_with_progress(
                 allegro_path,
                 cadence_root.as_deref(),
                 &pcb_dir,
@@ -388,6 +546,7 @@ pub fn run_generate_job(
                 skip_existing,
                 payload.options.encrypted_env_mode,
                 &allegro_work_dir,
+                Some(&on_allegro_progress),
             ) {
                 Ok(outcome) => {
                     allegro_outcomes = outcome.per_component;
@@ -407,6 +566,19 @@ pub fn run_generate_job(
     }
 
     // Optional devices/*.txt
+    emit_progress(
+        app,
+        "finalize",
+        total,
+        total,
+        progress_plan.percent("finalize", 0.4),
+        "",
+        if payload.options.generate_devices_txt {
+            "正在生成 devices/*.txt 与封装库清单报告..."
+        } else {
+            "正在写入 manifest.json 与生成报告..."
+        },
+    );
     let mut devices_dir_out: Option<String> = None;
     if payload.options.generate_devices_txt {
         for comp in &components {
@@ -515,7 +687,7 @@ pub fn run_generate_job(
         let _ = fs::remove_dir_all(&work_dir);
     }
 
-    emit_progress(app, "done", total, total, "", "封装库生成完成");
+    emit_progress(app, "done", total, total, 100, "", "封装库生成完成");
 
     let all_ok = comp_statuses
         .iter()
@@ -681,11 +853,12 @@ fn emit_edif_fallbacks(components: &[LcscComponentIr], output_root: &Path) -> Ve
     paths
 }
 
-fn emit_progress(
+pub(crate) fn emit_progress(
     app: &AppHandle,
     stage: &str,
     current: usize,
     total: usize,
+    percent: u8,
     lcsc_code: &str,
     message: impl Into<String>,
 ) {
@@ -695,6 +868,7 @@ fn emit_progress(
             stage: stage.to_string(),
             current,
             total,
+            percent,
             lcsc_code: lcsc_code.to_string(),
             message: message.into(),
         },
@@ -971,5 +1145,39 @@ mod tests {
             named_root,
             PathBuf::from(r"C:\Users\boom\Downloads\MyLib\PowerLib")
         );
+    }
+
+    #[test]
+    fn stage_progress_plan_is_monotonic_for_quick_place_and_full_export() {
+        let quick = StageProgressPlan::new(false, false, true, false);
+        let p_init = quick.percent("init", 0.0);
+        let p_fetch_start = quick.percent("fetch", 0.0);
+        let p_fetch_end = quick.percent("fetch", 1.0);
+        let p_olb_mid = quick.percent("olb", 0.5);
+        let p_fin = quick.percent("finalize", 0.5);
+        let p_done = quick.percent("done", 1.0);
+        assert!(p_init <= p_fetch_start);
+        assert!(p_fetch_start < p_fetch_end);
+        assert!(p_fetch_end < p_olb_mid);
+        assert!(p_olb_mid < p_fin);
+        assert_eq!(p_done, 100);
+
+        let full = StageProgressPlan::new(true, true, true, true);
+        let seq = [
+            full.percent("init", 0.0),
+            full.percent("fetch", 0.5),
+            full.percent("step", 0.5),
+            full.percent("datasheet", 0.5),
+            full.percent("olb", 0.5),
+            full.percent("allegro", 0.5),
+            full.percent("finalize", 0.5),
+            full.percent("done", 1.0),
+        ];
+        for pair in seq.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "Expected strictly increasing progress across full pipeline, got {seq:?}"
+            );
+        }
     }
 }

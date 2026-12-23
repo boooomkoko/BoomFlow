@@ -45,6 +45,7 @@ struct ShapeDef {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub fn build_allegro_batch(
     allegro_exe: &Path,
     cadence_root: Option<&Path>,
@@ -58,6 +59,42 @@ pub fn build_allegro_batch(
     encrypted_env_mode: bool,
     work_dir: &Path,
 ) -> CommandResult<AllegroBatchOutcome> {
+    build_allegro_batch_with_progress(
+        allegro_exe,
+        cadence_root,
+        pcb_out_dir,
+        step_dir,
+        components,
+        step_files_by_code,
+        bind_step_3d,
+        thermal_paste_windowing,
+        skip_existing,
+        encrypted_env_mode,
+        work_dir,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_allegro_batch_with_progress(
+    allegro_exe: &Path,
+    cadence_root: Option<&Path>,
+    pcb_out_dir: &Path,
+    step_dir: Option<&Path>,
+    components: &[LcscComponentIr],
+    step_files_by_code: &BTreeMap<String, String>,
+    bind_step_3d: bool,
+    thermal_paste_windowing: bool,
+    skip_existing: bool,
+    encrypted_env_mode: bool,
+    work_dir: &Path,
+    on_progress: Option<&dyn Fn(f32, &str)>,
+) -> CommandResult<AllegroBatchOutcome> {
+    let report = |fraction: f32, msg: String| {
+        if let Some(cb) = on_progress {
+            cb(fraction.clamp(0.0, 1.0), &msg);
+        }
+    };
     fs::create_dir_all(pcb_out_dir).map_err(|e| {
         CommandError::new(
             "ALLEGRO_PCB_DIR_FAILED",
@@ -113,6 +150,10 @@ pub fn build_allegro_batch(
     }
 
     if active_components.is_empty() {
+        report(
+            1.0,
+            "目标 Allegro 封装均已存在，已跳过重复编译".to_string(),
+        );
         return Ok(AllegroBatchOutcome {
             per_component,
             warnings: Vec::new(),
@@ -195,6 +236,16 @@ pub fn build_allegro_batch(
     let receipt_path = work_dir.join("allegro_receipt.txt");
     let jrl_path = work_dir.join("allegro_batch.jrl");
 
+    report(
+        0.15,
+        format!(
+            "正在生成 Allegro 编译脚本（{} 个封装 / {} 个焊盘 / {} 个异形形状）...",
+            active_components.len(),
+            unique_pads.len() + unique_holes.len(),
+            shapes.len()
+        ),
+    );
+
     let skill_src = render_batch_skill(
         pcb_out_dir,
         step_dir,
@@ -249,6 +300,21 @@ pub fn build_allegro_batch(
 
     let guard_pcbenv_dirs = candidate_pcbenv_dirs(effective_cadence_root.as_deref());
     let _ui_guard = AllegroUiStateGuard::capture(&guard_pcbenv_dirs);
+
+    report(
+        0.35,
+        if encrypted_env_mode {
+            format!(
+                "正在启动 Allegro 可见窗口编译 {} 个封装 (.pad/.dra/.psm)...",
+                active_components.len()
+            )
+        } else {
+            format!(
+                "正在后台运行 Allegro 编译 {} 个封装 (.pad/.dra/.psm)...",
+                active_components.len()
+            )
+        },
+    );
 
     let mut tried_launch_labels: Vec<String> = Vec::new();
     let output = if encrypted_env_mode {
@@ -330,6 +396,14 @@ pub fn build_allegro_batch(
         )?
     };
     drop(_ui_guard);
+
+    report(
+        0.92,
+        format!(
+            "Allegro 编译完成，正在校验 {} 个封装产物 (.dra/.psm)...",
+            active_components.len()
+        ),
+    );
 
     let mut warnings = Vec::new();
     let receipt_map = parse_receipt(&receipt_path);

@@ -63,7 +63,7 @@ export const lcscApi = {
     { lcscCode: string; localPath: string }
   >("lcscOpenDatasheet", { command: "lcsc_open_datasheet", argKey: "payload" }),
   lcscPlaceInCapture: bindApiMethod<
-    [{ olbPath: string; symbolName: string }],
+    [{ olbPath: string; symbolName: string; lcscCode?: string }],
     LcscPlaceInCaptureResult
   >("lcscPlaceInCapture", { command: "lcsc_place_in_capture", argKey: "payload" }),
   lcscGetCadenceEnv: bindApiMethod<[], LcscCadenceEnv>("lcscGetCadenceEnv", {
