@@ -1,6 +1,6 @@
 # Roadmap & TODO — BoomFlow
 
-> 最后更新：2026-12-23（当前版本：`v0.3.21`）
+> 最后更新：2026-12-24（当前版本：`v0.3.22`）
 >
 > 更多早期扩展功能构想见 [docs/feature-roadmap.md](docs/feature-roadmap.md)。
 
