@@ -366,8 +366,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.20）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.21）</strong></summary>
 
+- [v0.3.21 完整更新日志](docs/releases/v0.3.21.md)（修复 OrCAD Capture 编辑器件关闭 DBO 句柄双释放 Double-Free 闪退与悬垂指针 UAF / Capture 悬浮属性窗新增类 AD 固定窗口模式单击切换与自由拖拽定位持久化 / 新增 Allegro 多编码 UTF-8·CP_ACP·GB18030 文本与 JSON 解析引擎含 DBCS `0x5C` 尾字节还原 / OTA 新增杀毒软件拦截 `os error 225/226` 识别与处理引导弹窗 / 封装库·库路径·立创建库全链路新增 Cadence 路径安全校验与风险横幅预警）
 - [v0.3.20 完整更新日志](docs/releases/v0.3.20.md)（根治关闭后 `boomflow.exe` 后台进程残留与无法再次打开问题：提前释放单实例锁 + 全链路 1.6s 有界非阻塞退出 + `capture-hover-card` 隐藏窗口联动退出 + 2.5s 硬退出看门狗 / 新增系统托盘常驻与多语言右键菜单 / 点击关闭按钮弹出纯 shadcn/ui 确认窗支持隐藏到托盘或直接退出并勾选记住选择，可在设置页随时修改）
 - [v0.3.19 完整更新日志](docs/releases/v0.3.19.md)（全新 OrCAD Capture「悬浮属性提示」交互悬浮窗即看即改属性 + 原生多行 Tooltip 双模式 / 桌面窗口 Win11 原生 DWM 阴影·自适应圆角·描边色同步 / 完整迁移 shadcn/ui 官方 `/create` 主题定制器：新增 `Rhea` 共 7 套风格 + 7 基础底色 + 17 主题色 + 圆角·菜单材质/反色·标题字体 + 8 款离线可变字体净瘦身 `~265 KB` / Allegro 快速换层叠加层智能跟面与 `env` 冲突预警 / 微信群云端动态二维码与自托管 OTA 管理台支持）
 - [v0.3.18 完整更新日志](docs/releases/v0.3.18.md)（三大新工具重磅上线：PCB「位号丝印自动摆放」Rust 空间哈希避让 + 阻容统一字号 + 超密 BGA 无空位省去丝印与一键撤销 / 「跨板走线复制」双 Allegro 实时联动与 DDR 异构叠层复用 / 原生 OrCAD `.DSN`「原理图差异对比」纯 Rust 离线解析与四模式比对 + 赋能立创 `.olb` 写后校验 / 快速换层三模式快捷键引擎与实时兼容 Allegro `env` / Bridge 防阻塞、配置原子落盘、Win32 进程探测、多编码 `ilinit` 兼容与全站 15+ 工具页交互统一）
