@@ -11,6 +11,8 @@
   "envNotLoaded": "Allegro library paths not loaded",
   "bridgeNotAvailable": "Allegro bridge is not connected. Launch Allegro with BoomFlow Bridge first.",
   "addPlaceholder": "Pick or paste library directory path...",
+  "inputPathLabel": "Library directory path",
+  "pathRuleHint": "Use ASCII letters, digits, underscores (_), or hyphens (-) only. Avoid spaces, non-ASCII/Chinese characters, and special symbols to prevent Cadence/OrCAD errors.",
   "browse": "Browse",
   "addToSelected": "Add",
   "targetLabel": "Targets",

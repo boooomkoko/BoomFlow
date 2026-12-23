@@ -11,6 +11,8 @@
   "envNotLoaded": "未读取 Allegro 库路径",
   "bridgeNotAvailable": "Allegro 桥接未连接，请先启动 Allegro 并加载 BoomFlow Bridge。",
   "addPlaceholder": "选择或粘贴封装库目录路径...",
+  "inputPathLabel": "封装库目录路径",
+  "pathRuleHint": "建议路径仅包含英文字母、数字、下划线(_)或连字符(-)，不要包含空格、中文或特殊符号，避免 Cadence / OrCAD 异常。",
   "browse": "浏览",
   "addToSelected": "添加到选中",
   "targetLabel": "写入目标",

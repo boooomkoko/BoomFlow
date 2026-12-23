@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { CadencePathWarningBanner } from "@/features/boomflow/components/cadence-path-warning-banner";
 import {
   SHADCN_CONTROL_RADIUS,
   SHADCN_ITEM_RADIUS,
@@ -28,7 +29,11 @@ import type {
   LibPathSnapshot,
   LibPathVarName
 } from "@/features/boomflow/types";
-import { formatMiddleEllipsisPath } from "@/features/boomflow/utils";
+import {
+  checkCadencePathSafety,
+  formatCadencePathWarning,
+  formatMiddleEllipsisPath
+} from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 
 const LIB_VARS: { id: LibPathVarName; short: string }[] = [
@@ -39,7 +44,8 @@ const LIB_VARS: { id: LibPathVarName; short: string }[] = [
 ];
 
 export function LibPathView() {
-  const { t } = useTranslation("lib-path");
+  const { t, i18n } = useTranslation("lib-path");
+  const locale: "zh" | "en" = i18n.language.toLowerCase().startsWith("en") ? "en" : "zh";
   const busy = useAppStore((s) => s.busy);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const runToolAction = useToolAction();
@@ -85,12 +91,24 @@ export function LibPathView() {
     }
   }, [bridgeAvailable, snapshot, handleLoad]);
 
+  const inputPathSafety = useMemo(
+    () => checkCadencePathSafety(inputPath, { locale }),
+    [inputPath, locale]
+  );
+
   const handleBrowse = useCallback(async () => {
     const picked = await boomflowApi.pickDirectory();
     if (picked) {
-      setInputPath(picked.replace(/\\/g, "/"));
+      const normalized = picked.replace(/\\/g, "/");
+      setInputPath(normalized);
+      const safety = checkCadencePathSafety(normalized, { locale });
+      if (!safety.safe) {
+        toast.warning(formatCadencePathWarning(safety, t("inputPathLabel"), locale), {
+          duration: 6000
+        });
+      }
     }
-  }, []);
+  }, [locale, t]);
 
   const toggleTargetVar = useCallback((v: LibPathVarName) => {
     setTargetVars((prev) =>
@@ -111,6 +129,13 @@ export function LibPathView() {
     if (targetVars.length === 0) {
       toast.error(t("emptyTargetError"));
       return;
+    }
+
+    const safety = checkCadencePathSafety(dir, { locale });
+    if (!safety.safe) {
+      toast.warning(formatCadencePathWarning(safety, t("inputPathLabel"), locale), {
+        duration: 6000
+      });
     }
 
     const result = await runToolAction(() =>
@@ -134,7 +159,7 @@ export function LibPathView() {
     toast.error(t("actionFailedToast"), {
       description: result.error.detail || result.error.message
     });
-  }, [bridgeAvailable, inputPath, targetVars, persistEnv, runToolAction, t]);
+  }, [bridgeAvailable, inputPath, targetVars, persistEnv, runToolAction, locale, t]);
 
   const commitVarList = useCallback(
     async (varName: LibPathVarName, nextPaths: string[], customToast?: string) => {
@@ -354,7 +379,11 @@ export function LibPathView() {
                   }
                 }}
                 disabled={isInteractionLocked}
-                className="min-w-0 font-mono text-xs"
+                className={cn(
+                  "min-w-0 font-mono text-xs",
+                  !inputPathSafety.safe &&
+                    "border-amber-500/70 focus-visible:border-amber-500"
+                )}
               />
               <Button
                 type="button"
@@ -371,6 +400,13 @@ export function LibPathView() {
                 {t("browse")}
               </Button>
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              {t("pathRuleHint")}
+            </p>
+            <CadencePathWarningBanner
+              locale={locale}
+              issues={[{ label: t("inputPathLabel"), result: inputPathSafety }]}
+            />
 
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-1">

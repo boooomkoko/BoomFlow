@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -16,9 +16,18 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import {
+  CadencePathWarningBanner,
+  type CadencePathIssueItem
+} from "@/features/boomflow/components/cadence-path-warning-banner";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import type { FootprintHubConfig } from "@/features/boomflow/types";
-import { formatMiddleEllipsisPath } from "@/features/boomflow/utils";
+import {
+  CADENCE_PATH_RULE_HINT_ZH,
+  checkCadencePathSafety,
+  formatCadencePathWarning,
+  formatMiddleEllipsisPath
+} from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 
 interface DirsDialogProps {
@@ -73,9 +82,49 @@ export function DirsDialog({
     onOpenChange(next);
   };
 
+  const psmOutSafety = useMemo(
+    () => checkCadencePathSafety(draft.psmOutputDir),
+    [draft.psmOutputDir]
+  );
+
+  const pathIssues = useMemo<CadencePathIssueItem[]>(() => {
+    const items: CadencePathIssueItem[] = [];
+    const groups: Array<{ key: DirListKey; label: string }> = [
+      { key: "draDirs", label: "DRA 目录" },
+      { key: "psmDirs", label: "PSM 目录" },
+      { key: "padDirs", label: "PAD 目录" }
+    ];
+    for (const g of groups) {
+      for (const dir of draft[g.key]) {
+        const res = checkCadencePathSafety(dir);
+        if (!res.safe) {
+          items.push({
+            label: `${g.label} (${formatMiddleEllipsisPath(dir, 28)})`,
+            result: res
+          });
+        }
+      }
+    }
+    if (!psmOutSafety.safe) {
+      items.push({ label: "PSM 默认编译输出目录", result: psmOutSafety });
+    }
+    return items;
+  }, [draft, psmOutSafety]);
+
   const handleAddDir = async (key: DirListKey) => {
     const picked = await boomflowApi.pickDirectory();
     if (!picked) return;
+    const safety = checkCadencePathSafety(picked);
+    if (!safety.safe) {
+      const labels: Record<DirListKey, string> = {
+        draDirs: "DRA 源文件目录",
+        psmDirs: "PSM 编译产物目录",
+        padDirs: "PAD 焊盘目录"
+      };
+      toast.warning(formatCadencePathWarning(safety, labels[key]), {
+        duration: 6000
+      });
+    }
     setDraft((prev) => {
       const exists = prev[key].some((d) => d.toLowerCase() === picked.toLowerCase());
       if (exists) return prev;
@@ -90,6 +139,12 @@ export function DirsDialog({
   const handlePickPsmOut = async () => {
     const picked = await boomflowApi.pickDirectory();
     if (picked) {
+      const safety = checkCadencePathSafety(picked);
+      if (!safety.safe) {
+        toast.warning(formatCadencePathWarning(safety, "PSM 默认编译输出目录"), {
+          duration: 6000
+        });
+      }
       setDraft((prev) => ({ ...prev, psmOutputDir: picked }));
     }
   };
@@ -201,13 +256,22 @@ export function DirsDialog({
                   value={draft.psmOutputDir}
                   onChange={(e) => setDraft((prev) => ({ ...prev, psmOutputDir: e.target.value }))}
                   placeholder="留空则输出到 .dra 同目录"
-                  className="min-w-0 flex-1 font-mono text-xs"
+                  className={cn(
+                    "min-w-0 flex-1 font-mono text-xs",
+                    !psmOutSafety.safe &&
+                      "border-amber-500/70 focus-visible:border-amber-500"
+                  )}
                 />
                 <Button type="button" variant="outline" className="shrink-0 text-xs" onClick={() => void handlePickPsmOut()}>
                   浏览
                 </Button>
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                {CADENCE_PATH_RULE_HINT_ZH}
+              </p>
             </div>
+
+            <CadencePathWarningBanner issues={pathIssues} />
 
             <div className="min-w-0 space-y-3 border-t border-border pt-3">
               <div className="flex items-center justify-between gap-3">

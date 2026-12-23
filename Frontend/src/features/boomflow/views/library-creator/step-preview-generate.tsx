@@ -1,20 +1,27 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
+import { CadencePathWarningBanner } from "@/features/boomflow/components/cadence-path-warning-banner";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import { useLibraryCreatorStore } from "@/features/boomflow/stores/library-creator-store";
+import {
+  checkCadencePathSafety,
+  formatCadencePathWarning,
+} from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/features/boomflow/store";
 import { FootprintPreviewSvg } from "./footprint-preview-svg";
 import { SymbolPreviewSvg } from "./symbol-preview-svg";
 
 export function StepPreviewGenerate() {
-  const { t } = useTranslation("library-creator");
+  const { t, i18n } = useTranslation("library-creator");
+  const locale: "zh" | "en" = i18n.language.toLowerCase().startsWith("en") ? "en" : "zh";
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const { pickDirectory } = useAppStore.getState();
 
@@ -44,12 +51,27 @@ export function StepPreviewGenerate() {
   const pinArrangement = selectedTemplate?.pinArrangement ?? "dual";
   const isInteractionLocked = busy || !bridgeAvailable;
 
+  const partNameSafety = useMemo(
+    () => checkCadencePathSafety(partName, { allowPathSeparators: false, locale }),
+    [partName, locale]
+  );
+  const outputDirSafety = useMemo(
+    () => checkCadencePathSafety(outputDir, { locale }),
+    [outputDir, locale]
+  );
+
   const handlePickDir = useCallback(async () => {
     const dir = await pickDirectory();
     if (dir) {
       setOutputDir(dir);
+      const safety = checkCadencePathSafety(dir, { locale });
+      if (!safety.safe) {
+        toast.warning(formatCadencePathWarning(safety, t("outputDirectory"), locale), {
+          duration: 6000,
+        });
+      }
     }
-  }, [pickDirectory, setOutputDir]);
+  }, [pickDirectory, setOutputDir, locale, t]);
 
   return (
     <div className="space-y-4">
@@ -98,6 +120,10 @@ export function StepPreviewGenerate() {
           placeholder="e.g. CAP_0402_100nF"
           value={partName}
           onChange={(e) => setPartName(e.target.value)}
+          className={cn(
+            !partNameSafety.safe &&
+              "border-amber-500/70 focus-visible:border-amber-500"
+          )}
           disabled={busy}
         />
       </div>
@@ -109,13 +135,25 @@ export function StepPreviewGenerate() {
             readOnly
             value={outputDir}
             placeholder={t("selectOutputDirectory")}
-            className="flex-1"
+            className={cn(
+              "flex-1",
+              !outputDirSafety.safe &&
+                "border-amber-500/70 focus-visible:border-amber-500"
+            )}
           />
           <Button variant="outline" onClick={handlePickDir} disabled={busy}>
             <IconPlaceholder lucide="FolderOpen" hugeicons="FolderOpenIcon" remixicon="RiFolderOpenLine" />
             {t("browse")}
           </Button>
         </div>
+        <p className="text-[11px] text-muted-foreground">{t("pathRuleHint")}</p>
+        <CadencePathWarningBanner
+          locale={locale}
+          issues={[
+            { label: t("partName"), result: partNameSafety },
+            { label: t("outputDirectory"), result: outputDirSafety },
+          ]}
+        />
       </div>
 
       {/* Status indicators */}

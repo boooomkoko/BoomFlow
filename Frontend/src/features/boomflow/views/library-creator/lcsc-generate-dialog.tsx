@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -35,8 +35,14 @@ import {
   SHADCN_ITEM_RADIUS,
   SHADCN_PANEL_RADIUS,
 } from "@/features/boomflow/constants";
+import { CadencePathWarningBanner } from "@/features/boomflow/components/cadence-path-warning-banner";
 import { useAppStore } from "@/features/boomflow/store";
-import { resolveError } from "@/features/boomflow/utils";
+import {
+  CADENCE_PATH_RULE_HINT_ZH,
+  checkCadencePathSafety,
+  formatCadencePathWarning,
+  resolveError,
+} from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 import type {
   LcscCadenceEnv,
@@ -118,17 +124,83 @@ export function LcscGenerateDialog({
     []
   );
 
+  const libraryNameSafety = useMemo(
+    () => checkCadencePathSafety(libraryName, { allowPathSeparators: false }),
+    [libraryName]
+  );
+  const outputDirSafety = useMemo(
+    () => checkCadencePathSafety(prefs.outputDir),
+    [prefs.outputDir]
+  );
+  const appendOlbSafety = useMemo(
+    () => checkCadencePathSafety(prefs.appendOlbFile),
+    [prefs.appendOlbFile]
+  );
+  const appendPcbSafety = useMemo(
+    () => checkCadencePathSafety(prefs.appendPcbDir),
+    [prefs.appendPcbDir]
+  );
+  const appendStepSafety = useMemo(
+    () => checkCadencePathSafety(prefs.appendStepDir),
+    [prefs.appendStepDir]
+  );
+
+  const activePathIssues = useMemo(
+    () =>
+      prefs.mode === "new"
+        ? [
+            { label: "库名称", result: libraryNameSafety },
+            { label: "输出根目录", result: outputDirSafety },
+          ]
+        : [
+            { label: "OrCAD 原理图库 (.olb)", result: appendOlbSafety },
+            { label: "Allegro PCB 封装目录", result: appendPcbSafety },
+            { label: "3D STEP 模型目录", result: appendStepSafety },
+          ],
+    [
+      prefs.mode,
+      libraryNameSafety,
+      outputDirSafety,
+      appendOlbSafety,
+      appendPcbSafety,
+      appendStepSafety,
+    ]
+  );
+
   const pickDir = useCallback(
     async (field: "outputDir" | "appendPcbDir" | "appendStepDir" | "appendDevicesDir") => {
       const dir = await boomflowApi.pickDirectory();
-      if (dir) patch(field, dir);
+      if (dir) {
+        patch(field, dir);
+        const safety = checkCadencePathSafety(dir);
+        if (!safety.safe) {
+          const fieldLabels: Record<typeof field, string> = {
+            outputDir: "输出根目录",
+            appendPcbDir: "Allegro PCB 封装目录",
+            appendStepDir: "3D STEP 模型目录",
+            appendDevicesDir: "Devices 目录",
+          };
+          toast.warning(formatCadencePathWarning(safety, fieldLabels[field]), {
+            duration: 6000,
+          });
+        }
+      }
     },
     [patch]
   );
 
   const pickOlb = useCallback(async () => {
     const file = await boomflowApi.pickOlbFile();
-    if (file) patch("appendOlbFile", file);
+    if (file) {
+      patch("appendOlbFile", file);
+      const safety = checkCadencePathSafety(file);
+      if (!safety.safe) {
+        toast.warning(
+          formatCadencePathWarning(safety, "OrCAD 原理图库 (.olb)"),
+          { duration: 6000 }
+        );
+      }
+    }
   }, [patch]);
 
   const handlePlaceInCapture = useCallback(
@@ -194,6 +266,16 @@ export function LcscGenerateDialog({
       return;
     }
 
+    const unsafeItems = activePathIssues.filter((item) => !item.result.safe);
+    if (unsafeItems.length > 0) {
+      const summary = unsafeItems
+        .map((item) => `${item.label}含${item.result.reasons.join("、")}`)
+        .join("；");
+      toast.warning(`路径兼容提醒：${summary}，可能导致 OrCAD/Allegro 异常`, {
+        duration: 6000,
+      });
+    }
+
     setBusy(true);
     setResult(null);
     setProgress({
@@ -247,6 +329,7 @@ export function LcscGenerateDialog({
     autoPlace,
     captureBridgeReady,
     handlePlaceInCapture,
+    activePathIssues,
   ]);
 
   const handleOpenFolder = useCallback(async (targetPath?: string | null) => {
@@ -390,6 +473,10 @@ export function LcscGenerateDialog({
                         value={libraryName}
                         onChange={(e) => setLibraryName(e.target.value)}
                         placeholder="留空则直接输出到下方根目录"
+                        className={cn(
+                          !libraryNameSafety.safe &&
+                            "border-amber-500/70 focus-visible:border-amber-500"
+                        )}
                         disabled={busy}
                       />
                     </div>
@@ -402,7 +489,11 @@ export function LcscGenerateDialog({
                           id="lcsc-out-dir"
                           value={prefs.outputDir}
                           onChange={(e) => patch("outputDir", e.target.value)}
-                          placeholder="选择输出文件夹..."
+                          placeholder="选择纯英文无空格文件夹..."
+                          className={cn(
+                            !outputDirSafety.safe &&
+                              "border-amber-500/70 focus-visible:border-amber-500"
+                          )}
                           disabled={busy}
                         />
                         <Button
@@ -417,8 +508,12 @@ export function LcscGenerateDialog({
                     </div>
                   </div>
                   <p className="text-[11px] text-muted-foreground">
+                    {CADENCE_PATH_RULE_HINT_ZH}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
                     若目标目录已存在同名 .olb，将自动备份（.olb.bak）并向原库追加新器件，不会替换已有器件。
                   </p>
+                  <CadencePathWarningBanner issues={activePathIssues} />
                 </div>
               ) : (
                 <div className={cn("space-y-2.5 border p-2.5", SHADCN_PANEL_RADIUS)}>
@@ -427,13 +522,20 @@ export function LcscGenerateDialog({
                       ? "当前为独立 OLB 模式：每个器件将以器件名单独输出到所选 .olb 所在目录（未填则输出到 PCB 目录）。"
                       : "追加前自动备份原 .olb（生成 .olb.bak），默认跳过同名已有器件。"}
                   </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {CADENCE_PATH_RULE_HINT_ZH}
+                  </p>
                   <div className="space-y-1">
                     <Label className="text-xs">OrCAD 原理图库 (.olb)</Label>
                     <div className="flex gap-1.5">
                       <Input
                         value={prefs.appendOlbFile}
                         onChange={(e) => patch("appendOlbFile", e.target.value)}
-                        placeholder="选择已有 .olb 文件..."
+                        placeholder="选择已有 .olb 文件（纯英文无空格路径）..."
+                        className={cn(
+                          !appendOlbSafety.safe &&
+                            "border-amber-500/70 focus-visible:border-amber-500"
+                        )}
                         disabled={busy}
                       />
                       <Button type="button" variant="outline" onClick={pickOlb} disabled={busy}>
@@ -448,6 +550,10 @@ export function LcscGenerateDialog({
                         value={prefs.appendPcbDir}
                         onChange={(e) => patch("appendPcbDir", e.target.value)}
                         placeholder="选择已有 Allegro 封装文件夹..."
+                        className={cn(
+                          !appendPcbSafety.safe &&
+                            "border-amber-500/70 focus-visible:border-amber-500"
+                        )}
                         disabled={busy}
                       />
                       <Button
@@ -467,6 +573,10 @@ export function LcscGenerateDialog({
                         value={prefs.appendStepDir}
                         onChange={(e) => patch("appendStepDir", e.target.value)}
                         placeholder="留空则自动建 3D 子目录"
+                        className={cn(
+                          !appendStepSafety.safe &&
+                            "border-amber-500/70 focus-visible:border-amber-500"
+                        )}
                         disabled={busy}
                       />
                       <Button
@@ -479,6 +589,7 @@ export function LcscGenerateDialog({
                       </Button>
                     </div>
                   </div>
+                  <CadencePathWarningBanner issues={activePathIssues} />
                 </div>
               )}
 

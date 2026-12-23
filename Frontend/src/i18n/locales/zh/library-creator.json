@@ -103,6 +103,7 @@
   "analyzingImages": "分析 {{count}} 张图片",
   "analyzingMayTakeTime": "根据图片复杂程度，可能需要 10-30 秒...",
   "selectOutputDirectory": "选择输出目录...",
+  "pathRuleHint": "建议路径与名称仅包含英文字母、数字、下划线(_)或连字符(-)，不要包含空格、中文或特殊符号，避免 Cadence / OrCAD 异常。",
   "passiveComponentsFixed2Pins": "无源器件固定为 2 个引脚。",
   "bridgeStatus": "桥接",
   "bridgeConnectedStatus": "已连接",

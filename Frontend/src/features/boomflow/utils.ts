@@ -540,3 +540,143 @@ export function formatMiddleEllipsisPath(rawPath: string, maxChars = 36): string
   const tailLen = Math.max(4, budget - 1 - headLen);
   return `${prefix}${last.slice(0, headLen)}…${last.slice(-tailLen)}`;
 }
+
+export interface CadencePathSafetyResult {
+  safe: boolean;
+  hasSpaces: boolean;
+  hasChinese: boolean;
+  hasOtherNonAscii: boolean;
+  hasSpecialChars: boolean;
+  specialChars: string[];
+  reasons: string[];
+}
+
+export interface CadencePathSafetyOptions {
+  /** True for filesystem paths (allows leading `C:` and `\` / `/`); false for plain names like library name. */
+  allowPathSeparators?: boolean;
+  locale?: "zh" | "en";
+}
+
+export const CADENCE_PATH_RULE_HINT_ZH =
+  "建议路径仅包含英文字母、数字、下划线(_)或连字符(-)，不要包含空格、中文或特殊符号，避免 Cadence / OrCAD 打开或编译异常。";
+
+export const CADENCE_PATH_RULE_HINT_EN =
+  "Use ASCII letters, digits, underscores (_), or hyphens (-) only. Avoid spaces, non-ASCII/Chinese characters, and special symbols to prevent Cadence/OrCAD errors.";
+
+/**
+ * Checks whether a Cadence library path or library name is safe across OrCAD Capture,
+ * Allegro PCB Editor, Tcl/SKILL bridges, and Windows CLI tools.
+ */
+export function checkCadencePathSafety(
+  rawValue: string,
+  options: CadencePathSafetyOptions = {}
+): CadencePathSafetyResult {
+  const { allowPathSeparators = true, locale = "zh" } = options;
+  const trimmed = String(rawValue ?? "").trim();
+  if (!trimmed) {
+    return {
+      safe: true,
+      hasSpaces: false,
+      hasChinese: false,
+      hasOtherNonAscii: false,
+      hasSpecialChars: false,
+      specialChars: [],
+      reasons: [],
+    };
+  }
+
+  let hasSpaces = false;
+  let hasChinese = false;
+  let hasOtherNonAscii = false;
+  let hasSpecialChars = false;
+  const specialSet = new Set<string>();
+
+  const body = allowPathSeparators
+    ? trimmed.replace(/^[A-Za-z]:/, "")
+    : trimmed;
+
+  for (const ch of body) {
+    if (/[\s\u00A0\u3000]/.test(ch)) {
+      hasSpaces = true;
+      continue;
+    }
+    if (allowPathSeparators && (ch === "\\" || ch === "/")) {
+      continue;
+    }
+    if (/^[A-Za-z0-9_.-]$/.test(ch)) {
+      continue;
+    }
+    if (/^[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]$/.test(ch)) {
+      hasChinese = true;
+      continue;
+    }
+    if (/^[\u3001-\u303F\uFF01-\uFFEF]$/.test(ch)) {
+      hasSpecialChars = true;
+      if (specialSet.size < 6) {
+        specialSet.add(ch);
+      }
+      continue;
+    }
+    const code = ch.codePointAt(0) ?? 0;
+    if (code > 0x7e) {
+      hasOtherNonAscii = true;
+      continue;
+    }
+    hasSpecialChars = true;
+    if (code >= 0x21 && specialSet.size < 6) {
+      specialSet.add(ch);
+    }
+  }
+
+  const specialChars = Array.from(specialSet);
+  const reasons: string[] = [];
+  if (locale === "en") {
+    if (hasSpaces) reasons.push("spaces");
+    if (hasChinese) reasons.push("Chinese characters");
+    if (hasOtherNonAscii) reasons.push("non-ASCII characters");
+    if (hasSpecialChars) {
+      reasons.push(
+        specialChars.length > 0
+          ? `special symbols (${specialChars.join(" ")})`
+          : "special symbols"
+      );
+    }
+  } else {
+    if (hasSpaces) reasons.push("空格");
+    if (hasChinese) reasons.push("中文");
+    if (hasOtherNonAscii) reasons.push("非英文字符");
+    if (hasSpecialChars) {
+      reasons.push(
+        specialChars.length > 0
+          ? `特殊符号（${specialChars.join(" ")}）`
+          : "特殊符号"
+      );
+    }
+  }
+
+  return {
+    safe: reasons.length === 0,
+    hasSpaces,
+    hasChinese,
+    hasOtherNonAscii,
+    hasSpecialChars,
+    specialChars,
+    reasons,
+  };
+}
+
+export function formatCadencePathWarning(
+  result: CadencePathSafetyResult,
+  fieldLabel?: string,
+  locale: "zh" | "en" = "zh"
+): string {
+  if (result.safe) return "";
+  if (locale === "en") {
+    const issueText = result.reasons.join(", ");
+    const prefix = fieldLabel ? `${fieldLabel} contains ` : "Path contains ";
+    return `${prefix}${issueText}. Please use a pure ASCII path without spaces or special symbols to avoid Cadence/OrCAD errors.`;
+  }
+  const issueText = result.reasons.join("、");
+  const prefix = fieldLabel ? `「${fieldLabel}」包含` : "所选路径包含";
+  return `${prefix}${issueText}，建议改用纯英文无空格路径，避免 Cadence / OrCAD 打开或编译异常。`;
+}

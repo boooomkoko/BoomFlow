@@ -103,6 +103,7 @@
   "analyzingImages": "Analyze {{count}} images",
   "analyzingMayTakeTime": "This may take 10-30 seconds depending on the image complexity...",
   "selectOutputDirectory": "Select output directory...",
+  "pathRuleHint": "Use ASCII letters, digits, underscores (_), or hyphens (-) only. Avoid spaces, non-ASCII/Chinese characters, and special symbols to prevent Cadence/OrCAD errors.",
   "passiveComponentsFixed2Pins": "Passive components are fixed at 2 pins.",
   "bridgeStatus": "Bridge",
   "bridgeConnectedStatus": "Connected",

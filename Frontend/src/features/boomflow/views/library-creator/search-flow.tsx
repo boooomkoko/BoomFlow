@@ -44,7 +44,13 @@ import {
   SHADCN_ITEM_RADIUS,
   SHADCN_PANEL_RADIUS,
 } from "@/features/boomflow/constants";
+import { CadencePathWarningBanner } from "@/features/boomflow/components/cadence-path-warning-banner";
 import { useAppStore } from "@/features/boomflow/store";
+import {
+  CADENCE_PATH_RULE_HINT_ZH,
+  checkCadencePathSafety,
+  formatCadencePathWarning,
+} from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 import type {
   ExternalComponentSearchResult,
@@ -259,6 +265,12 @@ export function SearchFlow() {
         if (!picked) {
           return;
         }
+        const safety = checkCadencePathSafety(picked);
+        if (!safety.safe) {
+          toast.warning(formatCadencePathWarning(safety, "封装库保存目录"), {
+            duration: 6000,
+          });
+        }
         prefs = { ...prefs, outputDir: picked };
         saveLcscPrefs(prefs);
         targetDir = resolveDatasheetDir(prefs);
@@ -391,8 +403,28 @@ export function SearchFlow() {
       return;
     }
 
+    const configuredPath =
+      prefs.mode === "append"
+        ? prefs.appendOlbFile.trim() || prefs.appendPcbDir.trim()
+        : prefs.outputDir.trim();
+    const configuredSafety = checkCadencePathSafety(configuredPath);
+    if (!configuredSafety.safe) {
+      toast.warning(
+        formatCadencePathWarning(
+          configuredSafety,
+          prefs.mode === "append" ? "目标原理图库路径" : "封装库输出目录"
+        ),
+        { duration: 6000 }
+      );
+    }
+
     await executeQuickGenerateAndPlace(quickPlaceCode, prefs);
   }, [quickPlaceCode, quickPlacing, captureBridgeReady, executeQuickGenerateAndPlace]);
+
+  const quickPlacePathSafety = useMemo(
+    () => checkCadencePathSafety(quickPlacePathValue),
+    [quickPlacePathValue]
+  );
 
   const handlePickQuickPlacePath = useCallback(async () => {
     const picked =
@@ -401,6 +433,16 @@ export function SearchFlow() {
         : await boomflowApi.pickDirectory();
     if (picked) {
       setQuickPlacePathValue(picked);
+      const safety = checkCadencePathSafety(picked);
+      if (!safety.safe) {
+        toast.warning(
+          formatCadencePathWarning(
+            safety,
+            quickPlacePathMode === "append" ? "目标 .olb 文件" : "封装库输出目录"
+          ),
+          { duration: 6000 }
+        );
+      }
     }
   }, [quickPlacePathMode]);
 
@@ -408,6 +450,17 @@ export function SearchFlow() {
     const trimmed = quickPlacePathValue.trim();
     const targetCode = quickPlaceTargetCode;
     if (!trimmed || !targetCode) return;
+
+    const safety = checkCadencePathSafety(trimmed);
+    if (!safety.safe) {
+      toast.warning(
+        formatCadencePathWarning(
+          safety,
+          quickPlacePathMode === "append" ? "目标 .olb 文件" : "封装库输出目录"
+        ),
+        { duration: 6000 }
+      );
+    }
 
     const latest = loadLcscPrefs();
     const nextPrefs: LcscPersistedPrefs =
@@ -1335,9 +1388,13 @@ export function SearchFlow() {
                   onChange={(e) => setQuickPlacePathValue(e.target.value)}
                   placeholder={
                     quickPlacePathMode === "append"
-                      ? "选择已有 .olb 原理图库文件..."
-                      : "选择封装库保存文件夹..."
+                      ? "选择已有 .olb 原理图库文件（纯英文无空格路径）..."
+                      : "选择纯英文无空格文件夹..."
                   }
+                  className={cn(
+                    !quickPlacePathSafety.safe &&
+                      "border-amber-500/70 focus-visible:border-amber-500"
+                  )}
                 />
                 <Button
                   type="button"
@@ -1347,6 +1404,20 @@ export function SearchFlow() {
                   浏览
                 </Button>
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                {CADENCE_PATH_RULE_HINT_ZH}
+              </p>
+              <CadencePathWarningBanner
+                issues={[
+                  {
+                    label:
+                      quickPlacePathMode === "append"
+                        ? "目标 .olb 文件"
+                        : "封装库输出目录",
+                    result: quickPlacePathSafety,
+                  },
+                ]}
+              />
             </div>
             <DialogFooter>
               <Button
