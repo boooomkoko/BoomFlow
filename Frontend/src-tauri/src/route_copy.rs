@@ -36,7 +36,7 @@ use crate::{
     error::{CommandError, CommandResult},
     models::AllegroBridgeSession,
     settings,
-    util::{ascii_temp_dir, parse_skill_json_ok},
+    util::{ascii_temp_dir, parse_allegro_json_bytes, parse_skill_json_ok},
 };
 
 const SKILL_TOOL_NAME: &str = "route_copy";
@@ -2602,15 +2602,16 @@ fn fetch_board_context(
             return Err(err);
         }
     };
-    let text = fs::read_to_string(&out_path).map_err(|err| {
+    let raw_bytes = fs::read(&out_path);
+    let _ = fs::remove_file(&out_path);
+    let raw_bytes = raw_bytes.map_err(|err| {
         CommandError::new(
             "ROUTE_COPY_READ_FAILED",
             "Failed to read exported Allegro context file.",
             err.to_string(),
         )
     })?;
-    let _ = fs::remove_file(&out_path);
-    serde_json::from_str::<RawBoardContext>(&text).map_err(|err| {
+    parse_allegro_json_bytes::<RawBoardContext>(&raw_bytes).map_err(|err| {
         CommandError::new(
             "ROUTE_COPY_PARSE_FAILED",
             "Failed to parse Allegro board context JSON.",
@@ -2789,16 +2790,17 @@ pub fn extract(
         }
     };
 
-    let ir_text = fs::read_to_string(&out_path).map_err(|err| {
+    let raw_bytes = fs::read(&out_path);
+    let _ = fs::remove_file(&out_path);
+    let raw_bytes = raw_bytes.map_err(|err| {
         CommandError::new(
             "ROUTE_COPY_READ_FAILED",
             "Failed to read extracted Route-IR JSON.",
             err.to_string(),
         )
     })?;
-    let _ = fs::remove_file(&out_path);
 
-    let ir: RawExtractIr = serde_json::from_str(&ir_text).map_err(|err| {
+    let ir: RawExtractIr = parse_allegro_json_bytes(&raw_bytes).map_err(|err| {
         CommandError::new(
             "ROUTE_COPY_PARSE_FAILED",
             "Failed to parse extracted Route-IR JSON.",

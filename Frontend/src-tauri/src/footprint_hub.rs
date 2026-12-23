@@ -995,7 +995,7 @@ fn detect_library_dirs(app: &AppHandle) -> FootprintHubEnvDetect {
         let Ok(bytes) = fs::read(&env_file) else {
             continue;
         };
-        let text = String::from_utf8_lossy(&bytes);
+        let text = crate::util::decode_allegro_text_bytes(&bytes);
         env_files_read.push(system::normalize_windows_path(env_file.to_string_lossy()));
         let mut vars = HashMap::new();
         parse_env_path_vars(&text, &mut vars);
@@ -2356,8 +2356,9 @@ fn ingest_exported_detail(
     let ckey = cache_key_for_path(source_path);
     let detail_key = detail_hash_for_key(&ckey);
 
-    let raw = fs::read_to_string(tmp_json_path).map_err(|e| format!("未生成导出数据：{e}"))?;
-    let mut detail: Value = serde_json::from_str(&raw).map_err(|e| format!("JSON 解析失败：{e}"))?;
+    let raw = fs::read(tmp_json_path).map_err(|e| format!("未生成导出数据：{e}"))?;
+    let mut detail: Value = crate::util::parse_allegro_json_bytes(&raw)
+        .map_err(|e| format!("JSON 解析失败：{e}"))?;
     let summary = summarize_detail_json(source_path, source_kind, size, mtime_ms, &detail_key, &detail);
     // Write back authoritative union bbox computed from normalized local pad coordinates
     if let Some(obj) = detail.as_object_mut() {
@@ -3239,7 +3240,7 @@ fn localize_skill_receipt_token(raw: &str) -> String {
 
 fn parse_receipt_lines(path: &Path) -> HashMap<usize, (String, String)> {
     let mut map = HashMap::new();
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(text) = crate::util::read_allegro_text_file(path) else {
         return map;
     };
     for line in text.lines() {
@@ -7282,11 +7283,12 @@ pub async fn footprint_hub_read_pad(
             ));
         }
 
-        let raw_text = fs::read_to_string(&out_json).map_err(|e| {
+        let raw_bytes = fs::read(&out_json);
+        let _ = fs::remove_dir_all(&work_dir);
+        let raw_bytes = raw_bytes.map_err(|e| {
             CommandError::new("PAD_JSON_READ_FAILED", "读取焊盘解析结果失败。", e.to_string())
         })?;
-        let _ = fs::remove_dir_all(&work_dir);
-        let raw_val: Value = serde_json::from_str(&raw_text).map_err(|e| {
+        let raw_val: Value = crate::util::parse_allegro_json_bytes(&raw_bytes).map_err(|e| {
             CommandError::new("PAD_JSON_PARSE_FAILED", "解析焊盘参数 JSON 失败。", e.to_string())
         })?;
         let default_save_dir = pick_default_pad_save_dir(

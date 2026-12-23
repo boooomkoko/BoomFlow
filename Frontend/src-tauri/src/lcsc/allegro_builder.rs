@@ -334,7 +334,7 @@ pub fn build_allegro_batch(
     let mut warnings = Vec::new();
     let receipt_map = parse_receipt(&receipt_path);
     let jrl_text = if bind_step_3d && use_legacy_step_form {
-        fs::read_to_string(&jrl_path).unwrap_or_default()
+        crate::util::read_allegro_text_file(&jrl_path).unwrap_or_default()
     } else {
         String::new()
     };
@@ -1538,7 +1538,7 @@ fn allegro_line_layer(layer: &FootprintLayer) -> Option<&'static str> {
 
 fn parse_receipt(path: &Path) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(text) = crate::util::read_allegro_text_file(path) else {
         return map;
     };
     for line in text.lines() {
@@ -1594,7 +1594,7 @@ fn compact_diagnostic_snippet(raw: &str, max_chars: usize) -> String {
 }
 
 fn extract_journal_errors(jrl_path: &Path) -> String {
-    let Ok(text) = fs::read_to_string(jrl_path) else {
+    let Ok(text) = crate::util::read_allegro_text_file(jrl_path) else {
         return String::new();
     };
     let errs: Vec<&str> = text

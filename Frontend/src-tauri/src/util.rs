@@ -7,6 +7,8 @@ use std::{
     process::Command,
 };
 
+use encoding_rs::Encoding;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::{
@@ -190,6 +192,464 @@ pub fn parse_skill_json_array(result: &BridgeCommandResult) -> Vec<Value> {
     parsed.as_array().cloned().unwrap_or_default()
 }
 
+// =============================================================================
+// Allegro / Cadence Multi-Encoding Text & JSON Helpers (UTF-8 / CP_ACP / GB18030)
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DbcsBackslashTrailKind {
+    /// CP936 (GBK / GB18030): lead 0x81..=0xFE, trail 0x40..=0xFE (excluding 0x7F)
+    Gbk,
+    /// CP950 (Big5): lead 0x81..=0xFE, trail 0x40..=0x7E or 0xA1..=0xFE
+    Big5,
+    /// CP932 (Shift_JIS): lead 0x81..=0x9F or 0xE0..=0xFC, trail 0x40..=0xFC (excluding 0x7F)
+    ShiftJis,
+}
+
+#[cfg(windows)]
+fn active_windows_acp() -> Option<u32> {
+    extern "system" {
+        fn GetACP() -> u32;
+    }
+    let cp = unsafe { GetACP() };
+    (cp != 0).then_some(cp)
+}
+
+#[cfg(not(windows))]
+fn active_windows_acp() -> Option<u32> {
+    None
+}
+
+#[cfg(windows)]
+fn decode_ansi_acp_with_flags(bytes: &[u8], flags: u32) -> Option<String> {
+    if bytes.is_empty() {
+        return Some(String::new());
+    }
+    extern "system" {
+        fn MultiByteToWideChar(
+            code_page: u32,
+            dw_flags: u32,
+            lp_multi_byte_str: *const u8,
+            cb_multi_byte: i32,
+            lp_wide_char_str: *mut u16,
+            cch_wide_char: i32,
+        ) -> i32;
+    }
+    const CP_ACP: u32 = 0;
+    let len = i32::try_from(bytes.len()).ok()?;
+    unsafe {
+        let wide_len =
+            MultiByteToWideChar(CP_ACP, flags, bytes.as_ptr(), len, std::ptr::null_mut(), 0);
+        if wide_len <= 0 {
+            return None;
+        }
+        let mut wide_buf = vec![0u16; wide_len as usize];
+        let written = MultiByteToWideChar(
+            CP_ACP,
+            flags,
+            bytes.as_ptr(),
+            len,
+            wide_buf.as_mut_ptr(),
+            wide_len,
+        );
+        if written <= 0 {
+            return None;
+        }
+        wide_buf.truncate(written as usize);
+        Some(String::from_utf16_lossy(&wide_buf))
+    }
+}
+
+#[cfg(windows)]
+fn decode_ansi_acp_strict(bytes: &[u8]) -> Option<String> {
+    const MB_ERR_INVALID_CHARS: u32 = 0x0000_0008;
+    decode_ansi_acp_with_flags(bytes, MB_ERR_INVALID_CHARS)
+}
+
+#[cfg(not(windows))]
+fn decode_ansi_acp_strict(_bytes: &[u8]) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn decode_ansi_acp_lossy(bytes: &[u8]) -> Option<String> {
+    decode_ansi_acp_with_flags(bytes, 0)
+}
+
+#[cfg(not(windows))]
+fn decode_ansi_acp_lossy(_bytes: &[u8]) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn encode_ansi_acp(text: &str) -> Option<Vec<u8>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    extern "system" {
+        fn WideCharToMultiByte(
+            code_page: u32,
+            dw_flags: u32,
+            lp_wide_char_str: *const u16,
+            cch_wide_char: i32,
+            lp_multi_byte_str: *mut u8,
+            cb_multi_byte: i32,
+            lp_default_char: *const u8,
+            lp_used_default_char: *mut i32,
+        ) -> i32;
+    }
+    const CP_ACP: u32 = 0;
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let wide_len = i32::try_from(wide.len()).ok()?;
+    unsafe {
+        let mb_len = WideCharToMultiByte(
+            CP_ACP,
+            0,
+            wide.as_ptr(),
+            wide_len,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        );
+        if mb_len <= 0 {
+            return None;
+        }
+        let mut out = vec![0u8; mb_len as usize];
+        let written = WideCharToMultiByte(
+            CP_ACP,
+            0,
+            wide.as_ptr(),
+            wide_len,
+            out.as_mut_ptr(),
+            mb_len,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        );
+        if written <= 0 {
+            return None;
+        }
+        out.truncate(written as usize);
+        Some(out)
+    }
+}
+
+#[cfg(not(windows))]
+fn encode_ansi_acp(text: &str) -> Option<Vec<u8>> {
+    Some(text.as_bytes().to_vec())
+}
+
+fn whatwg_encoding_for_windows_cp(cp: u32) -> Option<&'static Encoding> {
+    match cp {
+        936 | 54936 => Some(encoding_rs::GB18030),
+        950 => Some(encoding_rs::BIG5),
+        932 => Some(encoding_rs::SHIFT_JIS),
+        949 => Some(encoding_rs::EUC_KR),
+        874 => Some(encoding_rs::WINDOWS_874),
+        1250 => Some(encoding_rs::WINDOWS_1250),
+        1251 => Some(encoding_rs::WINDOWS_1251),
+        1252 => Some(encoding_rs::WINDOWS_1252),
+        1253 => Some(encoding_rs::WINDOWS_1253),
+        1254 => Some(encoding_rs::WINDOWS_1254),
+        1255 => Some(encoding_rs::WINDOWS_1255),
+        1256 => Some(encoding_rs::WINDOWS_1256),
+        1257 => Some(encoding_rs::WINDOWS_1257),
+        1258 => Some(encoding_rs::WINDOWS_1258),
+        _ => None,
+    }
+}
+
+fn preferred_dbcs_backslash_kind() -> Option<DbcsBackslashTrailKind> {
+    match active_windows_acp() {
+        Some(936) | Some(54936) | Some(65001) | None => Some(DbcsBackslashTrailKind::Gbk),
+        Some(950) => Some(DbcsBackslashTrailKind::Big5),
+        Some(932) => Some(DbcsBackslashTrailKind::ShiftJis),
+        Some(_) => None,
+    }
+}
+
+fn is_dbcs_lead(b: u8, kind: DbcsBackslashTrailKind) -> bool {
+    match kind {
+        DbcsBackslashTrailKind::Gbk | DbcsBackslashTrailKind::Big5 => (0x81..=0xFE).contains(&b),
+        DbcsBackslashTrailKind::ShiftJis => {
+            (0x81..=0x9F).contains(&b) || (0xE0..=0xFC).contains(&b)
+        }
+    }
+}
+
+fn is_dbcs_trail(b: u8, kind: DbcsBackslashTrailKind) -> bool {
+    match kind {
+        DbcsBackslashTrailKind::Gbk => (0x40..=0x7E).contains(&b) || (0x80..=0xFE).contains(&b),
+        DbcsBackslashTrailKind::Big5 => (0x40..=0x7E).contains(&b) || (0xA1..=0xFE).contains(&b),
+        DbcsBackslashTrailKind::ShiftJis => {
+            (0x40..=0x7E).contains(&b) || (0x80..=0xFC).contains(&b)
+        }
+    }
+}
+
+/// Repairs DBCS JSON byte streams produced by SKILL's byte-wise `json_escape`, which doubles
+/// every `0x5C` (`\`) byte—including `0x5C` trail bytes inside GBK / Big5 / Shift-JIS characters
+/// (e.g. GBK `尃` `0x8F 0x5C` -> `0x8F 0x5C 0x5C`). Also escapes any bare ASCII control bytes
+/// (`< 0x20`) inside JSON string literals.
+fn repair_allegro_dbcs_json_bytes(raw: &[u8], kind: DbcsBackslashTrailKind) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut in_string = false;
+    let mut i = 0;
+
+    while i < raw.len() {
+        let b = raw[i];
+        if !in_string {
+            out.push(b);
+            if b == b'"' {
+                in_string = true;
+            }
+            i += 1;
+            continue;
+        }
+
+        if b == b'"' {
+            out.push(b);
+            in_string = false;
+            i += 1;
+        } else if b == b'\\' {
+            out.push(b);
+            if i + 1 < raw.len() {
+                out.push(raw[i + 1]);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if is_dbcs_lead(b, kind) && i + 1 < raw.len() {
+            let next = raw[i + 1];
+            if next == b'\\' {
+                if i + 2 < raw.len() && raw[i + 2] == b'\\' {
+                    out.push(b);
+                    out.push(b'\\');
+                    i += 3;
+                } else {
+                    out.push(b);
+                    i += 1;
+                }
+            } else if is_dbcs_trail(next, kind) {
+                out.push(b);
+                out.push(next);
+                i += 2;
+            } else {
+                out.push(b);
+                i += 1;
+            }
+        } else if b < 0x20 {
+            out.extend_from_slice(format!("\\u{:04x}", b).as_bytes());
+            i += 1;
+        } else {
+            out.push(b);
+            i += 1;
+        }
+    }
+
+    out
+}
+
+fn escape_bare_control_chars_in_json_strings(text: &str) -> Option<String> {
+    let mut out: Option<String> = None;
+    let mut in_string = false;
+    let mut escaped = false;
+
+    for (idx, ch) in text.char_indices() {
+        if !in_string {
+            if ch == '"' {
+                in_string = true;
+            }
+            if let Some(buf) = out.as_mut() {
+                buf.push(ch);
+            }
+            continue;
+        }
+
+        if escaped {
+            escaped = false;
+            if let Some(buf) = out.as_mut() {
+                buf.push(ch);
+            }
+            continue;
+        }
+
+        if ch == '\\' {
+            escaped = true;
+            if let Some(buf) = out.as_mut() {
+                buf.push(ch);
+            }
+        } else if ch == '"' {
+            in_string = false;
+            if let Some(buf) = out.as_mut() {
+                buf.push(ch);
+            }
+        } else if (ch as u32) < 0x20 {
+            let buf = out.get_or_insert_with(|| {
+                let mut s = String::with_capacity(text.len() + 16);
+                s.push_str(&text[..idx]);
+                s
+            });
+            match ch {
+                '\n' => buf.push_str("\\n"),
+                '\r' => buf.push_str("\\r"),
+                '\t' => buf.push_str("\\t"),
+                _ => buf.push_str(&format!("\\u{:04x}", ch as u32)),
+            }
+        } else if let Some(buf) = out.as_mut() {
+            buf.push(ch);
+        }
+    }
+
+    out
+}
+
+fn decode_non_utf8_allegro_bytes(bytes: &[u8]) -> String {
+    let acp = active_windows_acp();
+
+    // 1. Strict native Windows CP_ACP (exact match for GBK/Big5/Shift-JIS/CP1252/etc. with zero
+    //    silent replacement or quote-swallowing). Skip when CP_ACP is already UTF-8 (65001).
+    if !matches!(acp, Some(65001)) {
+        if let Some(strict_acp) = decode_ansi_acp_strict(bytes) {
+            return strict_acp;
+        }
+    }
+
+    // 2. Strict GB18030 (superset of GBK/CP936): cleanly decodes Chinese Allegro files even when
+    //    Windows UTF-8 Beta (CP_ACP == 65001) is enabled or on non-Windows hosts.
+    if let Some(strict_gb) =
+        encoding_rs::GB18030.decode_without_bom_handling_and_without_replacement(bytes)
+    {
+        return strict_gb.into_owned();
+    }
+
+    // 3. Lossy WHATWG decoder matching the host's Windows code page (never swallows ASCII syntax
+    //    characters like '"' or '}' after a stray lead byte).
+    if let Some(cp) = acp {
+        if let Some(enc) = whatwg_encoding_for_windows_cp(cp) {
+            return enc.decode_without_bom_handling(bytes).0.into_owned();
+        }
+        if cp != 65001 {
+            if let Some(lossy_acp) = decode_ansi_acp_lossy(bytes) {
+                return lossy_acp;
+            }
+        }
+    }
+
+    // 4. Final lossy fallback via GB18030 (preserves surrounding Chinese text and ASCII syntax).
+    encoding_rs::GB18030
+        .decode_without_bom_handling(bytes)
+        .0
+        .into_owned()
+}
+
+/// Decodes raw bytes written by Cadence Allegro SKILL / OrCAD Capture safely across UTF-8
+/// (with or without BOM), UTF-16 LE/BE with BOM, Windows `CP_ACP` (GBK / Big5 / Shift-JIS /
+/// CP1252), and `GB18030` fallback without failing on non-UTF-8 byte streams.
+pub fn decode_allegro_text_bytes(raw: &[u8]) -> String {
+    if let Some(rest) = raw.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if let Some(rest) = raw.strip_prefix(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    let body = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
+    if let Ok(utf8) = std::str::from_utf8(body) {
+        return utf8.to_string();
+    }
+    decode_non_utf8_allegro_bytes(body)
+}
+
+/// Reads a text file produced by Allegro SKILL / Capture using encoding-tolerant decoding.
+pub fn read_allegro_text_file(path: &Path) -> std::io::Result<String> {
+    let bytes = fs::read(path)?;
+    Ok(decode_allegro_text_bytes(&bytes))
+}
+
+/// Encodes text for consumption by Allegro SKILL (`infile` / `load`).
+/// Pure ASCII passes through unchanged; non-ASCII strings are encoded with Windows `CP_ACP`
+/// so symbol names, refdes, and paths match Allegro's internal byte representation.
+pub fn encode_allegro_text(text: &str) -> Vec<u8> {
+    if text.is_ascii() {
+        return text.as_bytes().to_vec();
+    }
+    encode_ansi_acp(text).unwrap_or_else(|| text.as_bytes().to_vec())
+}
+
+/// Parses JSON bytes exported by Allegro SKILL, transparently handling:
+/// - Pure ASCII / UTF-8 (with or without UTF-8 BOM) with zero overhead on the fast path
+/// - Windows `CP_ACP` / GBK / GB18030 / Big5 / Shift-JIS strings (e.g. Chinese board paths,
+///   design names, footprint names, or silkscreen texts)
+/// - SKILL byte-wise `json_escape` doubling of `0x5C` (`\`) DBCS trail bytes
+/// - Bare ASCII control characters (`< 0x20`) inside JSON strings
+pub fn parse_allegro_json_bytes<T: DeserializeOwned>(raw: &[u8]) -> Result<T, serde_json::Error> {
+    let body = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
+
+    // 1. Fast path: valid UTF-8 (zero overhead for ASCII / UTF-8 exports)
+    if let Ok(utf8) = std::str::from_utf8(body) {
+        return match serde_json::from_str(utf8) {
+            Ok(parsed) => Ok(parsed),
+            Err(orig_err) => {
+                if let Some(sanitized) = escape_bare_control_chars_in_json_strings(utf8) {
+                    if let Ok(parsed) = serde_json::from_str(&sanitized) {
+                        return Ok(parsed);
+                    }
+                }
+                Err(orig_err)
+            }
+        };
+    }
+
+    // 2. Non-UTF-8 DBCS repair path (prevents SKILL's byte-wise escaping of 0x5C trail bytes
+    //    from silently turning `\<n|t|r>` into control chars or breaking closing quotes).
+    let preferred_dbcs = preferred_dbcs_backslash_kind();
+    let mut first_err: Option<serde_json::Error> = None;
+
+    if let Some(kind) = preferred_dbcs {
+        let repaired = repair_allegro_dbcs_json_bytes(body, kind);
+        let decoded = decode_non_utf8_allegro_bytes(&repaired);
+        match serde_json::from_str(&decoded) {
+            Ok(parsed) => return Ok(parsed),
+            Err(err) => first_err = Some(err),
+        }
+    }
+
+    // 3. Direct non-UTF-8 decode (covers single-byte ACP like CP1252 and already-clean DBCS JSON)
+    let direct = decode_non_utf8_allegro_bytes(body);
+    match serde_json::from_str(&direct) {
+        Ok(parsed) => return Ok(parsed),
+        Err(err) => {
+            if let Some(sanitized) = escape_bare_control_chars_in_json_strings(&direct) {
+                if let Ok(parsed) = serde_json::from_str(&sanitized) {
+                    return Ok(parsed);
+                }
+            }
+            if first_err.is_none() {
+                first_err = Some(err);
+            }
+        }
+    }
+
+    // 4. Cross-locale fallback (e.g. CP1252 host opening a GBK board containing a 0x5C trail byte)
+    if preferred_dbcs.is_none() {
+        let repaired = repair_allegro_dbcs_json_bytes(body, DbcsBackslashTrailKind::Gbk);
+        let (decoded, _) = encoding_rs::GB18030.decode_without_bom_handling(&repaired);
+        if let Ok(parsed) = serde_json::from_str(&decoded) {
+            return Ok(parsed);
+        }
+    }
+
+    Err(first_err.expect("at least one JSON parse attempt failed"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +684,105 @@ mod tests {
         let (missing, used_missing) = choose_ascii_temp_dir(primary, None);
         assert!(used_missing);
         assert_eq!(missing, PathBuf::from(r"C:\Users\Public\boomflow_temp"));
+    }
+
+    fn simulate_skill_json_escape(raw: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(raw.len());
+        for &b in raw {
+            match b {
+                b'\\' => out.extend_from_slice(b"\\\\"),
+                b'"' => out.extend_from_slice(b"\\\""),
+                b'\n' => out.extend_from_slice(b"\\n"),
+                b'\r' => out.extend_from_slice(b"\\r"),
+                b'\t' => out.extend_from_slice(b"\\t"),
+                _ => out.push(b),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn parses_utf8_and_bom_and_bare_control_chars() {
+        let bom_json = b"\xEF\xBB\xBF{\"name\":\"\xE4\xB8\xBB\xE6\x9D\xBF\"}";
+        let v: Value = parse_allegro_json_bytes(bom_json).expect("utf8 bom json");
+        assert_eq!(v["name"], "主板");
+
+        let ctrl_json = b"{\"text\":\"A\x0BB\x1BC\"}";
+        let v2: Value = parse_allegro_json_bytes(ctrl_json).expect("bare control char json");
+        assert_eq!(v2["text"], "A\u{000B}B\u{001B}C");
+    }
+
+    #[test]
+    fn parses_gbk_chinese_json_exported_by_allegro_skill() {
+        // Build raw GBK strings just like Allegro SKILL on Chinese Windows
+        let (path_gbk, _, _) = encoding_rs::GB18030.encode(r"D:\项目\主板_V1.0\board.brd");
+        let (name_gbk, _, _) = encoding_rs::GB18030.encode("主板_电源板");
+        let mut raw = Vec::new();
+        raw.extend_from_slice(br#"{"designPath":""#);
+        raw.extend_from_slice(&simulate_skill_json_escape(&path_gbk));
+        raw.extend_from_slice(br#"","designName":""#);
+        raw.extend_from_slice(&simulate_skill_json_escape(&name_gbk));
+        raw.extend_from_slice(br#""}"#);
+
+        assert!(std::str::from_utf8(&raw).is_err(), "fixture must be non-UTF-8 GBK");
+        let v: Value = parse_allegro_json_bytes(&raw).expect("parse GBK json");
+        assert_eq!(v["designPath"], r"D:\项目\主板_V1.0\board.brd");
+        assert_eq!(v["designName"], "主板_电源板");
+    }
+
+    #[test]
+    fn parses_gbk_0x5c_trail_byte_doubled_by_skill_json_escape() {
+        // 廫 = 0x8F 0x5C (trail byte is ASCII backslash 0x5C)
+        // 项 = 0xCF 0xEE (trail byte 0xEE is >= 0x81, followed by real backslash)
+        let path_orig = "D:\\项\\廫\\new.brd";
+        let tail_orig = "测试廫";
+        let quote_orig = "廫\"quoted\"";
+
+        let (path_gbk, _, had_err1) = encoding_rs::GB18030.encode(path_orig);
+        let (tail_gbk, _, had_err2) = encoding_rs::GB18030.encode(tail_orig);
+        let (quote_gbk, _, had_err3) = encoding_rs::GB18030.encode(quote_orig);
+        assert!(!had_err1 && !had_err2 && !had_err3);
+        assert!(path_gbk.windows(2).any(|w| w == [0x8F, 0x5C]));
+
+        let mut raw = Vec::new();
+        raw.extend_from_slice(br#"{"path":""#);
+        raw.extend_from_slice(&simulate_skill_json_escape(&path_gbk));
+        raw.extend_from_slice(br#"","tail":""#);
+        raw.extend_from_slice(&simulate_skill_json_escape(&tail_gbk));
+        raw.extend_from_slice(br#"","quote":""#);
+        raw.extend_from_slice(&simulate_skill_json_escape(&quote_gbk));
+        raw.extend_from_slice(br#""}"#);
+
+        let v: Value = parse_allegro_json_bytes(&raw).expect("parse GBK with 0x5C trail byte");
+        assert_eq!(v["path"], path_orig);
+        assert_eq!(v["tail"], tail_orig);
+        assert_eq!(v["quote"], quote_orig);
+    }
+
+    #[test]
+    fn parses_already_clean_gbk_json_and_stray_lead_byte_before_quote() {
+        // Already-clean GBK JSON (0x5C trail byte NOT doubled) ending in literal backslash: "廫\\"
+        let clean_gbk: Vec<u8> = b"{\"s\":\"\x8F\x5C\\\\\"}".to_vec();
+        let v: Value = parse_allegro_json_bytes(&clean_gbk).expect("already-clean GBK json");
+        assert_eq!(v["s"], "廫\\");
+
+        // Stray non-UTF-8 byte (e.g. Latin-1 0xB0 degree sign) immediately before closing quote
+        let stray_latin1: Vec<u8> = b"{\"deg\":\"90\xB0\",\"ok\":true}".to_vec();
+        let v2: Value = parse_allegro_json_bytes(&stray_latin1).expect("stray 0xB0 before quote");
+        assert_eq!(v2["ok"], true);
+        assert!(v2["deg"].as_str().unwrap().starts_with("90"));
+    }
+
+    #[test]
+    fn decodes_text_across_utf8_utf16le_and_gbk() {
+        let (gbk_bytes, _, _) = encoding_rs::GB18030.encode("封装路径=D:\\封装库");
+        assert!(std::str::from_utf8(&gbk_bytes).is_err());
+        assert_eq!(decode_allegro_text_bytes(&gbk_bytes), "封装路径=D:\\封装库");
+
+        let mut utf16le = vec![0xFF, 0xFE];
+        for u in "你好BOM".encode_utf16() {
+            utf16le.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(decode_allegro_text_bytes(&utf16le), "你好BOM");
     }
 }

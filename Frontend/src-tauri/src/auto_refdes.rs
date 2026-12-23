@@ -31,7 +31,7 @@ use crate::{
     bridge,
     error::{CommandError, CommandResult},
     session_scope::SessionScopeManager,
-    util::{ascii_temp_dir, parse_skill_json_ok},
+    util::{ascii_temp_dir, encode_allegro_text, parse_allegro_json_bytes, parse_skill_json_ok},
 };
 
 const SKILL_TOOL_NAME: &str = "auto_refdes";
@@ -7002,16 +7002,17 @@ pub fn scan_and_solve(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let json_text = fs::read_to_string(&out_path).map_err(|err| {
+    let raw_bytes = fs::read(&out_path);
+    let _ = fs::remove_file(&out_path);
+    let raw_bytes = raw_bytes.map_err(|err| {
         CommandError::new(
             "AUTO_REFDES_READ_SNAPSHOT_FAILED",
             "Failed to read exported Allegro board snapshot.",
             format!("{}: {}", out_path.display(), err),
         )
     })?;
-    let _ = fs::remove_file(&out_path);
 
-    let snapshot: RawBoardSnapshot = serde_json::from_str(&json_text).map_err(|err| {
+    let snapshot: RawBoardSnapshot = parse_allegro_json_bytes(&raw_bytes).map_err(|err| {
         CommandError::new(
             "AUTO_REFDES_PARSE_SNAPSHOT_FAILED",
             "Failed to parse exported Allegro board geometry.",
@@ -7127,7 +7128,8 @@ fn execute_plan_lines(
 ) -> CommandResult<AutoRefDesApplyResult> {
     ensure_overlay_scope_registered(app);
     let plan_path = make_temp_file("bf_autorefdes_plan", "txt");
-    fs::write(&plan_path, lines.join("\n")).map_err(|err| {
+    let plan_bytes = encode_allegro_text(&lines.join("\n"));
+    fs::write(&plan_path, plan_bytes).map_err(|err| {
         CommandError::new(
             "AUTO_REFDES_PLAN_WRITE_FAILED",
             "Failed to write RefDes placement plan file.",
@@ -8895,6 +8897,55 @@ mod tests {
     }
 
     #[test]
+    fn parses_and_solves_gbk_encoded_board_snapshot() {
+        let (dsn_name_gbk, _, _) = encoding_rs::GB18030.encode("核心板_V2.brd");
+        let (dsn_path_gbk, _, _) = encoding_rs::GB18030.encode("D:\\项目\\廫\\new_board.brd");
+        let (sym_name_gbk, _, _) = encoding_rs::GB18030.encode("电阻_0402");
+
+        let esc = |bytes: &[u8]| -> Vec<u8> {
+            let mut out = Vec::new();
+            for &b in bytes {
+                if b == b'\\' {
+                    out.extend_from_slice(b"\\\\");
+                } else if b == b'"' {
+                    out.extend_from_slice(b"\\\"");
+                } else {
+                    out.push(b);
+                }
+            }
+            out
+        };
+
+        let mut raw = Vec::new();
+        raw.extend_from_slice(br#"{"design":{"designName":""#);
+        raw.extend_from_slice(&esc(&dsn_name_gbk));
+        raw.extend_from_slice(br#"","designPath":""#);
+        raw.extend_from_slice(&esc(&dsn_path_gbk));
+        raw.extend_from_slice(
+            br#"","units":"mils","accuracy":2,"uuPerMil":1.0,"uuPerMm":39.370079,"extents":[0.0,0.0,1000.0,1000.0]},"outlines":[[[0.0,0.0],[1000.0,0.0],[1000.0,1000.0],[0.0,1000.0]]],"cutouts":[],"textBlocks":[{"id":1,"width":20.0,"height":30.0,"charSpace":5.0,"photoWidth":5.0,"lineSpace":36.0}],"symbols":[{"idx":0,"refdes":"R1","symName":""#,
+        );
+        raw.extend_from_slice(&esc(&sym_name_gbk));
+        raw.extend_from_slice(
+            br#"","side":"TOP","x":500.0,"y":500.0,"rotation":0.0,"isFixed":false,"pinCount":2,"compClass":"DISCRETE","selected":true,"bodyBox":[470.0,485.0,530.0,515.0],"silkBox":[470.0,485.0,530.0,515.0],"pinBox":[470.0,485.0,530.0,515.0],"refTexts":[{"layer":"REF DES/SILKSCREEN_TOP","text":"R1","x":500.0,"y":500.0,"rotation":0.0,"mirrored":false,"justify":"CENTER","textBlock":1,"isFixed":false,"box":[480.0,485.0,520.0,515.0]}]}],"obstacles":{"top":{"pinMasks":[],"viaMasks":[],"smShapes":[],"silkLines":[],"fixedTexts":[]},"bottom":{"pinMasks":[],"viaMasks":[],"smShapes":[],"silkLines":[],"fixedTexts":[]},"drills":[]}}"#,
+        );
+
+        assert!(
+            std::str::from_utf8(&raw).is_err(),
+            "test snapshot must contain raw non-UTF-8 GBK bytes"
+        );
+        let snapshot: RawBoardSnapshot =
+            parse_allegro_json_bytes(&raw).expect("parse GBK Allegro board snapshot");
+        assert_eq!(snapshot.design.design_name, "核心板_V2.brd");
+        assert_eq!(snapshot.design.design_path, "D:\\项目\\廫\\new_board.brd");
+        assert_eq!(snapshot.symbols[0].sym_name, "电阻_0402");
+
+        let solved = solve_snapshot(&snapshot, &AutoRefDesOptions::default(), 5, false, false, "OFF");
+        assert_eq!(solved.context.design_name, "核心板_V2.brd");
+        assert_eq!(solved.items.len(), 1);
+        assert_eq!(solved.items[0].refdes, "R1");
+    }
+
+    #[test]
     fn bench_real_rk3588s_snapshot_if_present() {
         let env_path = std::env::var("BOOMFLOW_BENCH_SNAPSHOT").ok();
         let fallback_path = r"C:\Users\boom\AppData\Local\Temp\bf_ar_rk3588_audit.json";
@@ -8903,8 +8954,8 @@ mod tests {
         if !p.is_file() {
             return;
         }
-        let text = fs::read_to_string(p).expect("read snapshot");
-        let raw: RawBoardSnapshot = serde_json::from_str(&text).expect("parse snapshot");
+        let raw_bytes = fs::read(p).expect("read snapshot");
+        let raw: RawBoardSnapshot = parse_allegro_json_bytes(&raw_bytes).expect("parse snapshot");
         for (label, layer, font_mode, min_t, max_t, clr, max_d, fb, omit) in [
             ("SILK_TOP smart omit (5mil,45,micro..large)", "silk_top", "auto", "micro", "large", 5.0, 45.0, false, true),
             ("SILK_BOT smart omit (5mil,45,micro..large)", "silk_bottom", "auto", "micro", "large", 5.0, 45.0, false, true),

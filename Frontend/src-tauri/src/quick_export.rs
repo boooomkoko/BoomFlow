@@ -2654,7 +2654,7 @@ fn parse_allegro_log_file(log_dir: &str, file_name: &str) -> Vec<QuickExportDiag
     let Ok(bytes) = fs::read(&path) else {
         return Vec::new();
     };
-    let text = String::from_utf8_lossy(&bytes);
+    let text = crate::util::decode_allegro_text_bytes(&bytes);
     parse_allegro_log_text(file_name, &text, Some(path.to_string_lossy().into_owned()))
 }
 
@@ -2669,8 +2669,9 @@ fn generate_smt_csv_files(
     exclude_dnp: bool,
     unit: &str,
 ) -> Result<(usize, usize), String> {
-    let raw = fs::read_to_string(json_path).map_err(|e| e.to_string())?;
-    let comps: Vec<RawComponentRecord> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let raw = fs::read(json_path).map_err(|e| e.to_string())?;
+    let comps: Vec<RawComponentRecord> =
+        crate::util::parse_allegro_json_bytes(&raw).map_err(|e| e.to_string())?;
     let (cpl_jlc, bom_jlc, pnp_std, part_cnt, bom_rows) =
         build_smt_csv_contents(&comps, exclude_dnp, unit);
 

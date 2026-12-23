@@ -407,14 +407,14 @@ fn walk_pcb_files(
 }
 
 fn parse_ibom_json_file(path: &Path) -> CommandResult<Value> {
-    let raw = fs::read_to_string(path).map_err(|e| {
+    let raw = fs::read(path).map_err(|e| {
         CommandError::new(
             "IBOM_JSON_READ_FAILED",
             "无法读取导出的 iBOM JSON 文件。",
             format!("{}: {}", path.display(), e),
         )
     })?;
-    let val: Value = serde_json::from_str(&raw).map_err(|e| {
+    let val: Value = crate::util::parse_allegro_json_bytes(&raw).map_err(|e| {
         CommandError::new(
             "IBOM_JSON_PARSE_FAILED",
             "iBOM JSON 解析失败。",
@@ -432,7 +432,7 @@ fn parse_ibom_json_file(path: &Path) -> CommandResult<Value> {
 }
 
 fn parse_receipt_file(path: &Path) -> Option<(String, String, String, String)> {
-    let raw = fs::read_to_string(path).ok()?;
+    let raw = crate::util::read_allegro_text_file(path).ok()?;
     let line = raw.lines().next()?.trim();
     if line.is_empty() {
         return None;
