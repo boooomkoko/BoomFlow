@@ -1492,7 +1492,7 @@ export const IbomCanvas = memo(forwardRef<IbomCanvasHandle, IbomCanvasProps>(fun
               />
               <div className="text-sm font-medium">尚未载入 PCB 位号图</div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                点击顶部「从桥接导出」直接渲染当前 Allegro 打开的工程，或在左侧「PCB 目录」中选择本地 .brd / iBOM .json 文件。
+                从当前 Allegro 桥接工程载入，或打开本地 .brd / iBOM .json 文件即可渲染交互位号图。
               </p>
             </div>
           </div>

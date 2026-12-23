@@ -106,7 +106,10 @@ export function IbomConfigDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0"
+        >
           <div ref={setBodyEl} className="min-w-0 space-y-4 px-4 py-3.5">
             {/* PCB directories */}
             <div className="min-w-0 space-y-1.5">
@@ -328,7 +331,7 @@ export function IbomConfigDialog({
               onOpenChange(false);
             }}
           >
-            保存并扫描
+            保存设置
           </Button>
         </DialogFooter>
       </DialogContent>
