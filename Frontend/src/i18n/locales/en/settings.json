@@ -210,5 +210,12 @@
   "communityQqNumber": "QQ Group {{group}}",
   "communityQqCopied": "Copied QQ group number {{group}}",
   "communityQqCopyFailed": "Failed to copy QQ group number",
-  "communityQqQrAlt": "BoomFlow QQ group QR code"
+  "communityQqQrAlt": "BoomFlow QQ group QR code",
+  "diagExportTitle": "Export Diagnostic Bundle",
+  "diagExportInlineDesc": "Configs & logs only — no schematic or PCB files",
+  "diagExportAction": "Export",
+  "diagExporting": "Exporting...",
+  "diagExportSuccess": "Diagnostic bundle exported",
+  "diagExportSuccessDesc": "{{count}} files ({{size}}) saved and revealed in Explorer",
+  "diagExportFailed": "Failed to export diagnostic bundle"
 }

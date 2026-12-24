@@ -12,6 +12,8 @@ import type {
   BridgeStatus,
   CaptureBridgeStatus,
   DiagnoseResult,
+  ExportDiagnosticBundlePayload,
+  ExportDiagnosticBundleResult,
   InstallResult,
   LcscCadenceEnv,
   ResourceUpdateStatus,
@@ -159,6 +161,17 @@ async function pickSaveJsonPathTauri(defaultPath?: unknown): Promise<string | nu
   return typeof selected === "string" ? selected : null;
 }
 
+async function pickSaveDiagnosticZipPathTauri(defaultPath?: unknown): Promise<string | null> {
+  const selected = await save({
+    defaultPath:
+      typeof defaultPath === "string" && defaultPath.trim()
+        ? defaultPath
+        : "boomflow-diagnostic.zip",
+    filters: [{ name: "ZIP Archive", extensions: ["zip"] }]
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
 async function writeTextFileTauri(payload?: unknown): Promise<void> {
   const p = payload as { path: string; content: string };
   await invoke<void>("write_text_file", { path: p.path, content: p.content });
@@ -286,6 +299,11 @@ export const coreApi = {
     fallbackValue: null,
     tauriFallback: pickSaveJsonPathTauri
   }),
+  pickSaveDiagnosticZipPath: bindApiMethod<[string?], string | null>("pickSaveDiagnosticZipPath", {
+    useFallback: true,
+    fallbackValue: null,
+    tauriFallback: pickSaveDiagnosticZipPathTauri
+  }),
   writeTextFile: bindApiMethod<[{ path: string; content: string }], void>("writeTextFile", {
     tauriFallback: writeTextFileTauri
   }),
@@ -410,6 +428,13 @@ export const coreApi = {
     argKey: "payload"
   }),
   diagnose: bindApiMethod<[], DiagnoseResult>("diagnose", { command: "diagnose" }),
+  exportDiagnosticBundle: bindApiMethod<
+    [ExportDiagnosticBundlePayload],
+    ExportDiagnosticBundleResult
+  >("exportDiagnosticBundle", {
+    command: "export_diagnostic_bundle",
+    argKey: "payload"
+  }),
   getBridgeStatus: bindApiMethod<[], BridgeStatus>("getBridgeStatus", {
     command: "get_bridge_status"
   }),

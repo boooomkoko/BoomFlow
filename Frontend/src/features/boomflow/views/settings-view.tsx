@@ -52,6 +52,7 @@ import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { CommunityDialog } from "@/features/boomflow/components/community-dialog";
 import { OtaChangelogCard } from "@/features/boomflow/components/ota-changelog-card";
 import { SupportAuthorDialog } from "@/features/boomflow/components/support-author-dialog";
+import { getCapturedRuntimeErrors } from "@/features/boomflow/lib/runtime-error-buffer";
 import { useAppStore } from "@/features/boomflow/store";
 import {
   isAntivirusBlockedUpdateError,
@@ -123,6 +124,7 @@ export function SettingsView() {
   const [openSections, setOpenSections] = useState<string[]>([]);
   const [supportDialogOpen, setSupportDialogOpen] = useState(false);
   const [communityDialogOpen, setCommunityDialogOpen] = useState(false);
+  const [diagExporting, setDiagExporting] = useState(false);
   const {
     setupBridge,
     pickDirectory,
@@ -191,6 +193,41 @@ export function SettingsView() {
     }
   };
 
+  const handleExportDiagnostics = async () => {
+    if (!bridgeAvailable || diagExporting) return;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const defaultName = `boomflow-diag-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.zip`;
+    const outputPath = await boomflowApi.pickSaveDiagnosticZipPath(defaultName);
+    if (!outputPath) return;
+
+    setDiagExporting(true);
+    try {
+      const logs = useAppStore.getState().logs.map((entry) => {
+        const ts = new Date(entry.timestamp).toISOString();
+        return `[${ts}] [${entry.type}] ${entry.message}`;
+      });
+      const result = await boomflowApi.exportDiagnosticBundle({
+        outputPath,
+        frontendLogs: logs,
+        frontendErrors: getCapturedRuntimeErrors(),
+      });
+      toast.success(t("diagExportSuccess"), {
+        description: t("diagExportSuccessDesc", {
+          size: formatBytes(result.sizeBytes),
+          count: result.fileCount,
+        }),
+      });
+    } catch (error) {
+      const resolved = resolveError(error, "DIAG_EXPORT_FAILED");
+      toast.error(t("diagExportFailed"), {
+        description: resolved.detail || resolved.message,
+      });
+    } finally {
+      setDiagExporting(false);
+    }
+  };
+
   return (
     <Field>
       {/* <CardContent> */}
@@ -236,14 +273,24 @@ export function SettingsView() {
                           ? `${labelKey}${check.ok ? "Ok" : "Fail"}`
                           : null;
                         return (
-                          <div key={check.key} className="flex items-center gap-2 text-sm">
-                            <span
-                              className={`inline-block size-2 rounded-full ${check.ok ? "bg-green-500" : "bg-muted-foreground/40"}`}
-                            />
-                            <span>
-                              {labelKey ? t(labelKey) : check.key}
-                              {statusKey ? ` · ${t(statusKey)}` : ""}
-                            </span>
+                          <div key={check.key} className="min-w-0 space-y-0.5 text-sm">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`inline-block size-2 shrink-0 rounded-full ${check.ok ? "bg-green-500" : "bg-muted-foreground/40"}`}
+                              />
+                              <span className="truncate">
+                                {labelKey ? t(labelKey) : check.key}
+                                {statusKey ? ` · ${t(statusKey)}` : ""}
+                              </span>
+                            </div>
+                            {check.message ? (
+                              <div
+                                title={check.message}
+                                className="truncate pl-4 font-mono text-[11px] text-muted-foreground"
+                              >
+                                {check.message}
+                              </div>
+                            ) : null}
                           </div>
                         );
                       })}
@@ -751,6 +798,33 @@ export function SettingsView() {
       </Accordion>
 
       <ItemGroup className="gap-2">
+        <Item variant="outline" size="sm" className="flex-nowrap">
+          <ItemMedia variant="icon">
+            <IconPlaceholder
+              lucide="Download"
+              hugeicons="Download01Icon"
+              remixicon="RiDownloadLine"
+              aria-hidden="true"
+            />
+          </ItemMedia>
+          <ItemContent className="min-w-0">
+            <ItemTitle className="truncate">{t("diagExportTitle")}</ItemTitle>
+            <ItemDescription className="truncate text-xs">
+              {t("diagExportInlineDesc")}
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!bridgeAvailable || diagExporting}
+              onClick={() => void handleExportDiagnostics()}
+            >
+              {diagExporting ? t("diagExporting") : t("diagExportAction")}
+            </Button>
+          </ItemActions>
+        </Item>
+
         <Item variant="outline" size="sm" className="flex-nowrap">
           <ItemMedia variant="icon">
             <IconPlaceholder

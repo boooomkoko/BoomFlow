@@ -210,5 +210,12 @@
   "communityQqNumber": "群号 {{group}}",
   "communityQqCopied": "已复制 QQ 群号 {{group}}",
   "communityQqCopyFailed": "复制 QQ 群号失败",
-  "communityQqQrAlt": "BoomFlow QQ 用户交流群二维码"
+  "communityQqQrAlt": "BoomFlow QQ 用户交流群二维码",
+  "diagExportTitle": "导出诊断包",
+  "diagExportInlineDesc": "仅含配置与运行日志，不含原理图/PCB 文件",
+  "diagExportAction": "导出诊断包",
+  "diagExporting": "打包中...",
+  "diagExportSuccess": "诊断包已导出",
+  "diagExportSuccessDesc": "共 {{count}} 个文件（{{size}}），已在文件夹中定位",
+  "diagExportFailed": "导出诊断包失败"
 }

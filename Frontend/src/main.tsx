@@ -8,9 +8,11 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { GlobalTooltipBridge } from "@/components/ui/global-tooltip-bridge";
 import { Toaster } from "@/components/ui/sonner";
 import { CaptureHoverCardWindow } from "@/features/boomflow/components/capture-hover-card-window";
+import { installGlobalRuntimeErrorCapture } from "@/features/boomflow/lib/runtime-error-buffer";
 import App from "./App";
 import "./index.css";
 
+installGlobalRuntimeErrorCapture();
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
 const rootElement = document.getElementById("root");

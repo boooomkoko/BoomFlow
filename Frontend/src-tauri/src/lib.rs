@@ -7,6 +7,7 @@ mod capture_tooltip;
 mod commands;
 mod custom_skill;
 mod design_qa;
+mod diagnostics;
 mod edif;
 mod env_shortcut;
 mod error;
@@ -95,12 +96,37 @@ pub fn run() {
             _ => {}
         })
         .setup(|app| {
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
+            {
+                use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
+                let mut targets = Vec::new();
+                if cfg!(debug_assertions) {
+                    targets.push(Target::new(TargetKind::Stdout));
+                }
+                if let Ok(log_dir) = portable::app_log_dir(app.handle()) {
+                    targets.push(Target::new(TargetKind::Folder {
+                        path: log_dir,
+                        file_name: Some("boomflow".to_string()),
+                    }));
+                }
+                if !targets.is_empty() {
+                    if let Err(err) = app.handle().plugin(
+                        tauri_plugin_log::Builder::default()
+                            .targets(targets)
+                            .level(log::LevelFilter::Info)
+                            .max_file_size(2 * 1024 * 1024)
+                            .rotation_strategy(RotationStrategy::KeepSome(3))
+                            .timezone_strategy(TimezoneStrategy::UseLocal)
+                            .build(),
+                    ) {
+                        eprintln!("[log] failed to initialize file logger: {err}");
+                    }
+                }
+            }
+            if app
+                .state::<resource_update::ResourceUpdateManager>()
+                .try_apply_pending_update_on_start(app.handle())
+            {
+                return Ok(());
             }
             let initial_settings = settings::read_settings(app.handle());
             lifecycle::sync_from_settings(&initial_settings);
@@ -151,6 +177,7 @@ pub fn run() {
             resource_update::apply_resource_update,
             commands::save_temp_silk_bmp,
             commands::diagnose,
+            diagnostics::export_diagnostic_bundle,
             commands::get_bridge_status,
             commands::set_allegro_bridge_target_port,
             commands::set_capture_active_design,

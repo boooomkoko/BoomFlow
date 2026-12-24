@@ -164,6 +164,25 @@ pub fn app_data_dir(app: &AppHandle) -> CommandResult<PathBuf> {
     })
 }
 
+/// Unified app log directory resolver: uses `<exe_dir>/data/logs` in portable mode (when writable)
+/// and falls back to Tauri's standard `app.path().app_log_dir()` otherwise.
+pub fn app_log_dir(app: &AppHandle) -> CommandResult<PathBuf> {
+    if let Some(dir) = portable_data_dir() {
+        let log_dir = dir.join("logs");
+        let _ = fs::create_dir_all(&log_dir);
+        return Ok(log_dir);
+    }
+    let log_dir = app.path().app_log_dir().map_err(|error| {
+        CommandError::new(
+            "APP_LOG_DIR_UNAVAILABLE",
+            "App log directory is unavailable.",
+            error.to_string(),
+        )
+    })?;
+    let _ = fs::create_dir_all(&log_dir);
+    Ok(log_dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
