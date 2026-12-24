@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -36,7 +35,6 @@ import { useAppStore } from "@/features/boomflow/store";
 import type {
   AutoDetectAllegroResult,
   DiagnoseResult,
-  InstallResult,
 } from "@/features/boomflow/types";
 import { resolveError } from "@/features/boomflow/utils";
 
@@ -91,21 +89,6 @@ function forgetPromptDismissed() {
   if (typeof window !== "undefined") {
     window.localStorage.removeItem(STARTUP_BRIDGE_PROMPT_DISMISSED_KEY);
   }
-}
-
-function formatInstallResult(result: InstallResult, t: (key: string) => string): string {
-  const parts = [
-    `${t("settings:installStatus")}: ${result.status ? String(result.status) : t("settings:installStatusCompleted")}.`,
-  ];
-  const cadenceVersions = Array.isArray(result.cadenceVersions) ? result.cadenceVersions : [];
-  const ilinitPaths = Array.isArray(result.ilinitPaths) ? result.ilinitPaths : [];
-  const captureAutoloadPaths = Array.isArray(result.captureAutoloadPaths) ? result.captureAutoloadPaths : [];
-  const warnings = Array.isArray(result.warnings) ? result.warnings : [];
-  if (cadenceVersions.length) parts.push(`Cadence: ${cadenceVersions.join(", ")}.`);
-  if (ilinitPaths.length) parts.push(`Allegro patched: ${ilinitPaths.length}.`);
-  if (captureAutoloadPaths.length) parts.push(`Capture patched: ${captureAutoloadPaths.length}.`);
-  if (warnings.length) parts.push(`Warnings: ${warnings.length}.`);
-  return parts.join(" ");
 }
 
 function formatConciseInstallError(error: unknown, t: (key: string) => string): string {
@@ -166,6 +149,16 @@ function hasAnyConfiguredBridge(diagnose: DiagnoseResult | null): boolean {
     (check) =>
       (check.key === "boomflowMainIl" || check.key === "captureBridgeTcl") && check.ok
   );
+}
+
+function hasMissingInstalledBridge(diagnose: DiagnoseResult | null): boolean {
+  if (!diagnose || !Array.isArray(diagnose.checks)) {
+    return false;
+  }
+  const byKey = new Map(diagnose.checks.map((check) => [check.key, check.ok]));
+  const allegroMissing = Boolean(byKey.get("allegroExe")) && !Boolean(byKey.get("boomflowMainIl"));
+  const captureMissing = Boolean(byKey.get("captureExe")) && !Boolean(byKey.get("captureBridgeTcl"));
+  return allegroMissing || captureMissing;
 }
 
 export function StartupBridgeSetupDialog({
@@ -255,26 +248,17 @@ export function StartupBridgeSetupDialog({
         }
 
         if (!bridgeNeedsSetup(diagnose)) {
-          if (isBridgeCheckedForVersion()) {
-            appendLog("[setup] Bridge is already configured.");
-            forgetPromptDismissed();
-            return;
-          }
-
-          appendLog("[setup] Bridge is configured; refreshing bridge entries for this app version.");
-          const result = await runSetupBridge();
-          if (mountedRef.current && result) {
-            rememberBridgeChecked();
-            forgetPromptDismissed();
-            void useAppStore.getState().refreshBridgeStatus({ silent: true });
-            toast.success(tRef.current("settings:installCompleted"), {
-              description: formatInstallResult(result, tRef.current),
-            });
-          }
+          appendLog("[setup] Bridge is already configured.");
+          rememberBridgeChecked();
+          forgetPromptDismissed();
           return;
         }
 
-        if (isBridgeCheckedForVersion() && hasAnyConfiguredBridge(diagnose)) {
+        if (
+          isBridgeCheckedForVersion() &&
+          hasAnyConfiguredBridge(diagnose) &&
+          !hasMissingInstalledBridge(diagnose)
+        ) {
           appendLog("[setup] Available Cadence bridge is already configured for this version.");
           return;
         }

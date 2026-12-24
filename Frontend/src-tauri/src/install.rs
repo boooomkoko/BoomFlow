@@ -460,9 +460,23 @@ fn collect_likely_allegro_roots(allegro_exe_path: &str) -> Vec<String> {
     dedup_paths_preserve_order(roots)
 }
 
-/// Official Cadence Allegro install-level `allegro.ilinit` location ONLY (`share/local/pcb/skill`).
-/// Allegro does NOT execute `allegro.ilinit` from `share/pcb/text`, `share/pcb/etc`, `share/pcb/skill`,
-/// or `tools/pcb/*` — writing there silently breaks autoloading.
+/// Allegro's #1 built-in install-level `allegro.ilinit` location (`<SPB_root>/share/pcb/etc`),
+/// loaded by `allegro.exe` unconditionally regardless of `HOME`, `USERPROFILE`, `CDS_SITE`, or
+/// `ALLEGRO_SITE`.
+fn install_etc_ilinit_path(root_path: &str) -> Option<String> {
+    if root_path.trim().is_empty() {
+        return None;
+    }
+    Some(normalize_path(
+        PathBuf::from(root_path.trim())
+            .join("share")
+            .join("pcb")
+            .join("etc")
+            .join("allegro.ilinit"),
+    ))
+}
+
+/// Official Cadence Allegro default site-level `allegro.ilinit` location (`share/local/pcb/skill`).
 fn valid_install_site_ilinit_path(root_path: &str) -> Option<String> {
     if root_path.trim().is_empty() {
         return None;
@@ -477,8 +491,8 @@ fn valid_install_site_ilinit_path(root_path: &str) -> Option<String> {
     ))
 }
 
-/// Legacy bogus paths that older BoomFlow versions mistakenly wrote to (kept strictly for cleanup
-/// during re-install and uninstall — NEVER used as valid install targets or positive diagnose hits).
+/// Legacy paths that older BoomFlow versions may have written to (kept strictly for uninstall
+/// cleanup — NEVER used as install targets or positive diagnose hits).
 fn add_legacy_bogus_ilinit_paths_from_root(root_path: &str, target: &mut Vec<String>) {
     if root_path.trim().is_empty() {
         return;
@@ -490,7 +504,6 @@ fn add_legacy_bogus_ilinit_paths_from_root(root_path: &str, target: &mut Vec<Str
         &["share", "local", "pcb", "text", "allegro.ilinit"],
         &["share", "pcb", "text", "allegro.ilinit"],
         &["share", "local", "pcb", "etc", "allegro.ilinit"],
-        &["share", "pcb", "etc", "allegro.ilinit"],
         &["tools", "pcb", "skill", "allegro.ilinit"],
         &["tools", "pcb", "text", "allegro.ilinit"],
         &["tools", "pcb", "etc", "allegro.ilinit"],
@@ -506,23 +519,33 @@ fn add_legacy_bogus_ilinit_paths_from_root(root_path: &str, target: &mut Vec<Str
 }
 
 fn add_ilinit_candidates_from_root(root_path: &str, target: &mut Vec<String>) {
+    if let Some(etc_ilinit) = install_etc_ilinit_path(root_path) {
+        target.push(etc_ilinit);
+    }
     if let Some(site_skill) = valid_install_site_ilinit_path(root_path) {
         target.push(site_skill);
     }
     add_legacy_bogus_ilinit_paths_from_root(root_path, target);
 }
 
-/// Collects ONLY genuine Allegro-loaded `allegro.ilinit` locations in exact startup precedence.
+/// Collects ONLY genuine Allegro-loaded `allegro.ilinit` locations matching `allegro.exe`'s
+/// built-in search order: `<SPB_root>/share/pcb/etc`, `share/local/pcb/skill` / `CDS_SITE/pcb/skill`,
+/// and user `pcbenv`.
 fn collect_valid_allegro_ilinit_candidates_with(
     allegro_exe_path: &str,
     env_snap: &AllegroEnvSnapshot,
 ) -> Vec<String> {
     let mut candidates = Vec::new();
 
-    // 1. Authoritative active user pcbenv/allegro.ilinit
-    let active_user = resolve_active_user_ilinit_path(env_snap);
-    if !active_user.is_empty() {
-        candidates.push(active_user);
+    // 1. Install-level share/pcb/etc & share/local/pcb/skill (immune to HOME/USERPROFILE drift)
+    let roots = collect_likely_allegro_roots(allegro_exe_path);
+    for root in &roots {
+        if let Some(etc_ilinit) = install_etc_ilinit_path(root) {
+            candidates.push(etc_ilinit);
+        }
+        if let Some(site_skill) = valid_install_site_ilinit_path(root) {
+            candidates.push(site_skill);
+        }
     }
 
     // 2. Site-wide CDS_SITE/pcb/skill/allegro.ilinit
@@ -535,12 +558,13 @@ fn collect_valid_allegro_ilinit_candidates_with(
         ));
     }
 
-    // 3. Install-level share/local/pcb/skill/allegro.ilinit & sibling SPB_Data/pcbenv/allegro.ilinit
-    for root in collect_likely_allegro_roots(allegro_exe_path) {
-        if let Some(site_skill) = valid_install_site_ilinit_path(&root) {
-            candidates.push(site_skill);
-        }
-        if let Some(spb_data) = sibling_spb_data_ilinit_path(&root) {
+    // 3. Authoritative active user pcbenv/allegro.ilinit & sibling SPB_Data/pcbenv
+    let active_user = resolve_active_user_ilinit_path(env_snap);
+    if !active_user.is_empty() {
+        candidates.push(active_user);
+    }
+    for root in &roots {
+        if let Some(spb_data) = sibling_spb_data_ilinit_path(root) {
             candidates.push(spb_data);
         }
     }
@@ -548,7 +572,7 @@ fn collect_valid_allegro_ilinit_candidates_with(
     dedup_paths_preserve_order(candidates)
 }
 
-fn collect_allegro_ilinit_candidates(allegro_exe_path: &str) -> Vec<String> {
+pub(crate) fn collect_allegro_ilinit_candidates(allegro_exe_path: &str) -> Vec<String> {
     let env_snap = AllegroEnvSnapshot::from_system();
     let mut candidates = collect_valid_allegro_ilinit_candidates_with(allegro_exe_path, &env_snap);
     for root in collect_likely_allegro_roots(allegro_exe_path) {
@@ -594,6 +618,9 @@ fn collect_installation_allegro_ilinit_candidates(
     installation: &CadenceInstallation,
 ) -> Vec<String> {
     let mut candidates = Vec::new();
+    if let Some(etc_ilinit) = install_etc_ilinit_path(&installation.root) {
+        candidates.push(etc_ilinit);
+    }
     if let Some(spb_data) = sibling_spb_data_ilinit_path(&installation.root) {
         candidates.push(spb_data);
     }
@@ -615,85 +642,136 @@ fn ilinit_file_contains_boomflow_load(path: &Path) -> bool {
     content.lines().any(|line| pattern.is_match(line))
 }
 
-#[derive(Debug, Default)]
-struct AllegroIlinitInstallPlan {
-    /// Real Allegro-loaded `allegro.ilinit` targets to create/update (in priority order).
-    targets: Vec<String>,
-    /// Legacy bogus paths (e.g. `share/pcb/text/allegro.ilinit`, `share/pcb/etc/allegro.ilinit`)
-    /// where older BoomFlow versions mistakenly wrote `allegro.ilinit`; cleaned automatically.
-    legacy_to_clean: Vec<String>,
-}
-
-/// Plans genuine Allegro `allegro.ilinit` install targets without ever writing to directories
-/// Allegro ignores (`share/pcb/text`, `share/pcb/etc`, `share/pcb/skill`, `tools/pcb/*`).
-///
-/// Strategy:
-/// 1. ALWAYS target the authoritative user `pcbenv/allegro.ilinit`
-///    (`ALLEGRO_PCBENV` > `HOME/pcbenv` > `CDSHOME/pcbenv` > `USERPROFILE/pcbenv`), creating
-///    `pcbenv/` and `allegro.ilinit` if the user has never had one.
-/// 2. Also target any existing sibling `<CadenceParent>/SPB_Data/pcbenv/allegro.ilinit` whose
-///    `pcbenv/` directory already exists on disk (covers multi-version launchers overriding `HOME`).
-/// 3. Update any existing `<CDS_SITE>/pcb/skill/allegro.ilinit` or
-///    `<SPB_root>/share/local/pcb/skill/allegro.ilinit` that already contains a BoomFlow load line.
-/// 4. If no user `pcbenv` path could be determined, fall back to `<SPB_root>/share/local/pcb/skill/allegro.ilinit`.
-/// 5. Schedule cleanup of BoomFlow lines from legacy bogus directories (`share/pcb/text`, etc.).
-fn plan_allegro_ilinit_targets_with(
+/// Installs BoomFlow's Allegro autoload hook cleanly:
+/// 1. Primary: write `<SPB_root>/share/pcb/etc/allegro.ilinit` for every detected SPB installation
+///    (Allegro's built-in `etc` slot — immune to `HOME`, `USERPROFILE`, `CDS_SITE`, or multi-`SPB_Data`).
+/// 2. Fallback: if no SPB root is known or any `<SPB_root>/share/pcb/etc` write fails (e.g.
+///    `Program Files` without admin privileges), write to the active user `pcbenv/allegro.ilinit`
+///    (and `<SPB_root>/share/local/pcb/skill/allegro.ilinit` if user `pcbenv` also fails).
+/// 3. Deduplicate/sync secondary valid `allegro.ilinit` files that already contain a BoomFlow line:
+///    remove redundant lines once every SPB root succeeded via `share/pcb/etc`, or update in-place
+///    when running in fallback mode so Allegro never double-loads or references stale paths.
+fn install_allegro_ilinit_hooks_with(
     allegro_roots: &[String],
+    boomflow_main_path: &str,
     env_snap: &AllegroEnvSnapshot,
-) -> AllegroIlinitInstallPlan {
-    let mut plan = AllegroIlinitInstallPlan::default();
+    mut on_log: impl FnMut(String),
+) -> (Vec<String>, Vec<String>) {
+    let mut written_paths = Vec::new();
+    let mut warnings = Vec::new();
+    let mut etc_errors = Vec::new();
 
-    // 1. Primary authoritative user pcbenv/allegro.ilinit (always first, always writable, cross-version)
+    // 1. Primary install-level <SPB_root>/share/pcb/etc/allegro.ilinit
+    for root in allegro_roots {
+        if let Some(etc_ilinit) = install_etc_ilinit_path(root) {
+            match upsert_boomflow_ilinit(&etc_ilinit, boomflow_main_path) {
+                Ok((status, path)) => {
+                    on_log(format!("[install] Allegro ilinit ({status}): {path}"));
+                    push_unique_path(&mut written_paths, path);
+                }
+                Err(error) => {
+                    etc_errors.push(format!("Allegro ({etc_ilinit}): {} {}", error.message, error.detail));
+                }
+            }
+        }
+    }
+
+    let all_roots_patched_in_etc = !allegro_roots.is_empty() && etc_errors.is_empty();
+
+    // 2. Fallback to active user pcbenv (and share/local/pcb/skill) if install-level write failed
+    //    or no SPB root was discovered.
+    if !all_roots_patched_in_etc {
+        let mut fallback_succeeded = false;
+        let active_user = resolve_active_user_ilinit_path(env_snap);
+        if !active_user.is_empty() {
+            match upsert_boomflow_ilinit(&active_user, boomflow_main_path) {
+                Ok((status, path)) => {
+                    on_log(format!("[install] Allegro user fallback ilinit ({status}): {path}"));
+                    push_unique_path(&mut written_paths, path);
+                    fallback_succeeded = true;
+                }
+                Err(error) => warnings.push(format!(
+                    "Allegro ({active_user}): {} {}",
+                    error.message, error.detail
+                )),
+            }
+        }
+        if !fallback_succeeded {
+            for root in allegro_roots {
+                if let Some(site_skill) = valid_install_site_ilinit_path(root) {
+                    match upsert_boomflow_ilinit(&site_skill, boomflow_main_path) {
+                        Ok((status, path)) => {
+                            on_log(format!("[install] Allegro site fallback ilinit ({status}): {path}"));
+                            push_unique_path(&mut written_paths, path);
+                            fallback_succeeded = true;
+                            break;
+                        }
+                        Err(error) => warnings.push(format!(
+                            "Allegro ({site_skill}): {} {}",
+                            error.message, error.detail
+                        )),
+                    }
+                }
+            }
+        }
+        if fallback_succeeded {
+            for note in etc_errors {
+                on_log(format!("[install] {note} (fell back cleanly)"));
+            }
+        } else {
+            warnings.extend(etc_errors);
+        }
+    }
+
+    // 3. Keep existing secondary valid allegro.ilinit files clean (no stale paths / double-load)
+    let mut secondary_candidates = Vec::new();
     let active_user = resolve_active_user_ilinit_path(env_snap);
     if !active_user.is_empty() {
-        push_unique_path(&mut plan.targets, active_user);
+        push_unique_path(&mut secondary_candidates, active_user);
     }
-
-    // 2. Existing CDS_SITE/pcb/skill/allegro.ilinit if it already references BoomFlow
     if !env_snap.cds_site.trim().is_empty() {
-        let cds_site_ilinit = normalize_path(
-            PathBuf::from(env_snap.cds_site.trim())
-                .join("pcb")
-                .join("skill")
-                .join("allegro.ilinit"),
+        push_unique_path(
+            &mut secondary_candidates,
+            normalize_path(
+                PathBuf::from(env_snap.cds_site.trim())
+                    .join("pcb")
+                    .join("skill")
+                    .join("allegro.ilinit"),
+            ),
         );
-        if ilinit_file_contains_boomflow_load(Path::new(&cds_site_ilinit)) {
-            push_unique_path(&mut plan.targets, cds_site_ilinit);
-        }
     }
-
-    // 3. Per-installation valid sibling SPB_Data/pcbenv (only when pcbenv dir already exists)
-    //    & existing share/local/pcb/skill/allegro.ilinit with BoomFlow entries
     for root in allegro_roots {
-        if let Some(spb_data_ilinit) = sibling_spb_data_ilinit_path(root) {
-            let spb_pcbenv_exists = Path::new(&spb_data_ilinit)
-                .parent()
-                .map(|p| p.is_dir())
-                .unwrap_or(false);
-            if spb_pcbenv_exists {
-                push_unique_path(&mut plan.targets, spb_data_ilinit);
-            }
+        if let Some(spb_data) = sibling_spb_data_ilinit_path(root) {
+            push_unique_path(&mut secondary_candidates, spb_data);
         }
         if let Some(site_skill) = valid_install_site_ilinit_path(root) {
-            if ilinit_file_contains_boomflow_load(Path::new(&site_skill)) {
-                push_unique_path(&mut plan.targets, site_skill);
-            }
-        }
-        add_legacy_bogus_ilinit_paths_from_root(root, &mut plan.legacy_to_clean);
-    }
-
-    // 4. Fallback if no user pcbenv was available
-    if plan.targets.is_empty() {
-        for root in allegro_roots {
-            if let Some(site_skill) = valid_install_site_ilinit_path(root) {
-                push_unique_path(&mut plan.targets, site_skill);
-                break;
-            }
+            push_unique_path(&mut secondary_candidates, site_skill);
         }
     }
 
-    plan.legacy_to_clean = dedup_paths_preserve_order(plan.legacy_to_clean);
-    plan
+    for candidate in secondary_candidates {
+        if written_paths
+            .iter()
+            .any(|p| system::paths_equal_ignore_case(p, &candidate))
+        {
+            continue;
+        }
+        if !ilinit_file_contains_boomflow_load(Path::new(&candidate)) {
+            continue;
+        }
+        if all_roots_patched_in_etc {
+            if remove_boomflow_from_ilinit(Path::new(&candidate)) {
+                on_log(format!(
+                    "[install] Deduplicated secondary allegro.ilinit (now loaded via share/pcb/etc): {candidate}"
+                ));
+            }
+        } else if let Ok((status, path)) = upsert_boomflow_ilinit(&candidate, boomflow_main_path) {
+            on_log(format!("[install] Updated secondary allegro.ilinit ({status}): {path}"));
+            push_unique_path(&mut written_paths, path);
+        }
+    }
+
+    (written_paths, warnings)
 }
 
 fn normalize_line_for_compare(line: &str) -> String {
@@ -867,7 +945,7 @@ fn add_capture_autoload_candidates_from_root(root_path: &str, target: &mut Vec<S
     }
 }
 
-fn collect_capture_autoload_candidates(capture_exe_path: &str) -> Vec<String> {
+pub(crate) fn collect_capture_autoload_candidates(capture_exe_path: &str) -> Vec<String> {
     let mut candidates = Vec::new();
     if !capture_exe_path.trim().is_empty() {
         add_capture_autoload_candidates_from_root(capture_exe_path, &mut candidates);
@@ -1235,55 +1313,19 @@ pub fn run_install(app: &AppHandle) -> CommandResult<InstallResult> {
         push_unique_path(&mut allegro_roots, root);
     }
 
-    // Plan genuine Allegro allegro.ilinit targets (always prioritizing active user pcbenv:
-    // ALLEGRO_PCBENV > HOME/pcbenv > CDSHOME/pcbenv > USERPROFILE/pcbenv) and clean legacy bogus
-    // files that older BoomFlow versions may have written into share/pcb/text or share/pcb/etc.
+    // Install Allegro autoload hook into <SPB_root>/share/pcb/etc/allegro.ilinit first
+    // (immune to HOME/USERPROFILE/CDS_SITE drift), falling back to user pcbenv when read-only.
     let env_snap = AllegroEnvSnapshot::from_system();
-    let ilinit_plan = plan_allegro_ilinit_targets_with(&allegro_roots, &env_snap);
-    for target in &ilinit_plan.targets {
-        match upsert_boomflow_ilinit(target, &boomflow_main_path) {
-            Ok((status, path)) => {
-                bridge::emit_log(app, format!("[install] Allegro ilinit ({status}): {path}"));
-                push_unique_path(&mut ilinit_paths, path);
-            }
-            Err(error) => warnings.push(format!(
-                "Allegro ({}): {} {}",
-                target, error.message, error.detail
-            )),
-        }
+    let (installed_ilinits, allegro_warnings) = install_allegro_ilinit_hooks_with(
+        &allegro_roots,
+        &boomflow_main_path,
+        &env_snap,
+        |line| bridge::emit_log(app, line),
+    );
+    for path in installed_ilinits {
+        push_unique_path(&mut ilinit_paths, path);
     }
-
-    // Fallback to install-level share/local/pcb/skill/allegro.ilinit if every user pcbenv target failed
-    if ilinit_paths.is_empty() {
-        for root in &allegro_roots {
-            if let Some(site_skill) = valid_install_site_ilinit_path(root) {
-                match upsert_boomflow_ilinit(&site_skill, &boomflow_main_path) {
-                    Ok((status, path)) => {
-                        bridge::emit_log(
-                            app,
-                            format!("[install] Allegro fallback ilinit ({status}): {path}"),
-                        );
-                        push_unique_path(&mut ilinit_paths, path);
-                        break;
-                    }
-                    Err(error) => warnings.push(format!(
-                        "Allegro fallback ({}): {} {}",
-                        site_skill, error.message, error.detail
-                    )),
-                }
-            }
-        }
-    }
-
-    // Auto-clean stray BoomFlow entries from legacy non-loaded directories (share/pcb/text, etc.)
-    for legacy_path in &ilinit_plan.legacy_to_clean {
-        if remove_boomflow_from_ilinit(Path::new(legacy_path)) {
-            bridge::emit_log(
-                app,
-                format!("[install] Cleaned legacy non-loaded allegro.ilinit: {legacy_path}"),
-            );
-        }
-    }
+    warnings.extend(allegro_warnings);
 
     if capture_autoload_paths.is_empty() {
         let capture_candidates =
@@ -1800,39 +1842,88 @@ mod tests {
     }
 
     #[test]
-    fn fresh_install_targets_user_pcbenv_and_never_share_pcb_text() {
-        let root = unique_temp_dir("fresh-ilinit-plan");
+    fn install_targets_share_pcb_etc_first_and_deduplicates_old_user_pcbenv() {
+        let root = unique_temp_dir("etc-first-ilinit");
         let spb_root = root.join("Cadence").join("SPB_17.4");
-        let share_text = spb_root.join("share").join("pcb").join("text");
-        let share_etc = spb_root.join("share").join("pcb").join("etc");
-        let user_home = root.join("SPB_Data_Custom");
-        let user_profile = root.join("Users").join("Alice");
-        fs::create_dir_all(&share_text).unwrap();
-        fs::create_dir_all(&share_etc).unwrap();
+        let share_etc_ilinit = spb_root.join("share").join("pcb").join("etc").join("allegro.ilinit");
+        let user_home = root.join("Users").join("张三");
+        let user_ilinit = user_home.join("pcbenv").join("allegro.ilinit");
+        let boomflow_main = normalize_path(root.join("BoomFlow").join("Cadence").join("allegro").join("boomflow_bridge.il"));
+        let allegro_exe = spb_root.join("tools").join("bin").join("allegro.exe");
+
+        fs::create_dir_all(share_etc_ilinit.parent().unwrap()).unwrap();
+        fs::create_dir_all(user_ilinit.parent().unwrap()).unwrap();
+        // Existing user pcbenv has both a third-party SKILL and an older BoomFlow load line
+        fs::write(
+            &user_ilinit,
+            "load(\"D:/ThirdParty/util.il\")\r\nload(\"C:/OldBoomFlow/Cadence/allegro/boomflow_bridge.il\")\r\n",
+        )
+        .unwrap();
 
         let env_snap = AllegroEnvSnapshot {
-            allegro_pcbenv: String::new(),
             home: normalize_path(&user_home),
-            cdshome: String::new(),
-            userprofile: normalize_path(&user_profile),
-            cds_site: String::new(),
+            ..Default::default()
         };
 
-        let plan = plan_allegro_ilinit_targets_with(&[normalize_path(&spb_root)], &env_snap);
-        assert_eq!(
-            plan.targets,
-            vec![normalize_path(
-                user_home.join("pcbenv").join("allegro.ilinit")
-            )]
+        let (written, warnings) = install_allegro_ilinit_hooks_with(
+            &[normalize_path(&spb_root)],
+            &boomflow_main,
+            &env_snap,
+            |_| {},
         );
-        // Must NEVER target share/pcb/text or share/pcb/etc
-        assert!(!plan.targets.iter().any(|p| p.to_lowercase().contains("share\\pcb\\text")));
-        assert!(!plan.targets.iter().any(|p| p.to_lowercase().contains("share\\pcb\\etc")));
-        // Legacy bogus paths are scheduled for cleanup
-        assert!(plan
-            .legacy_to_clean
-            .iter()
-            .any(|p| p.eq_ignore_ascii_case(&normalize_path(share_text.join("allegro.ilinit")))));
+        assert!(warnings.is_empty(), "unexpected warnings: {:?}", warnings);
+        assert_eq!(written, vec![normalize_path(&share_etc_ilinit)]);
+        assert!(ilinit_file_contains_boomflow_load(&share_etc_ilinit));
+
+        // Secondary user pcbenv kept third-party SKILL untouched and deduplicated old BoomFlow line
+        let user_after = fs::read_to_string(&user_ilinit).unwrap();
+        assert_eq!(user_after, "load(\"D:/ThirdParty/util.il\")\r\n");
+
+        // Diagnose accepts share/pcb/etc/allegro.ilinit even when HOME is empty or different
+        let (ok, msg) = check_allegro_bridge_configured_with(
+            &normalize_path(&allegro_exe),
+            &boomflow_main,
+            &AllegroEnvSnapshot::default(),
+        );
+        assert!(ok, "{msg}");
+        assert!(msg.to_lowercase().contains(r"share\pcb\etc\allegro.ilinit"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn install_falls_back_to_user_pcbenv_when_share_pcb_etc_is_readonly() {
+        let root = unique_temp_dir("etc-readonly-fallback");
+        let spb_root = root.join("ProgramFiles").join("SPB_17.4");
+        let share_etc_ilinit = spb_root.join("share").join("pcb").join("etc").join("allegro.ilinit");
+        let user_home = root.join("SPB_Data");
+        let user_ilinit = user_home.join("pcbenv").join("allegro.ilinit");
+        let boomflow_main = normalize_path(root.join("BoomFlow").join("Cadence").join("allegro").join("boomflow_bridge.il"));
+
+        fs::create_dir_all(share_etc_ilinit.parent().unwrap()).unwrap();
+        fs::write(&share_etc_ilinit, "; locked install dir\n").unwrap();
+        let mut perms = fs::metadata(&share_etc_ilinit).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&share_etc_ilinit, perms).unwrap();
+
+        let env_snap = AllegroEnvSnapshot {
+            home: normalize_path(&user_home),
+            ..Default::default()
+        };
+
+        let (written, warnings) = install_allegro_ilinit_hooks_with(
+            &[normalize_path(&spb_root)],
+            &boomflow_main,
+            &env_snap,
+            |_| {},
+        );
+        let mut rw = fs::metadata(&share_etc_ilinit).unwrap().permissions();
+        rw.set_readonly(false);
+        fs::set_permissions(&share_etc_ilinit, rw).unwrap();
+
+        assert!(warnings.is_empty(), "fallback should avoid warnings: {:?}", warnings);
+        assert_eq!(written, vec![normalize_path(&user_ilinit)]);
+        assert!(ilinit_file_contains_boomflow_load(&user_ilinit));
 
         let _ = fs::remove_dir_all(&root);
     }

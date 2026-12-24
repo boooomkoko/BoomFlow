@@ -204,8 +204,9 @@ pub fn discover_cadence_installations_from_paths(paths: &[String]) -> Vec<Cadenc
     for path in paths {
         collect_cadence_installation_roots_from_path(path, &mut roots);
     }
-    for root in collect_env_cadence_roots()
+    for root in collect_running_cadence_roots()
         .into_iter()
+        .chain(collect_env_cadence_roots())
         .chain(collect_common_cadence_roots())
         .chain(query_cadence_install_roots())
     {
@@ -646,7 +647,7 @@ fn is_slow_or_remote_discovery_path(path: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn existing_fixed_drive_letters() -> Vec<char> {
+pub(crate) fn existing_fixed_drive_letters() -> Vec<char> {
     extern "system" {
         fn GetLogicalDrives() -> u32;
     }
@@ -668,7 +669,7 @@ fn existing_fixed_drive_letters() -> Vec<char> {
 }
 
 #[cfg(not(windows))]
-fn existing_fixed_drive_letters() -> Vec<char> {
+pub(crate) fn existing_fixed_drive_letters() -> Vec<char> {
     vec!['C', 'D', 'E', 'F', 'G', 'H']
 }
 
@@ -904,6 +905,9 @@ pub fn discover_allegro_executables(payload: &AutoDetectPayload) -> AutoDetectRe
         }
     }
 
+    for value in collect_running_cadence_roots() {
+        candidate_roots.insert(value);
+    }
     for value in collect_env_cadence_roots() {
         candidate_roots.insert(value);
     }
@@ -955,6 +959,9 @@ pub fn discover_capture_executables(payload: &AutoDetectPayload) -> AutoDetectRe
         }
     }
 
+    for value in collect_running_cadence_roots() {
+        candidate_roots.insert(value);
+    }
     for value in collect_env_cadence_roots() {
         candidate_roots.insert(value);
     }
@@ -1167,8 +1174,31 @@ mod win32_process_snapshot {
         fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> *mut c_void;
         fn Process32FirstW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
         fn Process32NextW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+        fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> *mut c_void;
+        fn QueryFullProcessImageNameW(
+            h_process: *mut c_void,
+            dw_flags: u32,
+            lp_exe_name: *mut u16,
+            lpdw_size: *mut u32,
+        ) -> i32;
         fn CloseHandle(h_object: *mut c_void) -> i32;
         fn GetLastError() -> u32;
+    }
+
+    pub fn query_process_image_path(pid: u32) -> Option<String> {
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if raw.is_null() {
+            return None;
+        }
+        let handle = SnapshotHandle(raw);
+        let mut buf = vec![0u16; 1024];
+        let mut size = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(handle.0, 0, buf.as_mut_ptr(), &mut size) };
+        if ok == 0 || size == 0 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buf[..size as usize]))
     }
 
     /// Enumerates active Windows processes directly via `CreateToolhelp32Snapshot`, avoiding
@@ -1239,6 +1269,78 @@ fn query_process_running(exe_path_or_default: &str, exclude_internal_allegro: bo
     {
         let _ = excluded_snapshot;
         false
+    }
+}
+
+/// Discovers Cadence SPB install roots directly from currently running `allegro.exe` /
+/// `Capture.exe` processes (ignoring BoomFlow's own headless workers), so portable or
+/// registry-less Cadence installs are always located accurately when running.
+pub fn collect_running_cadence_roots() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let excluded = INTERNAL_ALLEGRO_PIDS
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let mut roots = BTreeMap::new();
+        let Some(entries) = win32_process_snapshot::snapshot_processes() else {
+            return Vec::new();
+        };
+        for (pid, name) in entries {
+            if excluded.contains(&pid) {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if !matches!(lower.as_str(), "allegro.exe" | "apd.exe" | "sip.exe" | "capture.exe") {
+                continue;
+            }
+            let Some(exe_path) = win32_process_snapshot::query_process_image_path(pid) else {
+                continue;
+            };
+            let norm = normalize_windows_path(&exe_path);
+            if norm.is_empty() || is_slow_or_remote_discovery_path(&norm) {
+                continue;
+            }
+            if let Some(root) = cadence_install_root_from_path(&norm)
+                .or_else(|| infer_cadence_root_from_exe(Path::new(&norm)).map(|p| normalize_windows_path(p.to_string_lossy())))
+            {
+                insert_root_dedup(&mut roots, root);
+            }
+        }
+        roots.into_values().collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+pub(crate) fn list_cadence_related_processes() -> Vec<(u32, String)> {
+    #[cfg(windows)]
+    {
+        const WATCHED: &[&str] = &[
+            "allegro.exe",
+            "apd.exe",
+            "sip.exe",
+            "padstack_editor.exe",
+            "capture.exe",
+            "boomflow.exe",
+            "boomflow_bridge_server.exe",
+            "boomflow-cadence-mcp.exe",
+            "cdsservipc.exe",
+        ];
+        win32_process_snapshot::snapshot_processes()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, name)| {
+                let lower = name.to_ascii_lowercase();
+                WATCHED.iter().any(|target| lower == *target)
+            })
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
     }
 }
 
