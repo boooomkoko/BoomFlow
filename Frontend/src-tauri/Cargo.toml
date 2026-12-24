@@ -22,6 +22,7 @@ default = []
 ts-export = ["dep:ts-rs"]
 
 [dependencies]
+base64 = "0.22"
 cfb = "0.7"
 encoding_rs = "0.8"
 flate2 = "1"
@@ -30,6 +31,7 @@ hmac = "0.12"
 iana-time-zone = "0.1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
+minisign-verify = "0.2"
 rayon = "1.10"
 regex = "1.12"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }

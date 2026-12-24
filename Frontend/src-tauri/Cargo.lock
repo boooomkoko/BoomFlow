@@ -408,6 +408,7 @@ dependencies = [
 name = "boomflow"
 version = "0.3.22"
 dependencies = [
+ "base64 0.22.1",
  "cfb",
  "clipboard-win",
  "encoding_rs",
@@ -417,6 +418,7 @@ dependencies = [
  "iana-time-zone",
  "image 0.25.10",
  "log",
+ "minisign-verify",
  "rayon",
  "regex",
  "reqwest 0.12.28",

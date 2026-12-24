@@ -53,6 +53,8 @@ function applyStatusUpdate(
   };
 }
 
+let latestStatusSeq = 0;
+
 function logResourceUpdateError(error: ResolvedError): void {
   const { appendLog } = useAppStore.getState();
   appendLog(`[error][${error.code}] ${error.message}`);
@@ -74,9 +76,13 @@ async function runResourceUpdateAction(
   }
 
   set({ resourceUpdateBusy: true });
+  const seqBefore = latestStatusSeq;
   try {
     const status = await action();
-    set((prev) => applyStatusUpdate(prev, status));
+    if (latestStatusSeq === seqBefore) {
+      latestStatusSeq += 1;
+      set((prev) => applyStatusUpdate(prev, status));
+    }
   } catch (error) {
     logResourceUpdateError(resolveError(error, fallbackCode));
   } finally {
@@ -89,16 +95,23 @@ export const useResourceUpdateStore = create<ResourceUpdateState>((set) => ({
   resourceUpdateBusy: false,
   antivirusErrorSeq: 0,
 
-  setResourceUpdateStatus: (status) => set((prev) => applyStatusUpdate(prev, status)),
+  setResourceUpdateStatus: (status) => {
+    latestStatusSeq += 1;
+    set((prev) => applyStatusUpdate(prev, status));
+  },
 
   loadResourceUpdateStatus: async () => {
     const { bridgeAvailable } = useAppStore.getState();
     if (!bridgeAvailable) {
       return;
     }
+    const seqBefore = latestStatusSeq;
     try {
       const status = await boomflowApi.getResourceUpdateStatus();
-      set((prev) => applyStatusUpdate(prev, status));
+      if (latestStatusSeq === seqBefore) {
+        latestStatusSeq += 1;
+        set((prev) => applyStatusUpdate(prev, status));
+      }
     } catch (error) {
       logResourceUpdateError(resolveError(error, "RESOURCE_UPDATE_STATUS_ERROR"));
     }

@@ -2,10 +2,12 @@ use std::{
     cmp::Ordering,
     env,
     error::Error as StdError,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use reqwest::Url;
@@ -27,6 +29,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const FALLBACK_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const PRIMARY_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const FINAL_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+const AUTO_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const REASON_ERROR: &str = "error";
 const REASON_ANTIVIRUS_BLOCKED: &str = "antivirus-blocked";
 const WIN_ERROR_VIRUS_INFECTED: i32 = 225;
@@ -41,9 +44,28 @@ struct PendingUpdateMeta {
     sha256: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckMode {
+    /// Startup or user-initiated check: transitions UI to `checking` and surfaces errors.
+    Interactive,
+    /// Hourly background check: preserves existing ready/downloaded state on transient errors.
+    Periodic,
+}
+
+impl CheckMode {
+    fn action_name(self) -> &'static str {
+        match self {
+            Self::Interactive => "check",
+            Self::Periodic => "periodic-check",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ResourceUpdateManager {
     inner: Arc<Mutex<ResourceUpdateRuntime>>,
+    periodic_stop: Arc<(Mutex<bool>, Condvar)>,
+    periodic_worker: Arc<Mutex<Option<thread::JoinHandle<()>>>>,
 }
 
 #[derive(Clone)]
@@ -72,6 +94,7 @@ struct ResourceUpdateRuntime {
     downloaded_update: Option<Update>,
     downloaded_file: Option<PathBuf>,
     running_action: Option<&'static str>,
+    action_seq: u64,
 }
 
 #[derive(Clone)]
@@ -138,24 +161,251 @@ impl ResourceUpdateManager {
                 downloaded_update: None,
                 downloaded_file: None,
                 running_action: None,
+                action_seq: 0,
             })),
+            periodic_stop: Arc::new((Mutex::new(false), Condvar::new())),
+            periodic_worker: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Checks whether a verified newer update was already downloaded in a previous session
+    /// and immediately launches its unattended installer before the main window is shown.
+    ///
+    /// Returns `true` only if the installer was launched (on Windows this exits the process).
+    pub fn try_apply_pending_update_on_start(&self, app: &AppHandle) -> bool {
+        let config = match self.inner.lock() {
+            Ok(runtime) => runtime.config.clone(),
+            Err(_) => return false,
+        };
+        if !config.enabled || config.portable_mode || !config.auto_apply_on_next_start {
+            return false;
+        }
+
+        let file_path = downloaded_temp_path(app);
+        let meta_path = meta_path_for(&file_path);
+
+        let (version, bytes) = match load_verified_pending_update_for_auto_apply(
+            &file_path,
+            &meta_path,
+            &config.app_version,
+            &config.pubkey,
+        ) {
+            PendingAutoApplyLoad::NonePending => return false,
+            PendingAutoApplyLoad::InvalidOrStale(reason) => {
+                log::info!("[updater] skipping startup auto-apply: {reason}");
+                cleanup_pending_update_paths(&file_path);
+                return false;
+            }
+            PendingAutoApplyLoad::ReadError { version, error } => {
+                cleanup_pending_update_paths(&file_path);
+                log::warn!(
+                    "[updater] failed to read pending update {} on startup: {}",
+                    version,
+                    error
+                );
+                if is_antivirus_io_error(&error) {
+                    self.record_startup_antivirus_error(
+                        &version,
+                        "Downloaded update was blocked or quarantined by antivirus software.",
+                        error.to_string(),
+                    );
+                }
+                return false;
+            }
+            PendingAutoApplyLoad::Ready { version, bytes } => (version, bytes),
+        };
+
+        #[cfg(windows)]
+        {
+            let (installer_path, temp_dir) =
+                match extract_windows_installer_from_bytes(&version, &bytes) {
+                    Ok(extracted) => extracted,
+                    Err(error) => {
+                        cleanup_pending_update_paths(&file_path);
+                        log::warn!(
+                            "[updater] failed to stage pending update {} installer on startup: {}",
+                            version,
+                            error
+                        );
+                        if is_antivirus_io_error(&error) {
+                            self.record_startup_antivirus_error(
+                                &version,
+                                "Update installer was blocked or quarantined by antivirus software.",
+                                error.to_string(),
+                            );
+                        }
+                        return false;
+                    }
+                };
+
+            // Remove the pending cache before launching NSIS so cancelling or failing
+            // installation can never cause an infinite restart loop on the next launch.
+            cleanup_pending_update_paths(&file_path);
+
+            match launch_nsis_installer_passive(&installer_path) {
+                Ok(()) => {
+                    log::info!(
+                        "[updater] launched pending update {} installer on startup; exiting for upgrade",
+                        version
+                    );
+                    crate::lifecycle::prepare_for_exit(app, true);
+                    std::process::exit(0);
+                }
+                Err(error) => {
+                    let _ = fs::remove_dir_all(&temp_dir);
+                    log::warn!(
+                        "[updater] failed to launch pending update {} installer on startup: {}",
+                        version,
+                        error
+                    );
+                    if is_antivirus_io_error(&error) {
+                        self.record_startup_antivirus_error(
+                            &version,
+                            "Update installer was blocked or quarantined by antivirus software.",
+                            error.to_string(),
+                        );
+                    }
+                    false
+                }
+            }
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = (version, bytes);
+            false
+        }
+    }
+
+    fn record_startup_antivirus_error(&self, version: &str, message: &str, detail: String) {
+        if let Ok(mut runtime) = self.inner.lock() {
+            let release_url = Some(build_github_release_url(
+                &runtime.config.github_repo,
+                Some(version),
+            ));
+            runtime.available_update = None;
+            runtime.downloaded_update = None;
+            runtime.downloaded_file = None;
+            runtime.running_action = None;
+            runtime.status = build_status_snapshot(
+                &runtime.config,
+                ResourceUpdateFields {
+                    phase: "error",
+                    message: message.to_string(),
+                    reason: REASON_ANTIVIRUS_BLOCKED.to_string(),
+                    available_version: Some(version.to_string()),
+                    pending_version: None,
+                    release_notes: None,
+                    release_url,
+                    release_date: None,
+                    download_percent: None,
+                    transferred_bytes: None,
+                    total_bytes: None,
+                    last_checked_at: Some(now_ms()),
+                    last_applied_at: runtime.status.last_applied_at,
+                    last_error: Some(detail),
+                },
+            );
         }
     }
 
     pub fn initialize(&self, app: &AppHandle) {
         self.emit_status(app);
-        let should_auto_check = self
+        let (should_auto_check, skip_immediate_check) = self
             .inner
             .lock()
-            .map(|runtime| runtime.config.enabled && runtime.config.auto_check_on_start)
-            .unwrap_or(false);
+            .map(|runtime| {
+                let enabled = runtime.config.enabled && runtime.config.auto_check_on_start;
+                let av_blocked_on_start = runtime.status.phase == "error"
+                    && runtime.status.reason == REASON_ANTIVIRUS_BLOCKED;
+                (enabled, av_blocked_on_start)
+            })
+            .unwrap_or((false, false));
         if should_auto_check {
-            let manager = self.clone();
-            let handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = manager.start_background_action(handle, "check").await;
-            });
+            if !skip_immediate_check {
+                let manager = self.clone();
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = manager.start_background_action(handle, "check").await;
+                });
+            }
+            self.start_periodic_checker(app.clone(), AUTO_CHECK_INTERVAL);
         }
+    }
+
+    pub fn shutdown(&self) {
+        let (stop_lock, condvar) = &*self.periodic_stop;
+        let mut stopped = match stop_lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *stopped = true;
+        condvar.notify_all();
+        drop(stopped);
+
+        let handle = match self.periodic_worker.lock() {
+            Ok(mut guard) => guard.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        if let Some(worker) = handle {
+            let _ = worker.join();
+        }
+    }
+
+    fn start_periodic_checker(&self, app: AppHandle, interval: Duration) {
+        let mut worker_guard = match self.periodic_worker.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if worker_guard.is_some() {
+            return;
+        }
+
+        {
+            let (stop_lock, _) = &*self.periodic_stop;
+            let mut stopped = match stop_lock.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            *stopped = false;
+        }
+
+        let manager = self.clone();
+        let stop = Arc::clone(&self.periodic_stop);
+        match thread::Builder::new()
+            .name("boomflow-ota-periodic-check".into())
+            .spawn(move || loop {
+                if wait_interval_or_stop(&stop, interval) || crate::lifecycle::is_exiting() {
+                    break;
+                }
+                let check_manager = manager.clone();
+                let check_app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    check_manager.trigger_periodic_check(check_app).await;
+                });
+            }) {
+            Ok(handle) => {
+                *worker_guard = Some(handle);
+            }
+            Err(error) => {
+                log::warn!("Failed to spawn periodic updater thread: {error}");
+            }
+        }
+    }
+
+    async fn trigger_periodic_check(&self, app: AppHandle) {
+        let token = {
+            let Ok(mut runtime) = self.lock_runtime() else {
+                return;
+            };
+            if !can_start_action(&runtime.config, runtime.running_action, "periodic-check") {
+                return;
+            }
+            runtime.running_action = Some("periodic-check");
+            runtime.action_seq = runtime.action_seq.wrapping_add(1);
+            runtime.action_seq
+        };
+        self.run_check(app, CheckMode::Periodic, token).await;
     }
 
     pub fn get_status(&self, app: AppHandle) -> ResourceUpdateStatus {
@@ -174,10 +424,7 @@ impl ResourceUpdateManager {
     pub async fn apply_update(&self, app: AppHandle) -> CommandResult<ResourceUpdateStatus> {
         let (update, file_path) = {
             let mut runtime = self.lock_runtime()?;
-            if !runtime.config.enabled
-                || runtime.config.portable_mode
-                || runtime.running_action.is_some()
-            {
+            if !can_start_action(&runtime.config, runtime.running_action, "apply") {
                 return Ok(runtime.status.clone());
             }
             let Some(update) = runtime.downloaded_update.clone() else {
@@ -188,6 +435,7 @@ impl ResourceUpdateManager {
             };
 
             runtime.running_action = Some("apply");
+            runtime.action_seq = runtime.action_seq.wrapping_add(1);
             runtime.status = build_status_snapshot(
                 &runtime.config,
                 ResourceUpdateFields {
@@ -237,6 +485,11 @@ impl ResourceUpdateManager {
             )
         })?;
 
+        // Clean up the pending cache once bytes are safely in memory: on Windows
+        // `update.install(&bytes)` exits immediately after spawning NSIS, so leaving
+        // the cache on disk would re-trigger startup auto-apply if NSIS is cancelled.
+        cleanup_pending_update_paths(&file_path);
+
         update.install(&bytes).map_err(|error| {
             cleanup_pending_update_paths(&file_path);
             let antivirus_blocked = is_antivirus_std_error(&error);
@@ -278,21 +531,19 @@ impl ResourceUpdateManager {
         app: AppHandle,
         action: &'static str,
     ) -> CommandResult<ResourceUpdateStatus> {
-        let status = {
+        let (status, action_token) = {
             let mut runtime = self.lock_runtime()?;
-            if !runtime.config.enabled
-                || runtime.config.portable_mode
-                || runtime.running_action.is_some()
-            {
+            if !can_start_action(&runtime.config, runtime.running_action, action) {
                 return Ok(runtime.status.clone());
             }
 
-            match action {
+            let token = match action {
                 "check" => {
                     runtime.available_update = None;
                     runtime.downloaded_update = None;
                     runtime.downloaded_file = None;
                     runtime.running_action = Some("check");
+                    runtime.action_seq = runtime.action_seq.wrapping_add(1);
                     runtime.status = build_status_snapshot(
                         &runtime.config,
                         ResourceUpdateFields {
@@ -312,11 +563,9 @@ impl ResourceUpdateManager {
                             last_error: None,
                         },
                     );
+                    runtime.action_seq
                 }
                 "download" => {
-                    if runtime.config.portable_mode {
-                        return Ok(runtime.status.clone());
-                    }
                     let Some(update) = runtime.available_update.clone() else {
                         return Ok(runtime.status.clone());
                     };
@@ -325,6 +574,7 @@ impl ResourceUpdateManager {
                     let release_url = Some(resolve_update_release_url(&runtime.config, &update));
                     let release_date = extract_release_date(&update);
                     runtime.running_action = Some("download");
+                    runtime.action_seq = runtime.action_seq.wrapping_add(1);
                     runtime.status = build_status_snapshot(
                         &runtime.config,
                         ResourceUpdateFields {
@@ -344,11 +594,12 @@ impl ResourceUpdateManager {
                             last_error: None,
                         },
                     );
+                    runtime.action_seq
                 }
                 _ => return Ok(runtime.status.clone()),
-            }
+            };
 
-            runtime.status.clone()
+            (runtime.status.clone(), token)
         };
 
         self.emit_status(&app);
@@ -357,7 +608,9 @@ impl ResourceUpdateManager {
         match action {
             "check" => {
                 tauri::async_runtime::spawn(async move {
-                    manager.run_check(app).await;
+                    manager
+                        .run_check(app, CheckMode::Interactive, action_token)
+                        .await;
                 });
             }
             "download" => {
@@ -371,12 +624,27 @@ impl ResourceUpdateManager {
         Ok(status)
     }
 
-    async fn run_check(&self, app: AppHandle) {
+    async fn run_check(&self, app: AppHandle, mode: CheckMode, action_token: u64) {
+        let expected_action = mode.action_name();
         let config = match self.lock_runtime() {
-            Ok(runtime) => runtime.config.clone(),
+            Ok(runtime) => {
+                if runtime.running_action != Some(expected_action)
+                    || runtime.action_seq != action_token
+                {
+                    return;
+                }
+                runtime.config.clone()
+            }
             Err(_) => return,
         };
         if !config.enabled {
+            if let Ok(mut runtime) = self.lock_runtime() {
+                if runtime.running_action == Some(expected_action)
+                    && runtime.action_seq == action_token
+                {
+                    runtime.running_action = None;
+                }
+            }
             return;
         }
 
@@ -423,11 +691,16 @@ impl ResourceUpdateManager {
             let template = config.feed_url_templates[index].clone();
 
             if config.portable_mode {
-                cleanup_pending_update_paths(&file_path);
                 let mut runtime = match self.lock_runtime() {
                     Ok(runtime) => runtime,
                     Err(_) => return,
                 };
+                if runtime.running_action != Some(expected_action)
+                    || runtime.action_seq != action_token
+                {
+                    return;
+                }
+                cleanup_pending_update_paths(&file_path);
                 runtime.config.feed_url_template = template;
                 runtime.config.manifest_url = endpoint;
                 runtime.active_endpoint_index = index;
@@ -477,6 +750,11 @@ impl ResourceUpdateManager {
                     Ok(runtime) => runtime,
                     Err(_) => return,
                 };
+                if runtime.running_action != Some(expected_action)
+                    || runtime.action_seq != action_token
+                {
+                    return;
+                }
                 runtime.config.feed_url_template = template;
                 runtime.config.manifest_url = endpoint;
                 runtime.active_endpoint_index = index;
@@ -511,12 +789,28 @@ impl ResourceUpdateManager {
                 return;
             }
 
-            cleanup_pending_update_paths(&file_path);
             let should_auto_download = {
                 let mut runtime = match self.lock_runtime() {
                     Ok(runtime) => runtime,
                     Err(_) => return,
                 };
+                if runtime.running_action != Some(expected_action)
+                    || runtime.action_seq != action_token
+                {
+                    return;
+                }
+                if should_skip_periodic_antivirus_retry(mode, &runtime.status, &update.version) {
+                    runtime.config.feed_url_template = template;
+                    runtime.config.manifest_url = endpoint;
+                    runtime.active_endpoint_index = index;
+                    runtime.available_update = Some(update.clone());
+                    runtime.running_action = None;
+                    runtime.status.last_checked_at = Some(now_ms());
+                    drop(runtime);
+                    self.emit_status(&app);
+                    return;
+                }
+                cleanup_pending_update_paths(&file_path);
                 runtime.config.feed_url_template = template;
                 runtime.config.manifest_url = endpoint;
                 runtime.active_endpoint_index = index;
@@ -524,6 +818,7 @@ impl ResourceUpdateManager {
                 runtime.downloaded_update = None;
                 runtime.downloaded_file = None;
                 runtime.running_action = if runtime.config.auto_download {
+                    runtime.action_seq = runtime.action_seq.wrapping_add(1);
                     Some("download")
                 } else {
                     None
@@ -594,12 +889,17 @@ impl ResourceUpdateManager {
                 }
             }
 
-            cleanup_pending_update_paths(&file_path);
             let template = config.feed_url_templates[index].clone();
             let mut runtime = match self.lock_runtime() {
                 Ok(runtime) => runtime,
                 Err(_) => return,
             };
+            if runtime.running_action != Some(expected_action)
+                || runtime.action_seq != action_token
+            {
+                return;
+            }
+            cleanup_pending_update_paths(&file_path);
             runtime.config.feed_url_template = template;
             runtime.config.manifest_url = endpoint;
             runtime.active_endpoint_index = index;
@@ -639,6 +939,29 @@ impl ResourceUpdateManager {
             );
             drop(runtime);
             self.emit_status(&app);
+            return;
+        }
+
+        if mode == CheckMode::Periodic {
+            log::warn!("Periodic updater check failed: {}", errors.join(" | "));
+            if let Ok(mut runtime) = self.lock_runtime() {
+                if runtime.running_action == Some(expected_action)
+                    && runtime.action_seq == action_token
+                {
+                    runtime.running_action = None;
+                }
+            }
+            return;
+        }
+
+        let still_owns_action = self
+            .lock_runtime()
+            .map(|runtime| {
+                runtime.running_action == Some(expected_action)
+                    && runtime.action_seq == action_token
+            })
+            .unwrap_or(false);
+        if !still_owns_action {
             return;
         }
 
@@ -1036,6 +1359,11 @@ impl ResourceUpdateConfig {
             &github_repo,
             current_release_notes.as_ref().map(|_| app_version),
         ));
+        let auto_apply_on_next_start = resolve_auto_apply_on_next_start(
+            portable_mode,
+            cfg!(debug_assertions),
+            env::var("BOOMFLOW_OTA_AUTO_APPLY_ON_START").ok().as_deref(),
+        );
         Self {
             enabled: !pubkey.is_empty() && !feed_url_templates.is_empty(),
             feed_url_templates,
@@ -1048,7 +1376,7 @@ impl ResourceUpdateConfig {
             current_release_date: None,
             auto_check_on_start: true,
             auto_download: !portable_mode,
-            auto_apply_on_next_start: false,
+            auto_apply_on_next_start,
             portable_mode,
             pubkey,
         }
@@ -1605,6 +1933,370 @@ fn render_endpoint(template: &str, current_version: &str) -> String {
         .replace("{current_version}", current_version)
 }
 
+#[derive(Debug)]
+enum PendingAutoApplyLoad {
+    NonePending,
+    InvalidOrStale(String),
+    ReadError { version: String, error: io::Error },
+    Ready { version: String, bytes: Vec<u8> },
+}
+
+fn resolve_auto_apply_on_next_start(
+    portable_mode: bool,
+    debug_build: bool,
+    env_override: Option<&str>,
+) -> bool {
+    if portable_mode {
+        return false;
+    }
+    if let Some(raw) = env_override {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "on" | "yes" => return true,
+            "0" | "false" | "off" | "no" => return false,
+            _ => {}
+        }
+    }
+    !debug_build
+}
+
+fn verify_update_signature(
+    data: &[u8],
+    release_signature: &str,
+    pub_key: &str,
+) -> Result<(), String> {
+    use base64::Engine;
+
+    let pub_key_bytes = base64::engine::general_purpose::STANDARD
+        .decode(pub_key.trim())
+        .map_err(|error| format!("invalid base64 public key: {error}"))?;
+    let pub_key_str = std::str::from_utf8(&pub_key_bytes)
+        .map_err(|error| format!("public key is not valid utf-8: {error}"))?;
+    let public_key = minisign_verify::PublicKey::decode(pub_key_str)
+        .map_err(|error| format!("invalid minisign public key: {error}"))?;
+
+    let sig_bytes = base64::engine::general_purpose::STANDARD
+        .decode(release_signature.trim())
+        .map_err(|error| format!("invalid base64 signature: {error}"))?;
+    let sig_str = std::str::from_utf8(&sig_bytes)
+        .map_err(|error| format!("signature is not valid utf-8: {error}"))?;
+    let signature = minisign_verify::Signature::decode(sig_str)
+        .map_err(|error| format!("invalid minisign signature: {error}"))?;
+
+    public_key
+        .verify(data, &signature, true)
+        .map_err(|error| format!("minisign signature verification failed: {error}"))
+}
+
+fn load_verified_pending_update_for_auto_apply(
+    file_path: &Path,
+    meta_path: &Path,
+    current_version: &str,
+    pub_key: &str,
+) -> PendingAutoApplyLoad {
+    if !meta_path.exists() {
+        return PendingAutoApplyLoad::NonePending;
+    }
+    let raw_meta = match fs::read(meta_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return PendingAutoApplyLoad::InvalidOrStale(format!(
+                "failed to read pending metadata: {error}"
+            ));
+        }
+    };
+    let meta: PendingUpdateMeta = match serde_json::from_slice(&raw_meta) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return PendingAutoApplyLoad::InvalidOrStale(format!(
+                "invalid pending metadata json: {error}"
+            ));
+        }
+    };
+    let version = meta.version.trim().to_string();
+    if version.is_empty() {
+        return PendingAutoApplyLoad::InvalidOrStale("empty pending update version".to_string());
+    }
+    if compare_version_core(&version, current_version) != Ordering::Greater {
+        return PendingAutoApplyLoad::InvalidOrStale(format!(
+            "cached version {version} is not newer than current {current_version}"
+        ));
+    }
+
+    let bytes = match fs::read(file_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            if error.kind() == io::ErrorKind::NotFound {
+                return PendingAutoApplyLoad::InvalidOrStale(
+                    "pending update binary is missing".to_string(),
+                );
+            }
+            return PendingAutoApplyLoad::ReadError { version, error };
+        }
+    };
+
+    if !compute_sha256_hex(&bytes).eq_ignore_ascii_case(meta.sha256.trim()) {
+        return PendingAutoApplyLoad::InvalidOrStale(
+            "pending update sha256 mismatch".to_string(),
+        );
+    }
+
+    if let Err(reason) = verify_update_signature(&bytes, &meta.signature, pub_key) {
+        return PendingAutoApplyLoad::InvalidOrStale(reason);
+    }
+
+    PendingAutoApplyLoad::Ready { version, bytes }
+}
+
+fn sanitize_version_for_filename(version: &str) -> String {
+    let cleaned: String = version
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "update".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn extract_windows_installer_from_bytes(
+    version: &str,
+    bytes: &[u8],
+) -> io::Result<(PathBuf, PathBuf)> {
+    let safe_version = sanitize_version_for_filename(version);
+    let temp_dir = env::temp_dir().join(format!(
+        "BoomFlow-{safe_version}-updater-{}",
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&temp_dir)?;
+
+    if bytes.starts_with(b"MZ") {
+        let exe_path = temp_dir.join(format!("BoomFlow-{safe_version}-installer.exe"));
+        if let Err(error) = fs::write(&exe_path, bytes) {
+            let _ = fs::remove_dir_all(&temp_dir);
+            return Err(error);
+        }
+        return Ok((exe_path, temp_dir));
+    }
+
+    if bytes.starts_with(b"PK\x03\x04") {
+        let cursor = io::Cursor::new(bytes);
+        let mut archive = zip::ZipArchive::new(cursor).map_err(|error| {
+            let _ = fs::remove_dir_all(&temp_dir);
+            io::Error::new(io::ErrorKind::InvalidData, error)
+        })?;
+        for idx in 0..archive.len() {
+            let mut entry = archive.by_index(idx).map_err(|error| {
+                let _ = fs::remove_dir_all(&temp_dir);
+                io::Error::new(io::ErrorKind::InvalidData, error)
+            })?;
+            let Some(enclosed) = entry.enclosed_name().map(PathBuf::from) else {
+                continue;
+            };
+            let is_exe = enclosed
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("exe"))
+                .unwrap_or(false);
+            if !entry.is_file() || !is_exe {
+                continue;
+            }
+            let file_name = enclosed
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("installer.exe");
+            let out_path = temp_dir.join(file_name);
+            let mut out_file = fs::File::create(&out_path).map_err(|error| {
+                let _ = fs::remove_dir_all(&temp_dir);
+                error
+            })?;
+            if let Err(error) = io::copy(&mut entry, &mut out_file) {
+                let _ = fs::remove_dir_all(&temp_dir);
+                return Err(error);
+            }
+            return Ok((out_path, temp_dir));
+        }
+        let _ = fs::remove_dir_all(&temp_dir);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "No installer executable found in pending update archive.",
+        ));
+    }
+
+    let _ = fs::remove_dir_all(&temp_dir);
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "Unsupported pending update installer format.",
+    ))
+}
+
+fn escape_nsis_current_exe_arg(arg: &OsStr) -> String {
+    let arg = arg.to_string_lossy();
+    let mut cmd: Vec<char> = Vec::new();
+    let quote = arg.chars().any(|c| c == ' ' || c == '\t' || c == '/') || arg.is_empty();
+    if quote {
+        cmd.push('"');
+    }
+    let mut backslashes: usize = 0;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else {
+            if ch == '"' {
+                cmd.extend((0..=backslashes).map(|_| '\\'));
+            }
+            backslashes = 0;
+        }
+        cmd.push(ch);
+    }
+    if quote {
+        cmd.extend((0..backslashes).map(|_| '\\'));
+        cmd.push('"');
+    }
+    cmd.into_iter().collect()
+}
+
+fn build_passive_nsis_args(current_args: &[OsString]) -> OsString {
+    let mut parts: Vec<OsString> = vec![
+        OsString::from("/P"),
+        OsString::from("/R"),
+        OsString::from("/UPDATE"),
+        OsString::from("/ARGS"),
+    ];
+    for arg in current_args {
+        parts.push(OsString::from(escape_nsis_current_exe_arg(arg.as_os_str())));
+    }
+    let mut joined = OsString::new();
+    for (idx, part) in parts.iter().enumerate() {
+        if idx > 0 {
+            joined.push(" ");
+        }
+        joined.push(part);
+    }
+    joined
+}
+
+#[cfg(windows)]
+fn launch_nsis_installer_passive(installer_path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    const SW_SHOW: i32 = 5;
+
+    fn encode_wide(value: impl AsRef<OsStr>) -> Vec<u16> {
+        value
+            .as_ref()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    let current_args: Vec<OsString> = env::args_os().skip(1).collect();
+    let params = build_passive_nsis_args(&current_args);
+    let verb_w = encode_wide("open");
+    let file_w = encode_wide(installer_path.as_os_str());
+    let params_w = encode_wide(&params);
+
+    let ret = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb_w.as_ptr(),
+            file_w.as_ptr(),
+            params_w.as_ptr(),
+            std::ptr::null(),
+            SW_SHOW,
+        )
+    };
+    if ret > 32 {
+        Ok(())
+    } else {
+        let os_err = io::Error::last_os_error();
+        if os_err.raw_os_error().unwrap_or(0) != 0 {
+            Err(os_err)
+        } else {
+            Err(io::Error::other(format!(
+                "ShellExecuteW failed with code {ret}"
+            )))
+        }
+    }
+}
+
+fn is_blocked_by_interactive_action(running_action: Option<&'static str>) -> bool {
+    matches!(running_action, Some("check" | "download" | "apply"))
+}
+
+fn can_start_action(
+    config: &ResourceUpdateConfig,
+    running_action: Option<&'static str>,
+    action: &str,
+) -> bool {
+    if !config.enabled {
+        return false;
+    }
+    match action {
+        "check" => !is_blocked_by_interactive_action(running_action),
+        "download" | "apply" => {
+            !config.portable_mode && !is_blocked_by_interactive_action(running_action)
+        }
+        "periodic-check" => running_action.is_none(),
+        _ => false,
+    }
+}
+
+fn should_skip_periodic_antivirus_retry(
+    mode: CheckMode,
+    current_status: &ResourceUpdateStatus,
+    remote_version: &str,
+) -> bool {
+    mode == CheckMode::Periodic
+        && current_status.phase == "error"
+        && current_status.reason == REASON_ANTIVIRUS_BLOCKED
+        && current_status
+            .available_version
+            .as_deref()
+            .map(|ver| normalize_version_core(ver) == normalize_version_core(remote_version))
+            .unwrap_or(false)
+}
+
+fn wait_interval_or_stop(stop: &(Mutex<bool>, Condvar), duration: Duration) -> bool {
+    let (lock, condvar) = stop;
+    let deadline = Instant::now() + duration;
+    let mut stopped = match lock.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    while !*stopped {
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        let (next_guard, _) = match condvar.wait_timeout(stopped, remaining) {
+            Ok(res) => res,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        stopped = next_guard;
+    }
+    true
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2085,5 +2777,273 @@ mod tests {
         assert!(is_antivirus_std_error(&wrapped));
         let non_av = WrappedError(io::Error::from_raw_os_error(5));
         assert!(!is_antivirus_std_error(&non_av));
+    }
+
+    fn make_test_config(enabled: bool, portable_mode: bool) -> ResourceUpdateConfig {
+        ResourceUpdateConfig {
+            enabled,
+            feed_url_templates: vec![
+                "https://github.com/boooomkoko/BoomFlow/releases/latest/download/latest.json"
+                    .to_string(),
+            ],
+            feed_url_template:
+                "https://github.com/boooomkoko/BoomFlow/releases/latest/download/latest.json"
+                    .to_string(),
+            manifest_url:
+                "https://github.com/boooomkoko/BoomFlow/releases/latest/download/latest.json"
+                    .to_string(),
+            github_repo: "boooomkoko/BoomFlow".to_string(),
+            app_version: "0.3.22".to_string(),
+            current_release_notes: None,
+            current_release_url: None,
+            current_release_date: None,
+            auto_check_on_start: true,
+            auto_download: !portable_mode,
+            auto_apply_on_next_start: false,
+            portable_mode,
+            pubkey: "dummy-pubkey".to_string(),
+        }
+    }
+
+    #[test]
+    fn portable_mode_allows_interactive_and_periodic_checks_but_blocks_download_and_apply() {
+        let portable = make_test_config(true, true);
+        assert!(can_start_action(&portable, None, "check"));
+        assert!(can_start_action(&portable, None, "periodic-check"));
+        assert!(!can_start_action(&portable, None, "download"));
+        assert!(!can_start_action(&portable, None, "apply"));
+
+        // Interactive check preempts an in-flight periodic check in portable mode too.
+        assert!(can_start_action(&portable, Some("periodic-check"), "check"));
+        assert!(!can_start_action(&portable, Some("check"), "check"));
+        assert!(!can_start_action(&portable, Some("check"), "periodic-check"));
+
+        let disabled = make_test_config(false, true);
+        assert!(!can_start_action(&disabled, None, "check"));
+        assert!(!can_start_action(&disabled, None, "periodic-check"));
+    }
+
+    #[test]
+    fn standard_mode_allows_user_actions_to_preempt_periodic_check() {
+        let standard = make_test_config(true, false);
+        assert!(can_start_action(&standard, None, "periodic-check"));
+        assert!(can_start_action(&standard, Some("periodic-check"), "check"));
+        assert!(can_start_action(&standard, Some("periodic-check"), "download"));
+        assert!(can_start_action(&standard, Some("periodic-check"), "apply"));
+
+        // Periodic check never overlaps with any active action.
+        assert!(!can_start_action(&standard, Some("periodic-check"), "periodic-check"));
+        assert!(!can_start_action(&standard, Some("check"), "periodic-check"));
+        assert!(!can_start_action(&standard, Some("download"), "periodic-check"));
+        assert!(!can_start_action(&standard, Some("apply"), "periodic-check"));
+    }
+
+    #[test]
+    fn skips_periodic_redownload_only_for_same_antivirus_blocked_version() {
+        let config = make_test_config(true, false);
+        let blocked = build_status_snapshot(
+            &config,
+            ResourceUpdateFields {
+                phase: "error",
+                message: "Blocked".to_string(),
+                reason: REASON_ANTIVIRUS_BLOCKED.to_string(),
+                available_version: Some("0.3.23".to_string()),
+                pending_version: None,
+                release_notes: None,
+                release_url: None,
+                release_date: None,
+                download_percent: None,
+                transferred_bytes: None,
+                total_bytes: None,
+                last_checked_at: Some(1000),
+                last_applied_at: None,
+                last_error: Some("os error 225".to_string()),
+            },
+        );
+
+        assert!(should_skip_periodic_antivirus_retry(
+            CheckMode::Periodic,
+            &blocked,
+            "v0.3.23"
+        ));
+        assert!(!should_skip_periodic_antivirus_retry(
+            CheckMode::Periodic,
+            &blocked,
+            "0.3.24"
+        ));
+        assert!(!should_skip_periodic_antivirus_retry(
+            CheckMode::Interactive,
+            &blocked,
+            "0.3.23"
+        ));
+    }
+
+    #[test]
+    fn periodic_wait_respects_interval_and_wakes_immediately_on_stop() {
+        assert_eq!(AUTO_CHECK_INTERVAL, Duration::from_secs(3600));
+
+        let stop = Arc::new((Mutex::new(false), Condvar::new()));
+        let elapsed_result = wait_interval_or_stop(&stop, Duration::from_millis(25));
+        assert!(!elapsed_result);
+
+        let stop_signal = Arc::clone(&stop);
+        let started = Instant::now();
+        let handle = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            let (lock, condvar) = &*stop_signal;
+            *lock.lock().unwrap() = true;
+            condvar.notify_all();
+        });
+        let stopped_result = wait_interval_or_stop(&stop, Duration::from_secs(5));
+        handle.join().unwrap();
+
+        assert!(stopped_result);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "shutdown signal must wake periodic updater promptly"
+        );
+    }
+
+    #[test]
+    fn resolves_auto_apply_on_next_start_safely_across_modes() {
+        // Portable mode never auto-runs the NSIS installer, even with env override.
+        assert!(!resolve_auto_apply_on_next_start(true, false, None));
+        assert!(!resolve_auto_apply_on_next_start(true, false, Some("1")));
+
+        // Standard installed release build enables auto-apply on next start by default.
+        assert!(resolve_auto_apply_on_next_start(false, false, None));
+        assert!(!resolve_auto_apply_on_next_start(false, false, Some("0")));
+
+        // Debug/dev build defaults to false unless explicitly opted in.
+        assert!(!resolve_auto_apply_on_next_start(false, true, None));
+        assert!(resolve_auto_apply_on_next_start(false, true, Some("true")));
+    }
+
+    #[test]
+    fn builds_passive_nsis_args_matching_tauri_updater() {
+        assert_eq!(
+            build_passive_nsis_args(&[]),
+            OsString::from("/P /R /UPDATE /ARGS")
+        );
+        assert_eq!(
+            build_passive_nsis_args(&[
+                OsString::from("--flag"),
+                OsString::from("path with spaces"),
+                OsString::from("/switch"),
+            ]),
+            OsString::from("/P /R /UPDATE /ARGS --flag \"path with spaces\" \"/switch\"")
+        );
+    }
+
+    #[test]
+    fn extracts_raw_exe_and_zip_installers_and_rejects_invalid_bytes() {
+        let pe_bytes = b"MZ\x90\x00fake-nsis-payload";
+        let (exe_path, temp_dir) =
+            extract_windows_installer_from_bytes("0.3.23", pe_bytes).expect("extract raw exe");
+        assert!(exe_path.is_file());
+        assert_eq!(fs::read(&exe_path).unwrap(), pe_bytes);
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        let mut zip_buf = Vec::new();
+        {
+            use std::io::Write;
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(&mut zip_buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            writer.start_file("nested/BoomFlow_setup.exe", opts).unwrap();
+            writer.write_all(pe_bytes).unwrap();
+            writer.finish().unwrap();
+        }
+        let (zip_exe_path, zip_temp_dir) =
+            extract_windows_installer_from_bytes("0.3.23", &zip_buf).expect("extract zip exe");
+        assert!(zip_exe_path.is_file());
+        assert_eq!(
+            zip_exe_path.file_name().and_then(|n| n.to_str()),
+            Some("BoomFlow_setup.exe")
+        );
+        assert_eq!(fs::read(&zip_exe_path).unwrap(), pe_bytes);
+        let _ = fs::remove_dir_all(&zip_temp_dir);
+
+        assert!(extract_windows_installer_from_bytes("0.3.23", b"not-an-installer").is_err());
+    }
+
+    #[test]
+    fn verifies_pending_update_version_hash_and_minisign_before_startup_auto_apply() {
+        use base64::Engine;
+
+        let pubkey_raw = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        let sig_raw = concat!(
+            "untrusted comment: signature from minisign secret key\n",
+            "RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\n",
+            "trusted comment: timestamp:1556193335\tfile:test\n",
+            "y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg=="
+        );
+        let pubkey_b64 = base64::engine::general_purpose::STANDARD.encode(pubkey_raw);
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig_raw);
+        let payload = b"test";
+
+        let dir = env::temp_dir().join(format!(
+            "boomflow-ota-auto-apply-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let file_path = dir.join("pending_update.bin");
+        let meta_path = meta_path_for(&file_path);
+
+        assert!(matches!(
+            load_verified_pending_update_for_auto_apply(&file_path, &meta_path, "0.3.22", &pubkey_b64),
+            PendingAutoApplyLoad::NonePending
+        ));
+
+        save_pending_update_files(&file_path, &meta_path, "0.3.23", &sig_b64, payload)
+            .expect("save pending");
+
+        // Valid newer version + matching sha256 + valid minisign signature -> Ready.
+        match load_verified_pending_update_for_auto_apply(
+            &file_path,
+            &meta_path,
+            "0.3.22",
+            &pubkey_b64,
+        ) {
+            PendingAutoApplyLoad::Ready { version, bytes } => {
+                assert_eq!(version, "0.3.23");
+                assert_eq!(bytes, payload);
+            }
+            other => panic!("expected Ready, got {other:?}"),
+        }
+
+        // Same or older cached version -> InvalidOrStale (never downgrades or loops).
+        assert!(matches!(
+            load_verified_pending_update_for_auto_apply(
+                &file_path,
+                &meta_path,
+                "0.3.23",
+                &pubkey_b64
+            ),
+            PendingAutoApplyLoad::InvalidOrStale(_)
+        ));
+        assert!(matches!(
+            load_verified_pending_update_for_auto_apply(
+                &file_path,
+                &meta_path,
+                "0.3.24",
+                &pubkey_b64
+            ),
+            PendingAutoApplyLoad::InvalidOrStale(_)
+        ));
+
+        // Tampered payload with recomputed sha256 still fails minisign signature check.
+        save_pending_update_files(&file_path, &meta_path, "0.3.23", &sig_b64, b"Test")
+            .expect("save tampered");
+        assert!(matches!(
+            load_verified_pending_update_for_auto_apply(
+                &file_path,
+                &meta_path,
+                "0.3.22",
+                &pubkey_b64
+            ),
+            PendingAutoApplyLoad::InvalidOrStale(_)
+        ));
+
+        cleanup_pending_update_paths(&file_path);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

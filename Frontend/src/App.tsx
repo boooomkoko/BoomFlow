@@ -98,7 +98,11 @@ export default function App() {
       });
       disposeCaptureEvent = api.onCaptureBridgeEvent((evt) => {
         if (!evt?.event) return;
-        if (evt.event === "capture.design.changed") {
+        if (
+          evt.event === "capture.design.changed" ||
+          evt.event === "capture.bridge.connected" ||
+          evt.event === "capture.bridge.disconnected"
+        ) {
           scheduleBridgeStatusRefresh();
         }
       });
@@ -115,6 +119,7 @@ export default function App() {
           appendLog("[info] Running in browser preview mode without desktop bridge.");
           return;
         }
+        void useResourceUpdateStore.getState().loadResourceUpdateStatus();
         await loadWindowState();
       } catch (error) {
         setSettingsReady(true);

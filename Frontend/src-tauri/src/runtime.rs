@@ -144,6 +144,11 @@ impl RuntimeModule for ResourceUpdateModule {
         manager.initialize(app);
         Ok(())
     }
+
+    fn on_shutdown(&self, app: &AppHandle) {
+        app.state::<resource_update::ResourceUpdateManager>()
+            .shutdown();
+    }
 }
 
 pub struct FootprintHubModule;
