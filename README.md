@@ -366,8 +366,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.22）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.23）</strong></summary>
 
+- [v0.3.23 完整更新日志](docs/releases/v0.3.23.md)（OrCAD Capture 全工具层次化原理图 Occurrence 支持 + 原生事件流实时联动 + NC 同步自定义属性 / Allegro 安装钩子重构为安装级 `share/pcb/etc` 优先 + 运行进程路径反推 + 消除 OTA 误改写与触发器重复注册警告 / 桥接纯 ASCII·GBK 编码加固 + 库路径防崩 + Gerber 预检流式文件传输与批量缓存提速 / 设置页新增一键导出只读诊断包与正式版滚动文件日志 / OTA 后台定时查新 + Minisign 验签 + 下次启动静默自动更新）
 - [v0.3.22 完整更新日志](docs/releases/v0.3.22.md)（Gerber 一键导出全面自定义引擎 + 纯矢量 PDF 底层水平镜像 `pdf_mirror` + 双栏选层器/行内设置/自定义预设/SMT 随预设联动/强制宽屏缓动 + 预检卡直达 Design QA 与自动摆位号 / PCB 位号丝印自动摆放升级「一键直达」与 15 档装配外框智能缩字居中 + 字块槽位保护 / 立创封装导出与「放入 Capture」全链路阶段进度条 / iBOM 模块化重构与切页免重导状态缓存 / 顶部返回按钮支持返回历史上一页）
 - [v0.3.21 完整更新日志](docs/releases/v0.3.21.md)（修复 OrCAD Capture 编辑器件关闭 DBO 句柄双释放 Double-Free 闪退与悬垂指针 UAF / Capture 悬浮属性窗新增类 AD 固定窗口模式单击切换与自由拖拽定位持久化 / 新增 Allegro 多编码 UTF-8·CP_ACP·GB18030 文本与 JSON 解析引擎含 DBCS `0x5C` 尾字节还原 / OTA 新增杀毒软件拦截 `os error 225/226` 识别与处理引导弹窗 / 封装库·库路径·立创建库全链路新增 Cadence 路径安全校验与风险横幅预警）
 - [v0.3.20 完整更新日志](docs/releases/v0.3.20.md)（根治关闭后 `boomflow.exe` 后台进程残留与无法再次打开问题：提前释放单实例锁 + 全链路 1.6s 有界非阻塞退出 + `capture-hover-card` 隐藏窗口联动退出 + 2.5s 硬退出看门狗 / 新增系统托盘常驻与多语言右键菜单 / 点击关闭按钮弹出纯 shadcn/ui 确认窗支持隐藏到托盘或直接退出并勾选记住选择，可在设置页随时修改）
