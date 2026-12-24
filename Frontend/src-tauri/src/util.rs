@@ -127,6 +127,15 @@ pub fn bool_field(payload: &Value, key: &str, default: bool) -> bool {
 }
 
 pub fn parse_skill_json_result(result: &BridgeCommandResult) -> Result<Value, String> {
+    if result.status.eq_ignore_ascii_case("ERROR") {
+        let detail = result
+            .result
+            .as_ref()
+            .map(bridge::normalize_skill_result_text)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "SKILL evaluation failed".to_string());
+        return Err(format!("Allegro SKILL error: {}", detail));
+    }
     let Some(raw) = result.result.as_ref() else {
         return Err("Allegro returned an empty result.".to_string());
     };
@@ -136,20 +145,36 @@ pub fn parse_skill_json_result(result: &BridgeCommandResult) -> Result<Value, St
     if raw.is_object() {
         return Ok(raw.clone());
     }
-    let normalized = bridge::normalize_skill_result_text(raw);
-    if let Ok(parsed) = serde_json::from_str::<Value>(&normalized) {
-        if parsed.is_object() {
-            return Ok(parsed);
-        }
-    }
-    if let Some(raw_str) = raw.as_str() {
-        if let Ok(parsed) = serde_json::from_str::<Value>(raw_str.trim()) {
-            if parsed.is_object() {
-                return Ok(parsed);
+
+    let decoded_bytes = bridge::decode_skill_result_bytes(raw);
+    let mut last_err: Option<String> = None;
+
+    match parse_allegro_json_bytes::<Value>(&decoded_bytes) {
+        Ok(Value::Object(map)) => return Ok(Value::Object(map)),
+        Ok(Value::String(inner)) => {
+            if let Ok(Value::Object(map)) = parse_allegro_json_bytes::<Value>(inner.as_bytes()) {
+                return Ok(Value::Object(map));
             }
         }
+        Ok(_) => {}
+        Err(err) => {
+            last_err = Some(err.to_string());
+        }
     }
-    Err(format!("Unexpected Allegro response: {}", normalized))
+
+    if let Some(raw_str) = raw.as_str() {
+        let trimmed = raw_str.trim();
+        if let Ok(Value::Object(map)) = parse_allegro_json_bytes::<Value>(trimmed.as_bytes()) {
+            return Ok(Value::Object(map));
+        }
+    }
+
+    let normalized = decode_allegro_text_bytes(&decoded_bytes);
+    let preview: String = normalized.trim().chars().take(240).collect();
+    match last_err {
+        Some(err) => Err(format!("JSON parse error ({}): {}", err, preview)),
+        None => Err(format!("Unexpected Allegro response: {}", preview)),
+    }
 }
 
 /// Parses a SKILL JSON object response and validates its boolean `ok` field,
@@ -176,16 +201,23 @@ pub fn parse_skill_json_ok(
 
 /// Unwraps SKILL JSON array results that may be double-encoded as a JSON string.
 pub fn parse_skill_json_array(result: &BridgeCommandResult) -> Vec<Value> {
+    if result.status.eq_ignore_ascii_case("ERROR") {
+        return Vec::new();
+    }
     let Some(raw) = result.result.as_ref() else {
         return Vec::new();
     };
-    let text = bridge::normalize_skill_result_text(raw);
-    if text.is_empty() {
+    if let Some(arr) = raw.as_array() {
+        return arr.clone();
+    }
+    let bytes = bridge::decode_skill_result_bytes(raw);
+    if bytes.is_empty() {
         return Vec::new();
     }
-    let first = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+    let first = parse_allegro_json_bytes::<Value>(&bytes)
+        .unwrap_or_else(|_| Value::String(decode_allegro_text_bytes(&bytes)));
     let parsed = if let Value::String(inner) = first {
-        serde_json::from_str::<Value>(&inner).unwrap_or(Value::String(inner))
+        parse_allegro_json_bytes::<Value>(inner.as_bytes()).unwrap_or(Value::String(inner))
     } else {
         first
     };
@@ -784,5 +816,66 @@ mod tests {
             utf16le.extend_from_slice(&u.to_le_bytes());
         }
         assert_eq!(decode_allegro_text_bytes(&utf16le), "你好BOM");
+    }
+
+    fn bridge_ok(result_str: &str) -> BridgeCommandResult {
+        BridgeCommandResult {
+            ok: true,
+            via: "tcp-bridge".to_string(),
+            status: "OK".to_string(),
+            result: Some(Value::String(result_str.to_string())),
+        }
+    }
+
+    #[test]
+    fn parses_skill_json_with_octal_gbk_chinese_paths_and_quotes() {
+        // Real SKILL %L / ASCII-encoded output for Chinese Windows GBK paths:
+        // "项目" = CF EE C4 BF -> \317\356\304\277
+        // "测试板" = B2 E2 CA D4 B0 E5 -> \262\342\312\324\260\345
+        // Also includes escaped double quotes \" inside JSON string and trailing \\ before closing quote
+        let wire = concat!(
+            "\"{\\\"ok\\\":true,",
+            "\\\"designPath\\\":\\\"D:/\\317\\356\\304\\277/\\262\\342\\312\\324\\260\\34501/demo.brd\\\",",
+            "\\\"material\\\":\\\"FR-4 \\\\\\\"High Tg\\\\\\\"\\\",",
+            "\\\"trail\\\":\\\"C:\\\\\\\\dir\\\\\\\\\\\"}\""
+        );
+        let v = parse_skill_json_result(&bridge_ok(wire)).expect("parse SKILL octal GBK JSON");
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["designPath"], "D:/项目/测试板01/demo.brd");
+        assert_eq!(v["material"], "FR-4 \"High Tg\"");
+        assert_eq!(v["trail"], "C:\\dir\\");
+    }
+
+    #[test]
+    fn parses_skill_json_from_legacy_bridge_with_mixed_octal_and_gbk_0x5c_and_fffd() {
+        // 1) Legacy SKILL %L emitted \317\356 + accidental UTF-8 Ŀ (0xC4 0xBF) for GBK "项目",
+        //    and \262\342\312 + accidental UTF-8 ԰ (0xD4 0xB0) + \345 for GBK "测试板"
+        let mixed_utf8 = "\"{\\\"ok\\\":true,\\\"dir\\\":\\\"D:/\\317\\356Ŀ/\\262\\342\\312԰\\345\\\"}\"";
+        let v1 = parse_skill_json_result(&bridge_ok(mixed_utf8))
+            .expect("mixed octal + accidental 2-byte UTF-8 GBK pairs");
+        assert_eq!(v1["dir"], "D:/项目/测试板");
+
+        // 2) GBK 0x5C trail byte ("廫" = 0x8F 0x5C) doubled by SKILL JsonEscape then %L-encoded
+        let gbk_5c = "\"{\\\"ok\\\":true,\\\"name\\\":\\\"\\217\\\\\\\\\\\"}\"";
+        let v2 = parse_skill_json_result(&bridge_ok(gbk_5c))
+            .expect("octal GBK lead + doubled 0x5C trail byte");
+        assert_eq!(v2["name"], "廫");
+
+        // 3) Unrestarted legacy Go bridge replaced raw GBK bytes with U+FFFD alongside octal escapes
+        let legacy_fffd = "\"{\\\"ok\\\":true,\\\"p\\\":\\\"D:/\\262\\342\\312\u{FFFD}\u{FFFD}\\345/a.brd\\\"}\"";
+        let v3 = parse_skill_json_result(&bridge_ok(legacy_fffd))
+            .expect("legacy bridge U+FFFD + octal should still parse JSON");
+        assert_eq!(v3["ok"], true);
+
+        // 4) Bridge ERROR status surfaces explicit SKILL error detail instead of raw JSON failure
+        let err_res = BridgeCommandResult {
+            ok: true,
+            via: "tcp-bridge".to_string(),
+            status: "ERROR".to_string(),
+            result: Some(Value::String("EVAL_FAILED:(\"upperCase\" 0 t nil)".to_string())),
+        };
+        let err = parse_skill_json_result(&err_res).expect_err("ERROR status must fail");
+        assert!(err.contains("Allegro SKILL error"), "got: {err}");
+        assert!(err.contains("EVAL_FAILED"), "got: {err}");
     }
 }

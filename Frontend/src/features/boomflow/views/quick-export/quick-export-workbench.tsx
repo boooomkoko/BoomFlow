@@ -24,7 +24,9 @@ import type {
   ResolvedError
 } from "@/features/boomflow/types";
 import {
+  formatResolvedError,
   getLogicalWindowWidth,
+  resolveError,
   setWindowExpandedByTool,
   toFiniteNumber
 } from "@/features/boomflow/utils";
@@ -280,8 +282,14 @@ export function QuickExportWorkbench() {
         if (!mountedRef.current) return;
         setContext(null);
         if (!silent) {
+          const resolved = resolveError(err, "QUICK_EXPORT_CONTEXT_FAILED");
+          const desc =
+            resolved.detail.toLowerCase().includes("no design is open") ||
+            resolved.message.toLowerCase().includes("no design is open")
+              ? t("errorNoDesign")
+              : formatResolvedError(resolved);
           toast.error(t("noDesignLoaded"), {
-            description: err instanceof Error ? err.message : String(err)
+            description: desc
           });
         }
       } finally {

@@ -22,8 +22,24 @@
 ; JSON & Type Coercion Helpers
 ; =============================================================================
 
+procedure( boomflow_QTE_SafeStr(val)
+	cond(
+		(stringp(val) val)
+		(symbolp(val) if(val == nil then "" else symbolToString(val)))
+		(numberp(val) sprintf(nil "%L" val))
+		(t "")
+	)
+)
+
+procedure( boomflow_QTE_SafeUpperStr(val)
+let((s)
+	s = boomflow_QTE_SafeStr(val)
+	if(stringp(s) && s != "" then upperCase(s) else "")
+)
+)
+
 procedure( boomflow_QTE_JsonEscape(str)
-let((s out i len ch)
+let((s out i len ch codeRes c)
 	if(!stringp(str) then
 		""
 	else
@@ -38,7 +54,15 @@ let((s out i len ch)
 				(ch == "\n" out = strcat(out "\\n"))
 				(ch == "\r" out = strcat(out "\\r"))
 				(ch == "\t" out = strcat(out "\\t"))
-				(t out = strcat(out ch))
+				(t
+					codeRes = errset(charToInt(getchar(s i)) nil)
+					c = if(codeRes && numberp(car(codeRes)) then car(codeRes) else nil)
+					if(numberp(c) && c >= 0 && c < 32 then
+						out = strcat(out sprintf(nil "\\u%04x" c))
+					else
+						out = strcat(out ch)
+					)
+				)
 			)
 		)
 		out
@@ -61,13 +85,16 @@ procedure( boomflow_QTE_JsonInt(val)
 procedure( boomflow_QTE_JsonNum(val)
 let((fv s)
 	fv = if(numberp(val) then float(val) else 0.0)
+	when(fv != fv || abs(fv) > 1.0e15
+		fv = 0.0
+	)
 	when(abs(fv) < 1e-9 fv = 0.0)
 	s = sprintf(nil "%.4f" fv)
 	rexCompile("0+$")
 	s = rexReplace(s "" 1)
 	rexCompile("\\.$")
 	s = rexReplace(s "" 1)
-	if(s == "" || s == "-0" then "0" else s)
+	if(s == "" || s == "-0" || rexMatchp("[A-Za-z#]" s) then "0" else s)
 )
 )
 
@@ -164,7 +191,7 @@ procedure( boomflow_QTE_ToInt(val fallback)
 procedure( boomflow_QTE_ToMmScale()
 let((u name)
 	u = car(errset(axlDBGetDesignUnits() nil))
-	name = lowerCase(or(car(u) "mils"))
+	name = lowerCase(if(listp(u) && stringp(car(u)) then car(u) else "mils"))
 	cond(
 		(name == "millimeters" 1.0)
 		(name == "mils" 0.0254)
@@ -258,6 +285,9 @@ prog((raw ret name dir)
 		return(nil)
 	)
 	raw = car(parseString(raw "\r\n"))
+	unless(stringp(raw) && raw != ""
+		return(nil)
+	)
 	name = axlOSSlash(raw)
 	unless(rexMatchp("/" name)
 		dir = boomflow_QTE_WorkDir()
@@ -469,8 +499,13 @@ let((candidate localEnv homeDir ep d norm)
 	; 3. Finally scan envpath preferring user pcbenv entries (never system share/pcb/text/env)
 	when(candidate == ""
 		ep = car(errset(axlGetVariable("envpath") nil))
-		when(stringp(ep) && ep != ""
-			foreach(d parseString(ep " \t")
+		let((epDirs)
+			epDirs = cond(
+				(stringp(ep) && ep != "" parseString(ep " \t"))
+				(listp(ep) ep)
+				(t nil)
+			)
+			foreach(d epDirs
 				when(candidate == "" && stringp(d) && d != ""
 					norm = boomflow_QTE_StripTrailingSlash(d)
 					when(rexMatchp("pcbenv" lowerCase(norm)) && isFile(strcat(norm "/env"))
@@ -662,10 +697,21 @@ prog((dsn sym pin ps ht)
 			when(pin && car(errset(pin->isThrough nil))
 				ps = car(errset(pin->definition nil))
 				when(ps
-					ht = upperCase(sprintf(nil "%s" or(car(errset(ps->holeType nil)) "")))
+					ht = boomflow_QTE_SafeUpperStr(car(errset(ps->holeType nil)))
 					when(rexMatchp("SLOT" ht) || rexMatchp("OVAL" ht) || rexMatchp("RECT" ht)
 						return(t)
 					)
+				)
+			)
+		)
+	)
+	foreach(pin or(car(errset(dsn->pins nil)) nil)
+		when(pin && car(errset(pin->isThrough nil))
+			ps = car(errset(pin->definition nil))
+			when(ps
+				ht = boomflow_QTE_SafeUpperStr(car(errset(ps->holeType nil)))
+				when(rexMatchp("SLOT" ht) || rexMatchp("OVAL" ht) || rexMatchp("RECT" ht)
+					return(t)
 				)
 			)
 		)
@@ -860,13 +906,17 @@ let((tbl port raw line parts fname layersStr layers)
 )
 )
 
-procedure( boomflow_QTE_ResolveFilmLayers(overrideTbl filmName defaultLayers)
+unless(boundp('boomflow_QTE_CloakState)
+	defvar(boomflow_QTE_CloakState nil)
+)
+
+procedure( boomflow_QTE_ResolveFilmLayers(overrideTbl filmName defaultLayers @optional (layerMap nil))
 let((ovr)
 	ovr = when(overrideTbl overrideTbl[upperCase(filmName)])
 	if(ovr && length(ovr) > 0 then
-		boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(ovr filmName))
+		boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(ovr filmName layerMap))
 	else
-		boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(defaultLayers filmName))
+		boomflow_QTE_FilterExistingLayers(boomflow_QTE_AttachFilmExtras(defaultLayers filmName layerMap))
 	)
 )
 )
@@ -898,39 +948,126 @@ let((path port line devType fmt tokens)
 )
 
 ; =============================================================================
-; Context & Pre-flight DFM Inspection (Read-Only, Non-Destructive)
+; Batched Layer Selection & Non-Destructive Context Inspection
 ; =============================================================================
 
-procedure( boomflow_QTE_CountSubclassObjs(layerStr)
-let((shapes cnt vis savedEn savedOn objs)
-	cnt = 0
-	when(boomflow_QTE_LayerExists(layerStr)
-		shapes = boomflow_QTE_GetShapesSafe(layerStr)
-		cnt = length(or(shapes nil))
-		when(cnt == 0
-			vis = car(errset(axlVisibleGet() nil))
-			savedEn = car(errset(axlGetFindFilter(nil) nil))
-			savedOn = car(errset(axlGetFindFilter(t) nil))
-			errset(progn(
-				axlVisibleDesign(nil)
-				axlVisibleLayer(layerStr t)
-				axlClearSelSet()
-				axlSetFindFilter(?enabled '("NOALL" "LINES" "SHAPES" "TEXT" "FIGURES") ?onButtons '("ALLTYPES"))
-				objs = axlGetSelSet(axlAddSelectAll())
-				axlClearSelSet()
-				cnt = length(or(objs nil))
-			) nil)
-			when(vis
-				errset(axlVisibleSet(vis) nil)
-				errset(axlVisibleUpdate(nil) nil)
+procedure( boomflow_QTE_FilterNonSymObjs(objs)
+let((filtered)
+	filtered = '()
+	foreach(o or(objs nil)
+		when(o && car(errset(o->objType nil)) != "symbol" && !car(errset(o->parent nil))
+			filtered = cons(o filtered)
+		)
+	)
+	filtered
+)
+)
+
+/* Batch-select objects across multiple existing layers in a SINGLE visibility switch +
+   axlAddSelectAll() pass without triggering axlVisibleUpdate canvas redraws (critical for
+   SPB 16.6 performance where each axlVisibleUpdate(nil) causes a full-board redraw).
+   Returns a hash table mapping upperCase("CLASS/SUBCLASS") -> list of dbids. */
+procedure( boomflow_QTE_SelectLayersMap(layerList)
+let((tbl existing vis savedEn savedOn objs ly uly)
+	tbl = makeTable("qteLayerObjMap" nil)
+	existing = boomflow_QTE_FilterExistingLayers(layerList)
+	when(existing
+		vis = car(errset(axlVisibleGet() nil))
+		savedEn = car(errset(axlGetFindFilter(nil) nil))
+		savedOn = car(errset(axlGetFindFilter(t) nil))
+		errset(progn(
+			axlClearSelSet()
+			axlVisibleDesign(nil)
+			foreach(ly existing
+				axlVisibleLayer(ly t)
 			)
-			when(listp(savedEn)
-				errset(
-					axlSetFindFilter(
-						?enabled cons("NOALL" savedEn)
-						?onButtons cons("NOALL" if(listp(savedOn) then savedOn else nil))
+			axlSetFindFilter(?enabled '("NOALL" "SHAPES" "LINES" "TEXT" "FIGURES") ?onButtons '("ALLTYPES"))
+			objs = axlGetSelSet(axlAddSelectAll())
+			axlClearSelSet()
+			foreach(o or(objs nil)
+				when(o
+					ly = car(errset(o->layer nil))
+					when(stringp(ly) && ly != ""
+						uly = upperCase(ly)
+						tbl[uly] = cons(o tbl[uly])
 					)
-					nil
+				)
+			)
+		) nil)
+		when(vis
+			errset(axlVisibleSet(vis) nil)
+		)
+		when(listp(savedEn)
+			errset(
+				axlSetFindFilter(
+					?enabled cons("NOALL" savedEn)
+					?onButtons cons("NOALL" if(listp(savedOn) then savedOn else nil))
+				)
+				nil
+			)
+		)
+	)
+	tbl
+)
+)
+
+procedure( boomflow_QTE_MapHasAny(layerMap layerStr)
+	and(layerMap stringp(layerStr) layerStr != "" layerMap[upperCase(layerStr)] != nil)
+)
+
+procedure( boomflow_QTE_MapNonSymObjs(layerMap layerStr)
+	if(layerMap && stringp(layerStr) && layerStr != "" then
+		boomflow_QTE_FilterNonSymObjs(layerMap[upperCase(layerStr)])
+	else
+		'()
+	)
+)
+
+procedure( boomflow_QTE_MapHasNonSym(layerMap layerStr)
+prog((objs o)
+	unless(layerMap && stringp(layerStr) && layerStr != ""
+		return(nil)
+	)
+	objs = layerMap[upperCase(layerStr)]
+	foreach(o or(objs nil)
+		when(o && car(errset(o->objType nil)) != "symbol" && !car(errset(o->parent nil))
+			return(t)
+		)
+	)
+	return(nil)
+)
+)
+
+procedure( boomflow_QTE_CloakDeleteRunner()
+let((cnt o)
+	cnt = 0
+	when(boomflow_QTE_CloakState
+		foreach(o or(boomflow_QTE_CloakState->objs nil)
+			when(o && errset(axlDeleteObject(o 'ripup) nil)
+				cnt++
+			)
+		)
+		boomflow_QTE_CloakState->deletedCnt = cnt
+	)
+	cnt
+)
+)
+
+procedure( boomflow_QTE_DeleteObjsBatched(objs)
+let((cnt)
+	cnt = 0
+	when(objs
+		if(getd('axlDBCloak) then
+			boomflow_QTE_CloakState = ncons(nil)
+			boomflow_QTE_CloakState->objs = objs
+			boomflow_QTE_CloakState->deletedCnt = 0
+			errset(axlDBCloak('boomflow_QTE_CloakDeleteRunner() '(shape)) nil)
+			cnt = or(boomflow_QTE_CloakState->deletedCnt 0)
+			boomflow_QTE_CloakState = nil
+		else
+			foreach(o objs
+				when(o && errset(axlDeleteObject(o 'ripup) nil)
+					cnt++
 				)
 			)
 		)
@@ -939,9 +1076,85 @@ let((shapes cnt vis savedEn savedOn objs)
 )
 )
 
+/* Pure-DB check for whether PACKAGE GEOMETRY/ASSEMBLY_* and REF DES/ASSEMBLY_* contain
+   any objects on the board, scanning dsn->symbols (sym->children) + dsn->text directly in RAM
+   with immediate early-exit (0 visibility toggles, 0 axlAddSelectAll calls).
+   Returns list(hasAsmTop hasRefAsmTop hasAsmBot hasRefAsmBot). */
+procedure( boomflow_QTE_DetectAssemblyPresence(dsn)
+let((hasAsmTop hasRefAsmTop hasAsmBot hasRefAsmBot syms sym ch ly)
+	hasAsmTop = nil
+	hasRefAsmTop = nil
+	hasAsmBot = nil
+	hasRefAsmBot = nil
+	when(dsn
+		syms = or(car(errset(dsn->symbols nil)) nil)
+		while(syms && !(hasAsmTop && hasRefAsmTop && hasAsmBot && hasRefAsmBot)
+			sym = car(syms)
+			syms = cdr(syms)
+			foreach(ch or(car(errset(sym->children nil)) nil)
+				when(ch
+					ly = car(errset(ch->layer nil))
+					when(stringp(ly)
+						ly = upperCase(ly)
+						cond(
+							(ly == "PACKAGE GEOMETRY/ASSEMBLY_TOP" hasAsmTop = t)
+							(ly == "REF DES/ASSEMBLY_TOP" hasRefAsmTop = t)
+							(ly == "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM" hasAsmBot = t)
+							(ly == "REF DES/ASSEMBLY_BOTTOM" hasRefAsmBot = t)
+						)
+					)
+				)
+			)
+		)
+		; Fallback for any unattached top-level REF DES/ASSEMBLY_* text
+		unless(hasRefAsmTop && hasRefAsmBot
+			foreach(ch or(car(errset(dsn->text nil)) nil)
+				when(ch
+					ly = car(errset(ch->layer nil))
+					when(stringp(ly)
+						ly = upperCase(ly)
+						cond(
+							(ly == "REF DES/ASSEMBLY_TOP" hasRefAsmTop = t)
+							(ly == "REF DES/ASSEMBLY_BOTTOM" hasRefAsmBot = t)
+						)
+					)
+				)
+			)
+		)
+		; Fallback for board-level shapes on PACKAGE GEOMETRY/ASSEMBLY_*
+		unless(hasAsmTop
+			when(boomflow_QTE_GetShapesSafe("PACKAGE GEOMETRY/ASSEMBLY_TOP")
+				hasAsmTop = t
+			)
+		)
+		unless(hasAsmBot
+			when(boomflow_QTE_GetShapesSafe("PACKAGE GEOMETRY/ASSEMBLY_BOTTOM")
+				hasAsmBot = t
+			)
+		)
+	)
+	list(hasAsmTop hasRefAsmTop hasAsmBot hasRefAsmBot)
+)
+)
+
+procedure( boomflow_QTE_CountSubclassObjs(layerStr)
+let((shapes cnt lmap)
+	cnt = 0
+	when(boomflow_QTE_LayerExists(layerStr)
+		shapes = boomflow_QTE_GetShapesSafe(layerStr)
+		cnt = length(or(shapes nil))
+		when(cnt == 0
+			lmap = boomflow_QTE_SelectLayersMap(list(layerStr))
+			cnt = length(or(lmap[upperCase(layerStr)] nil))
+		)
+	)
+	cnt
+)
+)
+
 /* Compute extents of shapes OR line/arc segments on a subclass safely (supports 16.6 line-based outlines). */
 procedure( boomflow_QTE_GetLayerExtents(layerStr)
-let((shapes ext vis savedEn savedOn objs)
+let((shapes ext lmap objs)
 	ext = nil
 	when(boomflow_QTE_LayerExists(layerStr)
 		shapes = boomflow_QTE_GetShapesSafe(layerStr)
@@ -949,32 +1162,10 @@ let((shapes ext vis savedEn savedOn objs)
 			ext = car(errset(axlDBGetExtents(shapes nil) nil))
 		)
 		unless(ext
-			vis = car(errset(axlVisibleGet() nil))
-			savedEn = car(errset(axlGetFindFilter(nil) nil))
-			savedOn = car(errset(axlGetFindFilter(t) nil))
-			errset(progn(
-				axlVisibleDesign(nil)
-				axlVisibleLayer(layerStr t)
-				axlClearSelSet()
-				axlSetFindFilter(?enabled '("NOALL" "LINES" "SHAPES" "FIGURES") ?onButtons '("ALLTYPES"))
-				objs = axlGetSelSet(axlAddSelectAll())
-				axlClearSelSet()
-				when(objs
-					ext = car(errset(axlDBGetExtents(objs nil) nil))
-				)
-			) nil)
-			when(vis
-				errset(axlVisibleSet(vis) nil)
-				errset(axlVisibleUpdate(nil) nil)
-			)
-			when(listp(savedEn)
-				errset(
-					axlSetFindFilter(
-						?enabled cons("NOALL" savedEn)
-						?onButtons cons("NOALL" if(listp(savedOn) then savedOn else nil))
-					)
-					nil
-				)
+			lmap = boomflow_QTE_SelectLayersMap(list(layerStr))
+			objs = lmap[upperCase(layerStr)]
+			when(objs
+				ext = car(errset(axlDBGetExtents(objs nil) nil))
 			)
 		)
 	)
@@ -982,8 +1173,8 @@ let((shapes ext vis savedEn savedOn objs)
 )
 )
 
-procedure( boomflow_QTE_GetBoardExtents(dsn outlineClass)
-let((dOut ext oClass primary secondary)
+procedure( boomflow_QTE_GetBoardExtents(dsn outlineClass @optional (preLayerMap nil))
+let((dOut ext oClass primary secondary preObjs)
 	ext = nil
 	oClass = boomflow_QTE_ResolveOutlineClass(outlineClass)
 	primary = strcat("BOARD GEOMETRY/" oClass)
@@ -992,6 +1183,20 @@ let((dOut ext oClass primary secondary)
 		dOut = car(errset(dsn->designOutline nil))
 		when(dOut
 			ext = car(errset(dOut->bBox nil))
+		)
+	)
+	unless(ext
+		if(preLayerMap then
+			preObjs = preLayerMap[upperCase(primary)]
+			when(preObjs
+				ext = car(errset(axlDBGetExtents(preObjs nil) nil))
+			)
+			unless(ext
+				preObjs = preLayerMap[upperCase(secondary)]
+				when(preObjs
+					ext = car(errset(axlDBGetExtents(preObjs nil) nil))
+				)
+			)
 		)
 	)
 	unless(ext
@@ -1011,7 +1216,7 @@ let((dOut ext oClass primary secondary)
 )
 
 procedure( boomflow_QTE_SelectAllVias()
-let((savedVis savedEn savedOn vias)
+let((savedVis savedEn savedOn viaSubs vias)
 	vias = nil
 	savedVis = car(errset(axlVisibleGet() nil))
 	savedEn = car(errset(axlGetFindFilter(nil) nil))
@@ -1019,7 +1224,15 @@ let((savedVis savedEn savedOn vias)
 	errset(
 		progn(
 			axlClearSelSet()
-			axlVisibleDesign(t)
+			viaSubs = car(errset(axlSubclasses("VIA CLASS") nil))
+			if(viaSubs then
+				axlVisibleDesign(nil)
+				foreach(vs viaSubs
+					axlVisibleLayer(strcat("VIA CLASS/" vs) t)
+				)
+			else
+				axlVisibleDesign(t)
+			)
 			axlSetFindFilter(?enabled '("NOALL" "VIAS") ?onButtons '("NOALL" "VIAS"))
 			axlAddSelectAll()
 			vias = axlGetSelSet()
@@ -1029,7 +1242,6 @@ let((savedVis savedEn savedOn vias)
 	errset(axlClearSelSet() nil)
 	when(savedVis
 		errset(axlVisibleSet(savedVis) nil)
-		errset(axlVisibleUpdate(nil) nil)
 	)
 	when(listp(savedEn)
 		errset(
@@ -1046,7 +1258,10 @@ let((savedVis savedEn savedOn vias)
 
 procedure( boomflow_QTE_NormalizeEtchName(raw)
 let((s parts)
-	s = upperCase(axlOSSlash(sprintf(nil "%s" or(raw ""))))
+	s = boomflow_QTE_SafeUpperStr(raw)
+	when(s != ""
+		s = axlOSSlash(s)
+	)
 	parts = parseString(s "/")
 	if(parts then car(last(parts)) else s)
 )
@@ -1054,7 +1269,7 @@ let((s parts)
 
 procedure( boomflow_QTE_IsLaserPadName(padName)
 let((up)
-	up = upperCase(sprintf(nil "%s" or(padName "")))
+	up = boomflow_QTE_SafeUpperStr(padName)
 	or(
 		rexMatchp("VML" up)
 		rexMatchp("LASER" up)
@@ -1072,7 +1287,7 @@ let((up)
      stackedCombos = list of unique sorted stack signatures (each a list of list(sIdx eIdx isLaser)) */
 procedure( boomflow_QTE_AnalyzeDrills(dsn etchSubs scale)
 let((numCu etchIdxTbl etchNameArr idx firstEtch lastEtch
-     seenObjs holeTbl spanTbl posTbl
+     seenObjs holeTbl spanTbl posTbl psCache
      platedCnt nonPlatedCnt slotCnt bbViaCnt
      allSyms allNets allVias
      holeInfo hDia hPlated hType hKey curEntry
@@ -1099,6 +1314,7 @@ let((numCu etchIdxTbl etchNameArr idx firstEtch lastEtch
 	holeTbl = makeTable("qteHoleGrp" nil)
 	spanTbl = makeTable("qteDrillSpans" nil)
 	posTbl = makeTable("qteViaStacks" nil)
+	psCache = makeTable("qtePsHoleCache" nil)
 	platedCnt = 0
 	nonPlatedCnt = 0
 	slotCnt = 0
@@ -1110,7 +1326,7 @@ let((numCu etchIdxTbl etchNameArr idx firstEtch lastEtch
 		foreach(pin or(car(errset(sym->pins nil)) nil)
 			when(pin && !seenObjs[pin] && car(errset(pin->isThrough nil))
 				seenObjs[pin] = t
-				holeInfo = boomflow_QTE_InspectHoleObj(pin nil firstEtch lastEtch scale)
+				holeInfo = boomflow_QTE_InspectHoleObj(pin nil firstEtch lastEtch scale psCache)
 				when(holeInfo
 					hDia = car(holeInfo)
 					hPlated = cadr(holeInfo)
@@ -1162,7 +1378,7 @@ let((numCu etchIdxTbl etchNameArr idx firstEtch lastEtch
 	)
 
 	foreach(ch allVias
-		holeInfo = boomflow_QTE_InspectHoleObj(ch t firstEtch lastEtch scale)
+		holeInfo = boomflow_QTE_InspectHoleObj(ch t firstEtch lastEtch scale psCache)
 		when(holeInfo
 			hDia = car(holeInfo)
 			hPlated = cadr(holeInfo)
@@ -1223,7 +1439,7 @@ let((numCu etchIdxTbl etchNameArr idx firstEtch lastEtch
 				; Track stacked blind/buried microvia coordinates (0.02mm quantization bin)
 				when(!(sIdx == 1 && eIdx == numCu)
 					xy = car(errset(ch->xy nil))
-					when(listp(xy) && length(xy) >= 2
+					when(listp(xy) && length(xy) >= 2 && numberp(car(xy)) && numberp(cadr(xy))
 						posKey = sprintf(nil "%d,%d" round(float(car(xy)) * scale * 50.0) round(float(cadr(xy)) * scale * 50.0))
 						existingPairs = posTbl[posKey]
 						foundPair = nil
@@ -1301,9 +1517,10 @@ let((numCu etchIdxTbl etchNameArr idx firstEtch lastEtch
 )
 )
 
-procedure( boomflow_QTE_GetContext()
+procedure( boomflow_QTE_WriteContextToPort(port)
 prog((dsn verStr designPath designDir designName workDir unitsPair designUnits accuracy scale
       outlineShapes designOutlineShapes cutoutShapes outlineCnt designOutlineCnt cutoutCnt recommended
+      ctxQueryLayers ctxLayerMap
       extents boardW boardH isDirty dirtyRes
       etchSubs xs stackupParts copperParts idx copperTypeMap totalThickMm
       row rName rKind rMat rThickMm rNeg rDk rDf
@@ -1317,20 +1534,22 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 
 	dsn = car(errset(axlDBGetDesign() nil))
 	unless(dsn
-		return(boomflow_QTE_JsonErr("No design is open."))
+		fprintf(port "%s" boomflow_QTE_JsonErr("No design is open."))
+		return(nil)
 	)
 
 	verStr = sprintf(nil "%.1f" boomflow_QTE_ToFloat(car(errset(axlVersion('version) nil)) 17.4))
 	designPath = boomflow_QTE_DesignPath()
 	unless(designPath
-		return(boomflow_QTE_JsonErr("Unable to resolve current design path."))
+		fprintf(port "%s" boomflow_QTE_JsonErr("Unable to resolve current design path."))
+		return(nil)
 	)
 	designDir = boomflow_QTE_DirOf(designPath)
 	designName = boomflow_QTE_BaseName(designPath)
 	workDir = boomflow_QTE_StripTrailingSlash(boomflow_QTE_WorkDir())
 
 	unitsPair = car(errset(axlDBGetDesignUnits() nil))
-	designUnits = or(car(unitsPair) "mils")
+	designUnits = if(listp(unitsPair) && stringp(car(unitsPair)) then car(unitsPair) else "mils")
 	accuracy = boomflow_QTE_ToInt(car(errset(axlGetParam("paramDesign")->accuracy nil)) 2)
 	scale = boomflow_QTE_ToMmScale()
 
@@ -1353,16 +1572,38 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 		designOutlineCnt = 1
 	)
 	cutoutCnt = length(or(cutoutShapes nil))
+
+	; Batch ALL non-shape subclass presence checks (16.6 line outline + NCROUTE + BoomFlow Fab layers)
+	; into a SINGLE visibility switch + axlAddSelectAll() pass (zero canvas redraws!).
+	ctxQueryLayers = list(
+		"BOARD GEOMETRY/NCROUTE_PATH"
+		"BOARD GEOMETRY/NCROUTE_PLATED"
+		"MANUFACTURING/BF_STACKUP_TABLE"
+		"MANUFACTURING/BF_FAB_NOTES"
+		"MANUFACTURING/BF_FAB_DIMS"
+		"MANUFACTURING/BF_TITLE_BLOCK"
+		"MANUFACTURING/BF_XSEC_VIAS"
+		"MANUFACTURING/BF_XSEC_TEXT"
+		"MANUFACTURING/BF_DRILL_SUMMARY"
+		"DRAWING FORMAT/BF_SHEET_FRAME"
+	)
+	when(outlineCnt == 0 && designOutlineCnt == 0
+		ctxQueryLayers = cons("BOARD GEOMETRY/OUTLINE" cons("BOARD GEOMETRY/DESIGN_OUTLINE" ctxQueryLayers))
+	)
+	ctxLayerMap = boomflow_QTE_SelectLayersMap(ctxQueryLayers)
+
 	; Line-based outline fallback (common in Allegro 16.6)
 	when(outlineCnt == 0 && designOutlineCnt == 0
-		designOutlineCnt = boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/DESIGN_OUTLINE")
-		outlineCnt = boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/OUTLINE")
+		designOutlineCnt = length(or(ctxLayerMap["BOARD GEOMETRY/DESIGN_OUTLINE"] nil))
+		outlineCnt = length(or(ctxLayerMap["BOARD GEOMETRY/OUTLINE"] nil))
 	)
 	recommended = if(designOutlineCnt > 0 && boomflow_QTE_LayerExists("BOARD GEOMETRY/DESIGN_OUTLINE") then "DESIGN_OUTLINE" else "OUTLINE")
 
-	; Board extents in mm
-	extents = boomflow_QTE_GetBoardExtents(dsn recommended)
-	if(extents && listp(car(extents)) && listp(cadr(extents)) then
+	; Board extents in mm (reuses pre-selected 16.6 outline lines when available!)
+	extents = boomflow_QTE_GetBoardExtents(dsn recommended ctxLayerMap)
+	if(extents && listp(car(extents)) && listp(cadr(extents))
+		&& numberp(caar(extents)) && numberp(cadar(extents))
+		&& numberp(caadr(extents)) && numberp(cadadr(extents)) then
 		boardW = abs(float(caadr(extents)) - float(caar(extents))) * scale
 		boardH = abs(float(cadadr(extents)) - float(cadar(extents))) * scale
 	else
@@ -1377,9 +1618,9 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 	totalThickMm = 0.0
 	foreach(row or(xs nil)
 		when(listp(row)
-			rName = or(car(row) "")
-			rKind = upperCase(or(cadr(row) ""))
-			rMat = or(caddr(row) "")
+			rName = boomflow_QTE_SafeStr(car(row))
+			rKind = boomflow_QTE_SafeUpperStr(cadr(row))
+			rMat = boomflow_QTE_SafeStr(caddr(row))
 			rThickMm = boomflow_QTE_ParseThicknessMm(cadddr(row))
 			rDk = boomflow_QTE_ToFloat(nth(6 row) 0.0)
 			rDf = boomflow_QTE_ToFloat(nth(9 row) 0.0)
@@ -1388,8 +1629,10 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 			)
 			rNeg = nil
 			when(rKind == "CONDUCTOR" || rKind == "PLANE"
-				copperTypeMap[upperCase(rName)] = rKind
-				rNeg = boomflow_QTE_IsEtchNegative(rName)
+				when(rName != ""
+					copperTypeMap[upperCase(rName)] = rKind
+					rNeg = boomflow_QTE_IsEtchNegative(rName)
+				)
 			)
 			stackupParts = append1(stackupParts
 				strcat("{"
@@ -1428,24 +1671,28 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 
 	; Existing artwork films
 	artParam = car(errset(axlGetParam("artwork") nil))
-	filmNames = or(when(artParam artParam->groupMembers) nil)
+	filmNames = or(when(artParam car(errset(artParam->groupMembers nil))) nil)
 	filmParts = '()
 	foreach(fname filmNames
-		fParam = car(errset(axlGetParam(strcat("artwork:" fname)) nil))
-		fLayers = or(when(fParam fParam->groupMembers) nil)
-		fNeg = nil
-		when(fParam
-			when(upperCase(sprintf(nil "%s" or(fParam->filmType ""))) == "NEGATIVE" || fParam->plotMode == 0
-				fNeg = t
+		when(stringp(fname) && fname != ""
+			fParam = car(errset(axlGetParam(strcat("artwork:" fname)) nil))
+			fLayers = or(when(fParam car(errset(fParam->groupMembers nil))) nil)
+			fNeg = nil
+			when(fParam
+				when(car(errset(fParam->negative nil)) == t
+					|| boomflow_QTE_SafeUpperStr(car(errset(fParam->filmType nil))) == "NEGATIVE"
+					|| car(errset(fParam->plotMode nil)) == 0
+					fNeg = t
+				)
 			)
-		)
-		filmParts = append1(filmParts
-			strcat("{"
-				"\"name\":" boomflow_QTE_JsonStr(fname) ","
-				"\"isNegative\":" boomflow_QTE_JsonBool(fNeg) ","
-				"\"layerCount\":" boomflow_QTE_JsonInt(length(fLayers)) ","
-				"\"layers\":" boomflow_QTE_JsonStrList(fLayers)
-			"}")
+			filmParts = append1(filmParts
+				strcat("{"
+					"\"name\":" boomflow_QTE_JsonStr(fname) ","
+					"\"isNegative\":" boomflow_QTE_JsonBool(fNeg) ","
+					"\"layerCount\":" boomflow_QTE_JsonInt(length(fLayers)) ","
+					"\"layers\":" boomflow_QTE_JsonStrList(fLayers)
+				"}")
+			)
 		)
 	)
 
@@ -1463,8 +1710,8 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 	hasPlaceTop = boomflow_QTE_LayerExists("PACKAGE GEOMETRY/PLACE_BOUND_TOP")
 	hasPlaceBot = boomflow_QTE_LayerExists("PACKAGE GEOMETRY/PLACE_BOUND_BOTTOM")
 	hasNcRoute = or(
-		boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/NCROUTE_PATH") > 0
-		boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/NCROUTE_PLATED") > 0
+		boomflow_QTE_MapHasAny(ctxLayerMap "BOARD GEOMETRY/NCROUTE_PATH")
+		boomflow_QTE_MapHasAny(ctxLayerMap "BOARD GEOMETRY/NCROUTE_PLATED")
 	)
 	hasDrillLeg = nil
 	foreach(msc or(car(errset(axlSubclasses("MANUFACTURING") nil)) nil)
@@ -1477,14 +1724,14 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 	; Strictly check BoomFlow-owned Fab Drawing subclasses with actual objects
 	; (NEVER built-in MANUFACTURING/XSECTION_CHART, which exists by default on all .brd files!).
 	hasFabDraw = or(
-		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_STACKUP_TABLE") > 0
-		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_FAB_NOTES") > 0
-		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_FAB_DIMS") > 0
-		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_TITLE_BLOCK") > 0
-		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_XSEC_VIAS") > 0
-		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_XSEC_TEXT") > 0
-		boomflow_QTE_CountLayerNonSymObjs("MANUFACTURING/BF_DRILL_SUMMARY") > 0
-		boomflow_QTE_CountLayerNonSymObjs("DRAWING FORMAT/BF_SHEET_FRAME") > 0
+		boomflow_QTE_MapHasNonSym(ctxLayerMap "MANUFACTURING/BF_STACKUP_TABLE")
+		boomflow_QTE_MapHasNonSym(ctxLayerMap "MANUFACTURING/BF_FAB_NOTES")
+		boomflow_QTE_MapHasNonSym(ctxLayerMap "MANUFACTURING/BF_FAB_DIMS")
+		boomflow_QTE_MapHasNonSym(ctxLayerMap "MANUFACTURING/BF_TITLE_BLOCK")
+		boomflow_QTE_MapHasNonSym(ctxLayerMap "MANUFACTURING/BF_XSEC_VIAS")
+		boomflow_QTE_MapHasNonSym(ctxLayerMap "MANUFACTURING/BF_XSEC_TEXT")
+		boomflow_QTE_MapHasNonSym(ctxLayerMap "MANUFACTURING/BF_DRILL_SUMMARY")
+		boomflow_QTE_MapHasNonSym(ctxLayerMap "DRAWING FORMAT/BF_SHEET_FRAME")
 	)
 
 	; Drill & HDI span statistics (non-destructive unified scan)
@@ -1601,134 +1848,230 @@ prog((dsn verStr designPath designDir designName workDir unitsPair designUnits a
 	artDevType = car(artInfo)
 	artFmt = cadr(artInfo)
 
-	return(strcat(
-		"{"
-		"\"ok\":true,"
-		"\"allegroVersion\":" boomflow_QTE_JsonStr(verStr) ","
-		"\"designName\":" boomflow_QTE_JsonStr(designName) ","
-		"\"designPath\":" boomflow_QTE_JsonStr(designPath) ","
-		"\"designDir\":" boomflow_QTE_JsonStr(designDir) ","
-		"\"workDir\":" boomflow_QTE_JsonStr(workDir) ","
-		"\"pcbEnvPath\":" boomflow_QTE_JsonStr(boomflow_QTE_UserEnvPath()) ","
-		"\"defaultOutputDir\":" boomflow_QTE_JsonStr(strcat(boomflow_QTE_StripTrailingSlash(designDir) "/Output")) ","
-		"\"designUnits\":" boomflow_QTE_JsonStr(designUnits) ","
-		"\"accuracy\":" boomflow_QTE_JsonInt(accuracy) ","
-		"\"boardWidthMm\":" boomflow_QTE_JsonNum(boardW) ","
-		"\"boardHeightMm\":" boomflow_QTE_JsonNum(boardH) ","
-		"\"boardThicknessMm\":" boomflow_QTE_JsonNum(totalThickMm) ","
-		"\"isDirty\":" boomflow_QTE_JsonBool(isDirty) ","
-		"\"outlineDetection\":{"
-			"\"hasOutline\":" boomflow_QTE_JsonBool(outlineCnt > 0) ","
-			"\"outlineCount\":" boomflow_QTE_JsonInt(outlineCnt) ","
-			"\"hasDesignOutline\":" boomflow_QTE_JsonBool(designOutlineCnt > 0) ","
-			"\"designOutlineCount\":" boomflow_QTE_JsonInt(designOutlineCnt) ","
-			"\"hasCutout\":" boomflow_QTE_JsonBool(cutoutCnt > 0) ","
-			"\"cutoutCount\":" boomflow_QTE_JsonInt(cutoutCnt) ","
-			"\"recommended\":" boomflow_QTE_JsonStr(recommended)
-		"},"
-		"\"copperLayers\":[" buildString(copperParts ",") "],"
-		"\"stackup\":[" buildString(stackupParts ",") "],"
-		"\"existingFilms\":[" buildString(filmParts ",") "],"
-		"\"availableLayers\":" boomflow_QTE_JsonStrList(boomflow_QTE_ListAvailableLayers()) ","
-		"\"subclasses\":{"
-			"\"hasAssemblyTop\":" boomflow_QTE_JsonBool(hasAsmTop) ","
-			"\"hasAssemblyBottom\":" boomflow_QTE_JsonBool(hasAsmBot) ","
-			"\"hasRefDesAssemblyTop\":" boomflow_QTE_JsonBool(hasRefAsmTop) ","
-			"\"hasRefDesAssemblyBottom\":" boomflow_QTE_JsonBool(hasRefAsmBot) ","
-			"\"hasRefDesSilkTop\":" boomflow_QTE_JsonBool(hasRefSilkTop) ","
-			"\"hasRefDesSilkBottom\":" boomflow_QTE_JsonBool(hasRefSilkBot) ","
-			"\"hasViaSoldermaskTop\":" boomflow_QTE_JsonBool(hasViaSmTop) ","
-			"\"hasViaSoldermaskBottom\":" boomflow_QTE_JsonBool(hasViaSmBot) ","
-			"\"hasBoardPasteTop\":" boomflow_QTE_JsonBool(hasBoardPasteTop) ","
-			"\"hasBoardPasteBottom\":" boomflow_QTE_JsonBool(hasBoardPasteBot) ","
-			"\"hasPlaceBoundTop\":" boomflow_QTE_JsonBool(hasPlaceTop) ","
-			"\"hasPlaceBoundBottom\":" boomflow_QTE_JsonBool(hasPlaceBot) ","
-			"\"hasNcRoutePath\":" boomflow_QTE_JsonBool(hasNcRoute) ","
-			"\"hasDrillLegend\":" boomflow_QTE_JsonBool(hasDrillLeg) ","
-			"\"hasFabDrawing\":" boomflow_QTE_JsonBool(hasFabDraw)
-		"},"
-		"\"drillStats\":{"
-			"\"platedCount\":" boomflow_QTE_JsonInt(platedCnt) ","
-			"\"nonPlatedCount\":" boomflow_QTE_JsonInt(nonPlatedCnt) ","
-			"\"slotCount\":" boomflow_QTE_JsonInt(slotCnt) ","
-			"\"blindBuriedViaCount\":" boomflow_QTE_JsonInt(bbViaCnt) ","
-			"\"uniqueHoleSizes\":" boomflow_QTE_JsonInt(length(holeTbl)) ","
-			"\"stackedViaComboCount\":" boomflow_QTE_JsonInt(length(stackedCombos)) ","
-			"\"holeGroups\":[" buildString(holeParts ",") "],"
-			"\"drillSpans\":[" buildString(spanParts ",") "]"
-		"},"
-		"\"preflight\":{"
-			"\"drcCount\":" boomflow_QTE_JsonInt(drcCnt) ","
-			"\"outOfDateShapes\":" boomflow_QTE_JsonInt(outOfDateCnt) ","
-			"\"unroutedConnections\":" boomflow_QTE_JsonInt(unroutedCnt) ","
-			"\"unplacedComponents\":" boomflow_QTE_JsonInt(unplacedCnt) ","
-			"\"componentCount\":" boomflow_QTE_JsonInt(compCnt) ","
-			"\"smdComponentCount\":" boomflow_QTE_JsonInt(smdCnt) ","
-			"\"thComponentCount\":" boomflow_QTE_JsonInt(thCnt) ","
-			"\"hasOutline\":" boomflow_QTE_JsonBool((outlineCnt > 0) || (designOutlineCnt > 0)) ","
-			"\"isDirty\":" boomflow_QTE_JsonBool(isDirty) ","
-			"\"artworkDeviceType\":" boomflow_QTE_JsonStr(artDevType) ","
-			"\"artworkFormat\":" boomflow_QTE_JsonStr(artFmt)
-		"}"
-		"}"
-	))
+	fprintf(port "{\"ok\":true,")
+	fprintf(port "\"allegroVersion\":%s," boomflow_QTE_JsonStr(verStr))
+	fprintf(port "\"designName\":%s," boomflow_QTE_JsonStr(designName))
+	fprintf(port "\"designPath\":%s," boomflow_QTE_JsonStr(designPath))
+	fprintf(port "\"designDir\":%s," boomflow_QTE_JsonStr(designDir))
+	fprintf(port "\"workDir\":%s," boomflow_QTE_JsonStr(workDir))
+	fprintf(port "\"pcbEnvPath\":%s," boomflow_QTE_JsonStr(boomflow_QTE_UserEnvPath()))
+	fprintf(port "\"defaultOutputDir\":%s," boomflow_QTE_JsonStr(strcat(boomflow_QTE_StripTrailingSlash(designDir) "/Output")))
+	fprintf(port "\"designUnits\":%s," boomflow_QTE_JsonStr(designUnits))
+	fprintf(port "\"accuracy\":%s," boomflow_QTE_JsonInt(accuracy))
+	fprintf(port "\"boardWidthMm\":%s," boomflow_QTE_JsonNum(boardW))
+	fprintf(port "\"boardHeightMm\":%s," boomflow_QTE_JsonNum(boardH))
+	fprintf(port "\"boardThicknessMm\":%s," boomflow_QTE_JsonNum(totalThickMm))
+	fprintf(port "\"isDirty\":%s," boomflow_QTE_JsonBool(isDirty))
+	fprintf(port "\"outlineDetection\":{\"hasOutline\":%s,\"outlineCount\":%s,\"hasDesignOutline\":%s,\"designOutlineCount\":%s,\"hasCutout\":%s,\"cutoutCount\":%s,\"recommended\":%s},"
+		boomflow_QTE_JsonBool(outlineCnt > 0)
+		boomflow_QTE_JsonInt(outlineCnt)
+		boomflow_QTE_JsonBool(designOutlineCnt > 0)
+		boomflow_QTE_JsonInt(designOutlineCnt)
+		boomflow_QTE_JsonBool(cutoutCnt > 0)
+		boomflow_QTE_JsonInt(cutoutCnt)
+		boomflow_QTE_JsonStr(recommended)
+	)
+	fprintf(port "\"copperLayers\":[")
+	let((firstItem)
+		firstItem = t
+		foreach(part copperParts
+			unless(firstItem fprintf(port ","))
+			firstItem = nil
+			fprintf(port "%s" part)
+		)
+	)
+	fprintf(port "],\"stackup\":[")
+	let((firstItem)
+		firstItem = t
+		foreach(part stackupParts
+			unless(firstItem fprintf(port ","))
+			firstItem = nil
+			fprintf(port "%s" part)
+		)
+	)
+	fprintf(port "],\"existingFilms\":[")
+	let((firstItem)
+		firstItem = t
+		foreach(part filmParts
+			unless(firstItem fprintf(port ","))
+			firstItem = nil
+			fprintf(port "%s" part)
+		)
+	)
+	fprintf(port "],\"availableLayers\":[")
+	let((firstItem)
+		firstItem = t
+		foreach(ly boomflow_QTE_ListAvailableLayers()
+			when(stringp(ly)
+				unless(firstItem fprintf(port ","))
+				firstItem = nil
+				fprintf(port "%s" boomflow_QTE_JsonStr(ly))
+			)
+		)
+	)
+	fprintf(port "],\"subclasses\":{\"hasAssemblyTop\":%s,\"hasAssemblyBottom\":%s,\"hasRefDesAssemblyTop\":%s,\"hasRefDesAssemblyBottom\":%s,\"hasRefDesSilkTop\":%s,\"hasRefDesSilkBottom\":%s,\"hasViaSoldermaskTop\":%s,\"hasViaSoldermaskBottom\":%s,\"hasBoardPasteTop\":%s,\"hasBoardPasteBottom\":%s,\"hasPlaceBoundTop\":%s,\"hasPlaceBoundBottom\":%s,\"hasNcRoutePath\":%s,\"hasDrillLegend\":%s,\"hasFabDrawing\":%s},"
+		boomflow_QTE_JsonBool(hasAsmTop)
+		boomflow_QTE_JsonBool(hasAsmBot)
+		boomflow_QTE_JsonBool(hasRefAsmTop)
+		boomflow_QTE_JsonBool(hasRefAsmBot)
+		boomflow_QTE_JsonBool(hasRefSilkTop)
+		boomflow_QTE_JsonBool(hasRefSilkBot)
+		boomflow_QTE_JsonBool(hasViaSmTop)
+		boomflow_QTE_JsonBool(hasViaSmBot)
+		boomflow_QTE_JsonBool(hasBoardPasteTop)
+		boomflow_QTE_JsonBool(hasBoardPasteBot)
+		boomflow_QTE_JsonBool(hasPlaceTop)
+		boomflow_QTE_JsonBool(hasPlaceBot)
+		boomflow_QTE_JsonBool(hasNcRoute)
+		boomflow_QTE_JsonBool(hasDrillLeg)
+		boomflow_QTE_JsonBool(hasFabDraw)
+	)
+	fprintf(port "\"drillStats\":{\"platedCount\":%s,\"nonPlatedCount\":%s,\"slotCount\":%s,\"blindBuriedViaCount\":%s,\"uniqueHoleSizes\":%s,\"stackedViaComboCount\":%s,\"holeGroups\":["
+		boomflow_QTE_JsonInt(platedCnt)
+		boomflow_QTE_JsonInt(nonPlatedCnt)
+		boomflow_QTE_JsonInt(slotCnt)
+		boomflow_QTE_JsonInt(bbViaCnt)
+		boomflow_QTE_JsonInt(length(holeTbl))
+		boomflow_QTE_JsonInt(length(stackedCombos))
+	)
+	let((firstItem)
+		firstItem = t
+		foreach(part holeParts
+			unless(firstItem fprintf(port ","))
+			firstItem = nil
+			fprintf(port "%s" part)
+		)
+	)
+	fprintf(port "],\"drillSpans\":[")
+	let((firstItem)
+		firstItem = t
+		foreach(part spanParts
+			unless(firstItem fprintf(port ","))
+			firstItem = nil
+			fprintf(port "%s" part)
+		)
+	)
+	fprintf(port "]},\"preflight\":{\"drcCount\":%s,\"outOfDateShapes\":%s,\"unroutedConnections\":%s,\"unplacedComponents\":%s,\"componentCount\":%s,\"smdComponentCount\":%s,\"thComponentCount\":%s,\"hasOutline\":%s,\"isDirty\":%s,\"artworkDeviceType\":%s,\"artworkFormat\":%s}}"
+		boomflow_QTE_JsonInt(drcCnt)
+		boomflow_QTE_JsonInt(outOfDateCnt)
+		boomflow_QTE_JsonInt(unroutedCnt)
+		boomflow_QTE_JsonInt(unplacedCnt)
+		boomflow_QTE_JsonInt(compCnt)
+		boomflow_QTE_JsonInt(smdCnt)
+		boomflow_QTE_JsonInt(thCnt)
+		boomflow_QTE_JsonBool((outlineCnt > 0) || (designOutlineCnt > 0))
+		boomflow_QTE_JsonBool(isDirty)
+		boomflow_QTE_JsonStr(artDevType)
+		boomflow_QTE_JsonStr(artFmt)
+	)
+	return(t)
 )
 )
 
-procedure( boomflow_QTE_InspectHoleObj(obj isVia firstEtch lastEtch scale)
-let((ps ht dia w h plated hType se sL eL isBB)
+/* Stream board & DFM context JSON directly to an ASCII temp file (avoids large inline IPC payloads
+   and SKILL %L encoding loss on SPB 16.6-25.1). Returns tiny {"ok":true} or {"ok":false,"error":...}. */
+procedure( boomflow_QTE_GetContextToFile(outFilePath)
+prog((norm port writeRes)
+	unless(stringp(outFilePath) && outFilePath != ""
+		return(boomflow_QTE_JsonErr("Missing output file path."))
+	)
+	norm = axlOSSlash(outFilePath)
+	port = car(errset(outfile(norm) nil))
+	unless(port
+		return(boomflow_QTE_JsonErr(strcat("Cannot open output file: " norm)))
+	)
+	writeRes = errset(boomflow_QTE_WriteContextToPort(port) t)
+	errset(close(port) nil)
+	unless(writeRes
+		return(boomflow_QTE_JsonErr(sprintf(nil "Context inspection failed: %L" errset.errset)))
+	)
+	return("{\"ok\":true}")
+)
+)
+
+/* Legacy inline-return entry point (shares the exact same streaming writer via outstring). */
+procedure( boomflow_QTE_GetContext()
+let((buf out)
+	buf = car(errset(outstring() nil))
+	if(buf then
+		boomflow_QTE_WriteContextToPort(buf)
+		out = or(car(errset(getOutstring(buf) nil)) boomflow_QTE_JsonErr("Empty context buffer."))
+		errset(close(buf) nil)
+		out
+	else
+		boomflow_QTE_JsonErr("Failed to allocate outstring buffer.")
+	)
+)
+)
+
+procedure( boomflow_QTE_InspectHoleObj(obj isVia firstEtch lastEtch scale @optional (psCache nil))
+let((ps cached ht dia w h plated hType se sL eL isBB)
 	ps = car(errset(obj->definition nil))
 	if(!ps then
 		nil
 	else
-		ht = upperCase(sprintf(nil "%s" or(car(errset(ps->holeType nil)) "")))
-		if(ht == "" || ht == "NONE" then
-			nil
-		else
-			dia = boomflow_QTE_ToFloat(car(errset(ps->drillDiameter nil)) 0.0) * scale
-			w = boomflow_QTE_ToFloat(car(errset(ps->drillSizeWidth nil)) 0.0) * scale
-			h = boomflow_QTE_ToFloat(car(errset(ps->drillSizeHeight nil)) 0.0) * scale
-			cond(
-				(rexMatchp("OVAL" ht)
-					hType = "OVAL_SLOT"
-					dia = max(w h)
-				)
-				(rexMatchp("RECT" ht)
-					hType = "RECT_SLOT"
-					dia = max(w h)
-				)
-				(rexMatchp("SLOT" ht)
-					hType = "OVAL_SLOT"
-					dia = max(w h)
-				)
-				(t
-					hType = "CIRCLE"
-					when(dia <= 0.0 dia = max(w h))
-				)
-			)
-			if(dia <= 0.001 then
-				nil
+		cached = when(psCache psCache[ps])
+		unless(cached
+			ht = boomflow_QTE_SafeUpperStr(car(errset(ps->holeType nil)))
+			if(ht == "" || ht == "NONE" then
+				cached = 'NONE
 			else
-				plated = t
-				let((plStr)
-					plStr = upperCase(sprintf(nil "%s" or(car(errset(ps->plating nil)) "")))
-					when(plStr == "NON_PLATED" || plStr == "NONPLATED" || plStr == "UNPLATED"
-						plated = nil
+				dia = boomflow_QTE_ToFloat(car(errset(ps->drillDiameter nil)) 0.0) * scale
+				w = boomflow_QTE_ToFloat(car(errset(ps->drillSizeWidth nil)) 0.0) * scale
+				h = boomflow_QTE_ToFloat(car(errset(ps->drillSizeHeight nil)) 0.0) * scale
+				cond(
+					(rexMatchp("OVAL" ht)
+						hType = "OVAL_SLOT"
+						dia = max(w h)
+					)
+					(rexMatchp("RECT" ht)
+						hType = "RECT_SLOT"
+						dia = max(w h)
+					)
+					(rexMatchp("SLOT" ht)
+						hType = "OVAL_SLOT"
+						dia = max(w h)
+					)
+					(t
+						hType = "CIRCLE"
+						when(dia <= 0.0 dia = max(w h))
 					)
 				)
-				isBB = nil
-				when(isVia && firstEtch && lastEtch
-					se = car(errset(obj->startEnd nil))
-					when(listp(se) && length(se) >= 2
-						sL = upperCase(car(last(parseString(axlOSSlash(sprintf(nil "%s" car(se))) "/"))))
-						eL = upperCase(car(last(parseString(axlOSSlash(sprintf(nil "%s" cadr(se))) "/"))))
-						when((sL != firstEtch && sL != lastEtch) || (eL != firstEtch && eL != lastEtch)
-							isBB = t
+				if(dia <= 0.001 then
+					cached = 'NONE
+				else
+					plated = t
+					let((plStr)
+						plStr = boomflow_QTE_SafeUpperStr(car(errset(ps->plating nil)))
+						when(plStr == "NON_PLATED" || plStr == "NONPLATED" || plStr == "UNPLATED"
+							plated = nil
 						)
 					)
+					cached = list(dia plated hType)
 				)
-				list(dia plated hType isBB)
 			)
+			when(psCache
+				psCache[ps] = cached
+			)
+		)
+		if(cached == 'NONE || !listp(cached) then
+			nil
+		else
+			dia = car(cached)
+			plated = cadr(cached)
+			hType = caddr(cached)
+			isBB = nil
+			when(isVia && firstEtch && lastEtch
+				se = car(errset(obj->startEnd nil))
+				when(listp(se) && length(se) >= 2
+					sL = boomflow_QTE_NormalizeEtchName(car(se))
+					eL = boomflow_QTE_NormalizeEtchName(cadr(se))
+					when(sL != "" && eL != "" && ((sL != firstEtch && sL != lastEtch) || (eL != firstEtch && eL != lastEtch))
+						isBB = t
+					)
+				)
+			)
+			list(dia plated hType isBB)
 		)
 	)
 )
@@ -1741,7 +2084,7 @@ let((isDyn needs fillSt)
 		nil
 	else
 		needs = car(errset(sh->needsUpdate nil))
-		fillSt = upperCase(sprintf(nil "%s" or(car(errset(sh->fillStatus nil)) "")))
+		fillSt = boomflow_QTE_SafeUpperStr(car(errset(sh->fillStatus nil)))
 		if(needs || fillSt == "OUT_OF_DATE" || fillSt == "OUT-OF-DATE" || car(errset(sh->outOfDate nil)) then
 			t
 		else
@@ -1786,7 +2129,7 @@ prog((res)
 
 /* Step: Rebuild drill symbols & place drill legend table with sentinel completion. */
 procedure( boomflow_QTE_Step_AddDrill(intPlaces decPlaces separatePthNpth scrPath sentinelPath)
-prog((dsn visList ncId ext dertar dx dy verStr port scrNorm sentNorm iPl dPl sepPth)
+prog((dsn ncQueryLayers ncMap ncId ly o ext dertar dx dy verStr port scrNorm sentNorm iPl dPl sepPth)
 	dsn = car(errset(axlDBGetDesign() nil))
 	unless(dsn
 		return(boomflow_QTE_JsonErr("No design is open."))
@@ -1800,33 +2143,32 @@ prog((dsn visList ncId ext dertar dx dy verStr port scrNorm sentNorm iPl dPl sep
 	; Remove any previous sentinel
 	when(isFile(sentNorm) errset(deleteFile(sentNorm) nil))
 
-	; Remove existing NCLEGEND objects cleanly
-	visList = car(errset(axlVisibleGet() nil))
-	errset(progn(
-		axlVisibleDesign(nil)
-		foreach(n0 or(axlSubclasses("MANUFACTURING") nil)
-			when(rexMatchp("^NCLEGEND" n0)
-				axlVisibleLayer(strcat("MANUFACTURING/" n0) t)
+	; Collect existing NCLEGEND* objects (and 16.6 line outline if needed) in ONE batched pass
+	ncQueryLayers = '()
+	foreach(n0 or(axlSubclasses("MANUFACTURING") nil)
+		when(rexMatchp("^NCLEGEND" n0)
+			ncQueryLayers = append1(ncQueryLayers strcat("MANUFACTURING/" n0))
+		)
+	)
+	unless(car(errset(dsn->designOutline nil)) || boomflow_QTE_GetShapesSafe("BOARD GEOMETRY/DESIGN_OUTLINE") || boomflow_QTE_GetShapesSafe("BOARD GEOMETRY/OUTLINE")
+		ncQueryLayers = cons("BOARD GEOMETRY/OUTLINE" cons("BOARD GEOMETRY/DESIGN_OUTLINE" ncQueryLayers))
+	)
+	ncMap = boomflow_QTE_SelectLayersMap(ncQueryLayers)
+	ncId = '()
+	foreach(n0 or(axlSubclasses("MANUFACTURING") nil)
+		when(rexMatchp("^NCLEGEND" n0)
+			ly = strcat("MANUFACTURING/" n0)
+			foreach(o or(ncMap[upperCase(ly)] nil)
+				ncId = cons(o ncId)
 			)
 		)
-		axlSetFindFilter(
-			?enabled '("NOALL" "SHAPES" "LINES" "TEXT" "FIGURES")
-			?onButtons '("ALLTYPES")
-		)
-		axlAddSelectAll()
-		ncId = axlGetSelSet()
-		axlClearSelSet()
-		foreach(n0 ncId
-			axlDeleteObject(n0 'ripup)
-		)
-	) nil)
-	when(visList
-		errset(axlVisibleSet(visList) nil)
-		errset(axlVisibleUpdate(nil) nil)
+	)
+	when(ncId
+		boomflow_QTE_DeleteObjsBatched(ncId)
 	)
 
-	; Place drill table 20 mm to the right of board extents
-	ext = boomflow_QTE_GetBoardExtents(dsn "DESIGN_OUTLINE")
+	; Place drill table 20 mm to the right of board extents (reuses ncMap for 16.6 line outlines)
+	ext = boomflow_QTE_GetBoardExtents(dsn "DESIGN_OUTLINE" ncMap)
 	if(ext && listp(cadr(ext)) then
 		dx = float(caadr(ext))
 		dy = float(cadadr(ext))
@@ -1895,25 +2237,39 @@ prog((dsn visList ncId ext dertar dx dy verStr port scrNorm sentNorm iPl dPl sep
 )
 )
 
-/* Collect all non-empty BoomFlow Fabrication Drawing layers for film wiring & PDF export. */
-procedure( boomflow_QTE_CollectFabDrawingLayers()
-let((out bfSub ly)
+/* Canonical list of BoomFlow Fabrication Drawing layers. */
+procedure( boomflow_QTE_FabDrawingLayerNames()
+	list(
+		"MANUFACTURING/XSECTION_CHART"
+		"MANUFACTURING/BF_XSEC_VIAS"
+		"MANUFACTURING/BF_XSEC_TEXT"
+		"MANUFACTURING/BF_STACKUP_TABLE"
+		"MANUFACTURING/BF_FAB_NOTES"
+		"MANUFACTURING/BF_FAB_DIMS"
+		"MANUFACTURING/BF_TITLE_BLOCK"
+		"MANUFACTURING/BF_DRILL_SUMMARY"
+		"DRAWING FORMAT/BF_SHEET_FRAME"
+	)
+)
+
+/* Collect all non-empty BoomFlow Fabrication Drawing layers for film wiring & PDF export.
+   Uses a single batched layer scan (or caller-provided preLayerMap) for O(1) lookups. */
+procedure( boomflow_QTE_CollectFabDrawingLayers(@optional (preLayerMap nil))
+let((fabLayers layerMap out ly)
+	fabLayers = boomflow_QTE_FabDrawingLayerNames()
+	layerMap = if(preLayerMap then preLayerMap else boomflow_QTE_SelectLayersMap(fabLayers))
 	out = '()
-	foreach(bfSub '("XSECTION_CHART" "BF_XSEC_VIAS" "BF_XSEC_TEXT" "BF_STACKUP_TABLE" "BF_FAB_NOTES" "BF_FAB_DIMS" "BF_TITLE_BLOCK" "BF_DRILL_SUMMARY")
-		ly = strcat("MANUFACTURING/" bfSub)
-		when(boomflow_QTE_CountLayerNonSymObjs(ly) > 0
+	foreach(ly fabLayers
+		when(boomflow_QTE_MapHasNonSym(layerMap ly)
 			out = append1(out ly)
 		)
-	)
-	when(boomflow_QTE_CountLayerNonSymObjs("DRAWING FORMAT/BF_SHEET_FRAME") > 0
-		out = append1(out "DRAWING FORMAT/BF_SHEET_FRAME")
 	)
 	out
 )
 )
 
 /* Build full Drill + Fabrication Drawing layer list (outline + NCLEGEND-* + BoomFlow Fab layers). */
-procedure( boomflow_QTE_BuildFabFilmLayers(outlineClass)
+procedure( boomflow_QTE_BuildFabFilmLayers(outlineClass @optional (preLayerMap nil))
 let((oClass ncLayers msc)
 	oClass = boomflow_QTE_ResolveOutlineClass(if(stringp(outlineClass) && outlineClass != "" then outlineClass else "DESIGN_OUTLINE"))
 	ncLayers = '()
@@ -1922,7 +2278,7 @@ let((oClass ncLayers msc)
 			ncLayers = append1(ncLayers strcat("MANUFACTURING/" msc))
 		)
 	)
-	ncLayers = append(ncLayers boomflow_QTE_CollectFabDrawingLayers())
+	ncLayers = append(ncLayers boomflow_QTE_CollectFabDrawingLayers(preLayerMap))
 	ncLayers = append(ncLayers list(
 		strcat("BOARD GEOMETRY/" oClass)
 		"BOARD GEOMETRY/CUTOUT"
@@ -1939,6 +2295,7 @@ let((oClass ncLayers msc)
 procedure( boomflow_QTE_Step_SetGerber(outlineClass lineWidthMil filmMode includeRefDesInSilk includeViaSoldermask assemblySource includeOutlineInAllFilms includeBoardPaste vectorBasedPad gerberUnits intPlaces decPlaces @optional (zeroSupp "leading") (suppEqual t) (filmOverridesPath ""))
 prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc incOutAll incBPaste vecPad gUnits iPl dPl zSupp sEq overrideTbl
       curDesignAcc curUnwidth bgOutline optOutline filmOutline vecFlag
+      queryLayers layerObjMap dfSub
       n filmName layers artPlotMode createdFilms
       asmTopLayers asmBotLayers silkTopLayers silkBotLayers soldTopLayers soldBotLayers pastTopLayers pastBotLayers ncLayers)
 	dsn = car(errset(axlDBGetDesign() nil))
@@ -1968,8 +2325,9 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 
 	if(fMode == "keep_existing" then
 		; Even in keep_existing mode, ensure any BoomFlow Fab Drawing layers are wired into the DRILL/FAB film
-		let((fabExtras existingFilms drillFilm fp curMembers merged curAcc uw)
-			fabExtras = boomflow_QTE_CollectFabDrawingLayers()
+		let((fabMap fabExtras existingFilms drillFilm fp curMembers merged curAcc uw)
+			fabMap = boomflow_QTE_SelectLayersMap(boomflow_QTE_FabDrawingLayerNames())
+			fabExtras = boomflow_QTE_CollectFabDrawingLayers(fabMap)
 			existingFilms = or(car(errset(axlGetParam("artwork")->groupMembers nil)) nil)
 			when(fabExtras && length(fabExtras) > 0
 				drillFilm = nil
@@ -1984,14 +2342,14 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 					fp = car(errset(axlGetParam(strcat("artwork:" drillFilm)) nil))
 					curMembers = or(when(fp fp->groupMembers) nil)
 					merged = curMembers
-					foreach(fl boomflow_QTE_BuildFabFilmLayers(oClass)
+					foreach(fl boomflow_QTE_BuildFabFilmLayers(oClass fabMap)
 						unless(member(fl merged)
 							merged = append1(merged fl)
 						)
 					)
 					axlfcreate(drillFilm list(0 0 0 uw 0 1 0 0 0 0 0 0 if(vecPad then 1 else 0)) boomflow_QTE_FilterExistingLayers(merged))
 				else
-					axlfcreate("FAB_DRAWING" list(0 0 0 uw 0 1 0 0 0 0 0 0 if(vecPad then 1 else 0)) boomflow_QTE_BuildFabFilmLayers(oClass))
+					axlfcreate("FAB_DRAWING" list(0 0 0 uw 0 1 0 0 0 0 0 0 if(vecPad then 1 else 0)) boomflow_QTE_BuildFabFilmLayers(oClass fabMap))
 				)
 			)
 		)
@@ -2002,6 +2360,19 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 			"\"films\":" boomflow_QTE_JsonStrList(createdFilms) "}"
 		))
 	)
+
+	; Single batched query across ONLY BoomFlow Fab Drawing, Tooling Corners, and per-film
+	; legend layers (assembly layers are detected directly from dsn->symbols in pure RAM!).
+	queryLayers = append(
+		boomflow_QTE_FabDrawingLayerNames()
+		list("BOARD GEOMETRY/BF_TOOLING_CORNERS" "DRAWING FORMAT/BF_FILM_FRAME")
+	)
+	foreach(dfSub or(car(errset(axlSubclasses("DRAWING FORMAT") nil)) nil)
+		when(rexMatchp("^BF_FILM_" upperCase(dfSub))
+			queryLayers = cons(strcat("DRAWING FORMAT/" dfSub) queryLayers)
+		)
+	)
+	layerObjMap = boomflow_QTE_SelectLayersMap(queryLayers)
 
 	curDesignAcc = boomflow_QTE_ToInt(car(errset(axlGetParam("paramDesign")->accuracy nil)) 2)
 	curUnwidth = fix(boomflow_QTE_ToFloat(axlMKSConvert(lwMil "mil") lwMil) * expt(10 curDesignAcc))
@@ -2023,7 +2394,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 	axlfcreate("ALL" list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) layers)
 	createdFilms = append1(createdFilms "ALL")
 
-	; ADT / ADB assembly helper films (with smart Assembly->Silkscreen fallback)
+	; ADT / ADB assembly helper films (with smart Assembly->Silkscreen fallback via pure-DB check)
 	cond(
 		(asmSrc == "silkscreen"
 			asmTopLayers = list("PACKAGE GEOMETRY/SILKSCREEN_TOP" "REF DES/SILKSCREEN_TOP" "BOARD GEOMETRY/SILKSCREEN_TOP")
@@ -2040,23 +2411,26 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 			)
 		)
 		(t
-			if(boomflow_QTE_CountSubclassObjs("PACKAGE GEOMETRY/ASSEMBLY_TOP") > 0 then
-				if(boomflow_QTE_CountSubclassObjs("REF DES/ASSEMBLY_TOP") > 0 then
-					asmTopLayers = list("PACKAGE GEOMETRY/ASSEMBLY_TOP" "REF DES/ASSEMBLY_TOP" "BOARD GEOMETRY/ASSEMBLY_TOP")
+			let((asmPres)
+				asmPres = boomflow_QTE_DetectAssemblyPresence(dsn)
+				if(nth(0 asmPres) then
+					if(nth(1 asmPres) then
+						asmTopLayers = list("PACKAGE GEOMETRY/ASSEMBLY_TOP" "REF DES/ASSEMBLY_TOP" "BOARD GEOMETRY/ASSEMBLY_TOP")
+					else
+						asmTopLayers = list("PACKAGE GEOMETRY/ASSEMBLY_TOP" "REF DES/SILKSCREEN_TOP" "BOARD GEOMETRY/ASSEMBLY_TOP")
+					)
 				else
-					asmTopLayers = list("PACKAGE GEOMETRY/ASSEMBLY_TOP" "REF DES/SILKSCREEN_TOP" "BOARD GEOMETRY/ASSEMBLY_TOP")
+					asmTopLayers = list("PACKAGE GEOMETRY/SILKSCREEN_TOP" "REF DES/SILKSCREEN_TOP" "BOARD GEOMETRY/SILKSCREEN_TOP")
 				)
-			else
-				asmTopLayers = list("PACKAGE GEOMETRY/SILKSCREEN_TOP" "REF DES/SILKSCREEN_TOP" "BOARD GEOMETRY/SILKSCREEN_TOP")
-			)
-			if(boomflow_QTE_CountSubclassObjs("PACKAGE GEOMETRY/ASSEMBLY_BOTTOM") > 0 then
-				if(boomflow_QTE_CountSubclassObjs("REF DES/ASSEMBLY_BOTTOM") > 0 then
-					asmBotLayers = list("PACKAGE GEOMETRY/ASSEMBLY_BOTTOM" "REF DES/ASSEMBLY_BOTTOM" "BOARD GEOMETRY/ASSEMBLY_BOTTOM")
+				if(nth(2 asmPres) then
+					if(nth(3 asmPres) then
+						asmBotLayers = list("PACKAGE GEOMETRY/ASSEMBLY_BOTTOM" "REF DES/ASSEMBLY_BOTTOM" "BOARD GEOMETRY/ASSEMBLY_BOTTOM")
+					else
+						asmBotLayers = list("PACKAGE GEOMETRY/ASSEMBLY_BOTTOM" "REF DES/SILKSCREEN_BOTTOM" "BOARD GEOMETRY/ASSEMBLY_BOTTOM")
+					)
 				else
-					asmBotLayers = list("PACKAGE GEOMETRY/ASSEMBLY_BOTTOM" "REF DES/SILKSCREEN_BOTTOM" "BOARD GEOMETRY/ASSEMBLY_BOTTOM")
+					asmBotLayers = list("PACKAGE GEOMETRY/SILKSCREEN_BOTTOM" "REF DES/SILKSCREEN_BOTTOM" "BOARD GEOMETRY/SILKSCREEN_BOTTOM")
 				)
-			else
-				asmBotLayers = list("PACKAGE GEOMETRY/SILKSCREEN_BOTTOM" "REF DES/SILKSCREEN_BOTTOM" "BOARD GEOMETRY/SILKSCREEN_BOTTOM")
 			)
 		)
 	)
@@ -2082,6 +2456,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 				strcat("PIN/" sub)
 				strcat("VIA CLASS/" sub)
 			))
+			layerObjMap
 		)
 		artPlotMode = if(boomflow_QTE_IsEtchNegative(sub) then 0 else 1)
 		axlfcreate(filmName list(0 0 0 curUnwidth 0 artPlotMode 0 0 0 0 0 0 vecFlag) layers)
@@ -2090,7 +2465,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 
 	; Board outline film
 	filmName = sprintf(nil "%02d_OUTLINE" n++)
-	layers = boomflow_QTE_ResolveFilmLayers(overrideTbl filmName optOutline)
+	layers = boomflow_QTE_ResolveFilmLayers(overrideTbl filmName optOutline layerObjMap)
 	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) layers)
 	createdFilms = append1(createdFilms filmName)
 
@@ -2101,14 +2476,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 			ncLayers = append1(ncLayers strcat("MANUFACTURING/" msc))
 		)
 	)
-	foreach(bfSub '("XSECTION_CHART" "BF_XSEC_VIAS" "BF_XSEC_TEXT" "BF_STACKUP_TABLE" "BF_FAB_NOTES" "BF_FAB_DIMS" "BF_TITLE_BLOCK" "BF_DRILL_SUMMARY")
-		when(boomflow_QTE_CountLayerNonSymObjs(strcat("MANUFACTURING/" bfSub)) > 0
-			ncLayers = append1(ncLayers strcat("MANUFACTURING/" bfSub))
-		)
-	)
-	when(boomflow_QTE_CountLayerNonSymObjs("DRAWING FORMAT/BF_SHEET_FRAME") > 0
-		ncLayers = append1(ncLayers "DRAWING FORMAT/BF_SHEET_FRAME")
-	)
+	ncLayers = append(ncLayers boomflow_QTE_CollectFabDrawingLayers(layerObjMap))
 	filmName = sprintf(nil "%02d_DRILL" n++)
 	ncLayers = boomflow_QTE_ResolveFilmLayers(
 		overrideTbl
@@ -2119,6 +2487,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 			"MANUFACTURING/NCDRILL_LEGEND"
 			"MANUFACTURING/NCDRILL_FIGURE"
 		)))
+		layerObjMap
 	)
 	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) ncLayers)
 	createdFilms = append1(createdFilms filmName)
@@ -2129,7 +2498,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		silkTopLayers = append1(silkTopLayers "REF DES/SILKSCREEN_TOP")
 	)
 	filmName = sprintf(nil "%02d_SILK_TOP" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName silkTopLayers))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName silkTopLayers layerObjMap))
 	createdFilms = append1(createdFilms filmName)
 
 	silkBotLayers = append(optOutline list("PACKAGE GEOMETRY/SILKSCREEN_BOTTOM" "BOARD GEOMETRY/SILKSCREEN_BOTTOM"))
@@ -2137,7 +2506,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		silkBotLayers = append1(silkBotLayers "REF DES/SILKSCREEN_BOTTOM")
 	)
 	filmName = sprintf(nil "%02d_SILK_BOTTOM" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName silkBotLayers))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName silkBotLayers layerObjMap))
 	createdFilms = append1(createdFilms filmName)
 
 	; Top & Bottom Soldermask (with optional VIA CLASS/SOLDERMASK_* for untented vias!)
@@ -2146,7 +2515,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		soldTopLayers = append1(soldTopLayers "VIA CLASS/SOLDERMASK_TOP")
 	)
 	filmName = sprintf(nil "%02d_SOLD_TOP" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName soldTopLayers))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName soldTopLayers layerObjMap))
 	createdFilms = append1(createdFilms filmName)
 
 	soldBotLayers = append(filmOutline list("PIN/SOLDERMASK_BOTTOM" "PACKAGE GEOMETRY/SOLDERMASK_BOTTOM" "BOARD GEOMETRY/SOLDERMASK_BOTTOM"))
@@ -2154,7 +2523,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		soldBotLayers = append1(soldBotLayers "VIA CLASS/SOLDERMASK_BOTTOM")
 	)
 	filmName = sprintf(nil "%02d_SOLD_BOTTOM" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName soldBotLayers))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName soldBotLayers layerObjMap))
 	createdFilms = append1(createdFilms filmName)
 
 	; Top & Bottom Pastemask (with optional BOARD GEOMETRY/PASTEMASK_*)
@@ -2163,7 +2532,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		pastTopLayers = append1(pastTopLayers "BOARD GEOMETRY/PASTEMASK_TOP")
 	)
 	filmName = sprintf(nil "%02d_PAST_TOP" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName pastTopLayers))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName pastTopLayers layerObjMap))
 	createdFilms = append1(createdFilms filmName)
 
 	pastBotLayers = append(filmOutline list("PIN/PASTEMASK_BOTTOM" "PACKAGE GEOMETRY/PASTEMASK_BOTTOM"))
@@ -2171,7 +2540,7 @@ prog((dsn workDir artParamPath oClass lwMil fMode incRefSilk incViaSm asmSrc inc
 		pastBotLayers = append1(pastBotLayers "BOARD GEOMETRY/PASTEMASK_BOTTOM")
 	)
 	filmName = sprintf(nil "%02d_PAST_BOTTOM" n++)
-	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName pastBotLayers))
+	axlfcreate(filmName list(0 0 0 curUnwidth 0 1 0 0 0 0 0 0 vecFlag) boomflow_QTE_ResolveFilmLayers(overrideTbl filmName pastBotLayers layerObjMap))
 	createdFilms = append1(createdFilms filmName)
 
 	axlUIWPrint(nil "------------BoomFlow Gerber films configured------------")
@@ -2297,9 +2666,12 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 	; NC Route output (padstack oval/rectangle slot holes + NCROUTE_PATH / NCROUTE_PLATED milling).
 	; Always run ncroute (matching QuickToExport reference SKILL): padstack slot holes live inside
 	; padstack definitions rather than on BOARD GEOMETRY/NCROUTE_PATH, and nctape only drills round holes!
-	hasRoutePathObjs = or(
-		(boomflow_QTE_LayerExists("BOARD GEOMETRY/NCROUTE_PATH") && boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/NCROUTE_PATH") > 0)
-		(boomflow_QTE_LayerExists("BOARD GEOMETRY/NCROUTE_PLATED") && boomflow_QTE_CountSubclassObjs("BOARD GEOMETRY/NCROUTE_PLATED") > 0)
+	let((routeMap)
+		routeMap = boomflow_QTE_SelectLayersMap(list("BOARD GEOMETRY/NCROUTE_PATH" "BOARD GEOMETRY/NCROUTE_PLATED"))
+		hasRoutePathObjs = or(
+			boomflow_QTE_MapHasAny(routeMap "BOARD GEOMETRY/NCROUTE_PATH")
+			boomflow_QTE_MapHasAny(routeMap "BOARD GEOMETRY/NCROUTE_PLATED")
+		)
 	)
 	hasSlotHoles = boomflow_QTE_HasSlotHoles()
 	needsRoute = or(hasRoutePathObjs hasSlotHoles)
@@ -3154,8 +3526,9 @@ prog((dxfNorm workDir logDir oClass incCut incPb uArg revArg incHoles fShapes fP
 	holeLayer = nil
 	createdShapes = '()
 	when(incHoles
-		if(boomflow_QTE_EnsureNonConductorLayer("MANUFACTURING/BF_DXF_HOLES") then
+		if(boomflow_QTE_EnsureNonConductorLayer("MANUFACTURING/BF_DXF_HOLES" nil) then
 			holeLayer = "MANUFACTURING/BF_DXF_HOLES"
+			errset(axlVisibleLayer(holeLayer nil) nil)
 		else
 			holeLayer = "REF DES/DISPLAY_TOP"
 		)
@@ -3289,11 +3662,11 @@ prog((ipcNorm workDir designPath logDir outBase outFile ok)
 ; Tracked Temporary Hole Drawing for DXF (Fixed Horizontal + Vertical Oval Slots)
 ; =============================================================================
 
-procedure( boomflow_QTE_DrawHolesTracked(@optional (targetLayer "REF DES/DISPLAY_TOP"))
+procedure( boomflow_QTE_CloakDrawHolesRunner()
 let((dsn piVal created sym pin padstack_ x y x_offset y_offset r rad cx cy dia w h sh lyr)
 	piVal = 3.141592653589793
 	created = '()
-	lyr = if(stringp(targetLayer) && targetLayer != "" then targetLayer else "REF DES/DISPLAY_TOP")
+	lyr = or(when(boomflow_QTE_CloakState boomflow_QTE_CloakState->targetLayer) "REF DES/DISPLAY_TOP")
 	dsn = car(errset(axlDBGetDesign() nil))
 	when(dsn
 		foreach(sym or(car(errset(dsn->symbols nil)) nil)
@@ -3346,15 +3719,33 @@ let((dsn piVal created sym pin padstack_ x y x_offset y_offset r rad cx cy dia w
 			)
 		)
 	)
+	when(boomflow_QTE_CloakState
+		boomflow_QTE_CloakState->createdShapes = created
+	)
+	created
+)
+)
+
+procedure( boomflow_QTE_DrawHolesTracked(@optional (targetLayer "REF DES/DISPLAY_TOP"))
+let((lyr created)
+	lyr = if(stringp(targetLayer) && targetLayer != "" then targetLayer else "REF DES/DISPLAY_TOP")
+	boomflow_QTE_CloakState = ncons(nil)
+	boomflow_QTE_CloakState->targetLayer = lyr
+	boomflow_QTE_CloakState->createdShapes = '()
+	if(getd('axlDBCloak) then
+		errset(axlDBCloak('boomflow_QTE_CloakDrawHolesRunner() '(shape)) nil)
+	else
+		boomflow_QTE_CloakDrawHolesRunner()
+	)
+	created = or(boomflow_QTE_CloakState->createdShapes '())
+	boomflow_QTE_CloakState = nil
 	created
 )
 )
 
 procedure( boomflow_QTE_DeleteTrackedShapes(shapeList)
-	foreach(sh or(shapeList nil)
-		when(sh
-			errset(axlDeleteObject(sh) nil)
-		)
+	when(shapeList
+		boomflow_QTE_DeleteObjsBatched(shapeList)
 	)
 	t
 )
@@ -3391,10 +3782,10 @@ let((piVal rad c s halfW halfStraight ll ul ur lr mypath openSh res lyr)
 			s = sin(rad)
 			halfW = float(w) / 2.0
 			halfStraight = (float(h) - float(w)) / 2.0
-			ll = ((x + ((-halfW) * c - (-halfStraight) * s)) : (y + ((-halfW) * s + (-halfStraight) * c)))
-			ul = ((x + ((-halfW) * c - (halfStraight) * s))  : (y + ((-halfW) * s + (halfStraight) * c)))
-			ur = ((x + ((halfW) * c - (halfStraight) * s))   : (y + ((halfW) * s + (halfStraight) * c)))
-			lr = ((x + ((halfW) * c - (-halfStraight) * s))  : (y + ((halfW) * s + (-halfStraight) * c)))
+			ll = ((x - halfW * c + halfStraight * s) : (y - halfW * s - halfStraight * c))
+			ul = ((x - halfW * c - halfStraight * s) : (y - halfW * s + halfStraight * c))
+			ur = ((x + halfW * c - halfStraight * s) : (y + halfW * s + halfStraight * c))
+			lr = ((x + halfW * c + halfStraight * s) : (y + halfW * s - halfStraight * c))
 
 			mypath = axlPathStart(list(ll))
 			mypath = axlPathLine(mypath 0.0 ul)
@@ -3423,10 +3814,10 @@ let((piVal rad c s halfW halfH ll ul ur lr mypath openSh res lyr)
 	s = sin(rad)
 	halfW = float(w) / 2.0
 	halfH = float(h) / 2.0
-	ll = ((x + ((-halfW) * c - (-halfH) * s)) : (y + ((-halfW) * s + (-halfH) * c)))
-	ul = ((x + ((-halfW) * c - (halfH) * s))  : (y + ((-halfW) * s + (halfH) * c)))
-	ur = ((x + ((halfW) * c - (halfH) * s))   : (y + ((halfW) * s + (halfH) * c)))
-	lr = ((x + ((halfW) * c - (-halfH) * s))  : (y + ((halfW) * s + (-halfH) * c)))
+	ll = ((x - halfW * c + halfH * s) : (y - halfW * s - halfH * c))
+	ul = ((x - halfW * c - halfH * s) : (y - halfW * s + halfH * c))
+	ur = ((x + halfW * c - halfH * s) : (y + halfW * s + halfH * c))
+	lr = ((x + halfW * c + halfH * s) : (y + halfW * s - halfH * c))
 	mypath = axlPathStart(list(ll))
 	mypath = axlPathLine(mypath 0.0 ul)
 	mypath = axlPathLine(mypath 0.0 ur)
@@ -3484,14 +3875,14 @@ let((raw parts monMap monStr dayStr yrStr)
 )
 )
 
-procedure( boomflow_QTE_EnsureNonConductorLayer(layerStr)
+procedure( boomflow_QTE_EnsureNonConductorLayer(layerStr @optional (makeVisible t))
 let((ok)
 	ok = boomflow_QTE_LayerExists(layerStr)
 	unless(ok
 		errset(axlLayerCreateNonConductor(layerStr) nil)
 		ok = boomflow_QTE_LayerExists(layerStr)
 	)
-	when(ok
+	when(ok && makeVisible
 		errset(axlVisibleLayer(layerStr t) nil)
 	)
 	ok
@@ -3499,41 +3890,11 @@ let((ok)
 )
 
 procedure( boomflow_QTE_SelectLayerNonSymObjs(layerStr)
-let((vis savedEn savedOn objs filtered)
-	filtered = '()
-	when(boomflow_QTE_LayerExists(layerStr)
-		vis = car(errset(axlVisibleGet() nil))
-		savedEn = car(errset(axlGetFindFilter(nil) nil))
-		savedOn = car(errset(axlGetFindFilter(t) nil))
-		errset(progn(
-			axlClearSelSet()
-			axlVisibleDesign(nil)
-			axlVisibleLayer(layerStr t)
-			axlSetFindFilter(?enabled '("NOALL" "SHAPES" "LINES" "TEXT" "FIGURES") ?onButtons '("ALLTYPES"))
-			objs = axlGetSelSet(axlAddSelectAll())
-			axlClearSelSet()
-		) nil)
-		when(vis
-			errset(axlVisibleSet(vis) nil)
-			errset(axlVisibleUpdate(nil) nil)
-		)
-		when(listp(savedEn)
-			errset(
-				axlSetFindFilter(
-					?enabled cons("NOALL" savedEn)
-					?onButtons cons("NOALL" if(listp(savedOn) then savedOn else nil))
-				)
-				nil
-			)
-		)
-		foreach(o or(objs nil)
-			when(o && car(errset(o->objType nil)) != "symbol" && !car(errset(o->parent nil))
-				filtered = cons(o filtered)
-			)
-		)
+	if(stringp(layerStr) && layerStr != "" then
+		boomflow_QTE_MapNonSymObjs(boomflow_QTE_SelectLayersMap(list(layerStr)) layerStr)
+	else
+		'()
 	)
-	filtered
-)
 )
 
 procedure( boomflow_QTE_CountLayerNonSymObjs(layerStr)
@@ -3541,28 +3902,28 @@ procedure( boomflow_QTE_CountLayerNonSymObjs(layerStr)
 )
 
 procedure( boomflow_QTE_ClearLayerObjs(layerStr)
-let((objs cnt)
-	cnt = 0
-	objs = boomflow_QTE_SelectLayerNonSymObjs(layerStr)
-	foreach(o objs
-		when(errset(axlDeleteObject(o 'ripup) nil)
-			cnt++
-		)
-	)
-	cnt
-)
+	boomflow_QTE_DeleteObjsBatched(boomflow_QTE_SelectLayerNonSymObjs(layerStr))
 )
 
-procedure( boomflow_QTE_AttachFilmExtras(layers filmName)
-let((res tag filmSub)
+procedure( boomflow_QTE_AttachFilmExtras(layers filmName @optional (layerMap nil))
+let((res tag filmSub lmap)
 	res = layers
-	when(boomflow_QTE_CountLayerNonSymObjs("BOARD GEOMETRY/BF_TOOLING_CORNERS") > 0
+	tag = boomflow_QTE_SanitizeLayerTag(filmName)
+	filmSub = strcat("DRAWING FORMAT/BF_FILM_" tag)
+	lmap = if(layerMap then
+		layerMap
+	else
+		boomflow_QTE_SelectLayersMap(list(
+			"BOARD GEOMETRY/BF_TOOLING_CORNERS"
+			"DRAWING FORMAT/BF_FILM_FRAME"
+			filmSub
+		))
+	)
+	when(boomflow_QTE_MapHasNonSym(lmap "BOARD GEOMETRY/BF_TOOLING_CORNERS")
 		res = append1(res "BOARD GEOMETRY/BF_TOOLING_CORNERS")
 	)
-	when(boomflow_QTE_CountLayerNonSymObjs("DRAWING FORMAT/BF_FILM_FRAME") > 0
-		tag = boomflow_QTE_SanitizeLayerTag(filmName)
-		filmSub = strcat("DRAWING FORMAT/BF_FILM_" tag)
-		when(boomflow_QTE_CountLayerNonSymObjs(filmSub) > 0
+	when(boomflow_QTE_MapHasNonSym(lmap "DRAWING FORMAT/BF_FILM_FRAME")
+		when(boomflow_QTE_MapHasNonSym(lmap filmSub)
 			res = append1(res "DRAWING FORMAT/BF_FILM_FRAME")
 			res = append1(res filmSub)
 		)
@@ -3571,15 +3932,9 @@ let((res tag filmSub)
 )
 )
 
-/* Find the best matching existing text block for targetMm height without modifying user text blocks.
-   Returns list(tbIdStr heightDu widthDu charSpaceDu). */
-procedure( boomflow_QTE_PickTextBlock(targetMm scale)
-let((bestId bestDiff bestH bestW bestCs tb hDu wDu csDu hMm diff pw score)
-	bestId = "1"
-	bestDiff = 1.0e9
-	bestH = targetMm / scale
-	bestW = (targetMm * 0.65) / scale
-	bestCs = (targetMm * 0.25) / scale
+procedure( boomflow_QTE_BuildTextBlockCache()
+let((entries tb hDu wDu csDu pw)
+	entries = '()
 	for(i 1 64
 		tb = car(errset(axlGetParam(sprintf(nil "paramTextBlock:%d" i)) nil))
 		when(tb && tb->height && numberp(tb->height) && float(tb->height) > 0.0
@@ -3587,17 +3942,39 @@ let((bestId bestDiff bestH bestW bestCs tb hDu wDu csDu hMm diff pw score)
 			wDu = boomflow_QTE_ToFloat(tb->width (hDu * 0.65))
 			csDu = boomflow_QTE_ToFloat(tb->charSpace (hDu * 0.25))
 			pw = boomflow_QTE_ToFloat(tb->photoWidth 0.0)
-			hMm = hDu * scale
-			diff = abs(hMm - float(targetMm))
-			; Slight preference for text blocks with non-zero photoWidth (clean Gerber strokes)
-			score = if(pw > 0.0 then diff else diff + 0.08)
-			when(score < bestDiff
-				bestDiff = score
-				bestId = sprintf(nil "%d" i)
-				bestH = hDu
-				bestW = wDu
-				bestCs = csDu
-			)
+			entries = cons(list(sprintf(nil "%d" i) hDu wDu csDu pw) entries)
+		)
+	)
+	reverse(entries)
+)
+)
+
+/* Find the best matching existing text block for targetMm height without modifying user text blocks.
+   Accepts optional pre-built tbCache from boomflow_QTE_BuildTextBlockCache().
+   Returns list(tbIdStr heightDu widthDu charSpaceDu). */
+procedure( boomflow_QTE_PickTextBlock(targetMm scale @optional (tbCache nil))
+let((bestId bestDiff bestH bestW bestCs entries entry hDu wDu csDu hMm diff pw score)
+	bestId = "1"
+	bestDiff = 1.0e9
+	bestH = targetMm / scale
+	bestW = (targetMm * 0.65) / scale
+	bestCs = (targetMm * 0.25) / scale
+	entries = if(tbCache then tbCache else boomflow_QTE_BuildTextBlockCache())
+	foreach(entry entries
+		hDu = nth(1 entry)
+		wDu = nth(2 entry)
+		csDu = nth(3 entry)
+		pw = nth(4 entry)
+		hMm = hDu * scale
+		diff = abs(hMm - float(targetMm))
+		; Slight preference for text blocks with non-zero photoWidth (clean Gerber strokes)
+		score = if(pw > 0.0 then diff else diff + 0.08)
+		when(score < bestDiff
+			bestDiff = score
+			bestId = nth(0 entry)
+			bestH = hDu
+			bestW = wDu
+			bestCs = csDu
 		)
 	)
 	list(bestId bestH bestW bestCs)
@@ -3674,37 +4051,104 @@ let((pth firstPt res)
 )
 )
 
-procedure( boomflow_QTE_FindClosestColorIdx(tr tg tb)
-let((bestIdx bestDist rgb dr dg db dist)
-	bestIdx = nil
-	bestDist = 1.0e12
+procedure( boomflow_QTE_BuildColorCache()
+let((palette rgb)
+	palette = '()
 	for(i 1 192
 		rgb = car(errset(axlColorGet(i) nil))
 		when(listp(rgb) && length(rgb) >= 3
-			dr = float(nth(0 rgb)) - float(tr)
-			dg = float(nth(1 rgb)) - float(tg)
-			db = float(nth(2 rgb)) - float(tb)
-			dist = dr * dr + dg * dg + db * db
-			when(dist < bestDist
-				bestDist = dist
-				bestIdx = i
-			)
+			palette = cons(list(i float(nth(0 rgb)) float(nth(1 rgb)) float(nth(2 rgb))) palette)
+		)
+	)
+	reverse(palette)
+)
+)
+
+procedure( boomflow_QTE_FindClosestColorIdx(tr tg tb @optional (palette nil))
+let((bestIdx bestDist pal entry dr dg db dist)
+	bestIdx = nil
+	bestDist = 1.0e12
+	pal = if(palette then palette else boomflow_QTE_BuildColorCache())
+	foreach(entry pal
+		dr = nth(1 entry) - float(tr)
+		dg = nth(2 entry) - float(tg)
+		db = nth(3 entry) - float(tb)
+		dist = dr * dr + dg * dg + db * db
+		when(dist < bestDist
+			bestDist = dist
+			bestIdx = nth(0 entry)
 		)
 	)
 	bestIdx
 )
 )
 
-procedure( boomflow_QTE_SetLayerColor(layerStr tr tg tb)
+procedure( boomflow_QTE_SetLayerColor(layerStr tr tg tb @optional (makeVisible t) (palette nil))
 let((lp idx)
 	lp = car(errset(axlLayerGet(layerStr) nil))
-	idx = boomflow_QTE_FindClosestColorIdx(tr tg tb)
+	idx = boomflow_QTE_FindClosestColorIdx(tr tg tb palette)
 	when(lp && idx
 		lp->color = idx
-		lp->visible = t
+		when(makeVisible
+			lp->visible = t
+		)
 		errset(axlLayerSet(lp) nil)
 	)
 	t
+)
+)
+
+/* Single source of truth for all BoomFlow-owned Fabrication Drawing subclasses (used by
+   both ClearFabDrawing and PlaceFabDrawing so layer lists never drift out of sync). */
+procedure( boomflow_QTE_AllFabClearLayers()
+let((layers sub)
+	layers = append(
+		boomflow_QTE_FabDrawingLayerNames()
+		list("BOARD GEOMETRY/BF_TOOLING_CORNERS" "DRAWING FORMAT/BF_FILM_FRAME")
+	)
+	foreach(sub or(car(errset(axlSubclasses("DRAWING FORMAT") nil)) nil)
+		when(rexMatchp("^BF_FILM_" upperCase(sub)) && upperCase(sub) != "BF_FILM_FRAME"
+			layers = append1(layers strcat("DRAWING FORMAT/" sub))
+		)
+	)
+	layers
+)
+)
+
+/* Single source of truth for enabled Fab Drawing module layer & RGB color specifications.
+   Each entry is list(layerStr r g b) or list(layerStr nil) when default layer color is kept. */
+procedure( boomflow_QTE_BuildFabLayerSpecs(fDims fTool fXsec fStack fDrillSummary fNotes fTitle fFrame)
+let((specs)
+	specs = '()
+	when(fDims
+		specs = append1(specs list("MANUFACTURING/BF_FAB_DIMS" 220 155 0))
+	)
+	when(fTool
+		specs = append1(specs list("BOARD GEOMETRY/BF_TOOLING_CORNERS" 245 170 50))
+	)
+	when(fXsec
+		specs = append(specs list(
+			list("MANUFACTURING/XSECTION_CHART" 0 175 0)
+			list("MANUFACTURING/BF_XSEC_VIAS" 215 170 0)
+			list("MANUFACTURING/BF_XSEC_TEXT" 0 170 220)
+		))
+	)
+	when(fStack
+		specs = append1(specs list("MANUFACTURING/BF_STACKUP_TABLE" 0 175 130))
+	)
+	when(fDrillSummary
+		specs = append1(specs list("MANUFACTURING/BF_DRILL_SUMMARY" 0 175 95))
+	)
+	when(fNotes
+		specs = append1(specs list("MANUFACTURING/BF_FAB_NOTES" 65 145 225))
+	)
+	when(fTitle
+		specs = append1(specs list("MANUFACTURING/BF_TITLE_BLOCK" 0 160 220))
+	)
+	when(fFrame
+		specs = append1(specs list("DRAWING FORMAT/BF_SHEET_FRAME" 130 145 160))
+	)
+	specs
 )
 )
 
@@ -3717,6 +4161,7 @@ let((orient res txtDb ext tx0 tx1 dx cleanStr)
 		orient = make_axlTextOrientation(?textBlock tbId ?rotation 90.0 ?mirrored nil ?justify "left")
 		res = car(errset(axlDBCreateText(cleanStr list(float(cx) float(yBase)) orient layer nil) nil))
 		txtDb = if(listp(res) then car(res) else res)
+		when(listp(txtDb) txtDb = car(txtDb))
 		when(txtDb
 			ext = car(errset(txtDb->bBox nil))
 			when(ext && listp(car(ext)) && listp(cadr(ext))
@@ -3859,12 +4304,12 @@ let((yTop yTopBot yBotTop yBot barrelHalf padHalf topHalf botHalf halfCu cnt)
 )
 )
 
-/* Module 1: NVIDIA-style DESIGN CROSS SECTION CHART:
+/* Module 1: NVIDIA-style DESIGN CROSS SECTION CHART (pure geometry emitter; layers prepared by orchestrator).
    - MANUFACTURING/XSECTION_CHART (Green): Filled copper bands + unfilled dielectric polygons
    - MANUFACTURING/BF_XSEC_VIAS   (Gold):  Filled I-beam mechanical vias & directional laser cones
    - MANUFACTURING/BF_XSEC_TEXT   (Cyan):  Centered vertical span labels, layer labels & title
    Returns list(createdCnt x0 y0 x1 y1). */
-procedure( boomflow_QTE_DrawXSectionChart(originX topY etchSubs xs spansList stackedCombos totalThickMm scale)
+procedure( boomflow_QTE_DrawXSectionChart(originX topY etchSubs xs spansList stackedCombos totalThickMm scale @optional (tbCache nil))
 let((layer viaLayer txtLayer mmToDu lwThin tbLbl tbTitle lblCharStep numCu bands
      row rName rKind rMat rThickMm cuIdx bandH totalH
      colStep leftPad rightPad gapStack shownStacks
@@ -3873,20 +4318,11 @@ let((layer viaLayer txtLayer mmToDu lwThin tbLbl tbTitle lblCharStep numCu bands
 	layer = "MANUFACTURING/XSECTION_CHART"
 	viaLayer = "MANUFACTURING/BF_XSEC_VIAS"
 	txtLayer = "MANUFACTURING/BF_XSEC_TEXT"
-	boomflow_QTE_EnsureNonConductorLayer(layer)
-	boomflow_QTE_EnsureNonConductorLayer(viaLayer)
-	boomflow_QTE_EnsureNonConductorLayer(txtLayer)
-	boomflow_QTE_ClearLayerObjs(layer)
-	boomflow_QTE_ClearLayerObjs(viaLayer)
-	boomflow_QTE_ClearLayerObjs(txtLayer)
-	boomflow_QTE_SetLayerColor(layer 0 175 0)
-	boomflow_QTE_SetLayerColor(viaLayer 215 170 0)
-	boomflow_QTE_SetLayerColor(txtLayer 0 170 220)
 
 	mmToDu = 1.0 / scale
 	lwThin = 0.14 * mmToDu
-	tbLbl = boomflow_QTE_PickTextBlock(1.8 scale)
-	tbTitle = boomflow_QTE_PickTextBlock(2.5 scale)
+	tbLbl = boomflow_QTE_PickTextBlock(1.8 scale tbCache)
+	tbTitle = boomflow_QTE_PickTextBlock(2.5 scale tbCache)
 	lblCharStep = max(1.1 * mmToDu (caddr(tbLbl) + cadddr(tbLbl)))
 	cnt = 0
 
@@ -4051,24 +4487,22 @@ let((layer viaLayer txtLayer mmToDu lwThin tbLbl tbTitle lblCharStep numCu bands
 )
 )
 
-/* Module 2: Detailed Vector Stackup Specification Table on MANUFACTURING/BF_STACKUP_TABLE.
+/* Module 2: Detailed Vector Stackup Specification Table on MANUFACTURING/BF_STACKUP_TABLE
+   (pure geometry emitter; layer prepared by orchestrator).
    Automatically stretches column widths to match targetWidthDu so Left Column aligns flush.
    Returns list(createdCnt x0 y0 x1 y1). */
-procedure( boomflow_QTE_DrawStackupTable(originX topY xs etchSubs totalThickMm designUnits scale @optional (targetWidthDu 0.0))
+procedure( boomflow_QTE_DrawStackupTable(originX topY xs etchSubs totalThickMm designUnits scale @optional (targetWidthDu 0.0) (tbCache nil))
 let((layer mmToDu lwThin lwBold tbHdr tbCell charStep rowH hdrH
      colChars colWs colXs naturalW extraW totalW x0 x1 yCur rows row rName rKind rMat rThickMm rDk rDf rNeg
      layerMaxChars matMaxChars footerStr footerMaxChars
      cuNum typeTag dkStr dfStr cnt yBot)
 	layer = "MANUFACTURING/BF_STACKUP_TABLE"
-	boomflow_QTE_EnsureNonConductorLayer(layer)
-	boomflow_QTE_ClearLayerObjs(layer)
-	boomflow_QTE_SetLayerColor(layer 0 175 130)
 
 	mmToDu = 1.0 / scale
 	lwThin = 0.14 * mmToDu
 	lwBold = 0.22 * mmToDu
-	tbHdr = boomflow_QTE_PickTextBlock(2.3 scale)
-	tbCell = boomflow_QTE_PickTextBlock(1.85 scale)
+	tbHdr = boomflow_QTE_PickTextBlock(2.3 scale tbCache)
+	tbCell = boomflow_QTE_PickTextBlock(1.85 scale tbCache)
 	charStep = max(1.1 * mmToDu (caddr(tbCell) + cadddr(tbCell)))
 	rowH = max(4.2 * mmToDu (cadr(tbCell) * 2.15))
 	hdrH = max(5.6 * mmToDu (cadr(tbHdr) * 2.20))
@@ -4215,23 +4649,33 @@ let((layer mmToDu lwThin lwBold tbHdr tbCell charStep rowH hdrH
    21 HDI charts split cleanly 11+10 instead of sprawling into 3+ ultra-wide columns.
    If no NCLEGEND-* exists yet (standalone preview), draws BoomFlow Drill Span Summary Table.
    Returns list(arrangedTableCnt createdSummaryCnt x0 y0 x1 y1 colBoxes). */
-procedure( boomflow_QTE_ArrangeDrillLegends(startX topY targetHeightDu targetMinWidthDu etchSubs sortedSpans totalHoles pthCnt npthCnt slotCnt scale)
-let((mmToDu ncSubs measured numCu gapX gapY sumH tblCount refH targetCols
+procedure( boomflow_QTE_ArrangeDrillLegends(startX topY targetHeightDu targetMinWidthDu etchSubs sortedSpans totalHoles pthCnt npthCnt slotCnt scale @optional (preLayerMap nil) (tbCache nil))
+let((mmToDu ncSubs ncQueryLayers ncMap measured numCu gapX gapY sumH tblCount refH targetCols
      curX curY colW colUsedH colItems colIdx remH idealColH hWithThis
      arrangedCnt maxX minY colBoxes tblObjs ext tX0 tY0 tX1 tY1 tw th dx dy)
 	mmToDu = 1.0 / scale
 	numCu = length(or(etchSubs nil))
 	when(numCu < 2 numCu = 2)
 
-	; Collect all existing non-empty MANUFACTURING/NCLEGEND* subclasses
-	ncSubs = '()
+	; Collect all existing non-empty MANUFACTURING/NCLEGEND* subclasses in ONE batched select
+	; (or directly from caller's preLayerMap in O(1)).
+	ncQueryLayers = '()
 	foreach(msc or(car(errset(axlSubclasses("MANUFACTURING") nil)) nil)
 		when(rexMatchp("^NCLEGEND" msc)
-			let((objs)
-				objs = boomflow_QTE_SelectLayerNonSymObjs(strcat("MANUFACTURING/" msc))
-				when(objs && length(objs) > 0
-					ncSubs = append1(ncSubs list(msc objs))
-				)
+			ncQueryLayers = append1(ncQueryLayers list(msc strcat("MANUFACTURING/" msc)))
+		)
+	)
+	ncMap = if(preLayerMap then
+		preLayerMap
+	else
+		boomflow_QTE_SelectLayersMap(mapcar('cadr ncQueryLayers))
+	)
+	ncSubs = '()
+	foreach(item ncQueryLayers
+		let((objs)
+			objs = boomflow_QTE_MapNonSymObjs(ncMap cadr(item))
+			when(objs && length(objs) > 0
+				ncSubs = append1(ncSubs list(car(item) objs))
 			)
 		)
 	)
@@ -4336,21 +4780,17 @@ let((mmToDu ncSubs measured numCu gapX gapY sumH tblCount refH targetCols
 		colBoxes = append1(colBoxes list(curX (curY + gapY) (curX + colW) float(topY)))
 	)
 
-	; Clear fallback summary table if official NCLEGEND-* tables exist
+	; Fallback summary table is already cleared by orchestrator when official NCLEGEND-* tables exist
 	if(arrangedCnt > 0 then
-		boomflow_QTE_ClearLayerObjs("MANUFACTURING/BF_DRILL_SUMMARY")
 		list(arrangedCnt 0 float(startX) minY maxX float(topY) colBoxes)
 	else
 		; No official NCLEGEND-* yet (standalone preview): draw clean Drill Span Summary Table!
 		let((layer lwThin lwBold tbHdr tbCell charStep rowH hdrH colChars colWs colXs naturalW extraW totalW x0 x1 yC yB cnt lyMaxChars footMax)
 			layer = "MANUFACTURING/BF_DRILL_SUMMARY"
-			boomflow_QTE_EnsureNonConductorLayer(layer)
-			boomflow_QTE_ClearLayerObjs(layer)
-			boomflow_QTE_SetLayerColor(layer 0 175 95)
 			lwThin = 0.14 * mmToDu
 			lwBold = 0.22 * mmToDu
-			tbHdr = boomflow_QTE_PickTextBlock(2.3 scale)
-			tbCell = boomflow_QTE_PickTextBlock(1.85 scale)
+			tbHdr = boomflow_QTE_PickTextBlock(2.3 scale tbCache)
+			tbCell = boomflow_QTE_PickTextBlock(1.85 scale tbCache)
 			charStep = max(1.1 * mmToDu (caddr(tbCell) + cadddr(tbCell)))
 			rowH = max(4.2 * mmToDu (cadr(tbCell) * 2.15))
 			hdrH = max(5.6 * mmToDu (cadr(tbHdr) * 2.20))
@@ -4438,22 +4878,20 @@ let((mmToDu ncSubs measured numCu gapX gapY sumH tblCount refH targetCols
 )
 )
 
-/* Module 4: Industrial Fabrication Notes Block on MANUFACTURING/BF_FAB_NOTES.
+/* Module 4: Industrial Fabrication Notes Block on MANUFACTURING/BF_FAB_NOTES
+   (pure geometry emitter; layer prepared by orchestrator).
    Adapts wrapping cleanly to targetWidthDu so it aligns flush with its host column.
    Returns list(createdCnt x0 y0 x1 y1). */
-procedure( boomflow_QTE_DrawFabNotes(originX topY designUnits numCopper totalThickMm slotCnt bbViaCnt spanCnt ipcClass surfaceFinish smColor silkColor copperFillMicrovias keepNfp scale @optional (targetWidthDu 0.0))
+procedure( boomflow_QTE_DrawFabNotes(originX topY designUnits numCopper totalThickMm slotCnt bbViaCnt spanCnt ipcClass surfaceFinish smColor silkColor copperFillMicrovias keepNfp scale @optional (targetWidthDu 0.0) (tbCache nil))
 let((layer mmToDu lwBold tbHdr tbTxt charStep lineH hdrH maxChars wrapChars boxW
      unitLabel finishLabel ipcLabel smLabel silkLabel isHdi
      clauses idx lines yCur x0 x1 yBot cnt)
 	layer = "MANUFACTURING/BF_FAB_NOTES"
-	boomflow_QTE_EnsureNonConductorLayer(layer)
-	boomflow_QTE_ClearLayerObjs(layer)
-	boomflow_QTE_SetLayerColor(layer 65 145 225)
 
 	mmToDu = 1.0 / scale
 	lwBold = 0.22 * mmToDu
-	tbHdr = boomflow_QTE_PickTextBlock(2.3 scale)
-	tbTxt = boomflow_QTE_PickTextBlock(1.85 scale)
+	tbHdr = boomflow_QTE_PickTextBlock(2.3 scale tbCache)
+	tbTxt = boomflow_QTE_PickTextBlock(1.85 scale tbCache)
 	charStep = max(1.1 * mmToDu (caddr(tbTxt) + cadddr(tbTxt)))
 	lineH = max(3.9 * mmToDu (cadr(tbTxt) * 2.05))
 	hdrH = max(5.6 * mmToDu (cadr(tbHdr) * 2.20))
@@ -4538,18 +4976,16 @@ let((layer mmToDu lwBold tbHdr tbTxt charStep lineH hdrH maxChars wrapChars boxW
 )
 )
 
-/* Module 5a: Board Outline Dimensions (Width & Height) on MANUFACTURING/BF_FAB_DIMS.
+/* Module 5a: Board Outline Dimensions (Width & Height) on MANUFACTURING/BF_FAB_DIMS
+   (pure geometry emitter; layer prepared by orchestrator).
    Returns list(createdCnt x0 y0 x1 y1). */
-procedure( boomflow_QTE_DrawBoardDimensions(bx0 by0 bx1 by1 boardW boardH scale)
+procedure( boomflow_QTE_DrawBoardDimensions(bx0 by0 bx1 by1 boardW boardH scale @optional (tbCache nil))
 let((layer mmToDu lw tb charStep off gap extLen arrL arrH dimY dimX lblW lblH halfW halfH retX0 retY0 retX1 retY1 cnt)
 	layer = "MANUFACTURING/BF_FAB_DIMS"
-	boomflow_QTE_EnsureNonConductorLayer(layer)
-	boomflow_QTE_ClearLayerObjs(layer)
-	boomflow_QTE_SetLayerColor(layer 220 155 0)
 
 	mmToDu = 1.0 / scale
 	lw = 0.16 * mmToDu
-	tb = boomflow_QTE_PickTextBlock(2.0 scale)
+	tb = boomflow_QTE_PickTextBlock(2.0 scale tbCache)
 	charStep = max(1.1 * mmToDu (caddr(tb) + cadddr(tb)))
 	gap = 1.8 * mmToDu
 	off = 7.8 * mmToDu
@@ -4600,33 +5036,31 @@ let((layer mmToDu lw tb charStep off gap extLen arrL arrH dimY dimX lblW lblH ha
 
 /* Compute exact height of the 5-row Engineering Title Block so PlaceFabDrawing can dock it
    100% flush to the inner bottom-right corner of the adaptive drawing sheet frame. */
-procedure( boomflow_QTE_TitleBlockHeight(scale)
+procedure( boomflow_QTE_TitleBlockHeight(scale @optional (tbCache nil))
 let((mmToDu tbHdr tbTxt bannerH rowH)
 	mmToDu = 1.0 / scale
-	tbHdr = boomflow_QTE_PickTextBlock(2.3 scale)
-	tbTxt = boomflow_QTE_PickTextBlock(1.85 scale)
+	tbHdr = boomflow_QTE_PickTextBlock(2.3 scale tbCache)
+	tbTxt = boomflow_QTE_PickTextBlock(1.85 scale tbCache)
 	bannerH = max(6.4 * mmToDu (cadr(tbHdr) * 2.50))
 	rowH = max(5.6 * mmToDu (cadr(tbTxt) * 2.75))
 	bannerH + 4.0 * rowH
 )
 )
 
-/* Module 5b: ANSI/ISO Engineering Title Block on MANUFACTURING/BF_TITLE_BLOCK.
+/* Module 5b: ANSI/ISO Engineering Title Block on MANUFACTURING/BF_TITLE_BLOCK
+   (pure geometry emitter; layer prepared by orchestrator).
    Designed to dock flush in the bottom-right corner of the drawing sheet frame.
    Dynamically truncates every cell to its exact width so zero text overflows dividers.
    Returns list(createdCnt x0 y0 x1 y1). */
-procedure( boomflow_QTE_DrawTitleBlock(originX topY boxW designName revision boardW boardH totalThickMm numCopper totalHoles pthCnt npthCnt spanCnt designUnits ipcClass surfaceFinish scale)
+procedure( boomflow_QTE_DrawTitleBlock(originX topY boxW designName revision boardW boardH totalThickMm numCopper totalHoles pthCnt npthCnt spanCnt designUnits ipcClass surfaceFinish scale @optional (tbCache nil))
 let((layer mmToDu lwThin lwBold tbHdr tbTxt hdrStep txtStep bannerH rowH x0 x1 yCur yBot revStr finishStr ipcStr dateStr cnt)
 	layer = "MANUFACTURING/BF_TITLE_BLOCK"
-	boomflow_QTE_EnsureNonConductorLayer(layer)
-	boomflow_QTE_ClearLayerObjs(layer)
-	boomflow_QTE_SetLayerColor(layer 0 160 220)
 
 	mmToDu = 1.0 / scale
 	lwThin = 0.14 * mmToDu
 	lwBold = 0.26 * mmToDu
-	tbHdr = boomflow_QTE_PickTextBlock(2.3 scale)
-	tbTxt = boomflow_QTE_PickTextBlock(1.85 scale)
+	tbHdr = boomflow_QTE_PickTextBlock(2.3 scale tbCache)
+	tbTxt = boomflow_QTE_PickTextBlock(1.85 scale tbCache)
 	hdrStep = max(1.2 * mmToDu (caddr(tbHdr) + cadddr(tbHdr)))
 	txtStep = max(1.1 * mmToDu (caddr(tbTxt) + cadddr(tbTxt)))
 	bannerH = max(6.4 * mmToDu (cadr(tbHdr) * 2.50))
@@ -4748,14 +5182,12 @@ let((layer mmToDu lwThin lwBold tbHdr tbTxt hdrStep txtStep bannerH rowH x0 x1 y
 )
 )
 
-/* Module 6a: Four-Corner Registration Marks on BOARD GEOMETRY/BF_TOOLING_CORNERS.
+/* Module 6a: Four-Corner Registration Marks on BOARD GEOMETRY/BF_TOOLING_CORNERS
+   (pure geometry emitter; layer prepared by orchestrator).
    Returns list(createdCnt x0 y0 x1 y1). */
 procedure( boomflow_QTE_DrawToolingCorners(bx0 by0 bx1 by1 scale)
 let((layer mmToDu lw off arm cr cnt cx0 cy0 cx1 cy1)
 	layer = "BOARD GEOMETRY/BF_TOOLING_CORNERS"
-	boomflow_QTE_EnsureNonConductorLayer(layer)
-	boomflow_QTE_ClearLayerObjs(layer)
-	boomflow_QTE_SetLayerColor(layer 245 170 50)
 
 	mmToDu = 1.0 / scale
 	lw = 0.20 * mmToDu
@@ -4796,26 +5228,33 @@ let((layer mmToDu lw off arm cr cnt cx0 cy0 cx1 cy1)
 )
 )
 
-/* Module 6b: Per-Film Layer Legend Blocks (NVIDIA DOC_ALL_FILMBLOCK style) on
-   DRAWING FORMAT/BF_FILM_FRAME + isolated DRAWING FORMAT/BF_FILM_<TAG> per CAM film.
-   Returns list(createdCnt x0 y0 x1 y1). */
-procedure( boomflow_QTE_DrawFilmBlocks(bx0 by0 bx1 designName revision etchSubs scale)
-let((frameLayer mmToDu lw tb boxW boxH x0 y0 x1 y1
-     filmList n totalFilms revStr dateStr idx cnt tag subLayer)
-	frameLayer = "DRAWING FORMAT/BF_FILM_FRAME"
-	boomflow_QTE_EnsureNonConductorLayer(frameLayer)
-	boomflow_QTE_ClearLayerObjs(frameLayer)
-
-	; Clear any previous DRAWING FORMAT/BF_FILM_* layers
-	foreach(sub or(car(errset(axlSubclasses("DRAWING FORMAT") nil)) nil)
-		when(rexMatchp("^BF_FILM_" upperCase(sub)) && upperCase(sub) != "BF_FILM_FRAME"
-			boomflow_QTE_ClearLayerObjs(strcat("DRAWING FORMAT/" sub))
-		)
+/* Canonical numbered CAM film list matching boomflow_QTE_Step_SetGerber numbering. */
+procedure( boomflow_QTE_StandardFilmList(etchSubs)
+let((filmList n)
+	filmList = '()
+	n = 1
+	foreach(sub or(etchSubs nil)
+		filmList = append1(filmList sprintf(nil "%02d_%s" n++ sub))
 	)
+	foreach(sfx '("OUTLINE" "DRILL" "SILK_TOP" "SILK_BOTTOM" "SOLD_TOP" "SOLD_BOTTOM" "PAST_TOP" "PAST_BOTTOM")
+		filmList = append1(filmList sprintf(nil "%02d_%s" n++ sfx))
+	)
+	filmList
+)
+)
+
+/* Module 6b: Per-Film Layer Legend Blocks (NVIDIA DOC_ALL_FILMBLOCK style) on
+   DRAWING FORMAT/BF_FILM_FRAME + isolated DRAWING FORMAT/BF_FILM_<TAG> per CAM film
+   (pure geometry emitter; layers & visibility managed by orchestrator).
+   Returns list(createdCnt x0 y0 x1 y1). */
+procedure( boomflow_QTE_DrawFilmBlocks(bx0 by0 bx1 designName revision etchSubs scale @optional (tbCache nil))
+let((frameLayer mmToDu lw tb boxW boxH x0 y0 x1 y1
+     filmList totalFilms revStr dateStr idx cnt tag subLayer)
+	frameLayer = "DRAWING FORMAT/BF_FILM_FRAME"
 
 	mmToDu = 1.0 / scale
 	lw = 0.16 * mmToDu
-	tb = boomflow_QTE_PickTextBlock(1.8 scale)
+	tb = boomflow_QTE_PickTextBlock(1.8 scale tbCache)
 	boxW = max(84.0 * mmToDu (float(bx1) - float(bx0)))
 	boxH = 18.0 * mmToDu
 	x0 = float(bx0)
@@ -4829,15 +5268,7 @@ let((frameLayer mmToDu lw tb boxW boxH x0 y0 x1 y1
 	cnt = cnt + boomflow_QTE_DrawLine(x0 (y1 - boxH * 0.5) x1 (y1 - boxH * 0.5) (lw * 0.8) frameLayer)
 	cnt = cnt + boomflow_QTE_DrawLine((x0 + boxW * 0.62) y0 (x0 + boxW * 0.62) y1 (lw * 0.8) frameLayer)
 
-	; Build standard film list matching boomflow_QTE_Step_SetGerber numbering
-	filmList = '()
-	n = 1
-	foreach(sub or(etchSubs nil)
-		filmList = append1(filmList sprintf(nil "%02d_%s" n++ sub))
-	)
-	foreach(sfx '("OUTLINE" "DRILL" "SILK_TOP" "SILK_BOTTOM" "SOLD_TOP" "SOLD_BOTTOM" "PAST_TOP" "PAST_BOTTOM")
-		filmList = append1(filmList sprintf(nil "%02d_%s" n++ sfx))
-	)
+	filmList = boomflow_QTE_StandardFilmList(etchSubs)
 	totalFilms = length(filmList)
 	revStr = if(stringp(revision) && revision != "" then upperCase(revision) else "A01")
 	dateStr = boomflow_QTE_TodayIsoDate()
@@ -4846,8 +5277,6 @@ let((frameLayer mmToDu lw tb boxW boxH x0 y0 x1 y1
 	foreach(fname filmList
 		tag = boomflow_QTE_SanitizeLayerTag(fname)
 		subLayer = strcat("DRAWING FORMAT/BF_FILM_" tag)
-		boomflow_QTE_EnsureNonConductorLayer(subLayer)
-		boomflow_QTE_ClearLayerObjs(subLayer)
 		cnt = cnt + boomflow_QTE_DrawText(
 			strcat(boomflow_QTE_TruncateText(designName 24) "  REV: " revStr)
 			(x0 + 2.0 * mmToDu) (y1 - boxH * 0.25 - cadr(tb) * 0.42) car(tb) 0.0 "left" subLayer
@@ -4864,10 +5293,6 @@ let((frameLayer mmToDu lw tb boxW boxH x0 y0 x1 y1
 			strcat("DATE: " dateStr)
 			(x0 + boxW * 0.62 + 2.0 * mmToDu) (y0 + boxH * 0.25 - cadr(tb) * 0.42) car(tb) 0.0 "left" subLayer
 		)
-		; Keep individual per-film text layers invisible on canvas except the first (so canvas stays clean while Gerber plots each film!)
-		when(idx > 1
-			errset(axlVisibleLayer(subLayer nil) nil)
-		)
 		idx++
 	)
 	list(cnt x0 y0 x1 y1)
@@ -4875,25 +5300,22 @@ let((frameLayer mmToDu lw tb boxW boxH x0 y0 x1 y1
 )
 
 /* Module 7: Adaptive Double-Line ANSI/ISO Engineering Drawing Sheet Frame on
-   DRAWING FORMAT/BF_SHEET_FRAME. Automatically scales grid zones (1..4/6/8 x A..C/D/F)
-   to the exact content bounds (inX0, inY0, inX1, inY1).
+   DRAWING FORMAT/BF_SHEET_FRAME (pure geometry emitter; layer prepared by orchestrator).
+   Automatically scales grid zones (1..4/6/8 x A..C/D/F) to exact content bounds.
    Returns list(createdCnt outX0 outY0 outX1 outY1). */
-procedure( boomflow_QTE_DrawSheetFrame(inX0 inY0 inX1 inY1 scale @optional (viewLabelX nil) (viewLabelY nil))
+procedure( boomflow_QTE_DrawSheetFrame(inX0 inY0 inX1 inY1 scale @optional (viewLabelX nil) (viewLabelY nil) (tbCache nil))
 let((layer mmToDu lwInner lwOuter lwTick band tbZone tbView
      outX0 outY0 outX1 outY1 sheetWMm sheetHMm numCols numRows
      colW rowH i tickX tickY midX midY rowLetters lbl cnt)
 	layer = "DRAWING FORMAT/BF_SHEET_FRAME"
-	boomflow_QTE_EnsureNonConductorLayer(layer)
-	boomflow_QTE_ClearLayerObjs(layer)
-	boomflow_QTE_SetLayerColor(layer 130 145 160)
 
 	mmToDu = 1.0 / scale
 	lwInner = 0.30 * mmToDu
 	lwOuter = 0.18 * mmToDu
 	lwTick = 0.16 * mmToDu
 	band = 7.5 * mmToDu
-	tbZone = boomflow_QTE_PickTextBlock(2.5 scale)
-	tbView = boomflow_QTE_PickTextBlock(2.2 scale)
+	tbZone = boomflow_QTE_PickTextBlock(2.5 scale tbCache)
+	tbView = boomflow_QTE_PickTextBlock(2.2 scale tbCache)
 
 	outX0 = float(inX0) - band
 	outY0 = float(inY0) - band
@@ -4959,48 +5381,39 @@ let((layer mmToDu lwInner lwOuter lwTick band tbZone tbView
 )
 )
 
-/* Cleanly remove all BoomFlow-generated Fab Drawing layers without touching user drawings. */
+/* Cleanly remove all BoomFlow-generated Fab Drawing layers without touching user drawings.
+   Uses a SINGLE batched select + cloaked delete + single redraw (30x+ faster on SPB 16.6). */
 procedure( boomflow_QTE_ClearFabDrawing()
-prog((dsn clearedLayers clearedObjs ly)
+prog((dsn targetLayers layerMap allToDel clearedLayers clearedObjs ly objs vis)
 	dsn = car(errset(axlDBGetDesign() nil))
 	unless(dsn
 		return(boomflow_QTE_JsonErr("No design is open."))
 	)
+	targetLayers = boomflow_QTE_AllFabClearLayers()
+	layerMap = boomflow_QTE_SelectLayersMap(targetLayers)
 	clearedLayers = 0
+	allToDel = '()
+	foreach(ly targetLayers
+		objs = boomflow_QTE_MapNonSymObjs(layerMap ly)
+		when(objs
+			clearedLayers++
+			foreach(o objs
+				allToDel = cons(o allToDel)
+			)
+		)
+	)
 	clearedObjs = 0
-	foreach(ly '(
-		"MANUFACTURING/XSECTION_CHART"
-		"MANUFACTURING/BF_XSEC_VIAS"
-		"MANUFACTURING/BF_XSEC_TEXT"
-		"MANUFACTURING/BF_STACKUP_TABLE"
-		"MANUFACTURING/BF_FAB_NOTES"
-		"MANUFACTURING/BF_FAB_DIMS"
-		"MANUFACTURING/BF_TITLE_BLOCK"
-		"MANUFACTURING/BF_DRILL_SUMMARY"
-		"BOARD GEOMETRY/BF_TOOLING_CORNERS"
-		"DRAWING FORMAT/BF_FILM_FRAME"
-		"DRAWING FORMAT/BF_SHEET_FRAME"
-	)
-		let((c)
-			c = boomflow_QTE_ClearLayerObjs(ly)
-			when(c > 0
-				clearedLayers++
-				clearedObjs = clearedObjs + c
-			)
+	when(allToDel
+		vis = car(errset(axlVisibleGet() nil))
+		errset(axlVisibleDesign(nil) nil)
+		clearedObjs = boomflow_QTE_DeleteObjsBatched(allToDel)
+		when(vis
+			errset(axlVisibleSet(vis) nil)
 		)
+		errset(axlDBRefreshId(nil) nil)
+		errset(axlVisibleUpdate(t) nil)
+		errset(axlFlushDisplay() nil)
 	)
-	foreach(sub or(car(errset(axlSubclasses("DRAWING FORMAT") nil)) nil)
-		when(rexMatchp("^BF_FILM_" upperCase(sub))
-			let((c)
-				c = boomflow_QTE_ClearLayerObjs(strcat("DRAWING FORMAT/" sub))
-				when(c > 0
-					clearedLayers++
-					clearedObjs = clearedObjs + c
-				)
-			)
-		)
-	)
-	errset(axlVisibleUpdate(t) nil)
 	return(strcat(
 		"{\"ok\":true,"
 		"\"clearedLayers\":" boomflow_QTE_JsonInt(clearedLayers) ","
@@ -5033,21 +5446,297 @@ let((pd curBox dbX0 dbY0 dbX1 dbY1 newX0 newY0 newX1 newY1 marginDu)
 )
 )
 
+/* Cloaked Phase 1 runner for PlaceFabDrawing: bulk-deletes old BoomFlow graphics,
+   draws Zones A/B/C/D, aligns HDI drill tables, and computes sheet frame bounds with
+   zero per-object redraws or dynamic-shape re-voids. */
+procedure( boomflow_QTE_FabPhase1Runner()
+let((ctx bx0 by0 bx1 by1 boardW boardH scale mmToDu designName revision designUnits
+     etchSubs xs totalThickMm pthCnt npthCnt slotCnt bbViaCnt sortedSpans stackedCombos totalHoles
+     fXsec fStack fArr fNotes fDims fTitle fFilm fTool fFill fNfp fFrame
+     ipcClass surfaceFinish smColor silkColor preLayerMap tbCache
+     zoneAX0 zoneAY0 zoneAX1 zoneAY1 viewLblX viewLblY tbView
+     leftX leftCurY leftMaxX leftBotY tableTargetW
+     topAnchorY rightX rightMaxX rightBotY rightColBoxes firstDrillColW lastDrillColW
+     placedBoxes cX0 cY0 cX1 cY1 sheetPad inX0 inY0 inX1 inY1
+     titleW titleH tbX0 tbX1 tbY1 obstacleMinY hasObs maxAllowedTbY1 naturalInY0
+     createdObjs arrangedDrill createdLayers res o)
+	ctx = boomflow_QTE_CloakState
+	when(ctx
+		bx0 = ctx->bx0 by0 = ctx->by0 bx1 = ctx->bx1 by1 = ctx->by1
+		boardW = ctx->boardW boardH = ctx->boardH
+		scale = ctx->scale mmToDu = ctx->mmToDu
+		designName = ctx->designName revision = ctx->revision designUnits = ctx->designUnits
+		etchSubs = ctx->etchSubs xs = ctx->xs totalThickMm = ctx->totalThickMm
+		pthCnt = ctx->pthCnt npthCnt = ctx->npthCnt slotCnt = ctx->slotCnt bbViaCnt = ctx->bbViaCnt
+		sortedSpans = ctx->sortedSpans stackedCombos = ctx->stackedCombos totalHoles = ctx->totalHoles
+		fXsec = ctx->fXsec fStack = ctx->fStack fArr = ctx->fArr fNotes = ctx->fNotes
+		fDims = ctx->fDims fTitle = ctx->fTitle fFilm = ctx->fFilm fTool = ctx->fTool
+		fFill = ctx->fFill fNfp = ctx->fNfp fFrame = ctx->fFrame
+		ipcClass = ctx->ipcClass surfaceFinish = ctx->surfaceFinish smColor = ctx->smColor silkColor = ctx->silkColor
+		preLayerMap = ctx->preLayerMap
+		tbCache = ctx->tbCache
+
+		; Bulk-delete all previous BoomFlow objects inside cloak (0 selects, 0 redraws)
+		foreach(o or(ctx->oldObjsToDelete nil)
+			when(o errset(axlDeleteObject(o 'ripup) nil))
+		)
+
+		createdObjs = 0
+		arrangedDrill = 0
+		createdLayers = '()
+		placedBoxes = '()
+
+		; =====================================================================
+		; ZONE A (Top-Left): PCB Outline + Dimensions + Tooling Corners + Film Block
+		; =====================================================================
+		zoneAX0 = bx0
+		zoneAY0 = by0
+		zoneAX1 = bx1
+		zoneAY1 = by1
+		when(fDims
+			res = boomflow_QTE_DrawBoardDimensions(bx0 by0 bx1 by1 boardW boardH scale tbCache)
+			createdObjs = createdObjs + nth(0 res)
+			when(nth(1 res) < zoneAX0 zoneAX0 = nth(1 res))
+			when(nth(2 res) < zoneAY0 zoneAY0 = nth(2 res))
+			when(nth(3 res) > zoneAX1 zoneAX1 = nth(3 res))
+			when(nth(4 res) > zoneAY1 zoneAY1 = nth(4 res))
+			createdLayers = append1(createdLayers "MANUFACTURING/BF_FAB_DIMS")
+		)
+		when(fTool
+			res = boomflow_QTE_DrawToolingCorners(bx0 by0 bx1 by1 scale)
+			createdObjs = createdObjs + nth(0 res)
+			when(nth(1 res) < zoneAX0 zoneAX0 = nth(1 res))
+			when(nth(2 res) < zoneAY0 zoneAY0 = nth(2 res))
+			when(nth(3 res) > zoneAX1 zoneAX1 = nth(3 res))
+			when(nth(4 res) > zoneAY1 zoneAY1 = nth(4 res))
+			createdLayers = append1(createdLayers "BOARD GEOMETRY/BF_TOOLING_CORNERS")
+		)
+		when(fFilm
+			res = boomflow_QTE_DrawFilmBlocks(bx0 by0 bx1 designName revision etchSubs scale tbCache)
+			createdObjs = createdObjs + nth(0 res)
+			when(nth(1 res) < zoneAX0 zoneAX0 = nth(1 res))
+			when(nth(2 res) < zoneAY0 zoneAY0 = nth(2 res))
+			when(nth(3 res) > zoneAX1 zoneAX1 = nth(3 res))
+			when(nth(4 res) > zoneAY1 zoneAY1 = nth(4 res))
+			createdLayers = append1(createdLayers "DRAWING FORMAT/BF_FILM_FRAME")
+		)
+
+		; Reserve subtle top-view caption inside Zone A when Sheet Frame is enabled
+		viewLblX = nil
+		viewLblY = nil
+		when(fFrame
+			tbView = boomflow_QTE_PickTextBlock(2.2 scale tbCache)
+			viewLblX = bx0
+			viewLblY = zoneAY1 + 4.2 * mmToDu
+			zoneAY1 = viewLblY + cadr(tbView) + 1.2 * mmToDu
+			let((lblEndX)
+				lblEndX = viewLblX + 36.0 * max(1.2 * mmToDu (caddr(tbView) + cadddr(tbView)))
+				when(lblEndX > zoneAX1 zoneAX1 = lblEndX)
+			)
+		)
+		placedBoxes = append1(placedBoxes list(zoneAX0 zoneAY0 zoneAX1 zoneAY1))
+
+		; =====================================================================
+		; ZONE B (Left Column, directly beneath PCB): Cross Section Chart + Stackup Table
+		; =====================================================================
+		topAnchorY = zoneAY1
+		leftX = zoneAX0
+		leftCurY = zoneAY0 - 11.0 * mmToDu
+		leftMaxX = zoneAX1
+		leftBotY = zoneAY0
+
+		when(fXsec
+			res = boomflow_QTE_DrawXSectionChart(leftX leftCurY etchSubs xs sortedSpans stackedCombos totalThickMm scale tbCache)
+			createdObjs = createdObjs + nth(0 res)
+			placedBoxes = append1(placedBoxes list(nth(1 res) nth(2 res) nth(3 res) nth(4 res)))
+			when(nth(3 res) > leftMaxX leftMaxX = nth(3 res))
+			leftBotY = nth(2 res)
+			leftCurY = leftBotY - 10.0 * mmToDu
+			createdLayers = append1(createdLayers "MANUFACTURING/XSECTION_CHART")
+		)
+
+		; Lock table width cleanly to Left Column width (capped at max(225mm, xsecW) for giant boards)
+		tableTargetW = min(max((leftMaxX - leftX) 170.0 * mmToDu) max(225.0 * mmToDu (leftMaxX - leftX)))
+		when(fStack
+			res = boomflow_QTE_DrawStackupTable(leftX leftCurY xs etchSubs totalThickMm designUnits scale tableTargetW tbCache)
+			createdObjs = createdObjs + nth(0 res)
+			placedBoxes = append1(placedBoxes list(nth(1 res) nth(2 res) nth(3 res) nth(4 res)))
+			when(nth(3 res) > leftMaxX leftMaxX = nth(3 res))
+			leftBotY = nth(2 res)
+			leftCurY = leftBotY - 10.0 * mmToDu
+			createdLayers = append1(createdLayers "MANUFACTURING/BF_STACKUP_TABLE")
+		)
+		tableTargetW = min(max((leftMaxX - leftX) 170.0 * mmToDu) max(225.0 * mmToDu (leftMaxX - leftX)))
+
+		; =====================================================================
+		; ZONE C (Right Column, top-aligned with Zone A): Balanced Drill Charts Grid
+		; =====================================================================
+		rightX = leftMaxX + 14.0 * mmToDu
+		rightMaxX = rightX
+		rightBotY = topAnchorY
+		rightColBoxes = '()
+		firstDrillColW = 0.0
+		lastDrillColW = 0.0
+		when(fArr
+			res = boomflow_QTE_ArrangeDrillLegends(
+				rightX topAnchorY (topAnchorY - leftBotY) tableTargetW
+				etchSubs sortedSpans totalHoles pthCnt npthCnt slotCnt scale preLayerMap tbCache
+			)
+			arrangedDrill = nth(0 res)
+			createdObjs = createdObjs + nth(1 res)
+			when(nth(4 res) > rightMaxX rightMaxX = nth(4 res))
+			when(nth(3 res) < rightBotY rightBotY = nth(3 res))
+			rightColBoxes = nth(6 res)
+			foreach(cb rightColBoxes
+				placedBoxes = append1(placedBoxes cb)
+			)
+			when(rightColBoxes && length(rightColBoxes) > 0
+				let((firstCb lastCb)
+					firstCb = car(rightColBoxes)
+					lastCb = car(last(rightColBoxes))
+					firstDrillColW = abs(nth(2 firstCb) - nth(0 firstCb))
+					lastDrillColW = abs(nth(2 lastCb) - nth(0 lastCb))
+				)
+			)
+			if(arrangedDrill > 0 then
+				createdLayers = append1(createdLayers "MANUFACTURING/NCLEGEND-*")
+			else
+				when(nth(1 res) > 0
+					createdLayers = append1(createdLayers "MANUFACTURING/BF_DRILL_SUMMARY")
+				)
+			)
+		)
+
+		; =====================================================================
+		; ZONE D (Water-Level Balanced Column): Fabrication Notes
+		; =====================================================================
+		when(fNotes
+			let((notesX notesY notesW)
+				if(leftBotY > rightBotY then
+					notesX = leftX
+					notesY = leftCurY
+					notesW = tableTargetW
+				else
+					notesX = rightX
+					notesY = if(rightBotY < topAnchorY then (rightBotY - 10.0 * mmToDu) else topAnchorY)
+					notesW = if(length(rightColBoxes) >= 2 && firstDrillColW >= 150.0 * mmToDu then
+						firstDrillColW
+					else
+						if(firstDrillColW >= 150.0 * mmToDu then firstDrillColW else max(175.0 * mmToDu tableTargetW))
+					)
+				)
+				res = boomflow_QTE_DrawFabNotes(
+					notesX notesY designUnits length(or(etchSubs nil)) totalThickMm
+					slotCnt bbViaCnt length(or(sortedSpans nil))
+					ipcClass surfaceFinish smColor silkColor fFill fNfp scale notesW tbCache
+				)
+				createdObjs = createdObjs + nth(0 res)
+				placedBoxes = append1(placedBoxes list(nth(1 res) nth(2 res) nth(3 res) nth(4 res)))
+				createdLayers = append1(createdLayers "MANUFACTURING/BF_FAB_NOTES")
+			)
+		)
+
+		; =====================================================================
+		; COMPUTE CONTENT BOUNDS -> DOCK ZONE E (TITLE BLOCK)
+		; =====================================================================
+		cX0 = 1.0e12 cY0 = 1.0e12 cX1 = -1.0e12 cY1 = -1.0e12
+		foreach(pb placedBoxes
+			when(nth(0 pb) < cX0 cX0 = nth(0 pb))
+			when(nth(1 pb) < cY0 cY0 = nth(1 pb))
+			when(nth(2 pb) > cX1 cX1 = nth(2 pb))
+			when(nth(3 pb) > cY1 cY1 = nth(3 pb))
+		)
+		sheetPad = 12.0 * mmToDu
+		titleW = if(lastDrillColW >= 165.0 * mmToDu && lastDrillColW <= 215.0 * mmToDu then
+			lastDrillColW
+		else
+			185.0 * mmToDu
+		)
+		titleH = boomflow_QTE_TitleBlockHeight(scale tbCache)
+
+		inX0 = cX0 - sheetPad
+		inX1 = max((cX1 + sheetPad) (inX0 + titleW + 2.0 * sheetPad))
+		inY1 = cY1 + sheetPad
+		naturalInY0 = cY0 - sheetPad
+		inY0 = naturalInY0
+
+		when(fTitle
+			tbX1 = inX1
+			tbX0 = tbX1 - titleW
+			obstacleMinY = 1.0e12
+			hasObs = nil
+			foreach(pb placedBoxes
+				when((nth(2 pb) > (tbX0 - 4.0 * mmToDu)) && (nth(0 pb) < (tbX1 + 4.0 * mmToDu))
+					hasObs = t
+					when(nth(1 pb) < obstacleMinY obstacleMinY = nth(1 pb))
+				)
+			)
+			maxAllowedTbY1 = if(hasObs then (obstacleMinY - 8.0 * mmToDu) else (inY1 - sheetPad))
+			if((naturalInY0 + titleH) <= maxAllowedTbY1 then
+				inY0 = naturalInY0
+				tbY1 = inY0 + titleH
+			else
+				tbY1 = maxAllowedTbY1
+				inY0 = tbY1 - titleH
+			)
+		)
+
+		ctx->createdObjs = createdObjs
+		ctx->arrangedDrill = arrangedDrill
+		ctx->createdLayers = createdLayers
+		ctx->inX0 = inX0 ctx->inY0 = inY0 ctx->inX1 = inX1 ctx->inY1 = inY1
+		ctx->titleW = titleW ctx->titleH = titleH
+		ctx->viewLblX = viewLblX ctx->viewLblY = viewLblY
+		ctx->phase1Ok = t
+	)
+	t
+)
+)
+
+/* Cloaked Phase 2 runner for PlaceFabDrawing: draws Title Block and adaptive Sheet Frame
+   after final design extents have been verified outside axlDBCloak. */
+procedure( boomflow_QTE_FabPhase2Runner()
+let((ctx res)
+	ctx = boomflow_QTE_CloakState
+	when(ctx
+		when(ctx->fTitle
+			res = boomflow_QTE_DrawTitleBlock(
+				(ctx->inX1 - ctx->titleW) (ctx->inY0 + ctx->titleH) ctx->titleW
+				ctx->designName ctx->revision ctx->boardW ctx->boardH ctx->totalThickMm
+				length(or(ctx->etchSubs nil)) ctx->totalHoles ctx->pthCnt ctx->npthCnt
+				length(or(ctx->sortedSpans nil)) ctx->designUnits ctx->ipcClass ctx->surfaceFinish ctx->scale ctx->tbCache
+			)
+			ctx->createdObjs = ctx->createdObjs + nth(0 res)
+			ctx->createdLayers = append1(ctx->createdLayers "MANUFACTURING/BF_TITLE_BLOCK")
+		)
+		when(ctx->fFrame
+			res = boomflow_QTE_DrawSheetFrame(ctx->inX0 ctx->inY0 ctx->inX1 ctx->inY1 ctx->scale ctx->viewLblX ctx->viewLblY ctx->tbCache)
+			ctx->createdObjs = ctx->createdObjs + nth(0 res)
+			ctx->createdLayers = append1(ctx->createdLayers "DRAWING FORMAT/BF_SHEET_FRAME")
+		)
+		ctx->phase2Ok = t
+	)
+	t
+)
+)
+
 /* Master entry point: Place complete PCB Fab Drawing Kit inside an Adaptive Zoned Engineering Sheet
    with zero overlap, balanced multi-column drill grids, aligned table widths, and bottom-right
-   flush-docked Engineering Title Block. */
+   flush-docked Engineering Title Block.
+   Single-responsibility architecture:
+     1) Single batched layer scan (all BoomFlow layers + NCLEGEND* + 16.6 line outline)
+     2) Declarative layer creation & coloring from boomflow_QTE_BuildFabLayerSpecs
+     3) Hidden canvas + axlDBCloak bulk delete, pure geometry emission & drill table moves
+     4) Guaranteed visibility restore + single final axlVisibleUpdate(t) */
 procedure( boomflow_QTE_PlaceFabDrawing(outlineClass revision incXsec incStackup incArrangeDrill incNotes incDims incTitle incFilmBlock incTooling ipcClass surfaceFinish smColor silkColor copperFillMicrovias keepNfp @optional (incFrame t))
 prog((dsn designPath designName unitsPair designUnits scale mmToDu oClass
       extents bx0 by0 bx1 by1 boardW boardH
       etchSubs xs totalThickMm row rKind rThickMm
       drillAnalysis pthCnt npthCnt slotCnt bbViaCnt sortedSpans stackedCombos totalHoles
       fXsec fStack fArr fNotes fDims fTitle fFilm fTool fFill fNfp fFrame
-      zoneAX0 zoneAY0 zoneAX1 zoneAY1 viewLblX viewLblY tbView
-      leftX leftCurY leftMaxX leftBotY tableTargetW
-      topAnchorY rightX rightMaxX rightBotY rightColBoxes firstDrillColW lastDrillColW
-      placedBoxes cX0 cY0 cX1 cY1 sheetPad inX0 inY0 inX1 inY1
-      titleW titleH tbX0 tbX1 tbY1 obstacleMinY hasObs maxAllowedTbY1 naturalInY0
-      createdObjs arrangedDrill createdLayers res)
+      clearLayers queryLayers preLayerMap oldObjsToDelete hasNcLegends
+      savedVis savedEn savedOn colorPalette tbCache layerSpecs spec visibleLayersToShow hiddenFilmLayers
+      ctx runAttempt createdObjs arrangedDrill createdLayers ly o msc filmList idx tag subLayer)
 	dsn = car(errset(axlDBGetDesign() nil))
 	unless(dsn
 		return(boomflow_QTE_JsonErr("No design is open."))
@@ -5061,18 +5750,6 @@ prog((dsn designPath designName unitsPair designUnits scale mmToDu oClass
 	mmToDu = 1.0 / scale
 
 	oClass = boomflow_QTE_ResolveOutlineClass(if(stringp(outlineClass) && outlineClass != "" then outlineClass else "DESIGN_OUTLINE"))
-	extents = boomflow_QTE_GetBoardExtents(dsn oClass)
-	if(extents && listp(car(extents)) && listp(cadr(extents)) then
-		bx0 = float(caar(extents))
-		by0 = float(cadar(extents))
-		bx1 = float(caadr(extents))
-		by1 = float(cadadr(extents))
-	else
-		bx0 = 0.0 by0 = 0.0 bx1 = 100.0 * mmToDu by1 = 80.0 * mmToDu
-	)
-	boardW = abs(bx1 - bx0) * scale
-	boardH = abs(by1 - by0) * scale
-
 	etchSubs = car(errset(axlSubclasses("ETCH") nil))
 	xs = car(errset(axlGetXSection() nil))
 	totalThickMm = 0.0
@@ -5086,15 +5763,6 @@ prog((dsn designPath designName unitsPair designUnits scale mmToDu oClass
 		)
 	)
 
-	drillAnalysis = boomflow_QTE_AnalyzeDrills(dsn etchSubs scale)
-	pthCnt = nth(0 drillAnalysis)
-	npthCnt = nth(1 drillAnalysis)
-	slotCnt = nth(2 drillAnalysis)
-	bbViaCnt = nth(3 drillAnalysis)
-	sortedSpans = nth(5 drillAnalysis)
-	stackedCombos = nth(6 drillAnalysis)
-	totalHoles = nth(7 drillAnalysis)
-
 	fXsec = boomflow_QTE_ToBool(incXsec)
 	fStack = boomflow_QTE_ToBool(incStackup)
 	fArr = boomflow_QTE_ToBool(incArrangeDrill)
@@ -5107,264 +5775,199 @@ prog((dsn designPath designName unitsPair designUnits scale mmToDu oClass
 	fNfp = boomflow_QTE_ToBool(keepNfp)
 	fFrame = boomflow_QTE_ToBool(incFrame)
 
-	; Clear unselected BoomFlow layers so stale graphics never linger when a toggle is turned off
-	unless(fXsec
-		boomflow_QTE_ClearLayerObjs("MANUFACTURING/XSECTION_CHART")
-		boomflow_QTE_ClearLayerObjs("MANUFACTURING/BF_XSEC_VIAS")
-		boomflow_QTE_ClearLayerObjs("MANUFACTURING/BF_XSEC_TEXT")
+	; Build single batched selection covering ALL BoomFlow layers + NCLEGEND* + 16.6 line outline
+	clearLayers = boomflow_QTE_AllFabClearLayers()
+	queryLayers = clearLayers
+	when(fArr
+		foreach(msc or(car(errset(axlSubclasses("MANUFACTURING") nil)) nil)
+			when(rexMatchp("^NCLEGEND" msc)
+				queryLayers = append1(queryLayers strcat("MANUFACTURING/" msc))
+			)
+		)
 	)
-	unless(fStack boomflow_QTE_ClearLayerObjs("MANUFACTURING/BF_STACKUP_TABLE"))
-	unless(fArr boomflow_QTE_ClearLayerObjs("MANUFACTURING/BF_DRILL_SUMMARY"))
-	unless(fNotes boomflow_QTE_ClearLayerObjs("MANUFACTURING/BF_FAB_NOTES"))
-	unless(fDims boomflow_QTE_ClearLayerObjs("MANUFACTURING/BF_FAB_DIMS"))
-	unless(fTitle boomflow_QTE_ClearLayerObjs("MANUFACTURING/BF_TITLE_BLOCK"))
-	unless(fTool boomflow_QTE_ClearLayerObjs("BOARD GEOMETRY/BF_TOOLING_CORNERS"))
-	unless(fFrame boomflow_QTE_ClearLayerObjs("DRAWING FORMAT/BF_SHEET_FRAME"))
-	unless(fFilm
-		boomflow_QTE_ClearLayerObjs("DRAWING FORMAT/BF_FILM_FRAME")
-		foreach(sub or(car(errset(axlSubclasses("DRAWING FORMAT") nil)) nil)
-			when(rexMatchp("^BF_FILM_" upperCase(sub))
-				boomflow_QTE_ClearLayerObjs(strcat("DRAWING FORMAT/" sub))
+	; Include outline layer in same batch whenever shape-based outline is empty (SPB 16.6 line outlines)
+	unless((oClass == "DESIGN_OUTLINE" && car(errset(dsn->designOutline nil))) || boomflow_QTE_GetShapesSafe(strcat("BOARD GEOMETRY/" oClass))
+		queryLayers = cons(strcat("BOARD GEOMETRY/" oClass) queryLayers)
+	)
+
+	preLayerMap = boomflow_QTE_SelectLayersMap(queryLayers)
+
+	extents = boomflow_QTE_GetBoardExtents(dsn oClass preLayerMap)
+	if(extents && listp(car(extents)) && listp(cadr(extents)) then
+		bx0 = float(caar(extents))
+		by0 = float(cadar(extents))
+		bx1 = float(caadr(extents))
+		by1 = float(cadadr(extents))
+	else
+		bx0 = 0.0 by0 = 0.0 bx1 = 100.0 * mmToDu by1 = 80.0 * mmToDu
+	)
+	boardW = abs(bx1 - bx0) * scale
+	boardH = abs(by1 - by0) * scale
+
+	drillAnalysis = boomflow_QTE_AnalyzeDrills(dsn etchSubs scale)
+	pthCnt = nth(0 drillAnalysis)
+	npthCnt = nth(1 drillAnalysis)
+	slotCnt = nth(2 drillAnalysis)
+	bbViaCnt = nth(3 drillAnalysis)
+	sortedSpans = nth(5 drillAnalysis)
+	stackedCombos = nth(6 drillAnalysis)
+	totalHoles = nth(7 drillAnalysis)
+
+	oldObjsToDelete = '()
+	foreach(ly clearLayers
+		foreach(o boomflow_QTE_MapNonSymObjs(preLayerMap ly)
+			oldObjsToDelete = cons(o oldObjsToDelete)
+		)
+	)
+
+	hasNcLegends = nil
+	when(fArr
+		foreach(msc or(car(errset(axlSubclasses("MANUFACTURING") nil)) nil)
+			when(!hasNcLegends && rexMatchp("^NCLEGEND" msc)
+				when(boomflow_QTE_MapHasNonSym(preLayerMap strcat("MANUFACTURING/" msc))
+					hasNcLegends = t
+				)
 			)
 		)
 	)
 
-	; Ensure Allegro drawing canvas has generous room upfront so zero objects are clipped by extents
-	boomflow_QTE_EnsureDesignExtents(
-		(bx0 - 65.0 * mmToDu)
-		(by0 - 520.0 * mmToDu)
-		(bx1 + 760.0 * mmToDu)
-		(by1 + 100.0 * mmToDu)
-		scale
-	)
-
+	; Snapshot user visibility & Find Filter before hiding canvas for zero-redraw batch execution
+	savedVis = car(errset(axlVisibleGet() nil))
+	savedEn = car(errset(axlGetFindFilter(nil) nil))
+	savedOn = car(errset(axlGetFindFilter(t) nil))
+	colorPalette = boomflow_QTE_BuildColorCache()
+	tbCache = boomflow_QTE_BuildTextBlockCache()
+	visibleLayersToShow = '()
+	hiddenFilmLayers = '()
 	createdObjs = 0
 	arrangedDrill = 0
 	createdLayers = '()
-	placedBoxes = '()
 
-	; =========================================================================
-	; ZONE A (Top-Left): PCB Outline + Dimensions + Tooling Corners + Film Block
-	; =========================================================================
-	zoneAX0 = bx0
-	zoneAY0 = by0
-	zoneAX1 = bx1
-	zoneAY1 = by1
-	when(fDims
-		res = boomflow_QTE_DrawBoardDimensions(bx0 by0 bx1 by1 boardW boardH scale)
-		createdObjs = createdObjs + nth(0 res)
-		when(nth(1 res) < zoneAX0 zoneAX0 = nth(1 res))
-		when(nth(2 res) < zoneAY0 zoneAY0 = nth(2 res))
-		when(nth(3 res) > zoneAX1 zoneAX1 = nth(3 res))
-		when(nth(4 res) > zoneAY1 zoneAY1 = nth(4 res))
-		createdLayers = append1(createdLayers "MANUFACTURING/BF_FAB_DIMS")
-	)
-	when(fTool
-		res = boomflow_QTE_DrawToolingCorners(bx0 by0 bx1 by1 scale)
-		createdObjs = createdObjs + nth(0 res)
-		when(nth(1 res) < zoneAX0 zoneAX0 = nth(1 res))
-		when(nth(2 res) < zoneAY0 zoneAY0 = nth(2 res))
-		when(nth(3 res) > zoneAX1 zoneAX1 = nth(3 res))
-		when(nth(4 res) > zoneAY1 zoneAY1 = nth(4 res))
-		createdLayers = append1(createdLayers "BOARD GEOMETRY/BF_TOOLING_CORNERS")
-	)
-	when(fFilm
-		res = boomflow_QTE_DrawFilmBlocks(bx0 by0 bx1 designName revision etchSubs scale)
-		createdObjs = createdObjs + nth(0 res)
-		when(nth(1 res) < zoneAX0 zoneAX0 = nth(1 res))
-		when(nth(2 res) < zoneAY0 zoneAY0 = nth(2 res))
-		when(nth(3 res) > zoneAX1 zoneAX1 = nth(3 res))
-		when(nth(4 res) > zoneAY1 zoneAY1 = nth(4 res))
-		createdLayers = append1(createdLayers "DRAWING FORMAT/BF_FILM_FRAME")
-	)
+	runAttempt = errset(progn(
+		; Hide all layers during layer creation, color updates, bulk delete, drawing & moves
+		axlVisibleDesign(nil)
 
-	; Reserve subtle top-view caption inside Zone A when Sheet Frame is enabled
-	viewLblX = nil
-	viewLblY = nil
-	when(fFrame
-		tbView = boomflow_QTE_PickTextBlock(2.2 scale)
-		viewLblX = bx0
-		viewLblY = zoneAY1 + 4.2 * mmToDu
-		zoneAY1 = viewLblY + cadr(tbView) + 1.2 * mmToDu
-		let((lblEndX)
-			lblEndX = viewLblX + 36.0 * max(1.2 * mmToDu (caddr(tbView) + cadddr(tbView)))
-			when(lblEndX > zoneAX1 zoneAX1 = lblEndX)
-		)
-	)
-	placedBoxes = append1(placedBoxes list(zoneAX0 zoneAY0 zoneAX1 zoneAY1))
-
-	; =========================================================================
-	; ZONE B (Left Column, directly beneath PCB): Cross Section Chart + Stackup Table
-	; =========================================================================
-	topAnchorY = zoneAY1
-	leftX = zoneAX0
-	leftCurY = zoneAY0 - 11.0 * mmToDu
-	leftMaxX = zoneAX1
-	leftBotY = zoneAY0
-
-	when(fXsec
-		res = boomflow_QTE_DrawXSectionChart(leftX leftCurY etchSubs xs sortedSpans stackedCombos totalThickMm scale)
-		createdObjs = createdObjs + nth(0 res)
-		placedBoxes = append1(placedBoxes list(nth(1 res) nth(2 res) nth(3 res) nth(4 res)))
-		when(nth(3 res) > leftMaxX leftMaxX = nth(3 res))
-		leftBotY = nth(2 res)
-		leftCurY = leftBotY - 10.0 * mmToDu
-		createdLayers = append1(createdLayers "MANUFACTURING/XSECTION_CHART")
-	)
-
-	; Lock table width cleanly to Left Column width (capped at max(225mm, xsecW) for giant boards)
-	tableTargetW = min(max((leftMaxX - leftX) 170.0 * mmToDu) max(225.0 * mmToDu (leftMaxX - leftX)))
-	when(fStack
-		res = boomflow_QTE_DrawStackupTable(leftX leftCurY xs etchSubs totalThickMm designUnits scale tableTargetW)
-		createdObjs = createdObjs + nth(0 res)
-		placedBoxes = append1(placedBoxes list(nth(1 res) nth(2 res) nth(3 res) nth(4 res)))
-		when(nth(3 res) > leftMaxX leftMaxX = nth(3 res))
-		leftBotY = nth(2 res)
-		leftCurY = leftBotY - 10.0 * mmToDu
-		createdLayers = append1(createdLayers "MANUFACTURING/BF_STACKUP_TABLE")
-	)
-	tableTargetW = min(max((leftMaxX - leftX) 170.0 * mmToDu) max(225.0 * mmToDu (leftMaxX - leftX)))
-
-	; =========================================================================
-	; ZONE C (Right Column, top-aligned with Zone A): Balanced Drill Charts Grid
-	; =========================================================================
-	rightX = leftMaxX + 14.0 * mmToDu
-	rightMaxX = rightX
-	rightBotY = topAnchorY
-	rightColBoxes = '()
-	firstDrillColW = 0.0
-	lastDrillColW = 0.0
-	when(fArr
-		res = boomflow_QTE_ArrangeDrillLegends(
-			rightX topAnchorY (topAnchorY - leftBotY) tableTargetW
-			etchSubs sortedSpans totalHoles pthCnt npthCnt slotCnt scale
-		)
-		arrangedDrill = nth(0 res)
-		createdObjs = createdObjs + nth(1 res)
-		when(nth(4 res) > rightMaxX rightMaxX = nth(4 res))
-		when(nth(3 res) < rightBotY rightBotY = nth(3 res))
-		rightColBoxes = nth(6 res)
-		foreach(cb rightColBoxes
-			placedBoxes = append1(placedBoxes cb)
-		)
-		when(rightColBoxes && length(rightColBoxes) > 0
-			let((firstCb lastCb)
-				firstCb = car(rightColBoxes)
-				lastCb = car(last(rightColBoxes))
-				firstDrillColW = abs(nth(2 firstCb) - nth(0 firstCb))
-				lastDrillColW = abs(nth(2 lastCb) - nth(0 lastCb))
+		; Stage 1: Prepare all enabled non-conductor layers & colors from single declarative spec
+		layerSpecs = boomflow_QTE_BuildFabLayerSpecs(fDims fTool fXsec fStack (fArr && !hasNcLegends) fNotes fTitle fFrame)
+		foreach(spec layerSpecs
+			ly = nth(0 spec)
+			boomflow_QTE_EnsureNonConductorLayer(ly nil)
+			when(numberp(nth(1 spec))
+				boomflow_QTE_SetLayerColor(ly nth(1 spec) nth(2 spec) nth(3 spec) nil colorPalette)
 			)
+			visibleLayersToShow = append1(visibleLayersToShow ly)
 		)
-		if(arrangedDrill > 0 then
-			createdLayers = append1(createdLayers "MANUFACTURING/NCLEGEND-*")
-		else
-			when(nth(1 res) > 0
-				createdLayers = append1(createdLayers "MANUFACTURING/BF_DRILL_SUMMARY")
-			)
-		)
-	)
-
-	; =========================================================================
-	; ZONE D (Water-Level Balanced Column): Fabrication Notes
-	; Places notes in whichever column is currently shorter to keep sheet balanced!
-	; =========================================================================
-	when(fNotes
-		let((notesX notesY notesW)
-			if(leftBotY > rightBotY then
-				; Left Column is shorter (e.g. 21-table HDI board) -> dock flush in Left Column
-				notesX = leftX
-				notesY = leftCurY
-				notesW = tableTargetW
-			else
-				; Right Column is shorter (or no drill charts) -> dock cleanly in Right Column
-				notesX = rightX
-				notesY = if(rightBotY < topAnchorY then (rightBotY - 10.0 * mmToDu) else topAnchorY)
-				notesW = if(length(rightColBoxes) >= 2 && firstDrillColW >= 150.0 * mmToDu then
-					firstDrillColW
+		when(fFilm
+			boomflow_QTE_EnsureNonConductorLayer("DRAWING FORMAT/BF_FILM_FRAME" nil)
+			visibleLayersToShow = append1(visibleLayersToShow "DRAWING FORMAT/BF_FILM_FRAME")
+			filmList = boomflow_QTE_StandardFilmList(etchSubs)
+			idx = 1
+			foreach(fname filmList
+				tag = boomflow_QTE_SanitizeLayerTag(fname)
+				subLayer = strcat("DRAWING FORMAT/BF_FILM_" tag)
+				boomflow_QTE_EnsureNonConductorLayer(subLayer nil)
+				if(idx == 1 then
+					visibleLayersToShow = append1(visibleLayersToShow subLayer)
 				else
-					if(firstDrillColW >= 150.0 * mmToDu then firstDrillColW else max(175.0 * mmToDu tableTargetW))
+					hiddenFilmLayers = append1(hiddenFilmLayers subLayer)
 				)
-			)
-			res = boomflow_QTE_DrawFabNotes(
-				notesX notesY designUnits length(or(etchSubs nil)) totalThickMm
-				slotCnt bbViaCnt length(or(sortedSpans nil))
-				ipcClass surfaceFinish smColor silkColor fFill fNfp scale notesW
-			)
-			createdObjs = createdObjs + nth(0 res)
-			placedBoxes = append1(placedBoxes list(nth(1 res) nth(2 res) nth(3 res) nth(4 res)))
-			createdLayers = append1(createdLayers "MANUFACTURING/BF_FAB_NOTES")
-		)
-	)
-
-	; =========================================================================
-	; COMPUTE CONTENT BOUNDS -> DOCK ZONE E (TITLE BLOCK) -> DRAW ADAPTIVE SHEET FRAME
-	; =========================================================================
-	cX0 = 1.0e12 cY0 = 1.0e12 cX1 = -1.0e12 cY1 = -1.0e12
-	foreach(pb placedBoxes
-		when(nth(0 pb) < cX0 cX0 = nth(0 pb))
-		when(nth(1 pb) < cY0 cY0 = nth(1 pb))
-		when(nth(2 pb) > cX1 cX1 = nth(2 pb))
-		when(nth(3 pb) > cY1 cY1 = nth(3 pb))
-	)
-	sheetPad = 12.0 * mmToDu
-	titleW = if(lastDrillColW >= 165.0 * mmToDu && lastDrillColW <= 215.0 * mmToDu then
-		lastDrillColW
-	else
-		185.0 * mmToDu
-	)
-	titleH = boomflow_QTE_TitleBlockHeight(scale)
-
-	inX0 = cX0 - sheetPad
-	inX1 = max((cX1 + sheetPad) (inX0 + titleW + 2.0 * sheetPad))
-	inY1 = cY1 + sheetPad
-	naturalInY0 = cY0 - sheetPad
-	inY0 = naturalInY0
-
-	when(fTitle
-		; Dock Title Block 100% flush to inner bottom-right corner (inX1, inY0) with guaranteed zero overlap
-		tbX1 = inX1
-		tbX0 = tbX1 - titleW
-		obstacleMinY = 1.0e12
-		hasObs = nil
-		foreach(pb placedBoxes
-			; Check horizontal interval overlap with 4mm safety clearance
-			when((nth(2 pb) > (tbX0 - 4.0 * mmToDu)) && (nth(0 pb) < (tbX1 + 4.0 * mmToDu))
-				hasObs = t
-				when(nth(1 pb) < obstacleMinY obstacleMinY = nth(1 pb))
+				idx++
 			)
 		)
-		maxAllowedTbY1 = if(hasObs then (obstacleMinY - 8.0 * mmToDu) else (inY1 - sheetPad))
-		if((naturalInY0 + titleH) <= maxAllowedTbY1 then
-			; Fits cleanly inside natural bottom-right pocket!
-			inY0 = naturalInY0
-			tbY1 = inY0 + titleH
+
+		; Ensure Allegro drawing canvas has generous room upfront so zero objects are clipped by extents
+		boomflow_QTE_EnsureDesignExtents(
+			(bx0 - 65.0 * mmToDu)
+			(by0 - 520.0 * mmToDu)
+			(bx1 + 760.0 * mmToDu)
+			(by1 + 100.0 * mmToDu)
+			scale
+		)
+
+		; Stage 2: Execute bulk delete + Zones A/B/C/D + drill table moves inside axlDBCloak
+		ctx = ncons(nil)
+		ctx->bx0 = bx0 ctx->by0 = by0 ctx->bx1 = bx1 ctx->by1 = by1
+		ctx->boardW = boardW ctx->boardH = boardH
+		ctx->scale = scale ctx->mmToDu = mmToDu
+		ctx->designName = designName ctx->revision = revision ctx->designUnits = designUnits
+		ctx->etchSubs = etchSubs ctx->xs = xs ctx->totalThickMm = totalThickMm
+		ctx->pthCnt = pthCnt ctx->npthCnt = npthCnt ctx->slotCnt = slotCnt ctx->bbViaCnt = bbViaCnt
+		ctx->sortedSpans = sortedSpans ctx->stackedCombos = stackedCombos ctx->totalHoles = totalHoles
+		ctx->fXsec = fXsec ctx->fStack = fStack ctx->fArr = fArr ctx->fNotes = fNotes
+		ctx->fDims = fDims ctx->fTitle = fTitle ctx->fFilm = fFilm ctx->fTool = fTool
+		ctx->fFill = fFill ctx->fNfp = fNfp ctx->fFrame = fFrame
+		ctx->ipcClass = ipcClass ctx->surfaceFinish = surfaceFinish ctx->smColor = smColor ctx->silkColor = silkColor
+		ctx->preLayerMap = preLayerMap
+		ctx->oldObjsToDelete = oldObjsToDelete
+		ctx->tbCache = tbCache
+		ctx->phase1Ok = nil
+		ctx->phase2Ok = nil
+
+		boomflow_QTE_CloakState = ctx
+		if(getd('axlDBCloak) then
+			axlDBCloak('boomflow_QTE_FabPhase1Runner() '(shape))
 		else
-			; Extend sheet bottom just enough so Title Block docks flush with >=8mm clearance
-			tbY1 = maxAllowedTbY1
-			inY0 = tbY1 - titleH
+			boomflow_QTE_FabPhase1Runner()
+		)
+		unless(ctx->phase1Ok
+			error("BoomFlow Fab Drawing Phase 1 failed.")
+		)
+
+		; Stage 3: Final extents verification outside axlDBCloak, then cloaked Title Block & Sheet Frame
+		boomflow_QTE_EnsureDesignExtents(
+			(ctx->inX0 - 20.0 * mmToDu)
+			(ctx->inY0 - 20.0 * mmToDu)
+			(ctx->inX1 + 20.0 * mmToDu)
+			(ctx->inY1 + 20.0 * mmToDu)
+			scale
+		)
+		when(fTitle || fFrame
+			if(getd('axlDBCloak) then
+				axlDBCloak('boomflow_QTE_FabPhase2Runner() '(shape))
+			else
+				boomflow_QTE_FabPhase2Runner()
+			)
+			unless(ctx->phase2Ok
+				error("BoomFlow Fab Drawing Phase 2 failed.")
+			)
+		)
+
+		createdObjs = or(ctx->createdObjs 0)
+		arrangedDrill = or(ctx->arrangedDrill 0)
+		createdLayers = or(ctx->createdLayers '())
+		t
+	) t)
+
+	; Stage 4: Guaranteed cleanup, visibility restoration & SINGLE final redraw
+	boomflow_QTE_CloakState = nil
+	errset(axlDBRefreshId(nil) nil)
+	when(savedVis
+		errset(axlVisibleSet(savedVis) nil)
+	)
+	when(runAttempt
+		foreach(ly visibleLayersToShow
+			errset(axlVisibleLayer(ly t) nil)
+		)
+		foreach(ly hiddenFilmLayers
+			errset(axlVisibleLayer(ly nil) nil)
 		)
 	)
-
-	; Final extents check guarantees Title Block & outer Sheet Frame are 100% inside Allegro canvas
-	boomflow_QTE_EnsureDesignExtents((inX0 - 20.0 * mmToDu) (inY0 - 20.0 * mmToDu) (inX1 + 20.0 * mmToDu) (inY1 + 20.0 * mmToDu) scale)
-
-	when(fTitle
-		res = boomflow_QTE_DrawTitleBlock(
-			(inX1 - titleW) (inY0 + titleH) titleW designName revision boardW boardH totalThickMm
-			length(or(etchSubs nil)) totalHoles pthCnt npthCnt length(or(sortedSpans nil))
-			designUnits ipcClass surfaceFinish scale
+	when(listp(savedEn)
+		errset(
+			axlSetFindFilter(
+				?enabled cons("NOALL" savedEn)
+				?onButtons cons("NOALL" if(listp(savedOn) then savedOn else nil))
+			)
+			nil
 		)
-		createdObjs = createdObjs + nth(0 res)
-		createdLayers = append1(createdLayers "MANUFACTURING/BF_TITLE_BLOCK")
 	)
-
-	when(fFrame
-		res = boomflow_QTE_DrawSheetFrame(inX0 inY0 inX1 inY1 scale viewLblX viewLblY)
-		createdObjs = createdObjs + nth(0 res)
-		createdLayers = append1(createdLayers "DRAWING FORMAT/BF_SHEET_FRAME")
-	)
-
 	errset(axlVisibleUpdate(t) nil)
+	errset(axlFlushDisplay() nil)
+
+	unless(runAttempt
+		return(boomflow_QTE_JsonErr("Failed to place PCB fabrication drawings."))
+	)
+
 	return(strcat(
 		"{\"ok\":true,"
 		"\"createdObjects\":" boomflow_QTE_JsonInt(createdObjs) ","

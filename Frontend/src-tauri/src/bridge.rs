@@ -847,7 +847,9 @@ pub fn probe_capture_bridge() -> BridgeProbe {
 }
 
 pub fn emit_log(app: &AppHandle, line: impl Into<String>) {
-    let _ = app.emit("allegro:log", line.into());
+    let text = line.into();
+    log::info!("[ui] {}", text);
+    let _ = app.emit("allegro:log", text);
 }
 
 pub fn get_bridge_status(settings: &SettingsState) -> BridgeStatus {
@@ -1224,19 +1226,100 @@ pub fn is_skill_nil_like(value: &Value) -> bool {
         .unwrap_or(false)
 }
 
-pub fn normalize_skill_result_text(value: &Value) -> String {
+fn decode_skill_quoted_inner_bytes(inner: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(inner.len());
+    let mut i = 0;
+    while i < inner.len() {
+        if inner[i] == b'\\' && i + 1 < inner.len() {
+            let next = inner[i + 1];
+            match next {
+                b'\\' => {
+                    out.push(b'\\');
+                    i += 2;
+                }
+                b'"' => {
+                    out.push(b'"');
+                    i += 2;
+                }
+                b'n' => {
+                    out.push(b'\n');
+                    i += 2;
+                }
+                b'r' => {
+                    out.push(b'\r');
+                    i += 2;
+                }
+                b't' => {
+                    out.push(b'\t');
+                    i += 2;
+                }
+                b'b' => {
+                    out.push(0x08);
+                    i += 2;
+                }
+                b'f' => {
+                    out.push(0x0C);
+                    i += 2;
+                }
+                b'a' => {
+                    out.push(0x07);
+                    i += 2;
+                }
+                b'v' => {
+                    out.push(0x0B);
+                    i += 2;
+                }
+                b'0'..=b'7' => {
+                    let mut val: u16 = (next - b'0') as u16;
+                    let mut consumed = 1usize;
+                    while consumed < 3 && i + 1 + consumed < inner.len() {
+                        let d = inner[i + 1 + consumed];
+                        if (b'0'..=b'7').contains(&d) {
+                            let candidate = val * 8 + (d - b'0') as u16;
+                            if candidate <= 0xFF {
+                                val = candidate;
+                                consumed += 1;
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+                    out.push(val as u8);
+                    i += 1 + consumed;
+                }
+                _ => {
+                    out.push(next);
+                    i += 2;
+                }
+            }
+        } else {
+            out.push(inner[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Decodes a SKILL `%L` printed string literal (including standard C/SKILL escapes and
+/// 3-digit `\ooo` octal byte escapes emitted for Windows CP936/GBK/DBCS non-ASCII bytes)
+/// into its exact raw byte sequence without corrupting nested JSON `\"` / `\\` escapes.
+pub fn decode_skill_result_bytes(value: &Value) -> Vec<u8> {
     let raw = if let Some(text) = value.as_str() {
         text.to_string()
     } else {
         value.to_string()
     };
-    let mut normalized = raw.trim().to_string();
-    if normalized.starts_with('"') && normalized.ends_with('"') && normalized.len() >= 2 {
-        normalized = normalized[1..normalized.len() - 1].to_string();
+    let trimmed = raw.trim();
+    if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+        decode_skill_quoted_inner_bytes(&trimmed.as_bytes()[1..trimmed.len() - 1])
+    } else {
+        trimmed.as_bytes().to_vec()
     }
-    normalized
-        .replace("\\\\", "\\")
-        .replace("\\\"", "\"")
+}
+
+pub fn normalize_skill_result_text(value: &Value) -> String {
+    let bytes = decode_skill_result_bytes(value);
+    crate::util::decode_allegro_text_bytes(&bytes)
         .trim()
         .to_string()
 }

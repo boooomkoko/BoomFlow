@@ -304,6 +304,9 @@ prog(()
 		return(nil)
 	)
 	when(boomflow_bridge_function_defined('axlTriggerSet)
+		when(boomflow_bridge_function_defined('axlTriggerClear)
+			errset(axlTriggerClear('menu 'boomflow_menu_trigger) nil)
+		)
 		errset(axlTriggerSet('menu 'boomflow_menu_trigger) nil)
 		boomflow_global->MenuTriggerRegistered = t
 	)
@@ -687,6 +690,141 @@ procedure( boomflow_bridge_is_command_allowed(cmdExpr)
 		(t nil)
 	)
 )
+; 将任意 SKILL 字符串编码为纯 7-bit 可打印 ASCII 的 SKILL 字符串字面量（"..."）：
+; - 纯 ASCII 字符串走 sprintf("%L") C 层快路径，零额外开销；
+; - 含非 ASCII 字节（Windows CP936/GBK 等）或控制字符时，逐字节编码为标准 \ooo 三位八进制转义，
+;   确保经 ipcWriteProcess -> Go bridge -> JSON -> Rust 全链路保持严格 ASCII 协议契约。
+procedure( boomflow_bridge_encode_ascii_string(str)
+prog((formatted hasNonAscii len i ch codeRes c buf runStart parts out)
+	unless(stringp(str)
+		return("\"\"")
+	)
+	formatted = car(errset(sprintf(nil "%L" str) nil))
+	hasNonAscii = if(stringp(formatted) then
+		car(errset(rexMatchp("[^ -~]" formatted) nil))
+	else
+		t
+	)
+	when(stringp(formatted) && !hasNonAscii
+		return(formatted)
+	)
+	len = strlen(str)
+	buf = if(boomflow_bridge_function_defined('outstring) && boomflow_bridge_function_defined('getOutstring) then
+		car(errset(outstring() nil))
+	else
+		nil
+	)
+	parts = if(buf then nil else list("\""))
+	when(buf
+		fprintf(buf "\"")
+	)
+	runStart = 1
+	for(i 1 len
+		ch = getchar(str i)
+		codeRes = errset(charToInt(ch) nil)
+		c = if(codeRes && numberp(car(codeRes)) then car(codeRes) else nil)
+		when(numberp(c) && c < 0
+			c = c + 256
+		)
+		if(numberp(c) && c >= 32 && c <= 126 && c != 34 && c != 92 then
+			t
+		else
+			let((esc)
+				when(i > runStart
+					let((span)
+						span = substring(str runStart (i - runStart))
+						if(buf then fprintf(buf "%s" span) else parts = cons(span parts))
+					)
+				)
+				esc = cond(
+					(c == 34 "\\\"")
+					(c == 92 "\\\\")
+					(c == 10 "\\n")
+					(c == 13 "\\r")
+					(c == 9 "\\t")
+					(numberp(c) && c >= 0 && c <= 255 sprintf(nil "\\%03o" c))
+					(t substring(str i 1))
+				)
+				if(buf then fprintf(buf "%s" esc) else parts = cons(esc parts))
+				runStart = i + 1
+			)
+		)
+	)
+	when(runStart <= len
+		let((tailSpan)
+			tailSpan = substring(str runStart (len - runStart + 1))
+			if(buf then fprintf(buf "%s" tailSpan) else parts = cons(tailSpan parts))
+		)
+	)
+	if(buf then
+		fprintf(buf "\"")
+		out = or(car(errset(getOutstring(buf) nil)) "\"\"")
+		errset(close(buf) nil)
+		return(out)
+	else
+		parts = cons("\"" parts)
+		return(buildString(reverse(parts) ""))
+	)
+)
+)
+
+procedure( boomflow_bridge_sanitize_inline_ascii(text)
+let((s hasNonAscii len i ch codeRes c buf runStart out)
+	s = if(stringp(text) then text else "")
+	hasNonAscii = car(errset(rexMatchp("[^ -~]" s) nil))
+	if(!hasNonAscii then
+		s
+	else
+		len = strlen(s)
+		buf = if(boomflow_bridge_function_defined('outstring) && boomflow_bridge_function_defined('getOutstring) then
+			car(errset(outstring() nil))
+		else
+			nil
+		)
+		if(buf then
+			runStart = 1
+			for(i 1 len
+				ch = getchar(s i)
+				codeRes = errset(charToInt(ch) nil)
+				c = if(codeRes && numberp(car(codeRes)) then car(codeRes) else nil)
+				when(numberp(c) && c < 0
+					c = c + 256
+				)
+				if(numberp(c) && c >= 32 && c <= 126 then
+					t
+				else
+					when(i > runStart
+						fprintf(buf "%s" substring(s runStart (i - runStart)))
+					)
+					cond(
+						(c == 10 || c == 13 || c == 9 fprintf(buf " "))
+						(numberp(c) && c >= 0 && c <= 255 fprintf(buf "\\%03o" c))
+						(t fprintf(buf " "))
+					)
+					runStart = i + 1
+				)
+			)
+			when(runStart <= len
+				fprintf(buf "%s" substring(s runStart (len - runStart + 1)))
+			)
+			out = or(car(errset(getOutstring(buf) nil)) "")
+			errset(close(buf) nil)
+			out
+		else
+			buildString(parseString(s "\r\n") " ")
+		)
+	)
+)
+)
+
+procedure( boomflow_bridge_format_result(val)
+	if(stringp(val) then
+		boomflow_bridge_encode_ascii_string(val)
+	else
+		boomflow_bridge_sanitize_inline_ascii(or(car(errset(sprintf(nil "%L" val) nil)) "nil"))
+	)
+)
+
 procedure( boomflow_bridge_process_once()
 prog((item reqId cmdExpr ret status cid response)
 	unless(boundp('boomflow_global)
@@ -732,10 +870,21 @@ prog((item reqId cmdExpr ret status cid response)
 	)
 	ret = errset(evalstring(cmdExpr) t)
 	unless(ret
-		status = "ERROR:EVAL_FAILED"
+		let((errInfo errSummary)
+			errInfo = errset.errset
+			if(errInfo then
+				errSummary = boomflow_bridge_sanitize_inline_ascii(or(car(errset(sprintf(nil "%L" errInfo) nil)) ""))
+				when(strlen(errSummary) > 512
+					errSummary = strcat(substring(errSummary 1 512) "...")
+				)
+				status = if(errSummary != "" then strcat("ERROR:EVAL_FAILED:" errSummary) else "ERROR:EVAL_FAILED")
+			else
+				status = "ERROR:EVAL_FAILED"
+			)
+		)
 	)
 	when(equal(status "OK")
-		status = sprintf(nil "OK:%L" car(ret))
+		status = strcat("OK:" boomflow_bridge_format_result(car(ret)))
 	)
 	; 通过 stdin 发送响应给 TCP Server（自动分片以兼容 Allegro 16.6 4KB IPC 限制）
 	; 格式: RESPONSE:requestId:status:result
@@ -838,6 +987,10 @@ procedure( boomflow_bridge_register_design_triggers()
 		boomflow_global->BridgeDesignTimerId = nil
 	)
 	when(boomflow_bridge_function_defined('axlTriggerSet)
+		when(boomflow_bridge_function_defined('axlTriggerClear)
+			errset(axlTriggerClear('open 'boomflow_bridge_open_trigger) nil)
+			errset(axlTriggerClear('save 'boomflow_bridge_save_trigger) nil)
+		)
 		errset(axlTriggerSet('open 'boomflow_bridge_open_trigger) nil)
 		errset(axlTriggerSet('save 'boomflow_bridge_save_trigger) nil)
 		boomflow_global->DesignTriggersRegistered = t
@@ -879,7 +1032,6 @@ let((port tokens requestId command prevFailures)
 						boomflow_log_info(">>BoomFlow TCP bridge ready on port: %d\n" port)
 					)
 					boomflow_bridge_push_design_name()
-					boomflow_bridge_register_design_triggers()
 					when(boundp('boomflow_about_form) && boomflow_bridge_function_defined('axlIsFormType) && axlIsFormType(eval('boomflow_about_form))
 						errset(boomflow_about_refresh(eval('boomflow_about_form)) nil)
 					)

@@ -28,6 +28,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -161,7 +162,7 @@ func parseFlags(args []string) (config, error) {
 		return cfg, fmt.Errorf("unsupported mode %q (expected allegro or capture)", cfg.mode)
 	}
 	cfg.instanceID = strings.TrimSpace(cfg.instanceID)
-	cfg.designName = strings.TrimSpace(cfg.designName)
+	cfg.designName = decodeOSANSI(strings.TrimSpace(cfg.designName))
 
 	if cfg.mode == "allegro" {
 		if cfg.instanceID == "" {
@@ -750,7 +751,7 @@ func (s *allegroServer) handleStdinLine(line string) {
 		return
 	}
 	if strings.HasPrefix(line, "NOTIFY:designName:") {
-		name := strings.TrimSpace(strings.TrimPrefix(line, "NOTIFY:designName:"))
+		name := decodeOSANSI(strings.TrimSpace(strings.TrimPrefix(line, "NOTIFY:designName:")))
 		if name != "" && !strings.EqualFold(name, "unnamed.brd") {
 			s.mu.Lock()
 			changed := s.resolvedDesignName != name
@@ -781,7 +782,7 @@ func (s *allegroServer) handleStdinLine(line string) {
 	}
 	reqID := parts[1]
 	status := parts[2]
-	result := parts[3]
+	result := preserveNonUTF8SkillResult(parts[3])
 
 	s.mu.Lock()
 	if s.activeRequestID == reqID {
@@ -808,6 +809,26 @@ func (s *allegroServer) handleStdinLine(line string) {
 	if dispatchLine != "" {
 		s.writeStdout(dispatchLine)
 	}
+}
+
+func preserveNonUTF8SkillResult(raw string) string {
+	if raw == "" || utf8.ValidString(raw) {
+		return raw
+	}
+	var b strings.Builder
+	b.Grow(len(raw) + 32)
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if ch >= 0x80 {
+			b.WriteByte('\\')
+			b.WriteByte('0' + (ch >> 6))
+			b.WriteByte('0' + ((ch >> 3) & 7))
+			b.WriteByte('0' + (ch & 7))
+		} else {
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
 }
 
 func (s *allegroServer) timeoutLoop() {

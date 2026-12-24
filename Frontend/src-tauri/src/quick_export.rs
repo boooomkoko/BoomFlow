@@ -7,6 +7,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -20,7 +21,7 @@ use crate::{
     bridge,
     error::{CommandError, CommandResult},
     pdf_mirror,
-    util::{parse_skill_json_ok, run_blocking_command},
+    util::{ascii_temp_dir, parse_allegro_json_bytes, parse_skill_json_ok, run_blocking_command},
 };
 
 const PROGRESS_EVENT_NAME: &str = "quick-export-progress";
@@ -1254,22 +1255,74 @@ pub async fn quick_export_save_ibom(
 // Allegro Context Fetch & Pipeline Orchestrator
 // =============================================================================
 
+static QUICK_EXPORT_CTX_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct QuickExportTempFileGuard(PathBuf);
+
+impl Drop for QuickExportTempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn quick_export_context_temp_file() -> QuickExportTempFileGuard {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = QUICK_EXPORT_CTX_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    QuickExportTempFileGuard(ascii_temp_dir().join(format!(
+        "bf_qte_ctx_{}_{}_{}.json",
+        std::process::id(),
+        stamp,
+        seq
+    )))
+}
+
 fn fetch_context(app: &AppHandle) -> CommandResult<QuickExportContext> {
+    let temp_guard = quick_export_context_temp_file();
+    let out_path = temp_guard.0.to_string_lossy().replace('\\', "/");
     let result = bridge::execute_allegro_command(
         app,
-        "boomflow_QTE_GetContext",
-        vec![],
+        "boomflow_QTE_GetContextToFile",
+        vec![Value::String(out_path)],
         Some("quick_export"),
         false,
-        30_000,
+        60_000,
     )?;
-    let val = parse_skill_json_ok(
+    let _ack = parse_skill_json_ok(
         &result,
         "QUICK_EXPORT_CONTEXT_INVALID",
         "Failed to parse board context from Allegro.",
         "QUICK_EXPORT_CONTEXT_FAILED",
         "Failed to inspect active board in Allegro.",
     )?;
+    let raw_bytes = fs::read(&temp_guard.0).map_err(|e| {
+        CommandError::new(
+            "QUICK_EXPORT_CONTEXT_IO",
+            "Failed to read board context file from Allegro.",
+            e.to_string(),
+        )
+    })?;
+    let val: Value = parse_allegro_json_bytes(&raw_bytes).map_err(|e| {
+        CommandError::new(
+            "QUICK_EXPORT_CONTEXT_INVALID",
+            "Failed to parse board context from Allegro.",
+            e.to_string(),
+        )
+    })?;
+    if !val.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        let err_msg = val
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("Failed to inspect active board in Allegro.")
+            .to_string();
+        return Err(CommandError::new(
+            "QUICK_EXPORT_CONTEXT_FAILED",
+            err_msg.clone(),
+            err_msg,
+        ));
+    }
     let mut ctx: QuickExportContext = serde_json::from_value(val).map_err(|e| {
         CommandError::new(
             "QUICK_EXPORT_CONTEXT_DECODE",

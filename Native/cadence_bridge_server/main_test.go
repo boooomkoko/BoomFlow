@@ -588,3 +588,36 @@ func TestAllegroServerChunkedLargeResponse(t *testing.T) {
 		t.Fatalf("server did not exit on stdin EOF")
 	}
 }
+
+func TestPreserveNonUTF8SkillResultPreservesGBKBytesWithoutReplacement(t *testing.T) {
+	// Valid UTF-8 passes through unchanged
+	utf8Payload := `"{\"designDir\":\"D:/项目/测试\"}"`
+	if got := preserveNonUTF8SkillResult(utf8Payload); got != utf8Payload {
+		t.Fatalf("expected valid UTF-8 untouched, got %q", got)
+	}
+
+	// Simulate older boomflow_bridge.il sprintf("%L") on Chinese Windows GBK:
+	// "项目板" (GBK: CF EE C4 BF B0 E5) containing raw non-UTF-8 GBK bytes (0xB0, 0xE5)
+	// alongside SKILL %L octal escapes (\317\356).
+	rawMixed := string([]byte{
+		'"', '{', '\\', '"', 'p', '\\', '"', ':', '\\', '"',
+		'\\', '3', '1', '7', '\\', '3', '5', '6',
+		0xC4, 0xBF,
+		0xB0, 0xE5,
+		'\\', '"', '}', '"',
+	})
+	escaped := preserveNonUTF8SkillResult(rawMixed)
+	want := `"{\"p\":\"\317\356\304\277\260\345\"}"`
+	if escaped != want {
+		t.Fatalf("escaped mismatch:\n got: %q\nwant: %q", escaped, want)
+	}
+
+	// Must marshal cleanly through JSON without inserting U+FFFD
+	marshaled, err := json.Marshal(map[string]any{"result": escaped})
+	if err != nil {
+		t.Fatalf("json marshal failed: %v", err)
+	}
+	if strings.Contains(string(marshaled), "\uFFFD") {
+		t.Fatalf("unexpected U+FFFD replacement in JSON: %s", string(marshaled))
+	}
+}
