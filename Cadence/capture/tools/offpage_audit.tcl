@@ -230,6 +230,51 @@ proc ::BoomFlowCapture::collectPageReferenceNetNames {pageObj} {
     return $netNames
 }
 
+proc ::BoomFlowCapture::collectOffpageActivePageInfoMap {designObj status} {
+    set pageInfoMap [dict create]
+    if {[::BoomFlowCapture::isNullLike $designObj]} {
+        return $pageInfoMap
+    }
+    set hierPages [::BoomFlowCapture::collectHierarchicalPageEntries $designObj $status 1]
+    foreach hPage $hierPages {
+        set pageObj [dict get $hPage pageObj]
+        set schName [dict get $hPage schematicName]
+        set rawName [dict get $hPage rawPageName]
+        set displayName [::BoomFlowCapture::composeSchematicPageName $schName $rawName]
+        ::BoomFlowCapture::registerPageInfo pageInfoMap $pageObj $displayName $schName $rawName
+    }
+    if {[dict size $pageInfoMap] == 0} {
+        return [::BoomFlowCapture::collectDesignPageInfoMap $designObj $status]
+    }
+    return $pageInfoMap
+}
+
+proc ::BoomFlowCapture::buildScopedOffpageNetPageMap {pageInfoMap} {
+    # Off-page connectors connect pages within the SAME schematic folder only
+    # (hierarchical sub-schematics connect across folders via Hierarchical Ports).
+    set scopedNetPages [dict create]
+    dict for {pageKey pageInfo} $pageInfoMap {
+        set pageObj [dict get $pageInfo object]
+        set pageName [dict get $pageInfo pageName]
+        set schKey ""
+        if {[dict exists $pageInfo schematicName]} {
+            set schKey [string toupper [string trim "[dict get $pageInfo schematicName]"]]
+        }
+        foreach netName [::BoomFlowCapture::collectPageReferenceNetNames $pageObj] {
+            set scopedKey "${schKey}::[string toupper $netName]"
+            if {![dict exists $scopedNetPages $scopedKey]} {
+                dict set scopedNetPages $scopedKey {}
+            }
+            set pageNames [dict get $scopedNetPages $scopedKey]
+            if {[lsearch -exact $pageNames $pageName] < 0} {
+                lappend pageNames $pageName
+                dict set scopedNetPages $scopedKey $pageNames
+            }
+        }
+    }
+    return $scopedNetPages
+}
+
 proc ::BoomFlowCapture::buildDesignNetPageMap {pageInfoMap} {
     set netPageMap [dict create]
     dict for {pageKey pageInfo} $pageInfoMap {
@@ -303,26 +348,12 @@ proc ::BoomFlowCapture::prepareOffpagePreviewData {paramsJson} {
         set designName "Capture"
     }
 
-    set pageInfoMap [::BoomFlowCapture::collectDesignPageInfoMap $designObj $status]
+    set pageInfoMap [::BoomFlowCapture::collectOffpageActivePageInfoMap $designObj $status]
     set activePageName ""
     if {![::BoomFlowCapture::isNullLike $activePageObj]} {
         set activePageName [::BoomFlowCapture::getPageNameFromInfoMap $pageInfoMap $activePageObj "Active Page"]
     }
-    set netPageMap [::BoomFlowCapture::buildDesignNetPageMap $pageInfoMap]
-    set upperNetPages [dict create]
-    dict for {nName pList} $netPageMap {
-        set uKey [string toupper $nName]
-        if {![dict exists $upperNetPages $uKey]} {
-            dict set upperNetPages $uKey {}
-        }
-        set merged [dict get $upperNetPages $uKey]
-        foreach p $pList {
-            if {[lsearch -exact $merged $p] < 0} {
-                lappend merged $p
-            }
-        }
-        dict set upperNetPages $uKey $merged
-    }
+    set upperNetPages [::BoomFlowCapture::buildScopedOffpageNetPageMap $pageInfoMap]
     set designGlobalNetMap [::BoomFlowCapture::collectDesignGlobalNetMap $designObj $pageInfoMap $status]
     set libraryPath [::BoomFlowCapture::resolveOffpageLibrary]
 
@@ -378,6 +409,7 @@ proc ::BoomFlowCapture::prepareOffpagePreviewData {paramsJson} {
         }
         incr totalCandidates [dict size $sourceMap]
 
+        set schUpper [string toupper [string trim "$schName"]]
         dict for {netName sourceInfo} $sourceMap {
             set upperNet [string toupper $netName]
             if {$requiresReferenceMatch && [dict exists $designGlobalNetMap $upperNet]} {
@@ -390,9 +422,10 @@ proc ::BoomFlowCapture::prepareOffpagePreviewData {paramsJson} {
                 continue
             }
 
+            set scopedNetKey "${schUpper}::${upperNet}"
             set referencePages {}
-            if {[dict exists $upperNetPages $upperNet]} {
-                set referencePages [::BoomFlowCapture::filterReferencePages [dict get $upperNetPages $upperNet] $pageName]
+            if {[dict exists $upperNetPages $scopedNetKey]} {
+                set referencePages [::BoomFlowCapture::filterReferencePages [dict get $upperNetPages $scopedNetKey] $pageName]
             }
 
             if {$requiresReferenceMatch && [llength $referencePages] == 0} {
@@ -547,7 +580,7 @@ proc ::BoomFlowCapture::auditOffpageJson {paramsJson} {
         set rootSchematicName [::BoomFlowCapture::tryGetObjectName $rootSchematicObj]
     }
 
-    set pageInfoMap [::BoomFlowCapture::collectDesignPageInfoMap $designObj $status]
+    set pageInfoMap [::BoomFlowCapture::collectOffpageActivePageInfoMap $designObj $status]
     if {$rootSchematicName eq "" && [dict size $pageInfoMap] > 0} {
         dict for {pageKey pageInfo} $pageInfoMap {
             if {[dict exists $pageInfo schematicName] && [dict get $pageInfo schematicName] ne ""} {
@@ -562,24 +595,8 @@ proc ::BoomFlowCapture::auditOffpageJson {paramsJson} {
         set activePageName [::BoomFlowCapture::getPageNameFromInfoMap $pageInfoMap $activePageObj "Active Page"]
     }
 
-    set netPageMap [::BoomFlowCapture::buildDesignNetPageMap $pageInfoMap]
+    set upperNetPages [::BoomFlowCapture::buildScopedOffpageNetPageMap $pageInfoMap]
     set designGlobalNetMap [::BoomFlowCapture::collectDesignGlobalNetMap $designObj $pageInfoMap $status]
-
-    # Build case-insensitive lookup over netPageMap (only pages inside the Make Root schematic)
-    set upperNetPages [dict create]
-    dict for {netName pages} $netPageMap {
-        set key [string toupper $netName]
-        if {![dict exists $upperNetPages $key]} {
-            dict set upperNetPages $key {}
-        }
-        set merged [dict get $upperNetPages $key]
-        foreach p $pages {
-            if {[lsearch -exact $merged $p] < 0} {
-                lappend merged $p
-            }
-        }
-        dict set upperNetPages $key $merged
-    }
 
     # Determine pages to audit
     set targetPageEntries {}
@@ -641,15 +658,17 @@ proc ::BoomFlowCapture::auditOffpageJson {paramsJson} {
             }
         }
 
+        set schUpper [string toupper [string trim "$schName"]]
         dict for {key info} $offpageByNet {
             set netName [dict get $info netName]
+            set scopedKey "${schUpper}::${key}"
             set allPages {}
-            if {[dict exists $upperNetPages $key]} {
-                set allPages [dict get $upperNetPages $key]
+            if {[dict exists $upperNetPages $scopedKey]} {
+                set allPages [dict get $upperNetPages $scopedKey]
             }
             set refPages [::BoomFlowCapture::filterReferencePages $allPages $pageName]
             if {[llength $refPages] > 0} {
-                dict set connectedNetSet $key 1
+                dict set connectedNetSet $scopedKey 1
             } else {
                 lappend orphanJsonList [::BoomFlowCapture::jsonObject [list \
                     "netName" [::BoomFlowCapture::jsonString $netName] \
@@ -673,9 +692,10 @@ proc ::BoomFlowCapture::auditOffpageJson {paramsJson} {
             if {[dict exists $designGlobalNetMap $key]} {
                 continue
             }
+            set scopedKey "${schUpper}::${key}"
             set allPages {}
-            if {[dict exists $upperNetPages $key]} {
-                set allPages [dict get $upperNetPages $key]
+            if {[dict exists $upperNetPages $scopedKey]} {
+                set allPages [dict get $upperNetPages $scopedKey]
             }
             set refPages [::BoomFlowCapture::filterReferencePages $allPages $pageName]
             if {[llength $refPages] == 0} {
@@ -749,7 +769,7 @@ proc ::BoomFlowCapture::selectOffpageByNetJson {paramsJson} {
                 set status [::BoomFlowCapture::newDboState]
                 set designObj [::BoomFlowCapture::getActiveDesignObject $::DboSession_s_pDboSession $status]
                 if {![::BoomFlowCapture::isNullLike $designObj]} {
-                    set pageInfoMap [::BoomFlowCapture::collectDesignPageInfoMap $designObj $status]
+                    set pageInfoMap [::BoomFlowCapture::collectOffpageActivePageInfoMap $designObj $status]
                 }
             }
             ::BoomFlowCapture::openSchematicPageSafe $pageInfoMap $targetPageName $schematicName $rawPageName

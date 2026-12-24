@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
+import { useCaptureBridgeEvents } from "@/features/boomflow/hooks/use-capture-bridge-events";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
   CaptureOffpageAuditOrphanItem,
@@ -108,6 +109,11 @@ export function CaptureOffpageView() {
   const [lastResult, setLastResult] = useState<CaptureOffpageResult | null>(null);
   const [auditResult, setAuditResult] = useState<CaptureOffpageAuditResult | null>(null);
   const inspectingRef = useRef(false);
+  const queuedInspectRef = useRef(false);
+  const activeTabRef = useRef<OffpageTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const auditResultRef = useRef<CaptureOffpageAuditResult | null>(auditResult);
+  auditResultRef.current = auditResult;
 
   useEffect(() => {
     try {
@@ -127,7 +133,11 @@ export function CaptureOffpageView() {
 
   const inspectSelection = useCallback(
     async (silent = false) => {
-      if (!bridgeReady || inspectingRef.current) return;
+      if (!bridgeReady) return;
+      if (inspectingRef.current) {
+        queuedInspectRef.current = true;
+        return;
+      }
       inspectingRef.current = true;
       setInspecting(true);
       try {
@@ -145,6 +155,10 @@ export function CaptureOffpageView() {
       } finally {
         inspectingRef.current = false;
         setInspecting(false);
+        if (queuedInspectRef.current) {
+          queuedInspectRef.current = false;
+          void inspectSelection(true);
+        }
       }
     },
     [bridgeReady, t]
@@ -298,6 +312,65 @@ export function CaptureOffpageView() {
     },
     [t]
   );
+
+  // Auto-run active-page audit on entering the Audit tab if no audit result is loaded yet
+  useEffect(() => {
+    if (bridgeReady && activeTab === "audit" && auditResult === null && !busy && runningKey === null) {
+      void handleAudit("page", true);
+    }
+  }, [activeTab, auditResult, bridgeReady, busy, handleAudit, runningKey]);
+
+  // Proactive Capture event push (zero polling): selection, page switch, design switch, connectivity edits
+  useCaptureBridgeEvents({
+    enabled: bridgeReady,
+    events: [
+      "capture.selection.changed",
+      "capture.page.changed",
+      "capture.design.changed",
+      "capture.schematic.modified"
+    ],
+    coalesceMs: 80,
+    onEvent: (envelope) => {
+      if (busy || runningKey !== null) return;
+      const tab = activeTabRef.current;
+      const curAudit = auditResultRef.current;
+
+      if (envelope.event === "capture.design.changed") {
+        setLastResult(null);
+        if (tab === "audit") {
+          void handleAudit(curAudit?.scope === "design" ? "design" : "page", true);
+        } else {
+          setAuditResult(null);
+          void inspectSelection(true);
+        }
+        return;
+      }
+
+      if (envelope.event === "capture.page.changed") {
+        if (tab === "audit") {
+          if (!curAudit || curAudit.scope === "page") {
+            void handleAudit("page", true);
+          }
+        } else {
+          void inspectSelection(true);
+        }
+        return;
+      }
+
+      if (envelope.event === "capture.schematic.modified") {
+        if (tab === "audit" && curAudit) {
+          void handleAudit(curAudit.scope === "design" ? "design" : "page", true);
+        } else if (tab !== "audit") {
+          void inspectSelection(true);
+        }
+        return;
+      }
+
+      if (envelope.event === "capture.selection.changed" && tab !== "audit") {
+        void inspectSelection(true);
+      }
+    }
+  });
 
   const handleLocateOrphan = useCallback(
     async (item: CaptureOffpageAuditOrphanItem) => {

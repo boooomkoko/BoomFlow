@@ -969,10 +969,54 @@ proc ::BoomFlowCapture::filterSchematicsToRoot {designObj schematicObjs status {
 }
 
 proc ::BoomFlowCapture::getActiveDesignObject {sessionObj status} {
-    foreach method {GetActiveDesign GetCurrentDesign GetDesign} {
-        lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $sessionObj $method $status] rc designObj
-        if {$rc == 0 && ![::BoomFlowCapture::isNullLike $designObj]} {
-            return $designObj
+    if {![::BoomFlowCapture::isNullLike $sessionObj]} {
+        # Try 0-arg GetActiveDesign first (exact SPB 17.2+ signature), then with status
+        foreach method {GetActiveDesign GetCurrentDesign GetDesign} {
+            foreach args [list [list] [list $status]] {
+                lassign [::BoomFlowCapture::invokeMethod $sessionObj $method $args] rc designObj
+                if {$rc == 0 && ![::BoomFlowCapture::isNullLike $designObj]} {
+                    return $designObj
+                }
+            }
+        }
+    }
+
+    # Fallback 1: derive owning DboDesign from the active SchematicView page (multi-design safe)
+    set activePage [::BoomFlowCapture::getActivePageObject]
+    if {![::BoomFlowCapture::isNullLike $activePage]} {
+        set ownerSch [::BoomFlowCapture::getOwnerObject $activePage]
+        if {![::BoomFlowCapture::isNullLike $ownerSch]} {
+            set ownerLib [::BoomFlowCapture::getOwnerObject $ownerSch]
+            if {![::BoomFlowCapture::isNullLike $ownerLib]} {
+                if {[string equal -nocase [::BoomFlowCapture::getDboClassName $ownerLib] "DboDesign"]} {
+                    return $ownerLib
+                }
+                if {[llength [info commands DboLibToDboDesign]] > 0} {
+                    if {[catch {set dsnFromPage [DboLibToDboDesign $ownerLib]}] == 0 && ![::BoomFlowCapture::isNullLike $dsnFromPage]} {
+                        return $dsnFromPage
+                    }
+                }
+            }
+        }
+    }
+
+    # Fallback 2: Capture Project Manager active design (official Cadence Tcl API)
+    if {[llength [info commands GetActivePMDesign]] > 0} {
+        if {[catch {set pmDesign [GetActivePMDesign]}] == 0 && ![::BoomFlowCapture::isNullLike $pmDesign]} {
+            return $pmDesign
+        }
+    }
+
+    # Fallback 3: first open design in DboSession
+    if {![::BoomFlowCapture::isNullLike $sessionObj]} {
+        lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $sessionObj NewDesignsIter $status] iterRc dIter
+        if {$iterRc == 0 && ![::BoomFlowCapture::isNullLike $dIter]} {
+            lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $dIter NextDesign $status] nextRc firstDesign
+            catch {delete_DboSessionDesignsIter $dIter}
+            catch {$dIter -delete}
+            if {$nextRc == 0 && ![::BoomFlowCapture::isNullLike $firstDesign]} {
+                return $firstDesign
+            }
         }
     }
     return ""
@@ -1867,4 +1911,1097 @@ proc ::BoomFlowCapture::getPageNameFromInfoMap {pageInfoMap pageObj {defaultName
         return $pageName
     }
     return $defaultName
+}
+
+# ==============================================================================
+# Hierarchical Schematic & Occurrence Support (Shared Across Capture Tools)
+# ==============================================================================
+
+proc ::BoomFlowCapture::castToInstOccurrence {occObj} {
+    if {[::BoomFlowCapture::isNullLike $occObj]} {
+        return ""
+    }
+    set className [::BoomFlowCapture::getDboClassName $occObj]
+    if {[string equal -nocase $className "DboInstOccurrence"]} {
+        return $occObj
+    }
+    if {[llength [info commands DboOccurrenceToDboInstOccurrence]] > 0} {
+        if {[catch {set casted [DboOccurrenceToDboInstOccurrence $occObj]}] == 0 && ![::BoomFlowCapture::isNullLike $casted]} {
+            return $casted
+        }
+    }
+    return $occObj
+}
+
+proc ::BoomFlowCapture::getPartOccurrenceCount {partObj {status ""}} {
+    if {[::BoomFlowCapture::isNullLike $partObj]} {
+        return 0
+    }
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    foreach args [list [list] [list $status]] {
+        lassign [::BoomFlowCapture::invokeMethod $partObj GetOccurrencesCount $args] rc val
+        if {$rc == 0 && [string is integer -strict $val] && $val >= 0} {
+            return [expr {int($val)}]
+        }
+    }
+    return 0
+}
+
+proc ::BoomFlowCapture::getOccurrenceIdSafe {occObj {status ""}} {
+    if {[::BoomFlowCapture::isNullLike $occObj]} {
+        return ""
+    }
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    set instOcc [::BoomFlowCapture::castToInstOccurrence $occObj]
+    lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $instOcc GetId $status] rc occId
+    if {$rc == 0} {
+        set cleaned [string trim "$occId"]
+        if {$cleaned ne "" && ![::BoomFlowCapture::isNullLike $cleaned]} {
+            return $cleaned
+        }
+    }
+    return ""
+}
+
+proc ::BoomFlowCapture::getOccurrenceById {designObj occId {status ""}} {
+    if {[::BoomFlowCapture::isNullLike $designObj]} {
+        return ""
+    }
+    set cleanId [string trim "$occId"]
+    if {$cleanId eq "" || ![string is integer -strict $cleanId]} {
+        return ""
+    }
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    foreach args [list [list $cleanId $status] [list $cleanId]] {
+        lassign [::BoomFlowCapture::invokeMethod $designObj GetOccurrence $args] rc rawOcc
+        if {$rc == 0 && ![::BoomFlowCapture::isNullLike $rawOcc]} {
+            set casted [::BoomFlowCapture::castToInstOccurrence $rawOcc]
+            if {![::BoomFlowCapture::isNullLike $casted]} {
+                return $casted
+            }
+        }
+    }
+    return ""
+}
+
+proc ::BoomFlowCapture::getPartInstFromOccurrence {occObj {status ""}} {
+    if {[::BoomFlowCapture::isNullLike $occObj]} {
+        return ""
+    }
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    set instOcc [::BoomFlowCapture::castToInstOccurrence $occObj]
+    foreach method {GetPartInst GetPlacedInst GetCompInst GetInstance GetInst GetObject} {
+        lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $instOcc $method $status] rc candidate
+        if {$rc == 0 && ![::BoomFlowCapture::isNullLike $candidate] && "$candidate" ne "$instOcc" && "$candidate" ne "$occObj"} {
+            set cls [::BoomFlowCapture::getDboClassName $candidate]
+            if {![regexp -nocase {Occurrence$} $cls]} {
+                return $candidate
+            }
+        }
+    }
+    return ""
+}
+
+proc ::BoomFlowCapture::isHierarchicalBlockPart {partObj {status ""}} {
+    if {[::BoomFlowCapture::isNullLike $partObj]} {
+        return 0
+    }
+    set className [::BoomFlowCapture::getDboClassName $partObj]
+    if {[string equal -nocase $className "DboHierBlockInst"]} {
+        return 1
+    }
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    # Fast path: physical components are primitive (IsPrimitive == 1)
+    lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $partObj IsPrimitive $status] primRc isPrim
+    if {$primRc == 0 && [string is integer -strict $isPrim] && $isPrim == 1} {
+        return 0
+    }
+
+    set schTypeVal 9
+    if {[info exists ::DboBaseObject_SCHEMATIC]} {
+        set schTypeVal $::DboBaseObject_SCHEMATIC
+    }
+    set schViewTypeVal 1
+    if {[info exists ::DboValue_SCHEMATIC_VIEW_TYPE]} {
+        set schViewTypeVal $::DboValue_SCHEMATIC_VIEW_TYPE
+    }
+
+    lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $partObj GetContentsViewType $status] cvtRc cvtVal
+    if {$cvtRc == 0 && [string is integer -strict $cvtVal] && ($cvtVal == $schViewTypeVal || $cvtVal == $schTypeVal)} {
+        return 1
+    }
+
+    lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $partObj GetContents $status] cRc contentsObj
+    if {$cRc == 0 && ![::BoomFlowCapture::isNullLike $contentsObj]} {
+        set cType [::BoomFlowCapture::getObjectTypeValue $contentsObj]
+        if {[string is integer -strict $cType] && $cType == $schTypeVal} {
+            return 1
+        }
+        set maybeSch [::BoomFlowCapture::normalizeSchematicObject $contentsObj $status]
+        if {![::BoomFlowCapture::isNullLike $maybeSch]} {
+            return 1
+        }
+    }
+
+    return 0
+}
+
+proc ::BoomFlowCapture::getHierarchicalBlockSchematic {partObj occObj designObj status {schematicByNameMap ""}} {
+    set schTypeVal 9
+    if {[info exists ::DboBaseObject_SCHEMATIC]} {
+        set schTypeVal $::DboBaseObject_SCHEMATIC
+    }
+
+    foreach holder [list [::BoomFlowCapture::castToInstOccurrence $occObj] $partObj] {
+        if {[::BoomFlowCapture::isNullLike $holder]} {
+            continue
+        }
+        lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $holder GetContents $status] rc viewObj
+        if {$rc == 0 && ![::BoomFlowCapture::isNullLike $viewObj]} {
+            set vType [::BoomFlowCapture::getObjectTypeValue $viewObj]
+            if {![string is integer -strict $vType] || $vType == $schTypeVal} {
+                set schObj [::BoomFlowCapture::normalizeSchematicObject $viewObj $status]
+                if {![::BoomFlowCapture::isNullLike $schObj]} {
+                    return $schObj
+                }
+            }
+        }
+    }
+
+    # Fallback: resolve by contents view / implementation name from the design's schematics
+    set viewName ""
+    foreach holder [list $partObj [::BoomFlowCapture::castToInstOccurrence $occObj]] {
+        if {[::BoomFlowCapture::isNullLike $holder]} {
+            continue
+        }
+        foreach m {GetContentsViewName GetImplementationName} {
+            set cand [::BoomFlowCapture::tryGetTextByMethod $holder $m]
+            if {$cand ne ""} {
+                set viewName $cand
+                break
+            }
+        }
+        if {$viewName ne ""} {
+            break
+        }
+    }
+    if {$viewName eq ""} {
+        set viewName [::BoomFlowCapture::tryGetPropertyValue $partObj {"Implementation"}]
+    }
+    if {$viewName ne ""} {
+        set lowKey [string tolower [string trim "$viewName"]]
+        if {$schematicByNameMap ne "" && [dict exists $schematicByNameMap $lowKey]} {
+            return [dict get $schematicByNameMap $lowKey]
+        }
+        if {![::BoomFlowCapture::isNullLike $designObj]} {
+            lassign [::BoomFlowCapture::makeUntrackedCString $viewName] nameCs nameOwned
+            lassign [::BoomFlowCapture::invokeMethod $designObj GetSchematic [list $nameCs $status]] sRc sObj
+            ::BoomFlowCapture::deleteUntrackedCString $nameCs $nameOwned
+            if {$sRc == 0 && ![::BoomFlowCapture::isNullLike $sObj]} {
+                set schObj [::BoomFlowCapture::normalizeSchematicObject $sObj $status]
+                if {![::BoomFlowCapture::isNullLike $schObj]} {
+                    return $schObj
+                }
+            }
+        }
+    }
+
+    return ""
+}
+
+proc ::BoomFlowCapture::resolvePartOccurrenceInSchOcc {partObj schOcc {status ""}} {
+    if {[::BoomFlowCapture::isNullLike $partObj]} {
+        return ""
+    }
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    set partClass [::BoomFlowCapture::getDboClassName $partObj]
+    if {[regexp -nocase {^Dbo(Inst)?Occurrence$} $partClass]} {
+        return [::BoomFlowCapture::castToInstOccurrence $partObj]
+    }
+
+    if {![::BoomFlowCapture::isNullLike $schOcc]} {
+        set parentOcc [::BoomFlowCapture::castToInstOccurrence $schOcc]
+        # Primary: DboBaseObject::GetObjectOccurrence(pParentSchematicOcc) (official Capture idiom)
+        lassign [::BoomFlowCapture::invokeMethod $partObj GetObjectOccurrence [list $parentOcc]] rc occObj
+        if {$rc == 0 && ![::BoomFlowCapture::isNullLike $occObj] && "$occObj" ne "$partObj"} {
+            return [::BoomFlowCapture::castToInstOccurrence $occObj]
+        }
+        # Secondary: DboInstOccurrence::GetInstOccurrence(pInst, status)
+        foreach occArgs [list [list $partObj $status] [list $partObj]] {
+            lassign [::BoomFlowCapture::invokeMethod $parentOcc GetInstOccurrence $occArgs] rc occObj
+            if {$rc == 0 && ![::BoomFlowCapture::isNullLike $occObj] && "$occObj" ne "$partObj"} {
+                return [::BoomFlowCapture::castToInstOccurrence $occObj]
+            }
+        }
+    }
+
+    # Single-occurrence fallback when schematic occurrence context was unavailable
+    if {[::BoomFlowCapture::getPartOccurrenceCount $partObj $status] == 1} {
+        foreach posArgs [list [list 0 $status] [list 0]] {
+            lassign [::BoomFlowCapture::invokeMethod $partObj GetOccurrencesAtPos $posArgs] rc occObj
+            if {$rc == 0 && ![::BoomFlowCapture::isNullLike $occObj]} {
+                return [::BoomFlowCapture::castToInstOccurrence $occObj]
+            }
+        }
+    }
+
+    return ""
+}
+
+proc ::BoomFlowCapture::normalizeHierPath {pathText} {
+    set clean [string trim "$pathText"]
+    regsub -all {\\} $clean "/" clean
+    regsub -all {/+} $clean "/" clean
+    set clean [string trimright $clean "/"]
+    if {$clean eq "" || $clean eq "/"} {
+        return ""
+    }
+    if {[string index $clean 0] ne "/"} {
+        set clean "/$clean"
+    }
+    return $clean
+}
+
+proc ::BoomFlowCapture::getDesignHierarchyInfo {designObj {status ""}} {
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    set info [dict create \
+        isOccurrenceMode 0 \
+        hasOccProps 0 \
+        hasReusedSchematics 0 \
+        rootOcc "" \
+        rootSch "" \
+        preferOccurrence 0 \
+    ]
+    if {[::BoomFlowCapture::isNullLike $designObj]} {
+        return $info
+    }
+
+    # Ensure root occurrence tree is initialized (matches Cadence capAnnotateHBlockPageNumber.tcl)
+    set hasRootOcc 0
+    lassign [::BoomFlowCapture::invokeMethod $designObj IsRootOccurrenceExisting [list]] exRc exVal
+    if {$exRc == 0 && [string is integer -strict $exVal] && $exVal != 0} {
+        set hasRootOcc 1
+    }
+    set rootOcc ""
+    lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $designObj GetRootOccurrence $status] rOccRc rOccVal
+    if {$rOccRc == 0 && ![::BoomFlowCapture::isNullLike $rOccVal]} {
+        set rootOcc [::BoomFlowCapture::castToInstOccurrence $rOccVal]
+    }
+
+    set rootSch [::BoomFlowCapture::getActiveRootSchematicObject $designObj $status]
+
+    set isOccMode 0
+    lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $designObj IsDesignInOccurrenceMode $status] mRc mVal
+    if {$mRc == 0 && [string is integer -strict $mVal] && $mVal != 0} {
+        set isOccMode 1
+    }
+
+    set hasOccProps 0
+    lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $designObj DesignHasOccurrenceProperties $status] pRc pVal
+    if {$pRc == 0 && [string is integer -strict $pVal] && $pVal != 0} {
+        set hasOccProps 1
+    }
+
+    set hasReused 0
+    lassign [::BoomFlowCapture::invokeMethod $designObj DesignHasReusedSchematics [list]] reRc reVal
+    if {$reRc != 0} {
+        lassign [::BoomFlowCapture::invokeMethod $designObj DesignHasReusedSchematics [list $status]] reRc reVal
+    }
+    if {$reRc == 0 && [string is integer -strict $reVal] && $reVal != 0} {
+        set hasReused 1
+    }
+
+    set preferOcc [expr {$isOccMode || $hasOccProps || $hasReused}]
+    return [dict create \
+        isOccurrenceMode $isOccMode \
+        hasOccProps $hasOccProps \
+        hasReusedSchematics $hasReused \
+        rootOcc $rootOcc \
+        rootSch $rootSch \
+        preferOccurrence $preferOcc \
+    ]
+}
+
+proc ::BoomFlowCapture::getHierBlockDisplayLabel {partObj occObj childSch} {
+    set label ""
+    if {![::BoomFlowCapture::isNullLike $occObj]} {
+        set label [::BoomFlowCapture::tryGetPropertyValue $occObj {"Part Reference" Reference Name}]
+        if {$label eq ""} {
+            foreach m {GetReference GetReferenceDesignator GetName} {
+                set cand [::BoomFlowCapture::tryGetTextByMethod $occObj $m]
+                if {$cand ne ""} {
+                    set label $cand
+                    break
+                }
+            }
+        }
+    }
+    if {$label eq "" && ![::BoomFlowCapture::isNullLike $partObj]} {
+        set label [::BoomFlowCapture::tryGetPropertyValue $partObj {"Part Reference" Reference Name}]
+        if {$label eq ""} {
+            set label [::BoomFlowCapture::tryGetObjectName $partObj]
+        }
+    }
+    if {$label eq "" && ![::BoomFlowCapture::isNullLike $childSch]} {
+        set label [::BoomFlowCapture::tryGetObjectName $childSch]
+    }
+    set label [string trim "$label"]
+    regsub -all {[/\\]+} $label "_" label
+    if {$label eq ""} {
+        set label "BLOCK"
+    }
+    return $label
+}
+
+proc ::BoomFlowCapture::composeHierarchicalPageName {rootSchName hierPath schematicName rawPageName} {
+    set cleanHier [string trimleft [::BoomFlowCapture::normalizeHierPath $hierPath] "/"]
+    set cleanRaw [string trim "$rawPageName"]
+    if {$cleanHier eq ""} {
+        return [::BoomFlowCapture::composeSchematicPageName $schematicName $cleanRaw]
+    }
+    set prefix [string trim "$rootSchName"]
+    if {$prefix eq ""} {
+        set prefix [string trim "$schematicName"]
+    }
+    if {$cleanRaw eq ""} {
+        set cleanRaw [string trim "$schematicName"]
+    }
+    if {$prefix ne ""} {
+        return "${prefix}/${cleanHier}/${cleanRaw}"
+    }
+    return "${cleanHier}/${cleanRaw}"
+}
+
+proc ::BoomFlowCapture::_walkHierarchicalSchematic {designObj rootSchName schObj schOcc hierPath depth readAllPages status schematicByNameMap visitedSchChain entriesVar visitedSchOccsVar schUseCountVar} {
+    upvar 1 $entriesVar entries
+    upvar 1 $visitedSchOccsVar visitedSchOccs
+    upvar 1 $schUseCountVar schUseCount
+
+    if {$depth > 16 || [::BoomFlowCapture::isNullLike $schObj]} {
+        return
+    }
+    set schKey [string trim "$schObj"]
+    if {$schKey eq "" || [lsearch -exact $visitedSchChain $schKey] >= 0} {
+        return
+    }
+
+    set normSchOcc [::BoomFlowCapture::castToInstOccurrence $schOcc]
+    set schOccKey [string trim "$normSchOcc"]
+    if {$schOccKey ne ""} {
+        if {[dict exists $visitedSchOccs $schOccKey]} {
+            return
+        }
+        dict set visitedSchOccs $schOccKey 1
+    }
+
+    if {[dict exists $schUseCount $schKey]} {
+        dict set schUseCount $schKey [expr {[dict get $schUseCount $schKey] + 1}]
+    } else {
+        dict set schUseCount $schKey 1
+    }
+
+    set nextChain $visitedSchChain
+    lappend nextChain $schKey
+
+    set schName [::BoomFlowCapture::tryGetObjectName $schObj]
+    if {$schName eq ""} {
+        set schName [expr {$rootSchName ne "" ? $rootSchName : "Schematic"}]
+    }
+    set schOccId [::BoomFlowCapture::getOccurrenceIdSafe $normSchOcc $status]
+    set normHierPath [::BoomFlowCapture::normalizeHierPath $hierPath]
+
+    set pageObjs [::BoomFlowCapture::collectSchematicPageObjects $schObj $status "hier-sch-pages" $readAllPages]
+    set childBlocks {}
+
+    if {[llength $pageObjs] == 0} {
+        set fullPageName [::BoomFlowCapture::composeHierarchicalPageName $rootSchName $normHierPath $schName $schName]
+        lappend entries [dict create \
+            pageObj $schObj \
+            schematicObj $schObj \
+            schematicKey $schKey \
+            schematicName $schName \
+            rawPageName $schName \
+            pageName $fullPageName \
+            schOcc $normSchOcc \
+            schOccId $schOccId \
+            hierPath $normHierPath \
+            depth $depth \
+            isReusedSchematic 0 \
+            isSchematicContainer 1 \
+        ]
+        return
+    }
+
+    foreach pageObj $pageObjs {
+        set rawPageName [::BoomFlowCapture::tryGetObjectName $pageObj]
+        if {$rawPageName eq ""} {
+            set rawPageName $schName
+        }
+        set fullPageName [::BoomFlowCapture::composeHierarchicalPageName $rootSchName $normHierPath $schName $rawPageName]
+        lappend entries [dict create \
+            pageObj $pageObj \
+            schematicObj $schObj \
+            schematicKey $schKey \
+            schematicName $schName \
+            rawPageName $rawPageName \
+            pageName $fullPageName \
+            schOcc $normSchOcc \
+            schOccId $schOccId \
+            hierPath $normHierPath \
+            depth $depth \
+            isReusedSchematic 0 \
+            isSchematicContainer 0 \
+        ]
+
+        # Discover hierarchical blocks on this page to recurse into child schematics
+        set rawParts [::BoomFlowCapture::getPartObjectsFromPage $pageObj $status ""]
+        foreach partInst $rawParts {
+            if {![::BoomFlowCapture::isHierarchicalBlockPart $partInst $status]} {
+                continue
+            }
+            set childOcc [::BoomFlowCapture::resolvePartOccurrenceInSchOcc $partInst $normSchOcc $status]
+            set childSch [::BoomFlowCapture::getHierarchicalBlockSchematic $partInst $childOcc $designObj $status $schematicByNameMap]
+            if {[::BoomFlowCapture::isNullLike $childSch]} {
+                continue
+            }
+            set blockLabel [::BoomFlowCapture::getHierBlockDisplayLabel $partInst $childOcc $childSch]
+            lappend childBlocks [list $blockLabel $childSch $childOcc]
+        }
+    }
+
+    if {[llength $childBlocks] > 0} {
+        set sortedBlocks [lsort -dictionary -index 0 $childBlocks]
+        set labelCounts [dict create]
+        foreach blk $sortedBlocks {
+            lassign $blk blockLabel childSch childOcc
+            set baseKey [string tolower $blockLabel]
+            if {[dict exists $labelCounts $baseKey]} {
+                set dupIdx [expr {[dict get $labelCounts $baseKey] + 1}]
+                dict set labelCounts $baseKey $dupIdx
+                set uniqueLabel "${blockLabel}_${dupIdx}"
+            } else {
+                dict set labelCounts $baseKey 1
+                set uniqueLabel $blockLabel
+            }
+            set childHierPath [expr {$normHierPath ne "" ? "${normHierPath}/${uniqueLabel}" : "/${uniqueLabel}"}]
+            ::BoomFlowCapture::_walkHierarchicalSchematic \
+                $designObj $rootSchName $childSch $childOcc $childHierPath [expr {$depth + 1}] \
+                $readAllPages $status $schematicByNameMap $nextChain \
+                entries visitedSchOccs schUseCount
+        }
+    }
+}
+
+proc ::BoomFlowCapture::collectHierarchicalPageEntries {designObj status {readAllPages 1}} {
+    set entries {}
+    if {[::BoomFlowCapture::isNullLike $designObj]} {
+        return $entries
+    }
+
+    set hierInfo [::BoomFlowCapture::getDesignHierarchyInfo $designObj $status]
+    set rootSch [dict get $hierInfo rootSch]
+    set rootOcc [dict get $hierInfo rootOcc]
+
+    # Pre-index all design schematics by lowercase name for fast block-content lookup
+    set schematicByNameMap [dict create]
+    foreach sObj [::BoomFlowCapture::collectDesignSchematicObjects $designObj $status "hier-index-schematics"] {
+        set sName [::BoomFlowCapture::tryGetObjectName $sObj]
+        if {$sName ne ""} {
+            dict set schematicByNameMap [string tolower [string trim "$sName"]] $sObj
+        }
+    }
+
+    set rootSchName ""
+    if {![::BoomFlowCapture::isNullLike $rootSch]} {
+        set rootSchName [::BoomFlowCapture::tryGetObjectName $rootSch]
+    }
+
+    set visitedSchOccs [dict create]
+    set schUseCount [dict create]
+
+    if {![::BoomFlowCapture::isNullLike $rootSch]} {
+        ::BoomFlowCapture::_walkHierarchicalSchematic \
+            $designObj $rootSchName $rootSch $rootOcc "" 0 \
+            $readAllPages $status $schematicByNameMap {} \
+            entries visitedSchOccs schUseCount
+    }
+
+    # Safety net: visit any schematic occurrence reported by DboDesign::NewSchematicOccurrencesIter
+    # that was not reached by page block traversal (e.g. external/complex hierarchical blocks).
+    lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $designObj NewSchematicOccurrencesIter $status] iterRc schOccIter
+    if {$iterRc == 0 && ![::BoomFlowCapture::isNullLike $schOccIter]} {
+        set guard 0
+        while {$guard < 1000} {
+            incr guard
+            lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $schOccIter NextSchematicOccurrence $status] nextRc rawSchOcc
+            if {$nextRc != 0 || [::BoomFlowCapture::isNullLike $rawSchOcc]} {
+                break
+            }
+            set extraSchOcc [::BoomFlowCapture::castToInstOccurrence $rawSchOcc]
+            set extraKey [string trim "$extraSchOcc"]
+            if {$extraKey eq "" || [dict exists $visitedSchOccs $extraKey]} {
+                continue
+            }
+            set extraSch ""
+            lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $extraSchOcc GetContents $status] cRc cView
+            if {$cRc == 0 && ![::BoomFlowCapture::isNullLike $cView]} {
+                set extraSch [::BoomFlowCapture::normalizeSchematicObject $cView $status]
+            }
+            if {[::BoomFlowCapture::isNullLike $extraSch]} {
+                lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $extraSchOcc GetSchematic $status] sRc sObj
+                if {$sRc == 0 && ![::BoomFlowCapture::isNullLike $sObj]} {
+                    set extraSch [::BoomFlowCapture::normalizeSchematicObject $sObj $status]
+                }
+            }
+            if {[::BoomFlowCapture::isNullLike $extraSch]} {
+                continue
+            }
+            set extraPath ""
+            foreach m {GetHierPathName GetRefPathName GetPathName GetName} {
+                set cand [::BoomFlowCapture::tryGetTextByMethod $extraSchOcc $m]
+                if {$cand ne ""} {
+                    set extraPath $cand
+                    break
+                }
+            }
+            if {$extraPath eq ""} {
+                set extraPath [::BoomFlowCapture::tryGetObjectName $extraSch]
+            }
+            set extraDepth 1
+            if {![::BoomFlowCapture::isNullLike $rootOcc] && "$extraSchOcc" eq "$rootOcc"} {
+                set extraPath ""
+                set extraDepth 0
+            }
+            ::BoomFlowCapture::_walkHierarchicalSchematic \
+                $designObj $rootSchName $extraSch $extraSchOcc $extraPath $extraDepth \
+                $readAllPages $status $schematicByNameMap {} \
+                entries visitedSchOccs schUseCount
+        }
+        catch {delete_DboDesignSchematicOccurrencesIter $schOccIter}
+        catch {$schOccIter -delete}
+    }
+
+    # Fallback to flat pageInfoMap if hierarchical traversal yielded nothing
+    if {[llength $entries] == 0} {
+        set pageInfoMap [::BoomFlowCapture::collectDesignPageInfoMap $designObj $status]
+        dict for {pageKey pageInfo} $pageInfoMap {
+            set pObj [dict get $pageInfo object]
+            set pName [dict get $pageInfo pageName]
+            set sName [dict get $pageInfo schematicName]
+            set rName [dict get $pageInfo rawPageName]
+            lappend entries [dict create \
+                pageObj $pObj \
+                schematicObj $rootSch \
+                schematicKey [string trim "$rootSch"] \
+                schematicName $sName \
+                rawPageName $rName \
+                pageName $pName \
+                schOcc $rootOcc \
+                schOccId [::BoomFlowCapture::getOccurrenceIdSafe $rootOcc $status] \
+                hierPath "" \
+                depth 0 \
+                isReusedSchematic 0 \
+                isSchematicContainer 0 \
+            ]
+        }
+        return $entries
+    }
+
+    # Post-pass: flag reused schematics (instantiated multiple times across hierarchy)
+    set finalEntries {}
+    foreach entry $entries {
+        set sKey [dict get $entry schematicKey]
+        set reused 0
+        if {[dict exists $schUseCount $sKey] && [dict get $schUseCount $sKey] > 1} {
+            set reused 1
+        }
+        dict set entry isReusedSchematic $reused
+        lappend finalEntries $entry
+    }
+    return $finalEntries
+}
+
+proc ::BoomFlowCapture::getPhysicalPartObjectsFromPage {pageObj status {debugLabel ""} {maxCount 0} {skipCount 0}} {
+    set partObjs {}
+    set seenPartCount 0
+    if {[::BoomFlowCapture::isNullLike $pageObj]} {
+        return $partObjs
+    }
+
+    foreach createArgs [list [list $status] [list]] {
+        lassign [::BoomFlowCapture::invokeMethod $pageObj NewPartInstsIter $createArgs] createRc iterObj
+        if {$createRc != 0 || [::BoomFlowCapture::isNullLike $iterObj]} {
+            continue
+        }
+
+        while {1} {
+            set hasNext 0
+            set nextObj ""
+            foreach nextArgs [list [list $status] [list]] {
+                lassign [::BoomFlowCapture::invokeMethod $iterObj NextPartInst $nextArgs] nextRc candidate
+                if {$nextRc == 0 && ![::BoomFlowCapture::isNullLike $candidate]} {
+                    set hasNext 1
+                    set nextObj $candidate
+                    break
+                }
+            }
+            if {!$hasNext || [::BoomFlowCapture::isNullLike $nextObj]} {
+                break
+            }
+
+            set normalizedObj [::BoomFlowCapture::normalizeBomCandidateObject $nextObj $status]
+            if {[::BoomFlowCapture::isNullLike $normalizedObj]} {
+                set normalizedObj $nextObj
+            }
+            set objClass [::BoomFlowCapture::getDboClassName $normalizedObj]
+            if {[::BoomFlowCapture::isDefinitionObjectClass $objClass]} {
+                continue
+            }
+            if {![::BoomFlowCapture::isLikelyBomObjectClass $objClass]} {
+                continue
+            }
+            # Exclude hierarchical block containers (IsPrimitive==0 pointing to a DboSchematic)
+            if {[::BoomFlowCapture::isHierarchicalBlockPart $normalizedObj $status]} {
+                continue
+            }
+            incr seenPartCount
+            if {$skipCount > 0 && $seenPartCount <= $skipCount} {
+                continue
+            }
+            ::BoomFlowCapture::appendUniqueObject partObjs $normalizedObj
+            if {$maxCount > 0 && [llength $partObjs] >= $maxCount} {
+                break
+            }
+        }
+
+        catch {delete_DboPagePartInstsIter $iterObj}
+        if {$debugLabel ne ""} {
+            ::BoomFlowCapture::debugLog "collectPhysicalPageParts($debugLabel): [llength $partObjs] items"
+        }
+        return $partObjs
+    }
+
+    return $partObjs
+}
+
+proc ::BoomFlowCapture::getActiveSchematicOccurrence {designObj {activePageObj ""} {status ""}} {
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    # Primary: Capture's official command returning the active SchematicView's DboInstOccurrence
+    if {[llength [info commands GetInstanceOccurrence]] > 0} {
+        if {[catch {set schOcc [GetInstanceOccurrence]}] == 0 && ![::BoomFlowCapture::isNullLike $schOcc]} {
+            return [::BoomFlowCapture::castToInstOccurrence $schOcc]
+        }
+    }
+
+    # Secondary: match activePageObj against hierarchical page entries
+    if {![::BoomFlowCapture::isNullLike $designObj] && ![::BoomFlowCapture::isNullLike $activePageObj]} {
+        set activePageKey [string trim "$activePageObj"]
+        set activeRawName [::BoomFlowCapture::tryGetObjectName $activePageObj]
+        set entries [::BoomFlowCapture::collectHierarchicalPageEntries $designObj $status 0]
+        set nameFallback ""
+        foreach entry $entries {
+            set ePageObj [dict get $entry pageObj]
+            set eSchOcc [dict get $entry schOcc]
+            if {[string trim "$ePageObj"] eq $activePageKey && ![::BoomFlowCapture::isNullLike $eSchOcc]} {
+                return $eSchOcc
+            }
+            if {$nameFallback eq "" && $activeRawName ne "" && [string equal -nocase [dict get $entry rawPageName] $activeRawName] && ![::BoomFlowCapture::isNullLike $eSchOcc]} {
+                set nameFallback $eSchOcc
+            }
+        }
+        if {$nameFallback ne ""} {
+            return $nameFallback
+        }
+    }
+
+    # Tertiary: design root occurrence
+    if {![::BoomFlowCapture::isNullLike $designObj]} {
+        set hierInfo [::BoomFlowCapture::getDesignHierarchyInfo $designObj $status]
+        return [dict get $hierInfo rootOcc]
+    }
+    return ""
+}
+
+proc ::BoomFlowCapture::resolvePartRefdesEffective {partObj {occObj ""} {preferOccurrence 1}} {
+    if {$preferOccurrence && ![::BoomFlowCapture::isNullLike $occObj]} {
+        set instOcc [::BoomFlowCapture::castToInstOccurrence $occObj]
+        set occRef [::BoomFlowCapture::resolvePartRefdesLightweight $instOcc]
+        if {$occRef ne "" && ![::BoomFlowCapture::isClearlyInvalidRefdes $occRef]} {
+            return $occRef
+        }
+        foreach method {GetReferenceDesignator GetReference GetRefDes} {
+            set cand [::BoomFlowCapture::normalizeRefdesToken [::BoomFlowCapture::tryGetTextByMethod $instOcc $method]]
+            if {$cand ne "" && ![::BoomFlowCapture::isClearlyInvalidRefdes $cand]} {
+                return $cand
+            }
+        }
+    }
+    if {![::BoomFlowCapture::isNullLike $partObj]} {
+        set instRef [::BoomFlowCapture::resolvePartRefdesLightweight $partObj]
+        if {$instRef ne "" && ![::BoomFlowCapture::isClearlyInvalidRefdes $instRef]} {
+            return $instRef
+        }
+        return [::BoomFlowCapture::resolvePartRefdes $partObj]
+    }
+    return ""
+}
+
+proc ::BoomFlowCapture::tryGetPartEffectiveProp {partObj occObj propNames {preferOccurrence 1}} {
+    if {$preferOccurrence && ![::BoomFlowCapture::isNullLike $occObj]} {
+        set instOcc [::BoomFlowCapture::castToInstOccurrence $occObj]
+        set val [::BoomFlowCapture::tryGetPropertyValue $instOcc $propNames]
+        if {$val ne ""} {
+            return $val
+        }
+    }
+    if {![::BoomFlowCapture::isNullLike $partObj]} {
+        return [::BoomFlowCapture::tryGetPropertyValue $partObj $propNames]
+    }
+    return ""
+}
+
+proc ::BoomFlowCapture::_trySetPropOnObjectExact {obj propName newValue {status ""}} {
+    if {[::BoomFlowCapture::isNullLike $obj] || $propName eq ""} {
+        return 0
+    }
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    set lowerProp [string tolower [string trim "$propName"]]
+    lassign [::BoomFlowCapture::makeUntrackedCString $propName] nameCStr nameOwned
+    lassign [::BoomFlowCapture::makeUntrackedCString $newValue] valCStr valOwned
+
+    set ok 0
+    foreach method {SetEffectivePropStringValue SetEffectivePropStringValueForced SetPropStringValue SetUserPropStringValue} {
+        foreach args [list \
+            [list $nameCStr $valCStr] \
+            [list $nameCStr $valCStr $status] \
+            [list $nameCStr $status $valCStr] \
+        ] {
+            lassign [::BoomFlowCapture::invokeMethod $obj $method $args] rc retVal
+            if {$rc == 0} {
+                set failed [::BoomFlowCapture::dboStateFailed $retVal]
+                if {[string equal -nocase [::BoomFlowCapture::getDboClassName $retVal] "DboState"]} {
+                    catch {$retVal -delete}
+                }
+                if {!$failed} {
+                    set ok 1
+                    break
+                }
+            }
+        }
+        if {$ok} {
+            break
+        }
+    }
+
+    # Specialized setters on DboInstOccurrence / DboPartInst for Reference and Value
+    if {!$ok && ($lowerProp eq "part reference" || $lowerProp eq "reference" || $lowerProp eq "reference designator" || $lowerProp eq "refdes" || $lowerProp eq "ref des")} {
+        foreach method {SetReference SetReferenceDesignator} {
+            lassign [::BoomFlowCapture::invokeMethod $obj $method [list $valCStr]] rc retVal
+            if {$rc == 0} {
+                set failed [::BoomFlowCapture::dboStateFailed $retVal]
+                if {[string equal -nocase [::BoomFlowCapture::getDboClassName $retVal] "DboState"]} {
+                    catch {$retVal -delete}
+                }
+                if {!$failed} {
+                    set ok 1
+                    break
+                }
+            }
+        }
+    } elseif {!$ok && $lowerProp eq "value"} {
+        lassign [::BoomFlowCapture::invokeMethod $obj SetPartValue [list $valCStr]] rc retVal
+        if {$rc == 0} {
+            set failed [::BoomFlowCapture::dboStateFailed $retVal]
+            if {![::BoomFlowCapture::isNullLike $retVal] && [::BoomFlowCapture::isDboHandleText $retVal]} {
+                catch {$retVal -delete}
+            }
+            if {!$failed} {
+                set ok 1
+            }
+        }
+    }
+
+    ::BoomFlowCapture::deleteUntrackedCString $nameCStr $nameOwned
+    ::BoomFlowCapture::deleteUntrackedCString $valCStr $valOwned
+
+    if {!$ok} {
+        set ok [::BoomFlowCapture::trySetPropertyValue $obj $propName $newValue]
+    }
+    return $ok
+}
+
+proc ::BoomFlowCapture::setPartPropertySmart {partObj occObj propName newValue {status ""}} {
+    if {$propName eq ""} {
+        return 0
+    }
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    set instOcc [::BoomFlowCapture::castToInstOccurrence $occObj]
+    if {[::BoomFlowCapture::isNullLike $partObj] && ![::BoomFlowCapture::isNullLike $instOcc]} {
+        set partObj [::BoomFlowCapture::getPartInstFromOccurrence $instOcc $status]
+    }
+
+    set occCount [::BoomFlowCapture::getPartOccurrenceCount $partObj $status]
+    # Reused multi-channel block: edit ONLY this specific channel's Occurrence so sibling channels stay untouched
+    if {$occCount > 1 && ![::BoomFlowCapture::isNullLike $instOcc]} {
+        set ok [::BoomFlowCapture::_trySetPropOnObjectExact $instOcc $propName $newValue $status]
+        if {$ok} {
+            catch {$instOcc MarkModified $status}
+            catch {$instOcc MarkModified}
+            if {![::BoomFlowCapture::isNullLike $partObj]} {
+                catch {$partObj SetOccsModified 1}
+                catch {$partObj MarkModified $status}
+                catch {$partObj MarkModified}
+            }
+        }
+        return $ok
+    }
+
+    # Single-occurrence or flat design:
+    # 1. Write to Instance (partObj) so clean flat designs never get unwanted yellow Occurrence columns.
+    # 2. If an Occurrence override (solid yellow cell) still shadows the Instance value, update instOcc too.
+    set ok 0
+    if {![::BoomFlowCapture::isNullLike $partObj]} {
+        if {[::BoomFlowCapture::_trySetPropOnObjectExact $partObj $propName $newValue $status]} {
+            set ok 1
+        }
+        if {![::BoomFlowCapture::isNullLike $instOcc]} {
+            # Compare instAfter vs occAfter (handles multi-unit suffixes like U101 -> U101A cleanly!)
+            set instAfter [::BoomFlowCapture::tryGetPropertyValue $partObj [list $propName]]
+            set occAfter [::BoomFlowCapture::tryGetPropertyValue $instOcc [list $propName]]
+            set needsOccSync 0
+            if {!$ok} {
+                set needsOccSync 1
+            } elseif {$occAfter ne $instAfter} {
+                set needsOccSync 1
+            }
+            if {$needsOccSync} {
+                if {[::BoomFlowCapture::_trySetPropOnObjectExact $instOcc $propName $newValue $status]} {
+                    set ok 1
+                    catch {$instOcc MarkModified $status}
+                    catch {$instOcc MarkModified}
+                }
+            }
+        }
+        if {$ok} {
+            catch {$partObj MarkModified $status}
+            catch {$partObj MarkModified}
+        }
+        return $ok
+    }
+
+    if {![::BoomFlowCapture::isNullLike $instOcc]} {
+        set ok [::BoomFlowCapture::_trySetPropOnObjectExact $instOcc $propName $newValue $status]
+        if {$ok} {
+            catch {$instOcc MarkModified $status}
+            catch {$instOcc MarkModified}
+        }
+        return $ok
+    }
+    return 0
+}
+
+proc ::BoomFlowCapture::_tryDeletePropOnObjectExact {obj propName {status ""}} {
+    if {[::BoomFlowCapture::isNullLike $obj] || $propName eq ""} {
+        return 0
+    }
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    set existing [::BoomFlowCapture::tryGetPropertyValue $obj [list $propName [string toupper $propName] [string tolower $propName]]]
+    lassign [::BoomFlowCapture::makeUntrackedCString $propName] nameCStr nameOwned
+
+    set deleted 0
+    foreach method {DeleteEffectiveProp DeleteUserProp DeleteUserPropValue DeleteDBProp} {
+        foreach args [list [list $nameCStr] [list $nameCStr $status] [list $status $nameCStr]] {
+            lassign [::BoomFlowCapture::invokeMethod $obj $method $args] rc result
+            if {$rc == 0} {
+                set failed [::BoomFlowCapture::dboStateFailed $result]
+                if {[string equal -nocase [::BoomFlowCapture::getDboClassName $result] "DboState"]} {
+                    catch {$result -delete}
+                }
+                if {!$failed} {
+                    set remaining [::BoomFlowCapture::tryGetPropertyValue $obj [list $propName [string toupper $propName] [string tolower $propName]]]
+                    if {$remaining eq ""} {
+                        set deleted 1
+                        break
+                    }
+                }
+            }
+        }
+        if {$deleted} {
+            break
+        }
+    }
+
+    ::BoomFlowCapture::deleteUntrackedCString $nameCStr $nameOwned
+
+    if {$deleted} {
+        catch {$obj MarkModified $status}
+        catch {$obj MarkModified}
+        return 1
+    }
+    if {$existing ne ""} {
+        if {[::BoomFlowCapture::_trySetPropOnObjectExact $obj $propName "" $status]} {
+            catch {$obj MarkModified $status}
+            catch {$obj MarkModified}
+            return 1
+        }
+        return 0
+    }
+    return 1
+}
+
+proc ::BoomFlowCapture::deletePartPropertySmart {partObj occObj propName {status ""}} {
+    if {$propName eq ""} {
+        return 0
+    }
+    if {$status eq ""} {
+        set status [::BoomFlowCapture::getSharedDboState]
+    }
+    set instOcc [::BoomFlowCapture::castToInstOccurrence $occObj]
+    if {[::BoomFlowCapture::isNullLike $partObj] && ![::BoomFlowCapture::isNullLike $instOcc]} {
+        set partObj [::BoomFlowCapture::getPartInstFromOccurrence $instOcc $status]
+    }
+
+    set occCount [::BoomFlowCapture::getPartOccurrenceCount $partObj $status]
+    if {$occCount > 1 && ![::BoomFlowCapture::isNullLike $instOcc]} {
+        return [::BoomFlowCapture::_tryDeletePropOnObjectExact $instOcc $propName $status]
+    }
+
+    set ok 0
+    if {![::BoomFlowCapture::isNullLike $partObj]} {
+        if {[::BoomFlowCapture::_tryDeletePropOnObjectExact $partObj $propName $status]} {
+            set ok 1
+        }
+    }
+    if {![::BoomFlowCapture::isNullLike $instOcc]} {
+        set occRem [::BoomFlowCapture::tryGetPropertyValue $instOcc [list $propName [string toupper $propName] [string tolower $propName]]]
+        if {$occRem ne "" || !$ok} {
+            if {[::BoomFlowCapture::_tryDeletePropOnObjectExact $instOcc $propName $status]} {
+                set ok 1
+            }
+        }
+    }
+    return $ok
+}
+
+proc ::BoomFlowCapture::collectSelectedPartEntries {} {
+    set status [::BoomFlowCapture::getSharedDboState]
+    set sessionObj ""
+    catch {set sessionObj $::DboSession_s_pDboSession}
+    set designObj ""
+    if {![::BoomFlowCapture::isNullLike $sessionObj]} {
+        set designObj [::BoomFlowCapture::getActiveDesignObject $sessionObj $status]
+    }
+    set activePageObj [::BoomFlowCapture::getActivePageObject]
+    set activeSchOcc [::BoomFlowCapture::getActiveSchematicOccurrence $designObj $activePageObj $status]
+
+    set activeHierPath ""
+    if {![::BoomFlowCapture::isNullLike $activeSchOcc]} {
+        foreach m {GetHierPathName GetRefPathName GetPathName} {
+            set cand [::BoomFlowCapture::tryGetTextByMethod $activeSchOcc $m]
+            if {$cand ne ""} {
+                set activeHierPath [::BoomFlowCapture::normalizeHierPath $cand]
+                break
+            }
+        }
+    }
+
+    set entries {}
+    set seenKeys [dict create]
+    foreach selectedObj [::BoomFlowCapture::getSelectedObjectsList] {
+        set baseObj [::BoomFlowCapture::normalizeSelectionObject $selectedObj]
+        if {[::BoomFlowCapture::isNullLike $baseObj]} {
+            continue
+        }
+
+        set partObj ""
+        set occObj ""
+        set className [::BoomFlowCapture::getDboClassName $baseObj]
+        if {[regexp -nocase {^Dbo(Inst)?Occurrence$} $className]} {
+            set occObj [::BoomFlowCapture::castToInstOccurrence $baseObj]
+            set partObj [::BoomFlowCapture::getPartInstFromOccurrence $occObj $status]
+        } elseif {[::BoomFlowCapture::isPartInstanceLikeObject $baseObj]} {
+            set partObj $baseObj
+        } else {
+            set ownerObj [::BoomFlowCapture::getOwnerObject $baseObj]
+            if {![::BoomFlowCapture::isNullLike $ownerObj] && [::BoomFlowCapture::isPartInstanceLikeObject $ownerObj]} {
+                set partObj $ownerObj
+            }
+        }
+
+        if {[::BoomFlowCapture::isNullLike $partObj] && [::BoomFlowCapture::isNullLike $occObj]} {
+            continue
+        }
+        # Skip hierarchical block containers
+        if {![::BoomFlowCapture::isNullLike $partObj] && [::BoomFlowCapture::isHierarchicalBlockPart $partObj $status]} {
+            continue
+        }
+
+        if {[::BoomFlowCapture::isNullLike $occObj] && ![::BoomFlowCapture::isNullLike $partObj]} {
+            set occObj [::BoomFlowCapture::resolvePartOccurrenceInSchOcc $partObj $activeSchOcc $status]
+        }
+
+        set occId [::BoomFlowCapture::getOccurrenceIdSafe $occObj $status]
+        set occCount [::BoomFlowCapture::getPartOccurrenceCount $partObj $status]
+        set dedupKey [expr {$occId ne "" ? "occ:$occId" : [string trim "$partObj"]}]
+        if {$dedupKey eq "" || [dict exists $seenKeys $dedupKey]} {
+            continue
+        }
+        dict set seenKeys $dedupKey 1
+
+        lappend entries [dict create \
+            partObj $partObj \
+            occObj $occObj \
+            occId $occId \
+            occCount $occCount \
+            hierPath $activeHierPath \
+        ]
+    }
+    return $entries
+}
+
+proc ::BoomFlowCapture::openHierarchicalPageSafe {schematicName rawPageName {hierPath ""}} {
+    set schName [string trim "$schematicName"]
+    set rawName [string trim "$rawPageName"]
+    set normHier [::BoomFlowCapture::normalizeHierPath $hierPath]
+    if {$schName eq "" || $rawName eq ""} {
+        return 0
+    }
+    if {[llength [info commands OPage]] > 0} {
+        if {$normHier ne ""} {
+            if {[catch {OPage $schName $rawName $normHier}] == 0} {
+                return 1
+            }
+            set trimmedHier [string trimleft $normHier "/"]
+            if {$trimmedHier ne "" && [catch {OPage $schName $rawName $trimmedHier}] == 0} {
+                return 1
+            }
+        }
+        if {[catch {OPage $schName $rawName} err] == 0} {
+            return 1
+        }
+        ::BoomFlowCapture::log "openHierarchicalPageSafe: OPage '$schName' '$rawName' (hier='$normHier') failed: $err"
+    }
+    return 0
 }

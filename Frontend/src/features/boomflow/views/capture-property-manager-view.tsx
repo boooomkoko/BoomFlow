@@ -17,6 +17,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { CaptureBomExportDialog } from "@/features/boomflow/components/capture-bom-export-dialog";
 import { COMPACT_WINDOW_WIDTH, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { useCaptureBridgeEvents } from "@/features/boomflow/hooks/use-capture-bridge-events";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
   CapturePartTargetRef,
@@ -170,12 +171,22 @@ function getErrorMessage(error: unknown): string {
 }
 
 function getItemKey(item: CapturePropertyManagerItem): string {
-  return item.objectId || item.objectKey || `${item.pageName}::${item.refdes}`;
+  if (item.occId && item.occId.trim()) {
+    return `occ:${item.occId.trim()}`;
+  }
+  const scopePrefix = item.schOccId?.trim()
+    ? `schocc:${item.schOccId.trim()}`
+    : item.hierPath?.trim()
+      ? `hier:${item.hierPath.trim()}`
+      : item.pageName || "";
+  const baseId = item.objectKey || item.objectId || item.refdes || "";
+  return scopePrefix ? `${scopePrefix}::${baseId}` : baseId;
 }
 
-function shortPageLabel(item: { pageName: string; rawPageName?: string }): string {
+function shortPageLabel(item: { pageName: string; rawPageName?: string; hierPath?: string }): string {
+  const cleanHier = (item.hierPath || "").replace(/^\/+/, "").trim();
   if (item.rawPageName && item.rawPageName.trim()) {
-    return item.rawPageName;
+    return cleanHier ? `${cleanHier}/${item.rawPageName.trim()}` : item.rawPageName.trim();
   }
   const slashIdx = item.pageName.indexOf("/");
   return slashIdx >= 0 ? item.pageName.slice(slashIdx + 1) : item.pageName;
@@ -221,6 +232,7 @@ export function CapturePropertyManagerView() {
   const captureBridgeStatus = useAppStore((s) => s.captureBridgeStatus);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const bridgeReady = Boolean(captureBridgeStatus?.bridgeReady);
+  const selectedCaptureDesign = captureBridgeStatus?.selectedDesign ?? "";
 
   const initialPrefs = useMemo(() => loadPrefs(), []);
   const [scope, setScope] = useState<CapturePropertyManagerScope>(initialPrefs.scope);
@@ -312,6 +324,14 @@ export function CapturePropertyManagerView() {
   const updateMetricsRef = useRef<() => void>(() => {});
   const locateSeqRef = useRef(0);
   const lastLocatedKeyRef = useRef("");
+  const readSeqRef = useRef(0);
+  const suppressCaptureEventUntilRef = useRef(0);
+  const applyingEditsRef = useRef(false);
+  applyingEditsRef.current = applyingEdits;
+  const deletingPropRef = useRef(false);
+  deletingPropRef.current = deletingProp;
+  const editingCellRef = useRef<CellCoord | null>(null);
+  editingCellRef.current = editingCell;
 
   // Observe card width & table scroll viewport size (for responsive layout, exact col widths + virtualization)
   useEffect(() => {
@@ -349,7 +369,7 @@ export function CapturePropertyManagerView() {
       observer.disconnect();
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [data, showInspector]);
+  }, [bridgeReady, data, showInspector]);
 
   const scrollRowIntoView = useCallback((rowIdx: number) => {
     const scroller = tableScrollRef.current;
@@ -562,33 +582,45 @@ export function CapturePropertyManagerView() {
     return new Set((data?.readOnlyColumns ?? []).map((k) => k.toLowerCase()));
   }, [data]);
 
-  const itemByKeyMap = useMemo(() => {
-    const map = new Map<string, CapturePropertyManagerItem>();
+  const { itemKeyByObj, itemByKeyMap } = useMemo(() => {
+    const keyByObj = new Map<CapturePropertyManagerItem, string>();
+    const byKey = new Map<string, CapturePropertyManagerItem>();
+    const usedCounts = new Map<string, number>();
     for (const item of data?.items ?? []) {
-      map.set(getItemKey(item), item);
+      const baseKey = getItemKey(item) || "__item__";
+      const seen = usedCounts.get(baseKey) ?? 0;
+      usedCounts.set(baseKey, seen + 1);
+      const uniqueKey = seen === 0 ? baseKey : `${baseKey}#${seen}`;
+      keyByObj.set(item, uniqueKey);
+      byKey.set(uniqueKey, item);
     }
-    return map;
+    return { itemKeyByObj: keyByObj, itemByKeyMap: byKey };
   }, [data]);
+
+  const resolveItemKey = useCallback(
+    (item: CapturePropertyManagerItem): string => itemKeyByObj.get(item) ?? getItemKey(item),
+    [itemKeyByObj]
+  );
 
   const getCellDisplayValue = useCallback(
     (item: CapturePropertyManagerItem, propName: string): string => {
-      const key = getItemKey(item);
+      const key = resolveItemKey(item);
       const draftRow = dirtyMap[key];
       if (draftRow && propName in draftRow) {
         return draftRow[propName];
       }
       return getRawPropertyValue(item, propName);
     },
-    [dirtyMap]
+    [dirtyMap, resolveItemKey]
   );
 
   const isCellDirty = useCallback(
     (item: CapturePropertyManagerItem, propName: string): boolean => {
-      const key = getItemKey(item);
+      const key = resolveItemKey(item);
       const draftRow = dirtyMap[key];
       return Boolean(draftRow && propName in draftRow);
     },
-    [dirtyMap]
+    [dirtyMap, resolveItemKey]
   );
 
   const isPropReadOnlyOnItem = useCallback(
@@ -763,10 +795,13 @@ export function CapturePropertyManagerView() {
   const handleReadData = useCallback(
     async (targetScope?: CapturePropertyManagerScope, silent = false) => {
       const effectiveScope = targetScope ?? scope;
+      const seq = ++readSeqRef.current;
       setLoading(true);
       try {
         const result = await boomflowApi.getCapturePropertyManagerData({ scope: effectiveScope });
+        if (readSeqRef.current !== seq) return;
         setData(result);
+        dirtyMapRef.current = {};
         setDirtyMap({});
         setUndoStack([]);
         setPageFilter("__ALL__");
@@ -780,32 +815,91 @@ export function CapturePropertyManagerView() {
           setSelFocus(null);
         }
       } catch (error) {
+        if (readSeqRef.current !== seq) return;
         if (!silent) {
           toast.error(t("loadFailed", { message: getErrorMessage(error) }));
         }
       } finally {
-        setLoading(false);
+        if (readSeqRef.current === seq) {
+          setLoading(false);
+        }
       }
     },
     [scope, t]
   );
 
-  // Auto-load when Capture bridge is online or scope switches
+  // Auto-load on open, Capture bridge connect, scope switch, or footer design switch
   useEffect(() => {
     if (bridgeReady) {
       void handleReadData(scope, true);
     }
-  }, [bridgeReady, scope, handleReadData]);
+  }, [bridgeReady, scope, selectedCaptureDesign, handleReadData]);
+
+  // Proactive Capture event push (zero polling): design switch, active page switch, selection change, schematic edits
+  useCaptureBridgeEvents({
+    enabled: bridgeReady,
+    events: [
+      "capture.design.changed",
+      "capture.page.changed",
+      "capture.selection.changed",
+      "capture.schematic.modified"
+    ],
+    coalesceMs: 120,
+    onEvent: (envelope) => {
+      if (
+        Date.now() < suppressCaptureEventUntilRef.current ||
+        applyingEditsRef.current ||
+        deletingPropRef.current
+      ) {
+        return;
+      }
+      const hasDirty = Object.keys(dirtyMapRef.current).length > 0;
+
+      if (envelope.event === "capture.design.changed") {
+        if (hasDirty) {
+          toast.warning(t("designChangedWithDirty"));
+          return;
+        }
+        void handleReadData(scope, true);
+        toast.info(t("designChangedToast"));
+        return;
+      }
+
+      if (envelope.event === "capture.page.changed") {
+        if (scope === "page" && !hasDirty && !editingCellRef.current) {
+          void handleReadData("page", true);
+        }
+        return;
+      }
+
+      if (envelope.event === "capture.selection.changed") {
+        if (scope === "selection" && !hasDirty && !editingCellRef.current) {
+          void handleReadData("selection", true);
+        }
+        return;
+      }
+
+      if (envelope.event === "capture.schematic.modified") {
+        if (!hasDirty && !editingCellRef.current) {
+          void handleReadData(scope, true);
+        }
+      }
+    }
+  });
 
   const handleLocatePart = useCallback(
     async (item: CapturePropertyManagerItem, showToast: boolean) => {
-      const key = getItemKey(item);
+      const key = resolveItemKey(item);
       lastLocatedKeyRef.current = key;
       const seq = ++locateSeqRef.current;
+      suppressCaptureEventUntilRef.current = Date.now() + 900;
       setLocatingKey(key);
       try {
         const result = await boomflowApi.locateCapturePart({
           objectId: item.objectId,
+          occId: item.occId,
+          schOccId: item.schOccId,
+          hierPath: item.hierPath,
           refdes: item.refdes,
           pageName: item.pageName,
           schematicName: item.schematicName,
@@ -813,6 +907,7 @@ export function CapturePropertyManagerView() {
           zoom: autoZoom,
           zoomOutSteps: 1
         });
+        suppressCaptureEventUntilRef.current = Date.now() + 500;
         if (seq !== locateSeqRef.current) return;
         if (!result.located) {
           toast.warning(t("locateNotFound", { refdes: item.refdes || item.objectId }));
@@ -822,7 +917,8 @@ export function CapturePropertyManagerView() {
               refdes: result.refdes || item.refdes,
               page: shortPageLabel({
                 pageName: result.pageName || item.pageName,
-                rawPageName: result.rawPageName || item.rawPageName
+                rawPageName: result.rawPageName || item.rawPageName,
+                hierPath: item.hierPath
               })
             })
           );
@@ -836,7 +932,7 @@ export function CapturePropertyManagerView() {
         }
       }
     },
-    [autoZoom, t]
+    [autoZoom, resolveItemKey, t]
   );
 
   // Stage one or more cell edits into dirtyMap atomically (with pure Undo snapshot)
@@ -849,7 +945,7 @@ export function CapturePropertyManagerView() {
 
       for (const { item, propName, value } of changes) {
         if (isPropReadOnlyOnItem(item, propName)) continue;
-        const itemKey = getItemKey(item);
+        const itemKey = resolveItemKey(item);
         const original = getRawPropertyValue(item, propName);
         const current = next[itemKey] && propName in next[itemKey] ? next[itemKey][propName] : original;
         if (current === value) continue;
@@ -873,7 +969,7 @@ export function CapturePropertyManagerView() {
       setDirtyMap(next);
       return changedCount;
     },
-    [isPropReadOnlyOnItem]
+    [isPropReadOnlyOnItem, resolveItemKey]
   );
 
   const handleUndo = useCallback(() => {
@@ -888,6 +984,7 @@ export function CapturePropertyManagerView() {
 
   const handleDiscardAll = useCallback(() => {
     if (dirtyCount === 0) return;
+    dirtyMapRef.current = {};
     setDirtyMap({});
     setUndoStack([]);
     setEditingCell(null);
@@ -905,6 +1002,7 @@ export function CapturePropertyManagerView() {
       for (const [propName, propValue] of Object.entries(props)) {
         edits.push({
           objectId: item.objectId,
+          occId: item.occId,
           refdes: item.refdes,
           pageName: item.pageName,
           propName,
@@ -915,10 +1013,12 @@ export function CapturePropertyManagerView() {
     if (edits.length === 0) return;
 
     setApplyingEdits(true);
+    suppressCaptureEventUntilRef.current = Date.now() + 1200;
     try {
       const res = await boomflowApi.batchApplyCapturePropertyEdits({ edits });
+      suppressCaptureEventUntilRef.current = Date.now() + 500;
       const appliedKeySet = new Set(
-        res.appliedEdits.map((e) => `${e.objectId || e.refdes}::${e.propName}`)
+        res.appliedEdits.map((e) => `${e.occId ? `occ:${e.occId}` : e.objectId || e.refdes}::${e.propName}`)
       );
 
       // Merge applied edits into local base data
@@ -928,7 +1028,7 @@ export function CapturePropertyManagerView() {
           const nextColSet = new Set(prev.propertyColumns.map((c) => c.toLowerCase()));
           const addedCols: string[] = [];
           const nextItems = prev.items.map((item) => {
-            const itemKey = getItemKey(item);
+            const itemKey = resolveItemKey(item);
             const draftRow = dirtyMap[itemKey];
             if (!draftRow) return item;
             let touched = false;
@@ -938,9 +1038,14 @@ export function CapturePropertyManagerView() {
             let nextFootprint = item.footprint;
 
             for (const [propName, propValue] of Object.entries(draftRow)) {
+              const matchKeyOcc = item.occId ? `occ:${item.occId}::${propName}` : "";
               const matchKeyA = `${item.objectId}::${propName}`;
               const matchKeyB = `${item.refdes}::${propName}`;
-              if (!appliedKeySet.has(matchKeyA) && !appliedKeySet.has(matchKeyB)) {
+              if (
+                (!matchKeyOcc || !appliedKeySet.has(matchKeyOcc)) &&
+                !appliedKeySet.has(matchKeyA) &&
+                !appliedKeySet.has(matchKeyB)
+              ) {
                 continue;
               }
               touched = true;
@@ -979,6 +1084,7 @@ export function CapturePropertyManagerView() {
             if (!item) continue;
             for (const propName of Object.keys(props)) {
               if (
+                (item.occId && appliedKeySet.has(`occ:${item.occId}::${propName}`)) ||
                 appliedKeySet.has(`${item.objectId}::${propName}`) ||
                 appliedKeySet.has(`${item.refdes}::${propName}`)
               ) {
@@ -1007,7 +1113,7 @@ export function CapturePropertyManagerView() {
     } finally {
       setApplyingEdits(false);
     }
-  }, [applyingEdits, dirtyCount, dirtyMap, itemByKeyMap, t]);
+  }, [applyingEdits, dirtyCount, dirtyMap, itemByKeyMap, resolveItemKey, t]);
 
   const commitInlineEdit = useCallback(
     (moveDir?: "down" | "up" | "right" | "left") => {
@@ -1369,7 +1475,7 @@ export function CapturePropertyManagerView() {
         const nextItem = filteredItems[nextRow];
         if (nextItem) {
           scrollRowIntoView(nextRow);
-          if (autoLocate && dr !== 0 && getItemKey(nextItem) !== lastLocatedKeyRef.current) {
+          if (autoLocate && dr !== 0 && resolveItemKey(nextItem) !== lastLocatedKeyRef.current) {
             void handleLocatePart(nextItem, false);
           }
         }
@@ -1424,6 +1530,7 @@ export function CapturePropertyManagerView() {
       handleLocatePart,
       handleUndo,
       isPropReadOnlyOnItem,
+      resolveItemKey,
       scrollRowIntoView,
       selAnchor,
       selBox,
@@ -1567,7 +1674,7 @@ export function CapturePropertyManagerView() {
   const activeInspectorProps = useMemo(() => {
     if (!activeItem) return [];
     const orderedKeys = [...(data?.propertyColumns ?? []), ...customColumns];
-    const draftRow = dirtyMap[getItemKey(activeItem)] ?? {};
+    const draftRow = dirtyMap[resolveItemKey(activeItem)] ?? {};
     const seen = new Set<string>();
     const entries: Array<{
       name: string;
@@ -1612,26 +1719,34 @@ export function CapturePropertyManagerView() {
     getCellDisplayValue,
     inspectorSearch,
     isCellDirty,
-    isPropReadOnlyOnItem
+    isPropReadOnlyOnItem,
+    resolveItemKey
   ]);
 
   const handleDeleteInspectorProperty = useCallback(
     async (propName: string) => {
       if (!activeItem) return;
       setDeletingProp(true);
+      suppressCaptureEventUntilRef.current = Date.now() + 900;
       try {
         const targets: CapturePartTargetRef[] = [
-          { objectId: activeItem.objectId, refdes: activeItem.refdes, pageName: activeItem.pageName }
+          {
+            objectId: activeItem.objectId,
+            occId: activeItem.occId,
+            refdes: activeItem.refdes,
+            pageName: activeItem.pageName
+          }
         ];
         const res = await boomflowApi.deleteCapturePartProperty({ propName, targets });
+        suppressCaptureEventUntilRef.current = Date.now() + 500;
         if (res.deletedCount > 0) {
-          const itemKey = getItemKey(activeItem);
+          const itemKey = resolveItemKey(activeItem);
           setData((prev) => {
             if (!prev) return prev;
             return {
               ...prev,
               items: prev.items.map((it) => {
-                if (getItemKey(it) !== itemKey) return it;
+                if (resolveItemKey(it) !== itemKey) return it;
                 const nextProps = { ...it.properties };
                 delete nextProps[propName];
                 return { ...it, properties: nextProps };
@@ -1655,7 +1770,7 @@ export function CapturePropertyManagerView() {
         setDeletingProp(false);
       }
     },
-    [activeItem, t]
+    [activeItem, resolveItemKey, t]
   );
 
   const handleCopyValue = useCallback(
@@ -1704,21 +1819,16 @@ export function CapturePropertyManagerView() {
 
   return (
     <Card ref={cardRef} className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
-      <CardHeader className="flex min-w-0 shrink-0 flex-col items-stretch gap-2 pb-2.5">
+      <CardHeader className="flex min-w-0 shrink-0 flex-col items-stretch gap-1">
         <div className="flex w-full min-w-0 items-start justify-between gap-2">
-          <div className="min-w-0 space-y-0.5">
-            <CardTitle className="flex flex-wrap items-center gap-1.5 text-base">
-              <span>{t("title")}</span>
-              {data?.rootSchematicName ? (
-                <Badge variant="secondary" className="font-mono text-[10px] font-normal">
-                  {t("rootBadge", { name: data.rootSchematicName })}
-                </Badge>
-              ) : null}
-            </CardTitle>
-            <CardDescription className={cn("text-xs", isWindowResizing && "truncate")}>
-              {t("description")}
-            </CardDescription>
-          </div>
+          <CardTitle className="flex min-w-0 flex-wrap items-center gap-1.5 text-base">
+            <span>{t("title")}</span>
+            {data?.rootSchematicName ? (
+              <Badge variant="secondary" className="font-mono text-[10px] font-normal">
+                {t("rootBadge", { name: data.rootSchematicName })}
+              </Badge>
+            ) : null}
+          </CardTitle>
 
           <div className="flex shrink-0 items-center gap-1">
             {!isWindowResizing ? (
@@ -1787,6 +1897,9 @@ export function CapturePropertyManagerView() {
             ) : null}
           </div>
         </div>
+        <CardDescription className={cn("text-xs", isWindowResizing && "truncate")}>
+          {t("description")}
+        </CardDescription>
       </CardHeader>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -2369,21 +2482,17 @@ export function CapturePropertyManagerView() {
           <>
             {/* Main Excel Grid + Optional Property Inspector */}
             <div
-              className="min-h-0 flex-1"
+              className={cn(
+                "min-h-0 flex-1",
+                showInspector && isWideLayout ? "grid gap-3" : "flex flex-col gap-2.5"
+              )}
               style={
                 showInspector && isWideLayout
                   ? {
-                      display: "grid",
                       gridTemplateColumns: "minmax(0, 1fr) 296px",
-                      gap: 12,
-                      height: "100%"
+                      gridTemplateRows: "minmax(0, 1fr)"
                     }
-                  : {
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 10,
-                      height: "100%"
-                    }
+                  : undefined
               }
             >
               {/* Excel Spreadsheet Grid */}
@@ -2393,13 +2502,8 @@ export function CapturePropertyManagerView() {
                 onKeyDown={handleGridKeyDown}
                 onCopy={handleGridCopy}
                 onPaste={handleGridPaste}
-                style={
-                  showInspector && !isWideLayout
-                    ? { flex: "1 1 0%", minHeight: 240 }
-                    : { flex: "1 1 0%", minHeight: 260, height: "100%" }
-                }
                 className={cn(
-                  "flex min-w-0 flex-col overflow-hidden border outline-none focus-visible:ring-1 focus-visible:ring-ring select-none",
+                  "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border outline-none focus-visible:ring-1 focus-visible:ring-ring select-none",
                   SHADCN_PANEL_RADIUS
                 )}
               >
@@ -2579,7 +2683,7 @@ export function CapturePropertyManagerView() {
                         ) : null}
                         {visibleSlice.map((item, sliceIdx) => {
                           const rowIdx = visStart + sliceIdx;
-                          const itemKey = getItemKey(item);
+                          const itemKey = resolveItemKey(item);
                           const isRowInSelection =
                             selBox !== null && rowIdx >= selBox.r1 && rowIdx <= selBox.r2;
                           const isLocating = itemKey === locatingKey;
@@ -2869,13 +2973,10 @@ export function CapturePropertyManagerView() {
               {/* Optional Selected Part Full Property Inspector */}
               {showInspector ? (
                 <div
-                  style={
-                    isWideLayout
-                      ? { minHeight: 0, height: "100%" }
-                      : { flex: "0 0 auto", height: 260 }
-                  }
+                  style={!isWideLayout ? { maxHeight: 320 } : undefined}
                   className={cn(
-                    "flex min-w-0 flex-col overflow-hidden border",
+                    "flex min-h-0 min-w-0 flex-col overflow-hidden border",
+                    !isWideLayout && "flex-1",
                     SHADCN_PANEL_RADIUS
                   )}
                 >
@@ -3145,7 +3246,7 @@ export function CapturePropertyManagerView() {
                                   >
                                     {prop.value || "-"}
                                   </div>
-                                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                                  <div className="pointer-events-none flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
                                     {prop.value ? (
                                       <Button
                                         type="button"
@@ -3232,7 +3333,7 @@ export function CapturePropertyManagerView() {
                   />
                   <span>{t("dirtySummary", { count: dirtyCount })}</span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     type="button"
                     variant="outline"

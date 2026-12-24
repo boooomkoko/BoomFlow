@@ -20,6 +20,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
+import { useCaptureBridgeEvents } from "@/features/boomflow/hooks/use-capture-bridge-events";
 import {
   buildDefaultPageNumberMap,
   buildReannotateComputation,
@@ -149,6 +150,9 @@ export function CaptureReannotateView() {
   const [selectedPrefixes, setSelectedPrefixes] = useState<Set<string>>(new Set());
   const loadedDesignRef = useRef<string>("");
   const customPageNumbersRef = useRef<Set<string>>(new Set());
+  const loadSeqRef = useRef(0);
+  const applyingRef = useRef(false);
+  applyingRef.current = applying;
 
   useEffect(() => {
     try {
@@ -300,8 +304,15 @@ export function CaptureReannotateView() {
     prefs.mode === "by-page" && prefs.sortOrder === "page-refdes" ? "refdes" : prefs.sortOrder;
 
   const handleLoad = useCallback(
-    async (options?: { preserveState?: boolean }) => {
+    async (options?: {
+      preserveState?: boolean;
+      silent?: boolean;
+      notifyDesignChanged?: boolean;
+    }) => {
       const preserveState = Boolean(options?.preserveState);
+      const silent = Boolean(options?.silent);
+      const notifyDesignChanged = Boolean(options?.notifyDesignChanged);
+      const seq = ++loadSeqRef.current;
       setLoading(true);
       try {
         const designPath = captureBridgeStatus?.selectedDesign ?? "";
@@ -315,6 +326,7 @@ export function CaptureReannotateView() {
         let partIndex = 0;
 
         for (let chunk = 0; chunk < MAX_CHUNKS; chunk++) {
+          if (loadSeqRef.current !== seq) return;
           const result = await boomflowApi.getCaptureBomData({
             designPath,
             paginationMode: "cursor",
@@ -324,6 +336,7 @@ export function CaptureReannotateView() {
             partIndex,
             limit: CHUNK_SIZE,
           });
+          if (loadSeqRef.current !== seq) return;
           if (result?.designName) designName = String(result.designName);
           if (typeof result?.message === "string") lastMessage = result.message;
           const slice = Array.isArray(result?.items) ? (result.items as BomItem[]) : [];
@@ -339,6 +352,7 @@ export function CaptureReannotateView() {
           await delay(75);
         }
 
+        if (loadSeqRef.current !== seq) return;
         const normalized: BomDataResult = {
           designName,
           totalParts: allItems.length,
@@ -347,9 +361,14 @@ export function CaptureReannotateView() {
         };
         setBomData(normalized);
 
-        const isSameDesign = loadedDesignRef.current !== "" && loadedDesignRef.current === designName;
+        const prevLoadedDesign = loadedDesignRef.current;
+        const isSameDesign = prevLoadedDesign !== "" && prevLoadedDesign === designName;
         const shouldPreserveState = preserveState && isSameDesign;
         loadedDesignRef.current = designName;
+
+        if (notifyDesignChanged && prevLoadedDesign !== "" && designName && !isSameDesign) {
+          toast.info(t("toastDesignChanged"));
+        }
 
         if (normalized.items.length) {
           const pages = getActualPages(normalized.items);
@@ -390,20 +409,49 @@ export function CaptureReannotateView() {
           setSelectedPages(new Set());
           setSelectedPrefixes(new Set());
           setPageNumberMap({});
-          if (!preserveState) {
+          if (!preserveState && !silent) {
             toast.warning(t("toastNoComponents"));
           }
         }
       } catch (err) {
-        toast.error(t("toastLoadFailed"), {
-          description: err instanceof Error ? err.message : undefined,
-        });
+        if (loadSeqRef.current !== seq) return;
+        if (!silent) {
+          toast.error(t("toastLoadFailed"), {
+            description: err instanceof Error ? err.message : undefined,
+          });
+        }
       } finally {
-        setLoading(false);
+        if (loadSeqRef.current === seq) {
+          setLoading(false);
+        }
       }
     },
     [captureBridgeStatus?.selectedDesign, t]
   );
+
+  // Auto-load schematic immediately on open, Capture bridge connect, or footer design switch
+  useEffect(() => {
+    if (!bridgeReady || applyingRef.current) return;
+    void handleLoad({ silent: true });
+    return () => {
+      loadSeqRef.current += 1;
+    };
+  }, [bridgeReady, handleLoad]);
+
+  // Proactive Capture event push (zero polling): auto-reload on design switch or schematic structure change
+  useCaptureBridgeEvents({
+    enabled: bridgeReady,
+    events: ["capture.design.changed", "capture.schematic.modified"],
+    coalesceMs: 180,
+    onEvent: (envelope) => {
+      if (applyingRef.current || busy) return;
+      if (envelope.event === "capture.design.changed") {
+        void handleLoad({ preserveState: false, silent: true, notifyDesignChanged: true });
+      } else if (envelope.event === "capture.schematic.modified") {
+        void handleLoad({ preserveState: true, silent: true });
+      }
+    }
+  });
 
   const handleApply = useCallback(async () => {
     const itemsToApply = computation.applyItems;

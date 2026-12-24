@@ -159,19 +159,42 @@ export function getActualPages(items: BomItem[]): string[] {
 
 export function extractPageNumberFromName(pageName: string, root = ""): number | null {
   const segment = getShortPageName(pageName, root);
-  const match = segment.match(/(\d+)/);
-  return match ? Number(match[1]) : null;
+  const lastSlash = segment.lastIndexOf("/");
+  const leaf = lastSlash >= 0 ? segment.slice(lastSlash + 1) : segment;
+  const leafMatch = leaf.match(/(\d+)/);
+  if (leafMatch) return Number(leafMatch[1]);
+  const fullMatch = segment.match(/(\d+)/);
+  return fullMatch ? Number(fullMatch[1]) : null;
 }
 
-/** Derive default page numbers from page titles without letting fallback indices collide. */
+/** Derive default page numbers from page titles without letting fallback or reused-channel indices collide. */
 export function buildDefaultPageNumberMap(pages: string[]): Record<string, number> {
   const root = getSchematicRoot(pages);
   const extractedMap = new Map<string, number>();
   const usedNumbers = new Set<number>();
 
+  // Detect reused hierarchical leaf pages (same leaf name appearing in multiple hierarchy paths,
+  // e.g. CH1/02_AMP and CH2/02_AMP) so channels get distinct default page numbers without conflict.
+  const leafCount = new Map<string, number>();
+  for (const page of pages) {
+    const short = getShortPageName(page, root);
+    const lastSlash = short.lastIndexOf("/");
+    if (lastSlash >= 0) {
+      const leafKey = short.slice(lastSlash + 1).toLowerCase();
+      leafCount.set(leafKey, (leafCount.get(leafKey) ?? 0) + 1);
+    }
+  }
+
   for (const page of pages) {
     const extracted = extractPageNumberFromName(page, root);
     if (extracted !== null) {
+      const short = getShortPageName(page, root);
+      const lastSlash = short.lastIndexOf("/");
+      const isReusedHierPage =
+        lastSlash >= 0 && (leafCount.get(short.slice(lastSlash + 1).toLowerCase()) ?? 0) > 1;
+      if (isReusedHierPage && usedNumbers.has(extracted)) {
+        continue;
+      }
       extractedMap.set(page, extracted);
       usedNumbers.add(extracted);
     }
@@ -244,7 +267,15 @@ export function getPrefixSummaries(items: BomItem[], mode: ReannotateMode): Pref
 
     const baseRefdes = getRefdesBase(item.refdes);
     const hasUnitSuffix = extractRefdesUnitSuffix(item.refdes) !== "";
-    const groupKey = makePhysicalGroupKey(pageName, baseRefdes, hasUnitSuffix, item.objectKey, sourceOrder, mode);
+    const groupKey = makePhysicalGroupKey(
+      pageName,
+      baseRefdes,
+      hasUnitSuffix,
+      item.objectKey,
+      sourceOrder,
+      mode,
+      item.hierPath
+    );
 
     let keys = groupKeysByPrefix.get(prefix);
     if (!keys) {
@@ -295,11 +326,13 @@ function makePhysicalGroupKey(
   hasUnitSuffix: boolean,
   objectKey: string | undefined,
   sourceOrder: number,
-  mode: ReannotateMode
+  mode: ReannotateMode,
+  hierPath?: string
 ): string {
   if (hasUnitSuffix) {
+    const channelScope = hierPath?.trim() ?? "";
     return mode === "sequential"
-      ? `unit:${baseRefdes}`
+      ? `unit:${channelScope}\u0000${baseRefdes}`
       : `unit:${pageName}\u0000${baseRefdes}`;
   }
   const normalizedObjKey = objectKey?.trim();
@@ -478,7 +511,8 @@ export function buildReannotateComputation(
       entry.hasUnitSuffix,
       entry.item.objectKey,
       entry.sourceOrder,
-      prefs.mode
+      prefs.mode,
+      entry.item.hierPath
     );
     let group = groupMap.get(groupKey);
     if (!group) {
@@ -672,7 +706,8 @@ export function buildReannotateComputation(
       entry.hasUnitSuffix,
       entry.item.objectKey,
       entry.sourceOrder,
-      prefs.mode
+      prefs.mode,
+      entry.item.hierPath
     );
     rows.push({
       refdes: entry.item.refdes,
@@ -728,10 +763,11 @@ export function buildApplyItems(rows: ReannotatePreviewRow[]): ReannotateApplyIt
   for (const row of rows) {
     if (!row.eligible || !row.changed) continue;
     const normalizedObjKey = row.objectKey?.trim();
-    const dedupKey =
-      !row.hasUnitSuffix && normalizedObjKey
-        ? `obj:${normalizedObjKey}`
-        : `unit:${row.schematicPage}\u0000${row.baseRefdes}`;
+    // Always preserve per-object keys when available (including multi-unit IC sections U1A/U1B
+    // and multi-channel occurrences occ:1001/occ:2001) so every Capture DBO object gets updated.
+    const dedupKey = normalizedObjKey
+      ? `obj:${normalizedObjKey}`
+      : `unit:${row.schematicPage}\u0000${row.baseRefdes}`;
 
     if (!items.has(dedupKey)) {
       items.set(dedupKey, {

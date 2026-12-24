@@ -113,6 +113,7 @@ export {
   StampIcon,
   Sun03Icon,
   Table01Icon,
+  Tag01Icon,
   Target01Icon,
   Target02Icon,
   TextAlignCenterIcon,

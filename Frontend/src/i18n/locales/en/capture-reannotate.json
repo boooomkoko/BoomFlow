@@ -58,5 +58,6 @@
   "toastFailedCount": "{{count}} failed.",
   "toastReannotationApplied": "Reannotation applied: {{updated}} updated, {{failed}} failed.",
   "toastReannotationFailed": "Reannotation failed.",
-  "toastDefaultsReset": "Default annotation rules restored."
+  "toastDefaultsReset": "Default annotation rules restored.",
+  "toastDesignChanged": "Active schematic changed — reloaded automatically."
 }

@@ -667,7 +667,7 @@ export function CaptureBomExportDialog({
 
   const handleClickRefDes = useCallback(
     (refdes: string, item: CapturePropertyManagerItem) => {
-      setLastLocatedRef(`${item.objectId || item.objectKey || refdes}::${refdes}`);
+      setLastLocatedRef(`${item.occId ? `occ:${item.occId}` : item.objectId || item.objectKey || refdes}::${refdes}`);
       onLocatePart(item);
     },
     [onLocatePart]
@@ -1274,7 +1274,7 @@ export function CaptureBomExportDialog({
                               >
                                 <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
                                   {visibleRefs.map((entry, idx) => {
-                                    const chipKey = `${entry.item.objectId || entry.item.objectKey || entry.refdes}::${entry.refdes}`;
+                                    const chipKey = `${entry.item.occId ? `occ:${entry.item.occId}` : entry.item.objectId || entry.item.objectKey || entry.refdes}::${entry.refdes}`;
                                     const isHighlighted = lastLocatedRef === chipKey;
                                     return (
                                       <button

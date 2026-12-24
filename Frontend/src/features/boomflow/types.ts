@@ -230,6 +230,18 @@ export interface DiagnoseResult {
   checks: DiagnoseCheck[];
 }
 
+export interface ExportDiagnosticBundlePayload {
+  outputPath: string;
+  frontendLogs?: string[];
+  frontendErrors?: string[];
+}
+
+export interface ExportDiagnosticBundleResult {
+  path: string;
+  sizeBytes: number;
+  fileCount: number;
+}
+
 export interface InstallResult {
   status?: string;
   ilinitPath?: string;
@@ -516,6 +528,9 @@ export interface BomItem {
   quantity: number;
   schematicPage: string;
   objectKey?: string;
+  occId?: string;
+  hierPath?: string;
+  occurrenceCount?: number;
   properties: Record<string, string>;
 }
 
@@ -722,10 +737,17 @@ export interface CaptureNcHotkeyEventPayload {
   source: string;
 }
 
+export type CaptureNcCustomPropClearMode = "delete" | "empty" | "restore";
+
 export interface CapturePartAnnotationPayload {
   action: CapturePartAnnotationAction;
   valuePrefix?: string;
   greyPart?: boolean;
+  customPropEnabled?: boolean;
+  customPropName?: string;
+  customPropValue?: string;
+  customPropClearMode?: CaptureNcCustomPropClearMode;
+  customPropClearValue?: string;
 }
 
 export interface CapturePartAnnotationItem {
@@ -735,6 +757,10 @@ export interface CapturePartAnnotationItem {
   newValue: string;
   ok: boolean;
   error?: string;
+  occId?: string;
+  customPropName?: string;
+  oldCustomPropValue?: string;
+  newCustomPropValue?: string;
 }
 
 export interface CapturePartAnnotationResult {
@@ -750,6 +776,9 @@ export interface CapturePartAnnotationResult {
 
 export interface CaptureInspectSelectedPartsPayload {
   ncPrefix?: string;
+  customPropEnabled?: boolean;
+  customPropName?: string;
+  customPropValue?: string;
 }
 
 export interface CaptureSelectedPartInfo {
@@ -758,6 +787,10 @@ export interface CaptureSelectedPartInfo {
   isNc: boolean;
   partColor: number;
   valueColor: number;
+  occId?: string;
+  hierPath?: string;
+  occurrenceCount?: number;
+  customPropValue?: string;
 }
 
 export interface CaptureInspectSelectedPartsResult {
@@ -772,11 +805,17 @@ export interface CapturePropertyManagerPageSummary {
   pageName: string;
   schematicName: string;
   rawPageName: string;
+  hierPath?: string;
+  schOccId?: string;
   partCount: number;
 }
 
 export interface CapturePropertyManagerItem {
   objectId: string;
+  occId?: string;
+  schOccId?: string;
+  hierPath?: string;
+  occurrenceCount?: number;
   objectKey: string;
   refdes: string;
   value: string;
@@ -794,6 +833,7 @@ export interface CapturePropertyManagerDataResult {
   designName: string;
   rootSchematicName: string;
   activePageName: string;
+  isHierarchical?: boolean;
   pages: CapturePropertyManagerPageSummary[];
   propertyColumns: string[];
   readOnlyColumns: string[];
@@ -803,6 +843,9 @@ export interface CapturePropertyManagerDataResult {
 
 export interface CaptureLocatePartPayload {
   objectId?: string;
+  occId?: string;
+  schOccId?: string;
+  hierPath?: string;
   refdes?: string;
   pageName?: string;
   schematicName?: string;
@@ -814,6 +857,7 @@ export interface CaptureLocatePartPayload {
 export interface CaptureLocatePartResult {
   located: boolean;
   objectId: string;
+  occId?: string;
   refdes: string;
   pageName: string;
   schematicName?: string;
@@ -826,6 +870,7 @@ export interface CaptureLocatePartResult {
 
 export interface CapturePartTargetRef {
   objectId: string;
+  occId?: string;
   refdes: string;
   pageName: string;
 }
@@ -842,7 +887,7 @@ export interface CaptureUpdatePartPropertiesResult {
   updatedCount: number;
   failedCount: number;
   updatedIds: string[];
-  failures: Array<{ objectId: string; refdes: string; message: string }>;
+  failures: Array<{ objectId: string; occId?: string; refdes: string; message: string }>;
 }
 
 export interface CaptureDeletePartPropertyPayload {
@@ -855,11 +900,12 @@ export interface CaptureDeletePartPropertyResult {
   deletedCount: number;
   failedCount: number;
   deletedIds: string[];
-  failures: Array<{ objectId: string; refdes: string; message: string }>;
+  failures: Array<{ objectId: string; occId?: string; refdes: string; message: string }>;
 }
 
 export interface CapturePropertyCellEdit {
   objectId: string;
+  occId?: string;
   refdes: string;
   pageName: string;
   propName: string;
@@ -873,8 +919,8 @@ export interface CaptureBatchApplyPropertyEditsPayload {
 export interface CaptureBatchApplyPropertyEditsResult {
   appliedCount: number;
   failedCount: number;
-  appliedEdits: Array<{ objectId: string; refdes: string; propName: string }>;
-  failures: Array<{ objectId: string; refdes: string; propName: string; message: string }>;
+  appliedEdits: Array<{ objectId: string; occId?: string; refdes: string; propName: string }>;
+  failures: Array<{ objectId: string; occId?: string; refdes: string; propName: string; message: string }>;
 }
 
 export type CaptureHoverTooltipHeaderStyle = "banner" | "default" | "none";
@@ -922,6 +968,8 @@ export interface CaptureHoverTooltipPropsResult {
 
 export interface CaptureHoverPartSnapshot {
   objectId: string;
+  occId?: string;
+  hierPath?: string;
   refdes: string;
   value: string;
   pageName: string;
@@ -951,6 +999,7 @@ export interface CaptureHoverCardResizePayload {
 
 export interface CaptureHoverUpdatePropertyPayload {
   objectId?: string;
+  occId?: string;
   refdes?: string;
   pageName?: string;
   propName: string;

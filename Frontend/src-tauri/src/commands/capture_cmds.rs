@@ -42,11 +42,49 @@ pub async fn annotate_capture_parts(app: AppHandle, payload: Value) -> CommandRe
             "clear" => "clear",
             _ => "toggle",
         };
-        let value_prefix = payload
+        let custom_prop_enabled = payload
+            .get("customPropEnabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let custom_prop_name = payload
+            .get("customPropName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let custom_prop_value = payload
+            .get("customPropValue")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let custom_prop_clear_mode = match payload
+            .get("customPropClearMode")
+            .and_then(Value::as_str)
+            .unwrap_or("delete")
+            .trim()
+            .to_lowercase()
+            .as_str()
+        {
+            "empty" => "empty",
+            "restore" => "restore",
+            _ => "delete",
+        };
+        let custom_prop_clear_value = payload
+            .get("customPropClearValue")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        let effective_custom_enabled = custom_prop_enabled && !custom_prop_name.is_empty();
+        let raw_value_prefix = payload
             .get("valuePrefix")
             .and_then(Value::as_str)
-            .unwrap_or("NC/")
-            .to_string();
+            .map(str::to_string);
+        let value_prefix = match raw_value_prefix {
+            Some(v) if !v.is_empty() => v,
+            Some(_) if effective_custom_enabled => String::new(),
+            _ => "NC/".to_string(),
+        };
         let grey_part = payload
             .get("greyPart")
             .and_then(Value::as_bool)
@@ -58,8 +96,13 @@ pub async fn annotate_capture_parts(app: AppHandle, payload: Value) -> CommandRe
             json!({
               "marker": "nc",
               "action": normalized_action,
-              "valuePrefix": if value_prefix.is_empty() { "NC/".to_string() } else { value_prefix },
-              "greyPart": grey_part
+              "valuePrefix": value_prefix,
+              "greyPart": grey_part,
+              "customPropEnabled": effective_custom_enabled,
+              "customPropName": custom_prop_name,
+              "customPropValue": custom_prop_value,
+              "customPropClearMode": custom_prop_clear_mode,
+              "customPropClearValue": custom_prop_clear_value
             }),
             300_000,
         )?;
@@ -86,17 +129,41 @@ pub async fn inspect_capture_selected_parts(
 ) -> CommandResult<Value> {
     run_blocking_command(move || {
         let payload = payload.unwrap_or_else(|| json!({}));
-        let nc_prefix = payload
+        let custom_prop_enabled = payload
+            .get("customPropEnabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let custom_prop_name = payload
+            .get("customPropName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let custom_prop_value = payload
+            .get("customPropValue")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let effective_custom_enabled = custom_prop_enabled && !custom_prop_name.is_empty();
+
+        let raw_nc_prefix = payload
             .get("ncPrefix")
             .and_then(Value::as_str)
-            .unwrap_or("NC/")
-            .to_string();
+            .map(str::to_string);
+        let nc_prefix = match raw_nc_prefix {
+            Some(v) if !v.is_empty() => v,
+            Some(_) if effective_custom_enabled => String::new(),
+            _ => "NC/".to_string(),
+        };
 
         let result = bridge::capture_command(
             &app,
             "inspectSelectedParts",
             json!({
-              "ncPrefix": if nc_prefix.is_empty() { "NC/".to_string() } else { nc_prefix }
+              "ncPrefix": nc_prefix,
+              "customPropEnabled": effective_custom_enabled,
+              "customPropName": custom_prop_name,
+              "customPropValue": custom_prop_value
             }),
             30_000,
         )?;
@@ -412,6 +479,9 @@ pub async fn get_capture_property_manager_data(
 pub async fn locate_capture_part(app: AppHandle, payload: Value) -> CommandResult<Value> {
     run_blocking_command(move || {
         let object_id = string_field(&payload, "objectId", "");
+        let occ_id = string_field(&payload, "occId", "");
+        let sch_occ_id = string_field(&payload, "schOccId", "");
+        let hier_path = string_field(&payload, "hierPath", "");
         let refdes = string_field(&payload, "refdes", "");
         let page_name = string_field(&payload, "pageName", "");
         let schematic_name = string_field(&payload, "schematicName", "");
@@ -425,10 +495,10 @@ pub async fn locate_capture_part(app: AppHandle, payload: Value) -> CommandResul
             .and_then(Value::as_i64)
             .unwrap_or(1)
             .clamp(0, 4);
-        if object_id.is_empty() && refdes.is_empty() {
+        if occ_id.is_empty() && object_id.is_empty() && refdes.is_empty() {
             return Err(CommandError::new(
                 "INVALID_PARAM",
-                "objectId or refdes is required to locate a part.",
+                "occId, objectId or refdes is required to locate a part.",
                 String::new(),
             ));
         }
@@ -437,6 +507,9 @@ pub async fn locate_capture_part(app: AppHandle, payload: Value) -> CommandResul
             "locateCapturePart",
             json!({
               "objectId": object_id,
+              "occId": occ_id,
+              "schOccId": sch_occ_id,
+              "hierPath": hier_path,
               "refdes": refdes,
               "pageName": page_name,
               "schematicName": schematic_name,
@@ -450,6 +523,7 @@ pub async fn locate_capture_part(app: AppHandle, payload: Value) -> CommandResul
             json!({
               "located": false,
               "objectId": object_id,
+              "occId": occ_id,
               "refdes": refdes,
               "pageName": page_name,
               "pageSwitched": false,

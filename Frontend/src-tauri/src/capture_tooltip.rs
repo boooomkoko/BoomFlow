@@ -237,6 +237,10 @@ pub struct CaptureHoverPartSnapshot {
     #[serde(default)]
     pub object_id: String,
     #[serde(default)]
+    pub occ_id: String,
+    #[serde(default)]
+    pub hier_path: String,
+    #[serde(default)]
     pub refdes: String,
     #[serde(default)]
     pub value: String,
@@ -282,6 +286,8 @@ pub struct CaptureHoverCardResizePayload {
 pub struct CaptureHoverUpdatePropertyPayload {
     #[serde(default)]
     pub object_id: String,
+    #[serde(default)]
+    pub occ_id: String,
     #[serde(default)]
     pub refdes: String,
     #[serde(default)]
@@ -2544,6 +2550,8 @@ pub fn preview_capture_hover_card(
         props.insert("Source Library".into(), "PASSIVES.OLB".into());
         CaptureHoverPartSnapshot {
             object_id: String::new(),
+            occ_id: String::new(),
+            hier_path: String::new(),
             refdes: "L3".into(),
             value: "220uH@10kHz".into(),
             page_name: "Preview".into(),
@@ -2578,6 +2586,7 @@ pub async fn update_capture_hover_part_property(
             "updateHoverPartProperty",
             json!({
                 "objectId": payload.object_id,
+                "occId": payload.occ_id,
                 "refdes": payload.refdes,
                 "pageName": payload.page_name,
                 "propName": prop_name,

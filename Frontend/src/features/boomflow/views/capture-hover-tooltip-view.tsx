@@ -54,6 +54,7 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
+import { useCaptureBridgeEvents } from "@/features/boomflow/hooks/use-capture-bridge-events";
 import {
   CAPTURE_HOVER_FIELDS_SYNC_STORAGE_KEY,
   CAPTURE_HOVER_FIXED_PANEL_STORAGE_KEY,
@@ -406,6 +407,9 @@ export function CaptureHoverTooltipView() {
   const saveSeqRef = useRef(0);
   const debounceTimerRef = useRef<number | null>(null);
   const prevBridgeReadyRef = useRef<boolean>(false);
+  const scanningRef = useRef(false);
+  const scanScopeRef = useRef<"page" | "design" | undefined>(undefined);
+  scanScopeRef.current = scanResult?.scope as "page" | "design" | undefined;
 
   const bridgeReady = Boolean(captureBridgeStatus?.bridgeReady);
   const bridgeChecked = captureBridgeStatus !== null;
@@ -645,32 +649,69 @@ export function CaptureHoverTooltipView() {
   }, [config.enabled, persistConfig, t]);
 
   const handleScanSchematicProps = useCallback(
-    async (scope: "page" | "design") => {
-      if (!bridgeReady || scanningScope !== null) return;
+    async (scope: "page" | "design", silent = false) => {
+      if (!bridgeReady || scanningRef.current) return;
+      scanningRef.current = true;
       setScanningScope(scope);
       try {
         const result = await boomflowApi.scanCaptureHoverTooltipProps({ scope });
         setScanResult(result);
-        if (result.propertyNames.length === 0) {
-          toast.info(t("toastScanEmpty"));
-        } else {
-          toast.success(
-            t("toastScanSuccess", {
-              count: result.propertyNames.length,
-              parts: result.scannedParts
-            })
-          );
+        if (!silent) {
+          if (result.propertyNames.length === 0) {
+            toast.info(t("toastScanEmpty"));
+          } else {
+            toast.success(
+              t("toastScanSuccess", {
+                count: result.propertyNames.length,
+                parts: result.scannedParts
+              })
+            );
+          }
         }
       } catch (error) {
-        toast.error(t("toastScanError"), {
-          description: error instanceof Error ? error.message : undefined
-        });
+        if (!silent) {
+          toast.error(t("toastScanError"), {
+            description: error instanceof Error ? error.message : undefined
+          });
+        }
       } finally {
+        scanningRef.current = false;
         setScanningScope(null);
       }
     },
-    [bridgeReady, scanningScope, t]
+    [bridgeReady, t]
   );
+
+  // Auto-scan current schematic page on open & bridge connect so real fields & sample appear automatically
+  useEffect(() => {
+    if (!bridgeReady) return;
+    void handleScanSchematicProps("page", true);
+  }, [bridgeReady, handleScanSchematicProps]);
+
+  // Proactive Capture event push (zero polling): keep preview sample & discovered props synced
+  useCaptureBridgeEvents({
+    enabled: bridgeReady,
+    events: ["capture.design.changed", "capture.page.changed", "capture.selection.changed"],
+    coalesceMs: 140,
+    onEvent: (envelope) => {
+      if (envelope.event === "capture.design.changed") {
+        void refreshStatus();
+        void handleScanSchematicProps("page", true);
+        return;
+      }
+      if (envelope.event === "capture.page.changed") {
+        if (scanScopeRef.current !== "design") {
+          void handleScanSchematicProps("page", true);
+        }
+        return;
+      }
+      if (envelope.event === "capture.selection.changed") {
+        if (scanScopeRef.current !== "design") {
+          void handleScanSchematicProps("page", true);
+        }
+      }
+    }
+  });
 
   const activeSample = scanResult?.samplePart ?? BUILTIN_SAMPLE_PART;
   const previewLines = useMemo(

@@ -17,7 +17,7 @@ use std::{
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -161,10 +161,18 @@ enum SubscribeOutcome {
     Unreachable,
 }
 
+fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn connect_and_stream(
     port: u16,
     stop: &AtomicBool,
     watch_port: Option<&AtomicU16>,
+    mut on_connected: impl FnMut(),
     mut on_event: impl FnMut(BridgeEventEnvelope),
 ) -> SubscribeOutcome {
     let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
@@ -276,6 +284,8 @@ fn connect_and_stream(
         return SubscribeOutcome::Unsupported;
     }
 
+    on_connected();
+
     // 5. Switch to short read timeout for responsive shutdown & port switching
     let _ = reader.get_ref().set_read_timeout(Some(READ_POLL_TIMEOUT));
     line_buf.clear();
@@ -333,14 +343,20 @@ fn run_allegro_event_loop(
 
         let app_for_emit = app.clone();
         let mut received_any = false;
-        let outcome = connect_and_stream(port, &stop, Some(&desired_port), |envelope| {
-            received_any = true;
-            if envelope.event == "design.changed" {
-                bridge::invalidate_allegro_session_cache();
-                crate::layer_view::refresh_env_profile_async(app_for_emit.clone());
-            }
-            let _ = app_for_emit.emit(ALLEGRO_BRIDGE_EVENT_CHANNEL, &envelope);
-        });
+        let outcome = connect_and_stream(
+            port,
+            &stop,
+            Some(&desired_port),
+            || {},
+            |envelope| {
+                received_any = true;
+                if envelope.event == "design.changed" {
+                    bridge::invalidate_allegro_session_cache();
+                    crate::layer_view::refresh_env_profile_async(app_for_emit.clone());
+                }
+                let _ = app_for_emit.emit(ALLEGRO_BRIDGE_EVENT_CHANNEL, &envelope);
+            },
+        );
 
         if stop.load(Ordering::SeqCst) {
             break;
@@ -378,35 +394,51 @@ fn run_allegro_event_loop(
 fn run_capture_event_loop(app: AppHandle, stop: Arc<AtomicBool>) {
     let mut backoff_ms: u64 = 1500;
     while !stop.load(Ordering::SeqCst) {
+        let app_for_connect = app.clone();
         let app_for_emit = app.clone();
         let mut received_any = false;
-        let mut notified_connected = false;
-        let outcome = connect_and_stream(CAPTURE_BRIDGE_PORT, &stop, None, |envelope| {
-            received_any = true;
-            if !notified_connected {
-                notified_connected = true;
-                let app_for_host = app_for_emit.clone();
+        let mut was_connected = false;
+        let outcome = connect_and_stream(
+            CAPTURE_BRIDGE_PORT,
+            &stop,
+            None,
+            || {
+                was_connected = true;
+                bridge::invalidate_capture_design_cache();
+                let app_for_host = app_for_connect.clone();
                 thread::spawn(move || {
                     if !crate::lifecycle::is_exiting() {
                         crate::capture_tooltip::notify_capture_bridge_connected(&app_for_host);
                     }
                 });
-            }
-            if envelope.event == "capture.design.changed" {
-                bridge::invalidate_capture_design_cache();
-            } else if envelope.event == "capture.hover.part" {
-                crate::capture_tooltip::handle_capture_hover_part_event(
-                    &app_for_emit,
-                    &envelope.payload,
-                );
-            } else if envelope.event == "capture.select.part" {
-                crate::capture_tooltip::handle_capture_select_part_event(
-                    &app_for_emit,
-                    &envelope.payload,
-                );
-            }
-            let _ = app_for_emit.emit(CAPTURE_BRIDGE_EVENT_CHANNEL, &envelope);
-        });
+                let connected_evt = BridgeEventEnvelope {
+                    event: "capture.bridge.connected".to_string(),
+                    ts: current_unix_ms(),
+                    bridge: "boomflow-capture-bridge".to_string(),
+                    port: CAPTURE_BRIDGE_PORT,
+                    instance_id: String::new(),
+                    payload: json!({ "connected": true }),
+                };
+                let _ = app_for_connect.emit(CAPTURE_BRIDGE_EVENT_CHANNEL, &connected_evt);
+            },
+            |envelope| {
+                received_any = true;
+                if envelope.event == "capture.design.changed" {
+                    bridge::invalidate_capture_design_cache();
+                } else if envelope.event == "capture.hover.part" {
+                    crate::capture_tooltip::handle_capture_hover_part_event(
+                        &app_for_emit,
+                        &envelope.payload,
+                    );
+                } else if envelope.event == "capture.select.part" {
+                    crate::capture_tooltip::handle_capture_select_part_event(
+                        &app_for_emit,
+                        &envelope.payload,
+                    );
+                }
+                let _ = app_for_emit.emit(CAPTURE_BRIDGE_EVENT_CHANNEL, &envelope);
+            },
+        );
 
         if stop.load(Ordering::SeqCst) {
             break;
@@ -421,8 +453,20 @@ fn run_capture_event_loop(app: AppHandle, stop: Arc<AtomicBool>) {
                 sleep_interruptible(&stop, Duration::from_millis(backoff_ms));
             }
             SubscribeOutcome::Disconnected => {
-                if received_any {
+                if was_connected || received_any {
                     backoff_ms = 500;
+                }
+                if was_connected {
+                    bridge::invalidate_capture_design_cache();
+                    let disconnected_evt = BridgeEventEnvelope {
+                        event: "capture.bridge.disconnected".to_string(),
+                        ts: current_unix_ms(),
+                        bridge: "boomflow-capture-bridge".to_string(),
+                        port: CAPTURE_BRIDGE_PORT,
+                        instance_id: String::new(),
+                        payload: json!({ "connected": false }),
+                    };
+                    let _ = app.emit(CAPTURE_BRIDGE_EVENT_CHANNEL, &disconnected_evt);
                 }
                 crate::capture_tooltip::notify_capture_bridge_disconnected(&app);
                 let _ = app.state::<SessionScopeManager>().dispose_prefix("capture:");
@@ -476,7 +520,7 @@ mod tests {
         });
 
         let stop = AtomicBool::new(false);
-        let outcome = connect_and_stream(port, &stop, None, |_| {});
+        let outcome = connect_and_stream(port, &stop, None, || {}, |_| {});
         let _ = server.join();
 
         assert!(matches!(outcome, SubscribeOutcome::Unsupported));
@@ -533,13 +577,23 @@ mod tests {
         });
 
         let stop = AtomicBool::new(false);
+        let mut connected_count = 0;
         let mut received = Vec::new();
-        let outcome = connect_and_stream(port, &stop, None, |evt| {
-            received.push(evt);
-        });
+        let outcome = connect_and_stream(
+            port,
+            &stop,
+            None,
+            || {
+                connected_count += 1;
+            },
+            |evt| {
+                received.push(evt);
+            },
+        );
         let _ = server.join();
 
         assert!(matches!(outcome, SubscribeOutcome::Disconnected));
+        assert_eq!(connected_count, 1);
         assert_eq!(received.len(), 1);
         assert_eq!(received[0].event, "design.changed");
         assert_eq!(received[0].payload["designName"], "demo.brd");
@@ -616,9 +670,15 @@ mod tests {
 
         let stop = AtomicBool::new(false);
         let mut received = Vec::new();
-        let outcome = connect_and_stream(port, &stop, None, |evt| {
-            received.push(evt);
-        });
+        let outcome = connect_and_stream(
+            port,
+            &stop,
+            None,
+            || {},
+            |evt| {
+                received.push(evt);
+            },
+        );
         let _ = server.join();
 
         assert!(matches!(outcome, SubscribeOutcome::Disconnected));
@@ -641,7 +701,7 @@ mod tests {
 
         let started = Instant::now();
         let stop = AtomicBool::new(false);
-        let outcome = connect_and_stream(port, &stop, None, |_| {});
+        let outcome = connect_and_stream(port, &stop, None, || {}, |_| {});
         let _ = server.join();
 
         assert!(matches!(outcome, SubscribeOutcome::Disconnected));

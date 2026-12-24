@@ -66,6 +66,8 @@
   "locateNotFound": "未在当前 Root 原理图中找到 {{refdes}}",
   "locateFailed": "定位失败：{{message}}",
   "loadFailed": "读取属性失败：{{message}}",
+  "designChangedToast": "检测到原理图切换，已自动更新属性表",
+  "designChangedWithDirty": "检测到原理图切换，当前有未写入修改，已暂缓自动刷新",
   "inspectorTitle": "属性详情",
   "inspectorEmpty": "点击任意器件即可查看全部属性并定位原理图",
   "inspectorSearchPlaceholder": "筛选属性名或值...",

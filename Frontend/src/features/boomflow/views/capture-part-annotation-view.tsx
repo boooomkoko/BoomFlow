@@ -11,12 +11,22 @@ import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
+import { useCaptureBridgeEvents } from "@/features/boomflow/hooks/use-capture-bridge-events";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
   CaptureInspectSelectedPartsResult,
+  CaptureNcCustomPropClearMode,
   CaptureNcHotkeyStatus,
   CapturePartAnnotationAction,
   CapturePartAnnotationResult
@@ -24,6 +34,27 @@ import type {
 import { cn } from "@/lib/utils";
 
 const PREFS_STORAGE_KEY = "boomflow:capture-nc:prefs:v1";
+
+const PROTECTED_CUSTOM_PROP_NAMES = new Set([
+  "part reference",
+  "reference",
+  "reference designator",
+  "refdes",
+  "ref des",
+  "value",
+  "pcb footprint",
+  "source library",
+  "source package",
+  "source part",
+  "primitive",
+  "graphic",
+  "occurrence",
+  "split part",
+  "implementation path",
+  "implementation type",
+  "id",
+  "name"
+]);
 
 interface NcHotkeys {
   mark: string;
@@ -37,6 +68,11 @@ interface NcPrefs {
   hotkeysEnabled: boolean;
   onlyCadenceOrBoomflow: boolean;
   hotkeys: NcHotkeys;
+  customPropEnabled: boolean;
+  customPropName: string;
+  customPropValue: string;
+  customPropClearMode: CaptureNcCustomPropClearMode;
+  customPropClearValue: string;
 }
 
 const DEFAULT_HOTKEYS: NcHotkeys = {
@@ -50,7 +86,12 @@ const DEFAULT_PREFS: NcPrefs = {
   greyPart: true,
   hotkeysEnabled: false,
   onlyCadenceOrBoomflow: true,
-  hotkeys: { ...DEFAULT_HOTKEYS }
+  hotkeys: { ...DEFAULT_HOTKEYS },
+  customPropEnabled: false,
+  customPropName: "DNP",
+  customPropValue: "YES",
+  customPropClearMode: "delete",
+  customPropClearValue: ""
 };
 
 function sanitizeShortcut(value: unknown): string {
@@ -62,10 +103,20 @@ function loadPrefs(): NcPrefs {
     const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<NcPrefs> & { hotkeys?: Partial<NcHotkeys> };
+    const customPropEnabled =
+      typeof parsed.customPropEnabled === "boolean"
+        ? parsed.customPropEnabled
+        : DEFAULT_PREFS.customPropEnabled;
+    const customPropClearMode: CaptureNcCustomPropClearMode =
+      parsed.customPropClearMode === "empty" || parsed.customPropClearMode === "restore"
+        ? parsed.customPropClearMode
+        : DEFAULT_PREFS.customPropClearMode;
     return {
       ncPrefix:
-        typeof parsed.ncPrefix === "string" && parsed.ncPrefix.length > 0
-          ? parsed.ncPrefix
+        typeof parsed.ncPrefix === "string"
+          ? parsed.ncPrefix.length > 0 || customPropEnabled
+            ? parsed.ncPrefix
+            : DEFAULT_PREFS.ncPrefix
           : DEFAULT_PREFS.ncPrefix,
       greyPart: typeof parsed.greyPart === "boolean" ? parsed.greyPart : DEFAULT_PREFS.greyPart,
       hotkeysEnabled:
@@ -80,7 +131,21 @@ function loadPrefs(): NcPrefs {
         mark: sanitizeShortcut(parsed.hotkeys?.mark),
         clear: sanitizeShortcut(parsed.hotkeys?.clear),
         toggle: sanitizeShortcut(parsed.hotkeys?.toggle)
-      }
+      },
+      customPropEnabled,
+      customPropName:
+        typeof parsed.customPropName === "string"
+          ? parsed.customPropName
+          : DEFAULT_PREFS.customPropName,
+      customPropValue:
+        typeof parsed.customPropValue === "string"
+          ? parsed.customPropValue
+          : DEFAULT_PREFS.customPropValue,
+      customPropClearMode,
+      customPropClearValue:
+        typeof parsed.customPropClearValue === "string"
+          ? parsed.customPropClearValue
+          : DEFAULT_PREFS.customPropClearValue
     };
   } catch {
     return DEFAULT_PREFS;
@@ -233,6 +298,7 @@ export function CapturePartAnnotationView() {
   const [recordingAction, setRecordingAction] = useState<CapturePartAnnotationAction | null>(null);
   const [hotkeyStatus, setHotkeyStatus] = useState<CaptureNcHotkeyStatus | null>(null);
   const inspectingRef = useRef(false);
+  const queuedInspectRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -248,8 +314,18 @@ export function CapturePartAnnotationView() {
 
   const bridgeReady = Boolean(captureBridgeStatus?.bridgeReady);
   const bridgeChecked = captureBridgeStatus !== null;
+  const trimmedCustomPropName = prefs.customPropName.trim();
+  const customPropValidationError: "empty" | "protected" | null = !prefs.customPropEnabled
+    ? null
+    : !trimmedCustomPropName
+      ? "empty"
+      : PROTECTED_CUSTOM_PROP_NAMES.has(trimmedCustomPropName.toLowerCase())
+        ? "protected"
+        : null;
+  const effectiveCustomPropActive = prefs.customPropEnabled && customPropValidationError === null;
+  const effectiveNcPrefix = effectiveCustomPropActive ? prefs.ncPrefix : prefs.ncPrefix || "NC/";
   const disabled = busy || runningAction !== null || !bridgeReady;
-  const effectiveNcPrefix = prefs.ncPrefix || "NC/";
+  const actionDisabled = disabled || customPropValidationError !== null;
   const hasAnyHotkey = Boolean(
     prefs.hotkeys.mark || prefs.hotkeys.clear || prefs.hotkeys.toggle
   );
@@ -258,16 +334,28 @@ export function CapturePartAnnotationView() {
     prefs.greyPart !== DEFAULT_PREFS.greyPart ||
     prefs.hotkeysEnabled !== DEFAULT_PREFS.hotkeysEnabled ||
     prefs.onlyCadenceOrBoomflow !== DEFAULT_PREFS.onlyCadenceOrBoomflow ||
+    prefs.customPropEnabled !== DEFAULT_PREFS.customPropEnabled ||
+    prefs.customPropName !== DEFAULT_PREFS.customPropName ||
+    prefs.customPropValue !== DEFAULT_PREFS.customPropValue ||
+    prefs.customPropClearMode !== DEFAULT_PREFS.customPropClearMode ||
+    prefs.customPropClearValue !== DEFAULT_PREFS.customPropClearValue ||
     hasAnyHotkey;
 
   const inspectSelection = useCallback(
     async (silent = false) => {
-      if (!bridgeReady || inspectingRef.current) return;
+      if (!bridgeReady) return;
+      if (inspectingRef.current) {
+        queuedInspectRef.current = true;
+        return;
+      }
       inspectingRef.current = true;
       setInspecting(true);
       try {
         const result = await boomflowApi.inspectCaptureSelectedParts({
-          ncPrefix: effectiveNcPrefix
+          ncPrefix: effectiveNcPrefix,
+          customPropEnabled: effectiveCustomPropActive,
+          customPropName: trimmedCustomPropName,
+          customPropValue: prefs.customPropValue
         });
         setSelectionInfo(result);
         if (!silent) {
@@ -286,12 +374,23 @@ export function CapturePartAnnotationView() {
       } finally {
         inspectingRef.current = false;
         setInspecting(false);
+        if (queuedInspectRef.current) {
+          queuedInspectRef.current = false;
+          void inspectSelection(true);
+        }
       }
     },
-    [bridgeReady, effectiveNcPrefix, t]
+    [
+      bridgeReady,
+      effectiveCustomPropActive,
+      effectiveNcPrefix,
+      prefs.customPropValue,
+      t,
+      trimmedCustomPropName
+    ]
   );
 
-  // Auto-inspect on bridge ready and whenever BoomFlow regains focus from Capture
+  // Auto-inspect on open, bridge connect, and window focus fallback
   useEffect(() => {
     if (!bridgeReady) return;
     void inspectSelection(true);
@@ -306,14 +405,46 @@ export function CapturePartAnnotationView() {
     };
   }, [bridgeReady, busy, inspectSelection, runningAction]);
 
+  // Proactive Capture event push (zero polling): updates immediately even when BoomFlow is pinned unfocused
+  useCaptureBridgeEvents({
+    enabled: bridgeReady,
+    events: [
+      "capture.selection.changed",
+      "capture.page.changed",
+      "capture.design.changed",
+      "capture.schematic.modified"
+    ],
+    coalesceMs: 60,
+    onEvent: (envelope) => {
+      if (busy || runningAction !== null) return;
+      if (envelope.event === "capture.design.changed") {
+        setLastResult(null);
+      }
+      void inspectSelection(true);
+    }
+  });
+
   const runAnnotation = useCallback(
     async (action: CapturePartAnnotationAction) => {
+      if (customPropValidationError === "empty") {
+        toast.warning(t("customPropNameRequired"));
+        return;
+      }
+      if (customPropValidationError === "protected") {
+        toast.warning(t("customPropNameProtected", { name: trimmedCustomPropName }));
+        return;
+      }
       setRunningAction(action);
       try {
         const result = await boomflowApi.annotateCaptureParts({
           action,
           valuePrefix: effectiveNcPrefix,
-          greyPart: prefs.greyPart
+          greyPart: prefs.greyPart,
+          customPropEnabled: effectiveCustomPropActive,
+          customPropName: trimmedCustomPropName,
+          customPropValue: prefs.customPropValue,
+          customPropClearMode: prefs.customPropClearMode,
+          customPropClearValue: prefs.customPropClearValue
         });
         setLastResult(result);
 
@@ -336,7 +467,18 @@ export function CapturePartAnnotationView() {
         setRunningAction(null);
       }
     },
-    [effectiveNcPrefix, inspectSelection, prefs.greyPart, t]
+    [
+      customPropValidationError,
+      effectiveCustomPropActive,
+      effectiveNcPrefix,
+      inspectSelection,
+      prefs.customPropClearMode,
+      prefs.customPropClearValue,
+      prefs.customPropValue,
+      prefs.greyPart,
+      t,
+      trimmedCustomPropName
+    ]
   );
 
   const handleResetDefaults = useCallback(() => {
@@ -579,7 +721,7 @@ export function CapturePartAnnotationView() {
               <div className="flex flex-wrap gap-1.5">
                 {selectionInfo.items.slice(0, 16).map((item, idx) => (
                   <div
-                    key={`${item.refdes}-${idx}`}
+                    key={item.occId ? `occ:${item.occId}` : `${item.refdes}-${idx}`}
                     className={cn(
                       "inline-flex items-center gap-1.5 border bg-background px-2 py-0.5 text-xs",
                       SHADCN_ITEM_RADIUS
@@ -611,7 +753,7 @@ export function CapturePartAnnotationView() {
               type="button"
               variant="default"
               className="w-full"
-              disabled={disabled}
+              disabled={actionDisabled}
               onClick={() => void runAnnotation(PRIMARY_ACTION.action)}
             >
               <IconPlaceholder
@@ -638,7 +780,7 @@ export function CapturePartAnnotationView() {
                   variant="outline"
                   size="sm"
                   className="w-full gap-1.5"
-                  disabled={disabled}
+                  disabled={actionDisabled}
                   onClick={() => void runAnnotation(item.action)}
                 >
                   <IconPlaceholder
@@ -666,7 +808,14 @@ export function CapturePartAnnotationView() {
                   {t("valuePrefix")}
                 </Label>
                 <span className="truncate font-mono text-xs text-muted-foreground">
-                  {previewSample.before} → <span className="font-medium text-foreground">{previewSample.after}</span>
+                  {effectiveNcPrefix ? (
+                    <>
+                      {previewSample.before} →{" "}
+                      <span className="font-medium text-foreground">{previewSample.after}</span>
+                    </>
+                  ) : (
+                    t("valuePrefixSkipped")
+                  )}
                 </span>
               </div>
               <Input
@@ -674,7 +823,7 @@ export function CapturePartAnnotationView() {
                 value={prefs.ncPrefix}
                 onChange={(event) => updatePref("ncPrefix", event.target.value)}
                 disabled={disabled}
-                placeholder="NC/"
+                placeholder={effectiveCustomPropActive ? t("valuePrefixOptionalPlaceholder") : "NC/"}
                 className="font-mono text-xs"
               />
             </div>
@@ -692,6 +841,122 @@ export function CapturePartAnnotationView() {
                 onCheckedChange={(checked) => updatePref("greyPart", checked)}
                 disabled={disabled}
               />
+            </div>
+
+            {/* Custom NC Property Section */}
+            <div className="space-y-2.5 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <IconPlaceholder
+                      lucide="Tag"
+                      hugeicons="Tag01Icon"
+                      remixicon="RiPriceTag3Line"
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                    />
+                    <Label htmlFor="nc-custom-prop-enabled" className="cursor-pointer text-xs">
+                      {t("customPropTitle")}
+                    </Label>
+                    {effectiveCustomPropActive ? (
+                      <Badge variant="secondary" className="h-4 max-w-28 truncate px-1.5 font-mono text-[10px] font-normal">
+                        {`${trimmedCustomPropName}=${prefs.customPropValue || t("emptyValuePlaceholder")}`}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{t("customPropSubtitle")}</p>
+                </div>
+                <Switch
+                  id="nc-custom-prop-enabled"
+                  checked={prefs.customPropEnabled}
+                  onCheckedChange={(checked) => updatePref("customPropEnabled", checked)}
+                  disabled={busy || runningAction !== null}
+                />
+              </div>
+
+              {prefs.customPropEnabled ? (
+                <div className="space-y-2.5 pt-0.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="nc-custom-prop-name" className="text-xs">
+                        {t("customPropName")}
+                      </Label>
+                      <Input
+                        id="nc-custom-prop-name"
+                        value={prefs.customPropName}
+                        onChange={(event) => updatePref("customPropName", event.target.value)}
+                        disabled={busy || runningAction !== null}
+                        placeholder="DNP"
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="nc-custom-prop-value" className="text-xs">
+                        {t("customPropValue")}
+                      </Label>
+                      <Input
+                        id="nc-custom-prop-value"
+                        value={prefs.customPropValue}
+                        onChange={(event) => updatePref("customPropValue", event.target.value)}
+                        disabled={busy || runningAction !== null}
+                        placeholder="YES"
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {customPropValidationError === "empty" ? (
+                    <p className="text-[11px] text-destructive">{t("customPropNameRequired")}</p>
+                  ) : customPropValidationError === "protected" ? (
+                    <p className="text-[11px] text-destructive">
+                      {t("customPropNameProtected", { name: trimmedCustomPropName })}
+                    </p>
+                  ) : null}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="nc-custom-prop-clear-mode" className="shrink-0 text-xs">
+                      {t("customPropClearMode")}
+                    </Label>
+                    <Select
+                      value={prefs.customPropClearMode}
+                      onValueChange={(value) => {
+                        if (value === "delete" || value === "empty" || value === "restore") {
+                          updatePref("customPropClearMode", value);
+                        }
+                      }}
+                      disabled={busy || runningAction !== null}
+                    >
+                      <SelectTrigger id="nc-custom-prop-clear-mode" className="w-36 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="delete">{t("customPropClearDelete")}</SelectItem>
+                          <SelectItem value="empty">{t("customPropClearEmpty")}</SelectItem>
+                          <SelectItem value="restore">{t("customPropClearRestore")}</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {prefs.customPropClearMode === "restore" ? (
+                    <div className="space-y-1">
+                      <Label htmlFor="nc-custom-prop-clear-value" className="text-xs">
+                        {t("customPropClearValue")}
+                      </Label>
+                      <Input
+                        id="nc-custom-prop-clear-value"
+                        value={prefs.customPropClearValue}
+                        onChange={(event) => updatePref("customPropClearValue", event.target.value)}
+                        disabled={busy || runningAction !== null}
+                        placeholder={t("customPropClearValuePlaceholder")}
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                  ) : null}
+
+                  <p className="text-[11px] text-muted-foreground">{t("customPropHint")}</p>
+                </div>
+              ) : null}
             </div>
 
             {/* Hotkey Binding Section */}
@@ -844,6 +1109,9 @@ export function CapturePartAnnotationView() {
                 <div className="divide-y">
                 {lastResult.items.map((item, idx) => {
                   const valueChanged = item.oldValue !== item.newValue;
+                  const hasCustomProp = Boolean(item.customPropName);
+                  const customPropChanged =
+                    hasCustomProp && item.oldCustomPropValue !== item.newCustomPropValue;
                   const badgeText = !item.ok
                     ? t("actionBadgeFailed")
                     : item.action === "clear"
@@ -851,7 +1119,7 @@ export function CapturePartAnnotationView() {
                       : t("actionBadgeMark");
                   return (
                     <div
-                      key={`${item.refdes}-${idx}`}
+                      key={`${item.occId || item.refdes}-${idx}`}
                       className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
                     >
                       <div className="flex shrink-0 items-center gap-1.5">
@@ -871,6 +1139,19 @@ export function CapturePartAnnotationView() {
                             {item.oldValue || t("emptyValuePlaceholder")} →{" "}
                             <span className="font-medium text-foreground">
                               {item.newValue || t("emptyValuePlaceholder")}
+                            </span>
+                            {hasCustomProp ? (
+                              <span className="ml-1.5 text-[11px] text-muted-foreground">
+                                ({item.customPropName}={item.newCustomPropValue || t("emptyValuePlaceholder")})
+                              </span>
+                            ) : null}
+                          </span>
+                        ) : customPropChanged && item.customPropName ? (
+                          <span>
+                            {item.customPropName}:{" "}
+                            {item.oldCustomPropValue || t("emptyValuePlaceholder")} →{" "}
+                            <span className="font-medium text-foreground">
+                              {item.newCustomPropValue || t("emptyValuePlaceholder")}
                             </span>
                           </span>
                         ) : (

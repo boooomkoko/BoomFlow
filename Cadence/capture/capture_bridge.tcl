@@ -364,6 +364,24 @@ namespace eval ::BoomFlowCapture {
     if {![info exists designPollTimerId]} { set designPollTimerId "" }
     variable lastActiveDesignPath
     if {![info exists lastActiveDesignPath]} { set lastActiveDesignPath "" }
+    variable nativeEventHooksRegistered
+    if {![info exists nativeEventHooksRegistered]} { set nativeEventHooksRegistered 0 }
+    variable contextSyncTimerId
+    if {![info exists contextSyncTimerId]} { set contextSyncTimerId "" }
+    variable contextSyncPendingReason
+    if {![info exists contextSyncPendingReason]} { set contextSyncPendingReason "" }
+    variable contextSyncPendingCmd
+    if {![info exists contextSyncPendingCmd]} { set contextSyncPendingCmd "" }
+    variable contextSyncPendingModified
+    if {![info exists contextSyncPendingModified]} { set contextSyncPendingModified 0 }
+    variable contextSyncRunning
+    if {![info exists contextSyncRunning]} { set contextSyncRunning 0 }
+    variable lastActiveDesignKey
+    if {![info exists lastActiveDesignKey]} { set lastActiveDesignKey "" }
+    variable lastActivePageKey
+    if {![info exists lastActivePageKey]} { set lastActivePageKey "" }
+    variable lastSelectionKey
+    if {![info exists lastSelectionKey]} { set lastSelectionKey "" }
     variable hmacKey "boomflow-bridge-hmac-v1-9f3a7c2e8d1b"
     variable clientAuth
     if {![info exists clientAuth]} { set clientAuth [dict create] }
@@ -1212,6 +1230,22 @@ proc ::BoomFlowCapture::handleRouterReadable {} {
 
     set response [string map [list "\n" "" "\r" ""] $response]
     catch {puts $routerPipe "RESPONSE:$routerRequestId:$response"; flush $routerPipe}
+    if {$command ne "" && [lsearch -exact {
+        locateCapturePart
+        selectOffpageByNet
+        setActiveDesign
+        annotateSelectedParts
+        createOffpage
+        flipOffpageDirection
+        applyOffpage
+        reannotate
+        updatePartProperties
+        deletePartProperty
+        batchApplyPropertyEdits
+        updateHoverPartProperty
+    } $command] >= 0} {
+        catch {::BoomFlowCapture::syncNativeContextBaseline 0}
+    }
 }
 
 proc ::BoomFlowCapture::acceptClient {sock addr port} {
@@ -1252,59 +1286,465 @@ proc ::BoomFlowCapture::emitEvent {topic payloadJson} {
 
 proc ::BoomFlowCapture::cancelDesignWatcher {} {
     variable designPollTimerId
+    variable contextSyncTimerId
     if {$designPollTimerId ne ""} {
         catch {after cancel $designPollTimerId}
         set designPollTimerId ""
     }
+    if {$contextSyncTimerId ne ""} {
+        catch {after cancel $contextSyncTimerId}
+        set contextSyncTimerId ""
+    }
+    if {[llength [info procs ::BoomFlowCapture::pollActiveDesignChange]] > 0} {
+        catch {rename ::BoomFlowCapture::pollActiveDesignChange ""}
+    }
 }
 
-proc ::BoomFlowCapture::pollActiveDesignChange {} {
-    variable started
-    variable bridgeMode
-    variable routerPipe
-    variable designPollTimerId
-    variable lastActiveDesignPath
+proc ::BoomFlowCapture::ensureDboCommonForContext {} {
+    if {[llength [info procs ::BoomFlowCapture::getActiveDesignObject]] == 0 ||
+        [llength [info procs ::BoomFlowCapture::getActivePageObject]] == 0} {
+        catch {::BoomFlowCapture::ensureModuleLoaded "dbo_common" 0}
+    }
+    if {[llength [info procs ::BoomFlowCapture::tryGetObjectPath]] == 0} {
+        catch {::BoomFlowCapture::ensureModuleLoaded "design_session" 0}
+    }
+}
 
-    set designPollTimerId ""
-    if {!$started || $bridgeMode ne "router" || $routerPipe eq ""} {
-        return
+proc ::BoomFlowCapture::captureCurrentContextSnapshot {} {
+    ::BoomFlowCapture::ensureDboCommonForContext
+
+    set activeDesignPath ""
+    set activeDesignName ""
+    set openDesignPaths {}
+    set openDesignCount 0
+    set activeDesignObj ""
+    set status ""
+    if {[llength [info procs ::BoomFlowCapture::getSharedDboState]] > 0} {
+        set status [::BoomFlowCapture::getSharedDboState]
     }
 
-    catch {
-        set activePath ""
-        set activeName ""
-        if {[info exists ::DboSession_s_pDboSession]} {
-            set sessionObj $::DboSession_s_pDboSession
-            if {$sessionObj ne "" && $sessionObj ne "NULL" &&
-                [llength [info procs ::BoomFlowCapture::getActiveDesignObject]] > 0 &&
-                [llength [info procs ::BoomFlowCapture::tryGetObjectPath]] > 0} {
-                set status [::BoomFlowCapture::getSharedDboState]
-                set activeObj [::BoomFlowCapture::getActiveDesignObject $sessionObj $status]
-                if {![::BoomFlowCapture::isNullLike $activeObj]} {
-                    set activePath [::BoomFlowCapture::tryGetObjectPath $activeObj]
-                    if {[llength [info procs ::BoomFlowCapture::tryGetObjectName]] > 0} {
-                        set activeName [::BoomFlowCapture::tryGetObjectName $activeObj]
+    if {[info exists ::DboSession_s_pDboSession] &&
+        $::DboSession_s_pDboSession ne "" &&
+        $::DboSession_s_pDboSession ne "NULL" &&
+        [llength [info procs ::BoomFlowCapture::getActiveDesignObject]] > 0} {
+        set sessionObj $::DboSession_s_pDboSession
+        catch {
+            set activeDesignObj [::BoomFlowCapture::getActiveDesignObject $sessionObj $status]
+            if {![::BoomFlowCapture::isNullLike $activeDesignObj]} {
+                if {[llength [info procs ::BoomFlowCapture::tryGetObjectPath]] > 0} {
+                    set activeDesignPath [::BoomFlowCapture::tryGetObjectPath $activeDesignObj]
+                }
+                if {[llength [info procs ::BoomFlowCapture::tryGetObjectName]] > 0} {
+                    set activeDesignName [::BoomFlowCapture::tryGetObjectName $activeDesignObj]
+                }
+                if {$activeDesignPath eq ""} {
+                    set activeDesignPath $activeDesignName
+                }
+                if {$activeDesignName eq "" && $activeDesignPath ne ""} {
+                    set activeDesignName [file tail $activeDesignPath]
+                }
+            }
+        }
+
+        # Collect open designs list quickly so opening/closing a second .DSN is detected immediately
+        catch {
+            set iterObj ""
+            foreach createArgs [list [list $status] [list]] {
+                lassign [::BoomFlowCapture::invokeMethod $sessionObj NewDesignsIter $createArgs] rc cand
+                if {$rc == 0 && ![::BoomFlowCapture::isNullLike $cand]} {
+                    set iterObj $cand
+                    break
+                }
+            }
+            if {![::BoomFlowCapture::isNullLike $iterObj]} {
+                set seenPaths [dict create]
+                while {1} {
+                    set dObj ""
+                    foreach nextArgs [list [list $status] [list]] {
+                        lassign [::BoomFlowCapture::invokeMethod $iterObj NextDesign $nextArgs] nRc nCand
+                        if {$nRc == 0 && ![::BoomFlowCapture::isNullLike $nCand]} {
+                            set dObj $nCand
+                            break
+                        }
+                    }
+                    if {[::BoomFlowCapture::isNullLike $dObj]} {
+                        break
+                    }
+                    set dPath ""
+                    if {[llength [info procs ::BoomFlowCapture::tryGetObjectPath]] > 0} {
+                        set dPath [::BoomFlowCapture::tryGetObjectPath $dObj]
+                    }
+                    if {$dPath eq "" && [llength [info procs ::BoomFlowCapture::tryGetObjectName]] > 0} {
+                        set dPath [::BoomFlowCapture::tryGetObjectName $dObj]
+                    }
+                    set dLower [string tolower [string trim "$dPath"]]
+                    if {$dLower ne "" && ![dict exists $seenPaths $dLower]} {
+                        dict set seenPaths $dLower 1
+                        lappend openDesignPaths $dLower
+                    }
+                }
+                catch {delete_DboSessionDesignsIter $iterObj}
+            }
+        }
+    }
+
+    if {[llength $openDesignPaths] == 0 && $activeDesignPath ne ""} {
+        lappend openDesignPaths [string tolower [string trim "$activeDesignPath"]]
+    }
+    set openDesignPaths [lsort -unique $openDesignPaths]
+    set openDesignCount [llength $openDesignPaths]
+    set designKey "[string tolower [string trim $activeDesignPath]]|[join $openDesignPaths {;}]"
+
+    set rawPageName ""
+    set schematicName ""
+    set pageName ""
+    set schOccId ""
+    set hierPath ""
+    set activePageObj ""
+    if {[llength [info procs ::BoomFlowCapture::getActivePageObject]] > 0} {
+        catch {
+            set activePageObj [::BoomFlowCapture::getActivePageObject]
+            if {![::BoomFlowCapture::isNullLike $activePageObj]} {
+                set rawPageName [::BoomFlowCapture::tryGetObjectName $activePageObj]
+                set schObj [::BoomFlowCapture::getOwnerObject $activePageObj]
+                if {![::BoomFlowCapture::isNullLike $schObj]} {
+                    set schematicName [::BoomFlowCapture::tryGetObjectName $schObj]
+                }
+                if {$schematicName ne "" && $rawPageName ne ""} {
+                    set pageName "${schematicName}/${rawPageName}"
+                } else {
+                    set pageName $rawPageName
+                }
+                if {[llength [info procs ::BoomFlowCapture::getActiveSchematicOccurrence]] > 0} {
+                    set activeSchOcc [::BoomFlowCapture::getActiveSchematicOccurrence $activeDesignObj $activePageObj $status]
+                    if {![::BoomFlowCapture::isNullLike $activeSchOcc]} {
+                        if {[llength [info procs ::BoomFlowCapture::getOccurrenceIdSafe]] > 0} {
+                            set schOccId [::BoomFlowCapture::getOccurrenceIdSafe $activeSchOcc $status]
+                        }
+                        foreach m {GetHierPathName GetRefPathName GetPathName} {
+                            set cand [::BoomFlowCapture::tryGetTextByMethod $activeSchOcc $m]
+                            if {$cand ne ""} {
+                                set hierPath [::BoomFlowCapture::normalizeHierPath $cand]
+                                break
+                            }
+                        }
                     }
                 }
             }
         }
-        if {$activePath ne "" && ![string equal -nocase $activePath $lastActiveDesignPath]} {
-            set lastActiveDesignPath $activePath
-            if {$activeName eq ""} {
-                set activeName [file tail $activePath]
+    }
+    set pageKey "[string tolower [string trim $activeDesignPath]]|${schematicName}|${rawPageName}|${schOccId}|${hierPath}"
+
+    set selectedCount 0
+    set selTokens {}
+    if {[llength [info commands GetSelectedObjects]] > 0} {
+        catch {
+            set rawSel [GetSelectedObjects]
+            set selectedCount [llength $rawSel]
+            if {$selectedCount > 0} {
+                if {$selectedCount <= 64} {
+                    foreach obj $rawSel {
+                        lappend selTokens [string trim "$obj"]
+                    }
+                    set selTokens [lsort $selTokens]
+                } else {
+                    # Keep large marquee selections (e.g. Ctrl+A) O(1)
+                    foreach obj [lrange $rawSel 0 15] {
+                        lappend selTokens [string trim "$obj"]
+                    }
+                    lappend selTokens "..."
+                    foreach obj [lrange $rawSel end-15 end] {
+                        lappend selTokens [string trim "$obj"]
+                    }
+                }
             }
-            set payload "{\"name\":[::BoomFlowCapture::jsonString $activeName],\"path\":[::BoomFlowCapture::jsonString $activePath]}"
-            ::BoomFlowCapture::emitEvent "capture.design.changed" $payload
         }
     }
+    set selectionKey "${pageKey}|${selectedCount}|[join $selTokens {,}]"
 
-    set designPollTimerId [after 2500 ::BoomFlowCapture::pollActiveDesignChange]
+    return [dict create \
+        designPath $activeDesignPath \
+        designName $activeDesignName \
+        openDesignCount $openDesignCount \
+        designKey $designKey \
+        schematicName $schematicName \
+        rawPageName $rawPageName \
+        pageName $pageName \
+        schOccId $schOccId \
+        hierPath $hierPath \
+        pageKey $pageKey \
+        selectedCount $selectedCount \
+        selectionKey $selectionKey \
+    ]
 }
 
-proc ::BoomFlowCapture::scheduleDesignWatcher {} {
-    variable designPollTimerId
-    ::BoomFlowCapture::cancelDesignWatcher
-    set designPollTimerId [after 2500 ::BoomFlowCapture::pollActiveDesignChange]
+proc ::BoomFlowCapture::syncNativeContextBaseline {{emitDesignIfPresent 0}} {
+    variable started
+    variable bridgeMode
+    variable routerPipe
+    variable lastActiveDesignPath
+    variable lastActiveDesignKey
+    variable lastActivePageKey
+    variable lastSelectionKey
+
+    if {!$started || $bridgeMode ne "router" || $routerPipe eq ""} {
+        return 0
+    }
+    set snap [::BoomFlowCapture::captureCurrentContextSnapshot]
+    set designPath [dict get $snap designPath]
+    set designName [dict get $snap designName]
+    set openCount [dict get $snap openDesignCount]
+    set designKey [dict get $snap designKey]
+    set pageKey [dict get $snap pageKey]
+    set selectionKey [dict get $snap selectionKey]
+
+    set lastActiveDesignPath $designPath
+    set lastActiveDesignKey $designKey
+    set lastActivePageKey $pageKey
+    set lastSelectionKey $selectionKey
+
+    if {$emitDesignIfPresent && $designPath ne ""} {
+        set payload [::BoomFlowCapture::jsonObject [list \
+            "name" [::BoomFlowCapture::jsonString $designName] \
+            "path" [::BoomFlowCapture::jsonString $designPath] \
+            "openCount" $openCount \
+            "reason" [::BoomFlowCapture::jsonString "init"] \
+        ]]
+        ::BoomFlowCapture::emitEvent "capture.design.changed" $payload
+    }
+    return 1
+}
+
+proc ::BoomFlowCapture::flushNativeContextSync {} {
+    variable started
+    variable bridgeMode
+    variable routerPipe
+    variable contextSyncTimerId
+    variable contextSyncPendingReason
+    variable contextSyncPendingCmd
+    variable contextSyncPendingModified
+    variable contextSyncRunning
+    variable lastActiveDesignPath
+    variable lastActiveDesignKey
+    variable lastActivePageKey
+    variable lastSelectionKey
+
+    set contextSyncTimerId ""
+    set reason $contextSyncPendingReason
+    set cmdName $contextSyncPendingCmd
+    set pendingModified $contextSyncPendingModified
+    set contextSyncPendingReason ""
+    set contextSyncPendingCmd ""
+    set contextSyncPendingModified 0
+
+    if {!$started || $bridgeMode ne "router" || $routerPipe eq "" || $contextSyncRunning} {
+        return
+    }
+
+    set contextSyncRunning 1
+    catch {
+        set snap [::BoomFlowCapture::captureCurrentContextSnapshot]
+        set designPath [dict get $snap designPath]
+        set designName [dict get $snap designName]
+        set openCount [dict get $snap openDesignCount]
+        set designKey [dict get $snap designKey]
+        set schematicName [dict get $snap schematicName]
+        set rawPageName [dict get $snap rawPageName]
+        set pageName [dict get $snap pageName]
+        set schOccId [dict get $snap schOccId]
+        set hierPath [dict get $snap hierPath]
+        set pageKey [dict get $snap pageKey]
+        set selectedCount [dict get $snap selectedCount]
+        set selectionKey [dict get $snap selectionKey]
+
+        set designChanged 0
+        set pageChanged 0
+        set selectionChanged 0
+
+        if {$designKey ne $lastActiveDesignKey} {
+            set lastActiveDesignKey $designKey
+            set lastActiveDesignPath $designPath
+            set designChanged 1
+            set payload [::BoomFlowCapture::jsonObject [list \
+                "name" [::BoomFlowCapture::jsonString $designName] \
+                "path" [::BoomFlowCapture::jsonString $designPath] \
+                "openCount" $openCount \
+                "reason" [::BoomFlowCapture::jsonString $reason] \
+            ]]
+            ::BoomFlowCapture::emitEvent "capture.design.changed" $payload
+        }
+
+        if {$pageKey ne $lastActivePageKey} {
+            set lastActivePageKey $pageKey
+            if {$rawPageName ne ""} {
+                set pageChanged 1
+                set payload [::BoomFlowCapture::jsonObject [list \
+                    "designPath" [::BoomFlowCapture::jsonString $designPath] \
+                    "schematicName" [::BoomFlowCapture::jsonString $schematicName] \
+                    "rawPageName" [::BoomFlowCapture::jsonString $rawPageName] \
+                    "pageName" [::BoomFlowCapture::jsonString $pageName] \
+                    "hierPath" [::BoomFlowCapture::jsonString $hierPath] \
+                    "schOccId" [::BoomFlowCapture::jsonString $schOccId] \
+                    "reason" [::BoomFlowCapture::jsonString $reason] \
+                ]]
+                ::BoomFlowCapture::emitEvent "capture.page.changed" $payload
+            }
+        }
+
+        if {$selectionKey ne $lastSelectionKey || $designChanged || $pageChanged} {
+            set lastSelectionKey $selectionKey
+            set selectionChanged 1
+            set payload [::BoomFlowCapture::jsonObject [list \
+                "selectedCount" $selectedCount \
+                "designPath" [::BoomFlowCapture::jsonString $designPath] \
+                "schematicName" [::BoomFlowCapture::jsonString $schematicName] \
+                "rawPageName" [::BoomFlowCapture::jsonString $rawPageName] \
+                "pageName" [::BoomFlowCapture::jsonString $pageName] \
+                "hierPath" [::BoomFlowCapture::jsonString $hierPath] \
+                "schOccId" [::BoomFlowCapture::jsonString $schOccId] \
+                "reason" [::BoomFlowCapture::jsonString $reason] \
+                "cmd" [::BoomFlowCapture::jsonString $cmdName] \
+            ]]
+            ::BoomFlowCapture::emitEvent "capture.selection.changed" $payload
+        }
+
+        if {$pendingModified} {
+            set payload [::BoomFlowCapture::jsonObject [list \
+                "reason" [::BoomFlowCapture::jsonString $reason] \
+                "designPath" [::BoomFlowCapture::jsonString $designPath] \
+                "schematicName" [::BoomFlowCapture::jsonString $schematicName] \
+                "rawPageName" [::BoomFlowCapture::jsonString $rawPageName] \
+                "pageName" [::BoomFlowCapture::jsonString $pageName] \
+                "hierPath" [::BoomFlowCapture::jsonString $hierPath] \
+            ]]
+            ::BoomFlowCapture::emitEvent "capture.schematic.modified" $payload
+        }
+
+        if {[llength [info procs ::BoomFlowCapture::handleNativeSelectionForHoverPanel]] > 0} {
+            catch {::BoomFlowCapture::handleNativeSelectionForHoverPanel $reason $cmdName $selectionChanged}
+        }
+    }
+    set contextSyncRunning 0
+}
+
+proc ::BoomFlowCapture::scheduleNativeContextSync {reason {cmdName ""} {isModified 0}} {
+    variable started
+    variable bridgeMode
+    variable routerPipe
+    variable contextSyncTimerId
+    variable contextSyncPendingReason
+    variable contextSyncPendingCmd
+    variable contextSyncPendingModified
+
+    if {!$started || $bridgeMode ne "router" || $routerPipe eq ""} {
+        return
+    }
+    if {$contextSyncTimerId ne ""} {
+        catch {after cancel $contextSyncTimerId}
+        set contextSyncTimerId ""
+    }
+    if {$contextSyncPendingReason eq "" || $reason eq "sch_cmd" || $reason eq "connect" || $reason eq "page_struct"} {
+        set contextSyncPendingReason $reason
+    }
+    if {$cmdName ne ""} {
+        set contextSyncPendingCmd $cmdName
+    }
+    if {$isModified} {
+        set contextSyncPendingModified 1
+    }
+    # Single-shot debounce (never repeats) so Capture finishes committing DBO/UI state
+    # before we inspect selection/page/design and push one coalesced event.
+    set contextSyncTimerId [after 35 ::BoomFlowCapture::flushNativeContextSync]
+}
+
+proc ::BoomFlowCapture::onNativeEventEnabler {args} {
+    variable started
+    variable bridgeMode
+    variable routerPipe
+    if {$started && $bridgeMode eq "router" && $routerPipe ne ""} {
+        return 1
+    }
+    return 0
+}
+
+proc ::BoomFlowCapture::onNativeExitEnabler {args} {
+    variable started
+    return [expr {$started ? 1 : 0}]
+}
+
+proc ::BoomFlowCapture::onNativeSchViewCmdEnabler {args} {
+    variable started
+    variable bridgeMode
+    variable routerPipe
+    if {!$started || $bridgeMode ne "router" || $routerPipe eq ""} {
+        return 0
+    }
+    set cmdName [string trim "[lindex $args 0]"]
+    if {$cmdName ne "" && [lsearch -exact {
+        OnMouseMove
+        OnNcMouseMove
+        OnPaint
+        OnEraseBkgnd
+        OnSetCursor
+        OnTimer
+        OnToolHitTest
+    } $cmdName] >= 0} {
+        return 0
+    }
+    return 1
+}
+
+proc ::BoomFlowCapture::onNativeSchViewCmdComplete {args} {
+    set cmdName [string trim "[lindex $args 0]"]
+    ::BoomFlowCapture::scheduleNativeContextSync "sch_cmd" $cmdName 0
+}
+
+proc ::BoomFlowCapture::onNativeScopeChange {args} {
+    set scopeName [string trim "[lindex $args 0]"]
+    ::BoomFlowCapture::scheduleNativeContextSync "scope" $scopeName 0
+}
+
+proc ::BoomFlowCapture::onNativeAppMsg {args} {
+    set msgName [string trim "[lindex $args 0]"]
+    ::BoomFlowCapture::scheduleNativeContextSync "app_msg" $msgName 0
+}
+
+proc ::BoomFlowCapture::onNativePostConnect {args} {
+    ::BoomFlowCapture::scheduleNativeContextSync "connect" "" 1
+}
+
+proc ::BoomFlowCapture::onNativePageStructureChange {args} {
+    ::BoomFlowCapture::scheduleNativeContextSync "page_struct" "" 1
+}
+
+proc ::BoomFlowCapture::onNativeCaptureExit {args} {
+    catch {::BoomFlowCapture::stopBridge}
+}
+
+proc ::BoomFlowCapture::registerNativeEventHooks {} {
+    variable nativeEventHooksRegistered
+
+    if {[llength [info commands RegisterAction]] == 0} {
+        return 0
+    }
+    if {$nativeEventHooksRegistered} {
+        return 1
+    }
+
+    # Register once per Capture session (NEVER call UnregisterAction on shared hooks so
+    # Cadence's built-in handlers like capFootprintViewer & capTCLMenu remain intact).
+    # Per OrCAD Capture Tcl/Tk Extensions docs, multiple callbacks on an action are
+    # invoked in sequence.
+    catch {RegisterAction "_cdnOrSchViewCmdComplete" "::BoomFlowCapture::onNativeSchViewCmdEnabler" "" "::BoomFlowCapture::onNativeSchViewCmdComplete" ""}
+    catch {RegisterAction "ScopeChangeTag" "::BoomFlowCapture::onNativeEventEnabler" "" "::BoomFlowCapture::onNativeScopeChange" ""}
+    catch {RegisterAction "_cdnOnHandleAppMsg" "::BoomFlowCapture::onNativeEventEnabler" "" "::BoomFlowCapture::onNativeAppMsg" ""}
+    catch {RegisterAction "_cdnOrPostConnect" "::BoomFlowCapture::onNativeEventEnabler" "" "::BoomFlowCapture::onNativePostConnect" ""}
+    catch {RegisterAction "_cdnOrOnNewSchematicPage" "::BoomFlowCapture::onNativeEventEnabler" "" "::BoomFlowCapture::onNativePageStructureChange" ""}
+    catch {RegisterAction "_cdnOrOnSchematicPageAttributeChange" "::BoomFlowCapture::onNativeEventEnabler" "" "::BoomFlowCapture::onNativePageStructureChange" ""}
+    catch {RegisterAction "_cdnOrAtCaptureExit" "::BoomFlowCapture::onNativeExitEnabler" "" "::BoomFlowCapture::onNativeCaptureExit" ""}
+
+    set nativeEventHooksRegistered 1
+    return 1
 }
 
 proc ::BoomFlowCapture::stopBridge {} {
@@ -1315,10 +1755,16 @@ proc ::BoomFlowCapture::stopBridge {} {
     variable bridgeMode
     variable started
     variable lastActiveDesignPath
+    variable lastActiveDesignKey
+    variable lastActivePageKey
+    variable lastSelectionKey
 
     ::BoomFlowCapture::cancelDesignWatcher
     catch {::BoomFlowCapture::cancelHoverSelectionWatcher}
     set lastActiveDesignPath ""
+    set lastActiveDesignKey ""
+    set lastActivePageKey ""
+    set lastSelectionKey ""
 
     if {$bridgeServer ne ""} {
         catch {close $bridgeServer}
@@ -1397,7 +1843,9 @@ proc ::BoomFlowCapture::startBridge {{port 8330}} {
                 fileevent $routerPipe readable [list ::BoomFlowCapture::handleRouterReadable]
                 set bridgeMode "router"
                 set started 1
-                ::BoomFlowCapture::scheduleDesignWatcher
+                ::BoomFlowCapture::cancelDesignWatcher
+                ::BoomFlowCapture::registerNativeEventHooks
+                catch {::BoomFlowCapture::syncNativeContextBaseline 1}
                 ::BoomFlowCapture::log "started router on port $routerReadyPort"
                 return $routerReadyPort
             }
@@ -1455,5 +1903,12 @@ if {(![info exists ::BOOMFLOW_CAPTURE_NO_AUTOSTART] || !$::BOOMFLOW_CAPTURE_NO_A
 }
 
 if {![info exists ::BOOMFLOW_CAPTURE_NO_AUTOSTART] || !$::BOOMFLOW_CAPTURE_NO_AUTOSTART} {
+    # On hot-reload over a running bridge, cancel any legacy polling timer and ensure
+    # native event hooks + baseline context are active immediately.
+    if {$::BoomFlowCapture::started && $::BoomFlowCapture::bridgeMode eq "router"} {
+        catch {::BoomFlowCapture::cancelDesignWatcher}
+        catch {::BoomFlowCapture::registerNativeEventHooks}
+        catch {::BoomFlowCapture::syncNativeContextBaseline 0}
+    }
     catch {::BoomFlowCapture::initHoverTooltipOnStartup}
 }

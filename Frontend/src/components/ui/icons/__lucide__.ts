@@ -120,6 +120,7 @@ export {
   Stamp,
   Sun,
   TableProperties,
+  Tag,
   Terminal,
   Trash2,
   TriangleAlertIcon,

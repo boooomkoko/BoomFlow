@@ -58,5 +58,6 @@
   "toastFailedCount": "{{count}} 个失败。",
   "toastReannotationApplied": "重新标注已应用: {{updated}} 个已更新, {{failed}} 个失败。",
   "toastReannotationFailed": "重新标注失败。",
-  "toastDefaultsReset": "已恢复默认编号规则。"
+  "toastDefaultsReset": "已恢复默认编号规则。",
+  "toastDesignChanged": "检测到原理图切换，已自动重新加载。"
 }

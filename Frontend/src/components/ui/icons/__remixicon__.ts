@@ -96,6 +96,7 @@ export {
   RiNodeTree,
   RiPaletteLine,
   RiPencilLine,
+  RiPriceTag3Line,
   RiProhibitedLine,
   RiPushpinLine,
   RiRefreshLine,

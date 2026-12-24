@@ -66,6 +66,8 @@
   "locateNotFound": "{{refdes}} was not found in the active root schematic",
   "locateFailed": "Locate failed: {{message}}",
   "loadFailed": "Failed to read properties: {{message}}",
+  "designChangedToast": "Active schematic changed — property table refreshed",
+  "designChangedWithDirty": "Active schematic changed, but auto-refresh was skipped to preserve unsaved edits",
   "inspectorTitle": "Properties",
   "inspectorEmpty": "Click any part to inspect all properties and locate it on the schematic",
   "inspectorSearchPlaceholder": "Filter properties...",

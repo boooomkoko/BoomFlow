@@ -103,7 +103,10 @@ proc ::BoomFlowCapture::setActiveDesignJson {paramsJson} {
             set eventName [file tail $targetPath]
         }
         set ::BoomFlowCapture::lastActiveDesignPath $targetPath
-        set eventPayload "{\"name\":[::BoomFlowCapture::jsonString $eventName],\"path\":[::BoomFlowCapture::jsonString $targetPath]}"
+        if {[llength [info procs ::BoomFlowCapture::syncNativeContextBaseline]] > 0} {
+            catch {::BoomFlowCapture::syncNativeContextBaseline 0}
+        }
+        set eventPayload "{\"name\":[::BoomFlowCapture::jsonString $eventName],\"path\":[::BoomFlowCapture::jsonString $targetPath],\"reason\":\"set_active_design\"}"
         catch {::BoomFlowCapture::emitEvent "capture.design.changed" $eventPayload}
     }
 

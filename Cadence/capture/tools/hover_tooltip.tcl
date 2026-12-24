@@ -993,8 +993,27 @@ proc ::BoomFlowCapture::buildHoverPartSnapshotJson {pObj occObj pageObj defaultH
         }
     }
 
+    set occObj [::BoomFlowCapture::castToInstOccurrence $occObj]
+    set occId [::BoomFlowCapture::getOccurrenceIdSafe $occObj $status]
+    set hierPath ""
+    if {![::BoomFlowCapture::isNullLike $occObj]} {
+        lassign [::BoomFlowCapture::invokeMethod $occObj GetParent [list]] pRc parentObj
+        if {$pRc == 0 && ![::BoomFlowCapture::isNullLike $parentObj]} {
+            set parentOcc [::BoomFlowCapture::castToInstOccurrence $parentObj]
+            foreach m {GetHierPathName GetRefPathName GetPathName} {
+                set cand [::BoomFlowCapture::tryGetTextByMethod $parentOcc $m]
+                if {$cand ne ""} {
+                    set hierPath [::BoomFlowCapture::normalizeHierPath $cand]
+                    break
+                }
+            }
+        }
+    }
+
     return [::BoomFlowCapture::jsonObject [list \
         "objectId" [::BoomFlowCapture::jsonString $objectId] \
+        "occId" [::BoomFlowCapture::jsonString $occId] \
+        "hierPath" [::BoomFlowCapture::jsonString $hierPath] \
         "refdes" [::BoomFlowCapture::jsonString $refdes] \
         "value" [::BoomFlowCapture::jsonString $value] \
         "pageName" [::BoomFlowCapture::jsonString $pageName] \
@@ -1137,6 +1156,20 @@ proc ::BoomFlowCapture::resolveSingleSelectedHoverPart {} {
         set pageObj [::BoomFlowCapture::getActivePageObject]
     }
 
+    # Resolve the active SchematicView's Occurrence (yellow column) when clicking a part in fixed-panel mode
+    if {[::BoomFlowCapture::isNullLike $matchedOcc]} {
+        set activeDesign ""
+        if {[info exists ::DboSession_s_pDboSession] && ![::BoomFlowCapture::isNullLike $::DboSession_s_pDboSession]} {
+            set activeDesign [::BoomFlowCapture::getActiveDesignObject $::DboSession_s_pDboSession $status]
+        }
+        set activeSchOcc [::BoomFlowCapture::getActiveSchematicOccurrence $activeDesign $pageObj $status]
+        set matchedOcc [::BoomFlowCapture::resolvePartOccurrenceInSchOcc $matchedPart $activeSchOcc $status]
+    }
+    set occId [::BoomFlowCapture::getOccurrenceIdSafe $matchedOcc $status]
+    if {$occId ne ""} {
+        set matchedKey "occ:$occId"
+    }
+
     return [list $matchedPart $matchedOcc $pageObj $matchedKey]
 }
 
@@ -1169,27 +1202,30 @@ proc ::BoomFlowCapture::cancelHoverSelectionWatcher {} {
 }
 
 proc ::BoomFlowCapture::syncHoverSelectionWatcher {} {
-    variable hoverSelectPollTimerId
     variable hoverLastSelectedKey
 
+    # Cancel any legacy 140ms polling timer left over from an older hot-reloaded version.
+    ::BoomFlowCapture::cancelHoverSelectionWatcher
+    if {[llength [info procs ::BoomFlowCapture::pollHoverSelectionChange]] > 0} {
+        catch {rename ::BoomFlowCapture::pollHoverSelectionChange ""}
+    }
+
     if {[::BoomFlowCapture::shouldRunHoverSelectionWatcher]} {
-        if {$hoverSelectPollTimerId eq ""} {
-            # Capture current selection key silently so stale selection does not auto-pop
-            # before a fresh user click; Rust click-up probe handles re-clicking the same part.
-            catch {
-                lassign [::BoomFlowCapture::resolveSingleSelectedHoverPart] _p _o _pg curKey
-                set hoverLastSelectedKey $curKey
-            }
-            set hoverSelectPollTimerId [after 140 ::BoomFlowCapture::pollHoverSelectionChange]
+        if {[llength [info procs ::BoomFlowCapture::registerNativeEventHooks]] > 0} {
+            catch {::BoomFlowCapture::registerNativeEventHooks}
+        }
+        # Capture current selection key silently so stale selection does not auto-pop
+        # before a fresh user click; native _cdnOrSchViewCmdComplete pushes every click.
+        catch {
+            lassign [::BoomFlowCapture::resolveSingleSelectedHoverPart] _p _o _pg curKey
+            set hoverLastSelectedKey $curKey
         }
     } else {
-        ::BoomFlowCapture::cancelHoverSelectionWatcher
         set hoverLastSelectedKey ""
     }
 }
 
-proc ::BoomFlowCapture::pollHoverSelectionChange {} {
-    variable hoverSelectPollTimerId
+proc ::BoomFlowCapture::handleNativeSelectionForHoverPanel {{reason ""} {cmdName ""} {selectionChanged 1}} {
     variable hoverLastSelectedKey
     variable hoverLastPartObj
     variable hoverLastOccObj
@@ -1197,17 +1233,17 @@ proc ::BoomFlowCapture::pollHoverSelectionChange {} {
     variable hoverLastObjectId
     variable hoverLastRefdes
 
-    set hoverSelectPollTimerId ""
     if {![::BoomFlowCapture::shouldRunHoverSelectionWatcher]} {
         set hoverLastSelectedKey ""
-        return
+        return 0
     }
 
+    set emitted 0
     catch {
         lassign [::BoomFlowCapture::resolveSingleSelectedHoverPart] partObj occObj pageObj selKey
         if {$selKey eq ""} {
             set hoverLastSelectedKey ""
-        } elseif {$selKey ne $hoverLastSelectedKey} {
+        } elseif {$selKey ne $hoverLastSelectedKey || ($reason eq "sch_cmd" && $cmdName eq "OnLButtonUp")} {
             set hoverLastSelectedKey $selKey
             set hoverLastPartObj $partObj
             set hoverLastOccObj $occObj
@@ -1215,13 +1251,10 @@ proc ::BoomFlowCapture::pollHoverSelectionChange {} {
             set hoverLastObjectId [::BoomFlowCapture::getHoverPartIdFast $partObj]
             set payloadJson [::BoomFlowCapture::buildHoverPartSnapshotJson $partObj $occObj $pageObj ""]
             set hoverLastRefdes [::BoomFlowCapture::hoverJsonGetDecodedString $payloadJson "refdes" ""]
-            ::BoomFlowCapture::emitEvent "capture.select.part" $payloadJson
+            set emitted [::BoomFlowCapture::emitEvent "capture.select.part" $payloadJson]
         }
     }
-
-    if {[::BoomFlowCapture::shouldRunHoverSelectionWatcher]} {
-        set hoverSelectPollTimerId [after 140 ::BoomFlowCapture::pollHoverSelectionChange]
-    }
+    return $emitted
 }
 
 proc ::BoomFlowCapture::getSelectedHoverPartJson {{paramsJson "{}"}} {
@@ -1358,59 +1391,87 @@ proc ::BoomFlowCapture::resolveValidatedHoverOcc {partObj pageObj status} {
     return ""
 }
 
-proc ::BoomFlowCapture::findHoverTargetPartFast {targetObjectId targetRefdes targetPageName} {
+proc ::BoomFlowCapture::findHoverTargetPartFast {targetObjectId targetRefdes targetPageName {targetOccId ""}} {
     set status [::BoomFlowCapture::getSharedDboState]
+    set designObj ""
+    if {[info exists ::DboSession_s_pDboSession] && ![::BoomFlowCapture::isNullLike $::DboSession_s_pDboSession]} {
+        set designObj [::BoomFlowCapture::getActiveDesignObject $::DboSession_s_pDboSession $status]
+    }
 
-    # 1. Live active page scan (never dereference cached raw SWIG pointers directly,
-    #    because Edit Part / delete / page close can invalidate cached C++ pointers)
+    # 0. O(1) exact Occurrence ID lookup (safe across hierarchical & multi-channel designs)
+    if {$targetOccId ne "" && ![::BoomFlowCapture::isNullLike $designObj]} {
+        set occObj [::BoomFlowCapture::getOccurrenceById $designObj $targetOccId $status]
+        if {![::BoomFlowCapture::isNullLike $occObj]} {
+            set pObj [::BoomFlowCapture::getPartInstFromOccurrence $occObj $status]
+            if {![::BoomFlowCapture::isNullLike $pObj]} {
+                set pgObj [::BoomFlowCapture::getOwnerObject $pObj]
+                if {[::BoomFlowCapture::isNullLike $pgObj]} {
+                    set pgObj [::BoomFlowCapture::getActivePageObject]
+                }
+                return [list $pObj $occObj $pgObj]
+            }
+        }
+    }
+
+    # 1. Live active page scan (never dereference cached raw SWIG pointers directly)
     set activePage [::BoomFlowCapture::getActivePageObject]
+    set activeSchOcc [::BoomFlowCapture::getActiveSchematicOccurrence $designObj $activePage $status]
     if {![::BoomFlowCapture::isNullLike $activePage]} {
-        set pageParts [::BoomFlowCapture::getPartObjectsFromPage $activePage $status "hoverEditActivePage" 0]
+        set pageParts [::BoomFlowCapture::getPhysicalPartObjectsFromPage $activePage $status "hoverEditActivePage" 0]
         foreach p $pageParts {
             set pid [::BoomFlowCapture::getHoverPartIdFast $p]
             if {$targetObjectId ne "" && $pid eq $targetObjectId} {
                 set validOcc [::BoomFlowCapture::resolveValidatedHoverOcc $p $activePage $status]
+                if {[::BoomFlowCapture::isNullLike $validOcc]} {
+                    set validOcc [::BoomFlowCapture::resolvePartOccurrenceInSchOcc $p $activeSchOcc $status]
+                }
                 return [list $p $validOcc $activePage]
             }
         }
         if {$targetRefdes ne ""} {
             foreach p $pageParts {
-                set pref [::BoomFlowCapture::resolvePartRefdesLightweight $p]
+                set occCand [::BoomFlowCapture::resolvePartOccurrenceInSchOcc $p $activeSchOcc $status]
+                set pref [::BoomFlowCapture::resolvePartRefdesEffective $p $occCand 1]
                 if {[string equal -nocase $pref $targetRefdes]} {
                     set validOcc [::BoomFlowCapture::resolveValidatedHoverOcc $p $activePage $status]
+                    if {[::BoomFlowCapture::isNullLike $validOcc]} {
+                        set validOcc $occCand
+                    }
                     return [list $p $validOcc $activePage]
                 }
             }
         }
     }
 
-    # 2. Root schematic fallback
-    if {[info exists ::DboSession_s_pDboSession] && ![::BoomFlowCapture::isNullLike $::DboSession_s_pDboSession]} {
-        set designObj [::BoomFlowCapture::getActiveDesignObject $::DboSession_s_pDboSession $status]
-        if {![::BoomFlowCapture::isNullLike $designObj]} {
-            set schematics [::BoomFlowCapture::collectDesignSchematicObjects $designObj $status "hoverEditDesign"]
-            set schematics [::BoomFlowCapture::filterSchematicsToRoot $designObj $schematics $status "hoverEditRoot"]
-            foreach schObj $schematics {
-                set pages [::BoomFlowCapture::collectSchematicPageObjects $schObj $status "hoverEditPages" 1 0]
-                foreach pgObj $pages {
-                    set pgName [::BoomFlowCapture::tryGetObjectName $pgObj]
-                    if {$targetPageName ne "" && $targetObjectId eq "" && ![string equal -nocase $pgName $targetPageName]} {
-                        continue
+    # 2. Full active hierarchy fallback (Root + sub-schematics + reused channels)
+    if {![::BoomFlowCapture::isNullLike $designObj]} {
+        set hierPages [::BoomFlowCapture::collectHierarchicalPageEntries $designObj $status 1]
+        foreach hPage $hierPages {
+            set pgObj [dict get $hPage pageObj]
+            set pgName [dict get $hPage rawPageName]
+            set sOcc [dict get $hPage schOcc]
+            if {$targetPageName ne "" && $targetObjectId eq "" && $targetOccId eq "" && ![string equal -nocase $pgName $targetPageName]} {
+                continue
+            }
+            set pgParts [::BoomFlowCapture::getPhysicalPartObjectsFromPage $pgObj $status "hoverEditPageParts" 0]
+            foreach p $pgParts {
+                set occCand [::BoomFlowCapture::resolvePartOccurrenceInSchOcc $p $sOcc $status]
+                set pid [::BoomFlowCapture::getHoverPartIdFast $p]
+                if {$targetObjectId ne "" && $pid eq $targetObjectId} {
+                    set validOcc [::BoomFlowCapture::resolveValidatedHoverOcc $p $pgObj $status]
+                    if {[::BoomFlowCapture::isNullLike $validOcc]} {
+                        set validOcc $occCand
                     }
-                    set pgParts [::BoomFlowCapture::getPartObjectsFromPage $pgObj $status "hoverEditPageParts" 0]
-                    foreach p $pgParts {
-                        set pid [::BoomFlowCapture::getHoverPartIdFast $p]
-                        if {$targetObjectId ne "" && $pid eq $targetObjectId} {
-                            set validOcc [::BoomFlowCapture::resolveValidatedHoverOcc $p $pgObj $status]
-                            return [list $p $validOcc $pgObj]
+                    return [list $p $validOcc $pgObj]
+                }
+                if {$targetRefdes ne ""} {
+                    set pref [::BoomFlowCapture::resolvePartRefdesEffective $p $occCand 1]
+                    if {[string equal -nocase $pref $targetRefdes]} {
+                        set validOcc [::BoomFlowCapture::resolveValidatedHoverOcc $p $pgObj $status]
+                        if {[::BoomFlowCapture::isNullLike $validOcc]} {
+                            set validOcc $occCand
                         }
-                        if {$targetRefdes ne ""} {
-                            set pref [::BoomFlowCapture::resolvePartRefdesLightweight $p]
-                            if {[string equal -nocase $pref $targetRefdes]} {
-                                set validOcc [::BoomFlowCapture::resolveValidatedHoverOcc $p $pgObj $status]
-                                return [list $p $validOcc $pgObj]
-                            }
-                        }
+                        return [list $p $validOcc $pgObj]
                     }
                 }
             }
@@ -1425,6 +1486,7 @@ proc ::BoomFlowCapture::updateHoverPartPropertyJson {paramsJson} {
     variable hoverLastEmitMs
 
     set targetObjectId [string trim [::BoomFlowCapture::hoverJsonGetDecodedString $paramsJson "objectId" ""]]
+    set targetOccId [string trim [::BoomFlowCapture::hoverJsonGetDecodedString $paramsJson "occId" ""]]
     set targetRefdes [string trim [::BoomFlowCapture::hoverJsonGetDecodedString $paramsJson "refdes" ""]]
     set targetPageName [string trim [::BoomFlowCapture::hoverJsonGetDecodedString $paramsJson "pageName" ""]]
     set propName [string trim [::BoomFlowCapture::hoverJsonGetDecodedString $paramsJson "propName" ""]]
@@ -1441,48 +1503,16 @@ proc ::BoomFlowCapture::updateHoverPartPropertyJson {paramsJson} {
         return -code error "Core property '$propName' cannot be deleted."
     }
 
-    lassign [::BoomFlowCapture::findHoverTargetPartFast $targetObjectId $targetRefdes $targetPageName] partObj occObj pageObj
+    lassign [::BoomFlowCapture::findHoverTargetPartFast $targetObjectId $targetRefdes $targetPageName $targetOccId] partObj occObj pageObj
     if {[::BoomFlowCapture::isNullLike $partObj]} {
         return -code error "Target component was not found in the active schematic."
     }
 
-    set occCount [::BoomFlowCapture::getHoverPartOccurrenceCount $partObj]
-    set isMultiChannel [expr {$occCount > 1 && ![::BoomFlowCapture::isNullLike $occObj]}]
-    set ok 0
+    set status [::BoomFlowCapture::getSharedDboState]
     if {$deleteFlag} {
-        if {$isMultiChannel} {
-            if {[::BoomFlowCapture::tryDeleteProperty $occObj $propName]} {
-                set ok 1
-            }
-        } else {
-            if {[::BoomFlowCapture::tryDeleteProperty $partObj $propName]} {
-                set ok 1
-            }
-            if {![::BoomFlowCapture::isNullLike $occObj]} {
-                if {[::BoomFlowCapture::tryDeleteProperty $occObj $propName]} {
-                    set ok 1
-                }
-            }
-        }
+        set ok [::BoomFlowCapture::deletePartPropertySmart $partObj $occObj $propName $status]
     } else {
-        if {$isMultiChannel} {
-            # Reused multi-channel block: edit this specific channel's Occurrence so sibling channels stay untouched
-            if {[::BoomFlowCapture::trySetPropertyValue $occObj $propName $propValue]} {
-                set ok 1
-            }
-        } else {
-            if {[::BoomFlowCapture::trySetPropertyValue $partObj $propName $propValue]} {
-                set ok 1
-            }
-            if {![::BoomFlowCapture::isNullLike $occObj]} {
-                set occCurrent [::BoomFlowCapture::hoverReadPropDirect $occObj $propName]
-                if {$occCurrent ne "" && $occCurrent ne $propValue} {
-                    if {[::BoomFlowCapture::trySetPropertyValue $occObj $propName $propValue]} {
-                        set ok 1
-                    }
-                }
-            }
-        }
+        set ok [::BoomFlowCapture::setPartPropertySmart $partObj $occObj $propName $propValue $status]
     }
 
     if {!$ok} {
@@ -1580,23 +1610,26 @@ proc ::BoomFlowCapture::getHoverTooltipAvailablePropsJson {{paramsJson "{}"}} {
     set maxScanParts [expr {$scope eq "design" ? 300 : 180}]
 
     if {$scope eq "page" && ![::BoomFlowCapture::isNullLike $activePage]} {
-        set partObjs [::BoomFlowCapture::getPartObjectsFromPage $activePage $status "hoverPropsPage" $maxScanParts]
+        set partObjs [::BoomFlowCapture::getPhysicalPartObjectsFromPage $activePage $status "hoverPropsPage" $maxScanParts]
     }
 
     if {[llength $partObjs] == 0 && ![::BoomFlowCapture::isNullLike $activeDesign]} {
-        set schematics [::BoomFlowCapture::collectDesignSchematicObjects $activeDesign $status "hoverPropsDesign"]
-        set schematics [::BoomFlowCapture::filterSchematicsToRoot $activeDesign $schematics $status "hoverPropsRoot"]
-        foreach schObj $schematics {
-            set pages [::BoomFlowCapture::collectSchematicPageObjects $schObj $status "hoverPropsPages" 1 0]
-            foreach pgObj $pages {
-                set remaining [expr {$maxScanParts - [llength $partObjs]}]
-                if {$remaining <= 0} {
-                    break
-                }
-                set pgParts [::BoomFlowCapture::getPartObjectsFromPage $pgObj $status "hoverPropsScan" $remaining]
-                foreach po $pgParts {
-                    lappend partObjs $po
-                }
+        set hierPages [::BoomFlowCapture::collectHierarchicalPageEntries $activeDesign $status 1]
+        set seenScanPages [dict create]
+        foreach hPage $hierPages {
+            set pgObj [dict get $hPage pageObj]
+            set pgKey [string trim "$pgObj"]
+            if {$pgKey eq "" || [dict exists $seenScanPages $pgKey]} {
+                continue
+            }
+            dict set seenScanPages $pgKey 1
+            set remaining [expr {$maxScanParts - [llength $partObjs]}]
+            if {$remaining <= 0} {
+                break
+            }
+            set pgParts [::BoomFlowCapture::getPhysicalPartObjectsFromPage $pgObj $status "hoverPropsScan" $remaining]
+            foreach po $pgParts {
+                lappend partObjs $po
             }
             if {[llength $partObjs] >= $maxScanParts} {
                 break

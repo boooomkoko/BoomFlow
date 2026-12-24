@@ -405,9 +405,14 @@ proc ::BoomFlowCapture::cleanPartName {name} {
     return [string trim $text]
 }
 
-proc ::BoomFlowCapture::buildBomItemJson {pageName partObj {lightweight 0}} {
+proc ::BoomFlowCapture::buildBomItemJson {pageName partObj {lightweight 0} {occObj ""} {hierPath ""} {occCount 0}} {
+    set status [::BoomFlowCapture::getSharedDboState]
+    set instOcc [::BoomFlowCapture::castToInstOccurrence $occObj]
+    set occId [::BoomFlowCapture::getOccurrenceIdSafe $instOcc $status]
+    set objectKey [expr {$occId ne "" ? "occ:$occId" : [string trim "$partObj"]}]
+
     if {$lightweight} {
-        set refdes [::BoomFlowCapture::resolvePartRefdesLightweight $partObj]
+        set refdes [::BoomFlowCapture::resolvePartRefdesEffective $partObj $instOcc 1]
         if {[::BoomFlowCapture::isClearlyInvalidRefdes $refdes]} {
             return ""
         }
@@ -418,26 +423,33 @@ proc ::BoomFlowCapture::buildBomItemJson {pageName partObj {lightweight 0}} {
             "partName" [::BoomFlowCapture::jsonString ""] \
             "quantity" 1 \
             "schematicPage" [::BoomFlowCapture::jsonString $pageName] \
-            "objectKey" [::BoomFlowCapture::jsonString [string trim "$partObj"]] \
+            "objectKey" [::BoomFlowCapture::jsonString $objectKey] \
+            "occId" [::BoomFlowCapture::jsonString $occId] \
+            "hierPath" [::BoomFlowCapture::jsonString $hierPath] \
+            "occurrenceCount" $occCount \
             "properties" "{}" \
         ]]
     }
 
-    set refdes [::BoomFlowCapture::resolvePartRefdes $partObj]
+    set refdes [::BoomFlowCapture::resolvePartRefdesEffective $partObj $instOcc 1]
     if {[::BoomFlowCapture::isClearlyInvalidRefdes $refdes]} {
         set refdes ""
     }
 
-    set value [::BoomFlowCapture::tryGetPropertyValue $partObj {Value VALUE}]
-
-    set footprint [::BoomFlowCapture::tryGetPropertyValue $partObj {"PCB Footprint" Footprint}]
-    set partName [::BoomFlowCapture::tryGetPropertyValue $partObj {"Part Name" Part Device PartNumber}]
+    set value [::BoomFlowCapture::tryGetPartEffectiveProp $partObj $instOcc {Value VALUE} 1]
+    set footprint [::BoomFlowCapture::tryGetPartEffectiveProp $partObj $instOcc {"PCB Footprint" Footprint} 1]
+    set partName [::BoomFlowCapture::tryGetPartEffectiveProp $partObj $instOcc {"Part Name" Part Device PartNumber} 1]
 
     set needsRefdesUpgrade [expr {$refdes eq "" || [::BoomFlowCapture::isWeakRefdes $refdes]}]
 
     # If any key field is empty (or refdes is weak), try the property iteration fallback.
+    set allProps [dict create]
     if {$value eq "" || $footprint eq "" || $partName eq "" || $needsRefdesUpgrade} {
-        set allProps [::BoomFlowCapture::getAllPartPropertiesCached $partObj]
+        set propSource [expr {![::BoomFlowCapture::isNullLike $instOcc] ? $instOcc : $partObj}]
+        set allProps [::BoomFlowCapture::getAllPartPropertiesCached $propSource]
+        if {[dict size $allProps] == 0 && ![::BoomFlowCapture::isNullLike $partObj] && "$propSource" ne "$partObj"} {
+            set allProps [::BoomFlowCapture::getAllPartPropertiesCached $partObj]
+        }
         if {[dict size $allProps] > 0} {
             if {$needsRefdesUpgrade} {
                 set propRefdes [::BoomFlowCapture::normalizeRefdesToken \
@@ -485,7 +497,7 @@ proc ::BoomFlowCapture::buildBomItemJson {pageName partObj {lightweight 0}} {
     ]
 
     # Include all discovered properties in the properties map
-    if {[info exists allProps] && [dict size $allProps] > 0} {
+    if {[dict size $allProps] > 0} {
         dict for {pKey pVal} $allProps {
             if {[lsearch -exact {Reference Value Footprint PartName} $pKey] < 0} {
                 lappend propPairs $pKey [::BoomFlowCapture::jsonString $pVal]
@@ -502,7 +514,10 @@ proc ::BoomFlowCapture::buildBomItemJson {pageName partObj {lightweight 0}} {
         "partName" [::BoomFlowCapture::jsonString $partName] \
         "quantity" 1 \
         "schematicPage" [::BoomFlowCapture::jsonString $pageName] \
-        "objectKey" [::BoomFlowCapture::jsonString [string trim "$partObj"]] \
+        "objectKey" [::BoomFlowCapture::jsonString $objectKey] \
+        "occId" [::BoomFlowCapture::jsonString $occId] \
+        "hierPath" [::BoomFlowCapture::jsonString $hierPath] \
+        "occurrenceCount" $occCount \
         "properties" $propsJson \
     ]]
 }
@@ -512,7 +527,6 @@ proc ::BoomFlowCapture::getBomDataCursorResultJson {paramsJson} {
     set itemJsonList {}
     set message "MVP bridge connected. No parts found in active design."
     set errorDetail ""
-    set schematicCount 0
     set pageCount 0
     set startPageIndex [::BoomFlowCapture::jsonGetInt $paramsJson pageIndex 0]
     set startPartIndex [::BoomFlowCapture::jsonGetInt $paramsJson partIndex 0]
@@ -566,134 +580,113 @@ proc ::BoomFlowCapture::getBomDataCursorResultJson {paramsJson} {
             set designName $maybeDesignName
         }
 
-        set schematicObjs [::BoomFlowCapture::collectDesignSchematicObjects $designObj $status "cursor-design-schematics"]
-        set schematicObjs [::BoomFlowCapture::filterSchematicsToRoot $designObj $schematicObjs $status "cursor-bom"]
-        set schematicCount [llength $schematicObjs]
-        ::BoomFlowCapture::log [format "getBomData(cursor): begin startPage=%d startPart=%d limit=%d schematics=%d" \
-            $startPageIndex $startPartIndex $requestLimit $schematicCount]
+        # Walk active root schematic + all reachable hierarchical sub-schematics & reused channels
+        set hierPages [::BoomFlowCapture::collectHierarchicalPageEntries $designObj $status 0]
+        set totalHierPages [llength $hierPages]
+        ::BoomFlowCapture::log [format "getBomData(cursor): begin startPage=%d startPart=%d limit=%d hierPages=%d" \
+            $startPageIndex $startPartIndex $requestLimit $totalHierPages]
 
-        if {[llength $schematicObjs] == 0} {
-            foreach method {GetRootSchematic GetSchematic} {
-                lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $designObj $method $status] candidateRc candidate
-                if {$candidateRc == 0 && ![::BoomFlowCapture::isNullLike $candidate]} {
-                    lappend schematicObjs $candidate
-                    set schematicCount [llength $schematicObjs]
-                    break
-                }
-            }
-        }
-
+        set selectedEntries {}
+        set seenEntryKeys [dict create]
         set pageGlobalIndex 0
-        set selectedPartObjs {}
-        set partPageMap [dict create]
-        set stopScan 0
 
-        foreach schematicObj $schematicObjs {
-            if {$stopScan} { break }
+        foreach hPage $hierPages {
+            if {$pageGlobalIndex < $startPageIndex} {
+                incr pageGlobalIndex
+                continue
+            }
 
-            set schematicName ""
-            foreach nameMethod {GetPageName GetName GetDisplayName GetTitle} {
-                set candidate [::BoomFlowCapture::tryGetTextByMethod $schematicObj $nameMethod]
-                if {$candidate ne "" && ![regexp -nocase {\.dsn$} $candidate]} {
-                    set schematicName $candidate
-                    break
+            incr pageCount
+            set pageObj [dict get $hPage pageObj]
+            set pageName [dict get $hPage pageName]
+            set schOcc [dict get $hPage schOcc]
+            set hierPath [dict get $hPage hierPath]
+            set isSchContainer [dict get $hPage isSchematicContainer]
+            set skipCount [expr {$pageGlobalIndex == $startPageIndex ? $startPartIndex : 0}]
+
+            set remaining [expr {$requestLimit - [llength $selectedEntries]}]
+            if {$remaining <= 0} {
+                set hasMore 1
+                set nextPageIndex $pageGlobalIndex
+                set nextPartIndex $skipCount
+                break
+            }
+
+            set probeLimit [expr {$remaining + 1}]
+            if {$isSchContainer} {
+                set rawLimit [expr {$skipCount + $probeLimit}]
+                set pagePartObjs [::BoomFlowCapture::getPartObjectsFromContainer $pageObj $status "cursor-schematic-parts" 0 0 $rawLimit]
+                set filtered {}
+                foreach p $pagePartObjs {
+                    if {![::BoomFlowCapture::isHierarchicalBlockPart $p $status]} {
+                        lappend filtered $p
+                    }
                 }
-            }
-            if {$schematicName eq ""} {
-                set schematicName "Schematic [expr {$pageGlobalIndex + 1}]"
+                set pagePartObjs $filtered
+                if {$skipCount > 0} {
+                    set pagePartObjs [lrange $pagePartObjs $skipCount end]
+                }
+                if {[llength $pagePartObjs] > $probeLimit} {
+                    set pagePartObjs [lrange $pagePartObjs 0 [expr {$probeLimit - 1}]]
+                }
+            } else {
+                set pagePartObjs [::BoomFlowCapture::getPhysicalPartObjectsFromPage $pageObj $status "cursor-page-parts" $probeLimit $skipCount]
             }
 
-            set pageObjs [::BoomFlowCapture::collectSchematicPageObjects $schematicObj $status "cursor-schematic-pages" 0]
-            if {[llength $pageObjs] == 0} {
-                set pageObjs [list $schematicObj]
-            }
-            ::BoomFlowCapture::log [format "getBomData(cursor): schematic pageCandidates=%d startPage=%d" \
-                [llength $pageObjs] $startPageIndex]
+            set hasOverflow [expr {[llength $pagePartObjs] > $remaining}]
+            set usablePartObjs [expr {$hasOverflow ? [lrange $pagePartObjs 0 [expr {$remaining - 1}]] : $pagePartObjs}]
 
-            foreach pageObj $pageObjs {
-                if {$pageGlobalIndex < $startPageIndex} {
-                    incr pageGlobalIndex
+            foreach partObj $usablePartObjs {
+                set occObj [::BoomFlowCapture::resolvePartOccurrenceInSchOcc $partObj $schOcc $status]
+                set occId [::BoomFlowCapture::getOccurrenceIdSafe $occObj $status]
+                set occCount [::BoomFlowCapture::getPartOccurrenceCount $partObj $status]
+                set dedupKey [expr {$occId ne "" ? "occ:$occId" : "${pageGlobalIndex}::[string trim $partObj]"}]
+                if {[dict exists $seenEntryKeys $dedupKey]} {
                     continue
                 }
-
-                incr pageCount
-                set pageName [::BoomFlowCapture::tryGetObjectName $pageObj]
-                if {$pageName eq ""} {
-                    set pageName $schematicName
-                }
-                set pageName [::BoomFlowCapture::composeSchematicPageName $schematicName $pageName]
-                set skipCount [expr {$pageGlobalIndex == $startPageIndex ? $startPartIndex : 0}]
-
-                set remaining [expr {$requestLimit - [llength $selectedPartObjs]}]
-                if {$remaining <= 0} {
-                    set hasMore 1
-                    set nextPageIndex $pageGlobalIndex
-                    set nextPartIndex $skipCount
-                    set stopScan 1
-                    break
-                }
-
-                set probeLimit [expr {$remaining + 1}]
-                if {[llength $pageObjs] == 1 && [string trim "$pageObj"] eq [string trim "$schematicObj"]} {
-                    set rawLimit [expr {$skipCount + $probeLimit}]
-                    ::BoomFlowCapture::log [format "getBomData(cursor): collect schematicPage=%d skip=%d limit=%d" \
-                        $pageGlobalIndex $skipCount $rawLimit]
-                    set pagePartObjs [::BoomFlowCapture::getPartObjectsFromContainer $pageObj $status "cursor-schematic-parts" 0 0 $rawLimit]
-                    if {$skipCount > 0} {
-                        set pagePartObjs [lrange $pagePartObjs $skipCount end]
-                    }
-                    if {[llength $pagePartObjs] > $probeLimit} {
-                        set pagePartObjs [lrange $pagePartObjs 0 [expr {$probeLimit - 1}]]
-                    }
-                } else {
-                    ::BoomFlowCapture::log [format "getBomData(cursor): collect page=%d skip=%d limit=%d" \
-                        $pageGlobalIndex $skipCount $probeLimit]
-                    set pagePartObjs [::BoomFlowCapture::getPartObjectsFromPage $pageObj $status "cursor-page-parts" $probeLimit $skipCount]
-                }
-                ::BoomFlowCapture::log [format "getBomData(cursor): collected page=%d parts=%d selectedBefore=%d" \
-                    $pageGlobalIndex [llength $pagePartObjs] [llength $selectedPartObjs]]
-
-                if {[llength $pagePartObjs] > $remaining} {
-                    set usablePartObjs [lrange $pagePartObjs 0 [expr {$remaining - 1}]]
-                    ::BoomFlowCapture::appendPartsWithPage selectedPartObjs partPageMap $usablePartObjs $pageName
-                    set hasMore 1
-                    set nextPageIndex $pageGlobalIndex
-                    set nextPartIndex [expr {$skipCount + $remaining}]
-                    set stopScan 1
-                    break
-                }
-
-                ::BoomFlowCapture::appendPartsWithPage selectedPartObjs partPageMap $pagePartObjs $pageName
-                set nextPageIndex [expr {$pageGlobalIndex + 1}]
-                set nextPartIndex 0
-
-                if {[llength $selectedPartObjs] >= $requestLimit} {
-                    set hasMore 1
-                    set stopScan 1
-                    break
-                }
-                incr pageGlobalIndex
+                dict set seenEntryKeys $dedupKey 1
+                lappend selectedEntries [dict create \
+                    partObj $partObj \
+                    occObj $occObj \
+                    pageName $pageName \
+                    hierPath $hierPath \
+                    occCount $occCount \
+                ]
             }
+
+            if {$hasOverflow} {
+                set hasMore 1
+                set nextPageIndex $pageGlobalIndex
+                set nextPartIndex [expr {$skipCount + $remaining}]
+                break
+            }
+
+            set nextPageIndex [expr {$pageGlobalIndex + 1}]
+            set nextPartIndex 0
+
+            if {[llength $selectedEntries] >= $requestLimit && $nextPageIndex < $totalHierPages} {
+                set hasMore 1
+                break
+            }
+            incr pageGlobalIndex
         }
 
         set buildIndex 0
-        foreach partObj $selectedPartObjs {
-            set pageName "Unknown Page"
-            if {[dict exists $partPageMap $partObj]} {
-                set pageName [dict get $partPageMap $partObj]
-            }
-            set itemJson [::BoomFlowCapture::buildBomItemJson $pageName $partObj 1]
+        foreach entry $selectedEntries {
+            set partObj [dict get $entry partObj]
+            set occObj [dict get $entry occObj]
+            set pageName [dict get $entry pageName]
+            set hierPath [dict get $entry hierPath]
+            set occCount [dict get $entry occCount]
+            set itemJson [::BoomFlowCapture::buildBomItemJson $pageName $partObj 1 $occObj $hierPath $occCount]
             if {$itemJson ne ""} {
                 lappend itemJsonList $itemJson
             }
             incr buildIndex
-            if {$buildIndex % 25 == 0} {
-                ::BoomFlowCapture::log [format "getBomData(cursor): builtItems=%d" $buildIndex]
-            }
         }
 
-        ::BoomFlowCapture::log [format "getBomData(cursor): schematics=%d pagesScanned=%d returned=%d startPage=%d startPart=%d nextPage=%d nextPart=%d hasMore=%d" \
-            $schematicCount $pageCount [llength $itemJsonList] $startPageIndex $startPartIndex $nextPageIndex $nextPartIndex $hasMore]
+        ::BoomFlowCapture::log [format "getBomData(cursor): hierPages=%d pagesScanned=%d returned=%d startPage=%d startPart=%d nextPage=%d nextPart=%d hasMore=%d" \
+            $totalHierPages $pageCount [llength $itemJsonList] $startPageIndex $startPartIndex $nextPageIndex $nextPartIndex $hasMore]
 
         if {[llength $itemJsonList] > 0} {
             set message [format "BOM extracted from active design (%d parts)." [llength $itemJsonList]]
@@ -734,11 +727,9 @@ proc ::BoomFlowCapture::getBomDataResultJson {paramsJson} {
     set itemJsonList {}
     set message "MVP bridge connected. No parts found in active design."
     set errorDetail ""
-    set schematicCount 0
     set pageCount 0
     set directDesignPartCount 0
     set expandedDesignPartCount 0
-    set directSchematicPartCount 0
 
     ::BoomFlowCapture::clearPartPropsCache
 
@@ -796,157 +787,91 @@ proc ::BoomFlowCapture::getBomDataResultJson {paramsJson} {
             set designName $maybeDesignName
         }
 
-        set uniquePartObjs {}
-        set partPageMap [dict create]
-        set schematicNameList {}
+        set readAllPages [expr {!($lightweight && $requestLimit > 0)}]
+        set hierPages [::BoomFlowCapture::collectHierarchicalPageEntries $designObj $status $readAllPages]
 
-        set schematicObjs [::BoomFlowCapture::collectDesignSchematicObjects $designObj $status "design-schematics"]
-        set schematicObjs [::BoomFlowCapture::filterSchematicsToRoot $designObj $schematicObjs $status "bom"]
-        set schematicCount [llength $schematicObjs]
+        set collectedEntries {}
+        set seenEntryKeys [dict create]
+        set pageIdx 0
 
-        # Phase 1: Try design-level pages only when no root/main schematic is available.
-        if {[llength $schematicObjs] == 0} {
-            set designPageObjs [::BoomFlowCapture::collectIteratorItemsAll \
-                $designObj \
-                $status \
-                {NewPagesIter NewPageIter NewSheetsIter NewSheetIter NewViewsIter NewViewIter} \
-                {NextPage NextSheet NextView Next} \
-                "design-pages" \
-            ]
-            set designPageObjs [::BoomFlowCapture::sortPageObjectsByName $designPageObjs]
-
-            foreach pageObj $designPageObjs {
-                if {[::BoomFlowCapture::isBomCollectLimitReached [llength $uniquePartObjs] $collectTarget]} {
-                    break
-                }
-                incr pageCount
-                set pageName [::BoomFlowCapture::tryGetObjectName $pageObj]
-                if {$pageName eq ""} {
-                    set pageName "Unknown Page"
-                }
-                set remaining [::BoomFlowCapture::remainingBomCollectCapacity [llength $uniquePartObjs] $collectTarget]
-                set pagePartObjs [::BoomFlowCapture::getPartObjectsFromContainer $pageObj $status "design-page-parts" 0 0 $remaining]
-                if {[::BoomFlowCapture::appendPartsWithPageLimited uniquePartObjs partPageMap $pagePartObjs $pageName $collectTarget]} {
-                    break
-                }
-            }
-        }
-
-        # Phase 2: Iterate schematics -- in OrCAD Dbo, each schematic IS a page
-        # Also try direct GetSchematic/GetRootSchematic methods
-        if {[llength $schematicObjs] == 0} {
-            foreach method {GetRootSchematic GetSchematic} {
-                lassign [::BoomFlowCapture::invokeMethodWithOptionalStatus $designObj $method $status] rc candidate
-                if {$rc == 0 && ![::BoomFlowCapture::isNullLike $candidate]} {
-                    lappend schematicObjs $candidate
-                    set schematicCount [llength $schematicObjs]
-                    ::BoomFlowCapture::log "getBomData: Got schematic via $method"
-                    break
-                }
-            }
-        }
-
-        foreach schematicObj $schematicObjs {
-            if {[::BoomFlowCapture::isBomCollectLimitReached [llength $uniquePartObjs] $collectTarget]} {
+        foreach hPage $hierPages {
+            if {[::BoomFlowCapture::isBomCollectLimitReached [llength $collectedEntries] $collectTarget]} {
                 break
             }
-            # Try GetPageName first (most specific), then generic name methods
-            set schematicName ""
-            foreach nameMethod {GetPageName GetName GetDisplayName GetTitle} {
-                set candidate [::BoomFlowCapture::tryGetTextByMethod $schematicObj $nameMethod]
-                if {$candidate ne "" && ![regexp -nocase {\.dsn$} $candidate]} {
-                    set schematicName $candidate
-                    break
-                }
-            }
-            if {$schematicName eq ""} {
-                set schematicName "Schematic [expr {$pageCount + 1}]"
-            }
-            if {[lsearch -exact $schematicNameList $schematicName] < 0} {
-                lappend schematicNameList $schematicName
-            }
+            incr pageCount
+            set pageObj [dict get $hPage pageObj]
+            set pageName [dict get $hPage pageName]
+            set schOcc [dict get $hPage schOcc]
+            set hierPath [dict get $hPage hierPath]
+            set isSchContainer [dict get $hPage isSchematicContainer]
 
-            # Phase 3: Some designs have sub-pages under schematics
-            set readAllPages [expr {!($lightweight && $requestLimit > 0)}]
-            set pageObjs [::BoomFlowCapture::collectSchematicPageObjects $schematicObj $status "schematic-pages" $readAllPages]
-
-            if {[llength $pageObjs] > 0} {
-                set partCountBeforePages [llength $uniquePartObjs]
-                foreach pageObj $pageObjs {
-                    if {[::BoomFlowCapture::isBomCollectLimitReached [llength $uniquePartObjs] $collectTarget]} {
-                        break
+            set remaining [::BoomFlowCapture::remainingBomCollectCapacity [llength $collectedEntries] $collectTarget]
+            if {$isSchContainer} {
+                set rawParts [::BoomFlowCapture::getPartObjectsFromContainer $pageObj $status "bom-schematic-parts" 0 0 $remaining]
+                set pageParts {}
+                foreach p $rawParts {
+                    if {![::BoomFlowCapture::isHierarchicalBlockPart $p $status]} {
+                        lappend pageParts $p
                     }
-                    incr pageCount
-                    set pageName [::BoomFlowCapture::tryGetObjectName $pageObj]
-                    if {$pageName eq ""} {
-                        set pageName $schematicName
-                    }
-                    set pageName [::BoomFlowCapture::composeSchematicPageName $schematicName $pageName]
-
-                    set remaining [::BoomFlowCapture::remainingBomCollectCapacity [llength $uniquePartObjs] $collectTarget]
-                    set partObjs [::BoomFlowCapture::getPartObjectsFromPage $pageObj $status "schematic-page-parts" $remaining]
-                    if {[::BoomFlowCapture::appendPartsWithPageLimited uniquePartObjs partPageMap $partObjs $pageName $collectTarget]} {
-                        break
-                    }
-                }
-                if {[llength $pageObjs] <= 1 && [llength $uniquePartObjs] == $partCountBeforePages && ![::BoomFlowCapture::isBomCollectLimitReached [llength $uniquePartObjs] $collectTarget]} {
-                    set remaining [::BoomFlowCapture::remainingBomCollectCapacity [llength $uniquePartObjs] $collectTarget]
-                    set schematicPartObjs [::BoomFlowCapture::getPartObjectsFromContainer $schematicObj $status "schematic-parts-page-fallback" 0 1 $remaining]
-                    set directSchematicPartCount [expr {$directSchematicPartCount + [llength $schematicPartObjs]}]
-                    ::BoomFlowCapture::appendPartsWithPageLimited uniquePartObjs partPageMap $schematicPartObjs $schematicName $collectTarget
                 }
             } else {
-                # Get parts directly from the schematic when the schematic itself is the page.
-                set remaining [::BoomFlowCapture::remainingBomCollectCapacity [llength $uniquePartObjs] $collectTarget]
-                set schematicPartObjs [::BoomFlowCapture::getPartObjectsFromContainer $schematicObj $status "schematic-parts" 0 0 $remaining]
-                set directSchematicPartCount [expr {$directSchematicPartCount + [llength $schematicPartObjs]}]
-                ::BoomFlowCapture::appendPartsWithPageLimited uniquePartObjs partPageMap $schematicPartObjs $schematicName $collectTarget
+                set pageParts [::BoomFlowCapture::getPhysicalPartObjectsFromPage $pageObj $status "bom-hier-page-parts" $remaining]
             }
+
+            foreach partObj $pageParts {
+                if {[::BoomFlowCapture::isBomCollectLimitReached [llength $collectedEntries] $collectTarget]} {
+                    break
+                }
+                set occObj [::BoomFlowCapture::resolvePartOccurrenceInSchOcc $partObj $schOcc $status]
+                set occId [::BoomFlowCapture::getOccurrenceIdSafe $occObj $status]
+                set occCount [::BoomFlowCapture::getPartOccurrenceCount $partObj $status]
+                set dedupKey [expr {$occId ne "" ? "occ:$occId" : "${pageIdx}::[string trim $partObj]"}]
+                if {[dict exists $seenEntryKeys $dedupKey]} {
+                    continue
+                }
+                dict set seenEntryKeys $dedupKey 1
+                lappend collectedEntries [dict create \
+                    partObj $partObj \
+                    occObj $occObj \
+                    pageName $pageName \
+                    hierPath $hierPath \
+                    occCount $occCount \
+                ]
+            }
+            incr pageIdx
         }
 
-        # Phase 4: Use design-level parts if nothing found from schematics/pages
-        set designPartObjs {}
-        set expandedDesignPartObjs {}
-        if {![::BoomFlowCapture::isBomCollectLimitReached [llength $uniquePartObjs] $collectTarget] && !($lightweight && $requestLimit > 0 && [llength $uniquePartObjs] > 0)} {
-            set remaining [::BoomFlowCapture::remainingBomCollectCapacity [llength $uniquePartObjs] $collectTarget]
+        # Fallback: design-level parts if hierarchical page traversal yielded nothing
+        if {[llength $collectedEntries] == 0 && !($lightweight && $requestLimit > 0)} {
+            set remaining [::BoomFlowCapture::remainingBomCollectCapacity [llength $collectedEntries] $collectTarget]
             set designPartObjs [::BoomFlowCapture::getPartObjectsFromContainer $designObj $status "design-parts" 1 1 $remaining]
             set directDesignPartCount [llength $designPartObjs]
             set expandedDesignPartObjs [::BoomFlowCapture::expandDefinitionPartsToInstances $designPartObjs $status "design-parts-expand"]
             set expandedDesignPartCount [llength $expandedDesignPartObjs]
-        }
-
-        if {$pageCount > 1 && [llength $uniquePartObjs] > 0 && $expandedDesignPartCount > 0 && [llength $uniquePartObjs] >= $expandedDesignPartCount} {
-            set mappedPages {}
-            dict for {_ mappedPageName} $partPageMap {
-                if {$mappedPageName eq "" || $mappedPageName eq "Unknown Page"} {
+            foreach partObj $expandedDesignPartObjs {
+                if {[::BoomFlowCapture::isHierarchicalBlockPart $partObj $status]} {
                     continue
                 }
-                if {[lsearch -exact $mappedPages $mappedPageName] < 0} {
-                    lappend mappedPages $mappedPageName
+                set occObj [::BoomFlowCapture::resolvePartOccurrenceInSchOcc $partObj "" $status]
+                set occId [::BoomFlowCapture::getOccurrenceIdSafe $occObj $status]
+                set occCount [::BoomFlowCapture::getPartOccurrenceCount $partObj $status]
+                set dedupKey [expr {$occId ne "" ? "occ:$occId" : [string trim "$partObj"]}]
+                if {[dict exists $seenEntryKeys $dedupKey]} {
+                    continue
                 }
-            }
-            if {[llength $mappedPages] == 1} {
-                ::BoomFlowCapture::log "getBomData: single-page mapping covered the full design; resolving pages from part ownership instead"
-                foreach partObj $uniquePartObjs {
-                    dict set partPageMap $partObj "Unknown Page"
-                }
+                dict set seenEntryKeys $dedupKey 1
+                set resolvedPage [::BoomFlowCapture::resolvePartPageName $partObj "Unknown Page" $lightweight]
+                lappend collectedEntries [dict create \
+                    partObj $partObj \
+                    occObj $occObj \
+                    pageName $resolvedPage \
+                    hierPath "" \
+                    occCount $occCount \
+                ]
             }
         }
 
-        if {[llength $uniquePartObjs] == 0 && [llength $expandedDesignPartObjs] > 0} {
-            set designLevelFallbackPage "Unknown Page"
-            if {$pageCount <= 1 && [llength $schematicNameList] == 1} {
-                set onlySchematicName [lindex $schematicNameList 0]
-                if {$onlySchematicName ne "" && [::BoomFlowCapture::isLikelyPageName $onlySchematicName]} {
-                    set designLevelFallbackPage $onlySchematicName
-                }
-            }
-            ::BoomFlowCapture::log "getBomData: Using design-level parts (raw=$directDesignPartCount expanded=$expandedDesignPartCount), fallbackPage=$designLevelFallbackPage"
-            ::BoomFlowCapture::appendPartsWithPageLimited uniquePartObjs partPageMap $expandedDesignPartObjs $designLevelFallbackPage $collectTarget
-        }
-
-        set bomDebugCount 0
-        set totalCandidates [llength $uniquePartObjs]
+        set totalCandidates [llength $collectedEntries]
         set sliceStart $requestOffset
         if {$sliceStart > $totalCandidates} {
             set sliceStart $totalCandidates
@@ -962,48 +887,29 @@ proc ::BoomFlowCapture::getBomDataResultJson {paramsJson} {
         set sliceNextOffset $sliceEnd
         set sliceHasMore [expr {$sliceEnd < $totalCandidates ? 1 : 0}]
 
-        set sliceParts {}
+        set sliceEntries {}
         if {$sliceEnd > $sliceStart} {
-            set sliceParts [lrange $uniquePartObjs $sliceStart [expr {$sliceEnd - 1}]]
+            set sliceEntries [lrange $collectedEntries $sliceStart [expr {$sliceEnd - 1}]]
         }
-        foreach partObj $sliceParts {
-            set fallbackPageName "Unknown Page"
-            if {[dict exists $partPageMap $partObj]} {
-                set fallbackPageName [dict get $partPageMap $partObj]
-            }
-            set pageName [::BoomFlowCapture::resolvePartPageName $partObj $fallbackPageName $lightweight]
-            set pageRootName $pageName
-            set slashIdx [string first "/" $pageRootName]
-            if {$slashIdx >= 0} {
-                set pageRootName [string range $pageRootName 0 [expr {$slashIdx - 1}]]
-            }
-            if {[::BoomFlowCapture::isBackupLikeSchematicName $pageRootName]} {
-                continue
-            }
-            set itemJson [::BoomFlowCapture::buildBomItemJson $pageName $partObj $lightweight]
-            if {$itemJson eq ""} {
-                continue
-            }
-            lappend itemJsonList $itemJson
-
-            # Debug log for first 3 parts
-            if {$bomDebugCount < 3} {
-                set partClass [::BoomFlowCapture::getDboClassName $partObj]
-                if {$partClass eq ""} {
-                    set partClass "UnknownClass"
-                }
-                ::BoomFlowCapture::debugLog "BOM sample #$bomDebugCount: class=$partClass page=$pageName fallback=$fallbackPageName json=$itemJson"
-                incr bomDebugCount
+        foreach entry $sliceEntries {
+            set partObj [dict get $entry partObj]
+            set occObj [dict get $entry occObj]
+            set pageName [dict get $entry pageName]
+            set hierPath [dict get $entry hierPath]
+            set occCount [dict get $entry occCount]
+            set itemJson [::BoomFlowCapture::buildBomItemJson $pageName $partObj $lightweight $occObj $hierPath $occCount]
+            if {$itemJson ne ""} {
+                lappend itemJsonList $itemJson
             }
         }
 
-        ::BoomFlowCapture::log [format "getBomData: schematics=%d pages=%d uniqueParts=%d directDesignParts=%d expandedDesignParts=%d directSchematicParts=%d" \
-            $schematicCount $pageCount [llength $uniquePartObjs] $directDesignPartCount $expandedDesignPartCount $directSchematicPartCount]
+        ::BoomFlowCapture::log [format "getBomData: hierPages=%d uniqueParts=%d directDesignParts=%d expandedDesignParts=%d" \
+            $pageCount [llength $collectedEntries] $directDesignPartCount $expandedDesignPartCount]
 
         if {[llength $itemJsonList] > 0} {
             set message [format "BOM extracted from active design (%d parts)." [llength $itemJsonList]]
         } else {
-            set message [format "No BOM parts detected in active design. schematics=%d pages=%d directDesignParts=%d directSchematicParts=%d" $schematicCount $pageCount $directDesignPartCount $directSchematicPartCount]
+            set message [format "No BOM parts detected in active design. pages=%d directDesignParts=%d" $pageCount $directDesignPartCount]
         }
     } errorMessage]
 

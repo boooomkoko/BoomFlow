@@ -796,6 +796,7 @@ export function CaptureHoverCardWindow() {
       try {
         const res = await boomflowApi.updateCaptureHoverPartProperty({
           objectId: part.objectId,
+          occId: part.occId,
           refdes: part.refdes,
           pageName: part.pageName,
           propName: cleanName,
