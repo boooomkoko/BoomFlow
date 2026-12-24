@@ -3406,15 +3406,17 @@ let((rpt dt ok origPad origPsm existingSyms)
         r#"            )
             t
         )
-        if(origPad then
-            axlSetVariable("padpath" origPad)
-        else
-            when(getd('axlUnsetVariable) axlUnsetVariable("padpath"))
+        cond(
+            (dtpr(origPad) axlSetVariable("padpath" origPad))
+            (stringp(origPad) axlSetVariable("padpath" list(origPad)))
+            (origPad axlSetVariable("padpath" origPad))
+            (t when(getd('axlUnsetVariable) axlUnsetVariable("padpath")))
         )
-        if(origPsm then
-            axlSetVariable("psmpath" origPsm)
-        else
-            when(getd('axlUnsetVariable) axlUnsetVariable("psmpath"))
+        cond(
+            (dtpr(origPsm) axlSetVariable("psmpath" origPsm))
+            (stringp(origPsm) axlSetVariable("psmpath" list(origPsm)))
+            (origPsm axlSetVariable("psmpath" origPsm))
+            (t when(getd('axlUnsetVariable) axlUnsetVariable("psmpath")))
         )
     else
         when(rpt fprintf(rpt "SKIP_GUI\t0\tnot_ready\n"))

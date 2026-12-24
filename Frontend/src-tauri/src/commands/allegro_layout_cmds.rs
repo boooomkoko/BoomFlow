@@ -1,12 +1,22 @@
 //! Allegro PCB layout workflow commands: diff via keepout, pad corner void, color presets, and library paths.
 
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
 use crate::{
     bridge,
     error::{CommandError, CommandResult},
-    util::{bool_field, number_field, parse_skill_json_ok, run_blocking_command, string_field},
+    util::{
+        ascii_temp_dir, bool_field, encode_allegro_text, number_field, parse_allegro_json_bytes,
+        parse_skill_json_ok, run_blocking_command, string_field,
+    },
 };
 
 fn join_string_array_or_field(payload: &Value, key: &str, default: &str) -> String {
@@ -506,6 +516,84 @@ pub async fn color_preset_apply_custom(app: AppHandle, payload: Value) -> Comman
 
 // ── Library Paths ────────────────────────────────────────────────────────────
 
+static LIB_PATH_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn lib_path_temp_file(prefix: &str, ext: &str) -> TempFileGuard {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = LIB_PATH_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    TempFileGuard(ascii_temp_dir().join(format!(
+        "bf_lp_{prefix}_{}_{}_{}.{ext}",
+        std::process::id(),
+        stamp,
+        seq
+    )))
+}
+
+fn normalize_lib_path_input(raw: &str) -> String {
+    raw.replace(['\r', '\n'], "")
+        .trim()
+        .replace('\\', "/")
+}
+
+fn write_lib_path_input_file(path: &Path, lines: &[String]) -> CommandResult<()> {
+    let mut text = String::new();
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    let encoded = encode_allegro_text(&text);
+    fs::write(path, encoded).map_err(|err| {
+        CommandError::new(
+            "LIB_PATH_IO_FAILED",
+            "Failed to write temporary library path input file.",
+            err.to_string(),
+        )
+    })
+}
+
+fn read_lib_path_snapshot_file(
+    out_file: &Path,
+    invalid_code: &str,
+    invalid_msg: &str,
+    failed_code: &str,
+    failed_default_msg: &str,
+) -> CommandResult<Value> {
+    let raw_bytes = fs::read(out_file).map_err(|err| {
+        CommandError::new(
+            invalid_code,
+            invalid_msg,
+            format!("Failed to read library path snapshot file: {err}"),
+        )
+    })?;
+    let parsed: Value = parse_allegro_json_bytes(&raw_bytes).map_err(|err| {
+        CommandError::new(
+            invalid_code,
+            invalid_msg,
+            format!("Invalid library path snapshot JSON: {err}"),
+        )
+    })?;
+    if !parsed.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        let err_msg = parsed
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or(failed_default_msg)
+            .to_string();
+        return Err(CommandError::new(failed_code, err_msg.clone(), err_msg));
+    }
+    Ok(parsed)
+}
+
 fn is_valid_lib_path_var(name: &str) -> bool {
     matches!(name, "psmpath" | "padpath" | "steppath" | "devpath")
 }
@@ -513,16 +601,25 @@ fn is_valid_lib_path_var(name: &str) -> bool {
 #[tauri::command]
 pub async fn lib_path_get_all(app: AppHandle) -> CommandResult<Value> {
     run_blocking_command(move || {
+        let out_guard = lib_path_temp_file("get", "json");
+        let out_path_str = bridge::to_skill_path(&out_guard.0.to_string_lossy());
         let result = bridge::execute_allegro_command(
             &app,
-            "boomflow_LibPath_GetAll",
-            vec![],
+            "boomflow_LibPath_GetAllToFile",
+            vec![Value::String(out_path_str)],
             Some("lib_path"),
             false,
             30_000,
         )?;
         parse_skill_json_ok(
             &result,
+            "LIB_PATH_GET_INVALID",
+            "Failed to read library paths from Allegro.",
+            "LIB_PATH_GET_FAILED",
+            "Failed to read library paths in Allegro.",
+        )?;
+        read_lib_path_snapshot_file(
+            &out_guard.0,
             "LIB_PATH_GET_INVALID",
             "Failed to read library paths from Allegro.",
             "LIB_PATH_GET_FAILED",
@@ -544,27 +641,33 @@ pub async fn lib_path_set_var(app: AppHandle, payload: Value) -> CommandResult<V
             ));
         }
         let persist_env = bool_field(&payload, "persistEnv", true);
-        let paths_encoded = payload
+        let paths: Vec<String> = payload
             .get("paths")
             .and_then(Value::as_array)
             .map(|items| {
                 items
                     .iter()
                     .filter_map(Value::as_str)
-                    .map(|s| s.replace(['|', '\r', '\n'], "").trim().to_string())
+                    .map(normalize_lib_path_input)
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
-                    .join("|")
             })
             .unwrap_or_default();
 
+        let in_guard = lib_path_temp_file("set_in", "txt");
+        let out_guard = lib_path_temp_file("set_out", "json");
+        write_lib_path_input_file(&in_guard.0, &paths)?;
+        let in_path_str = bridge::to_skill_path(&in_guard.0.to_string_lossy());
+        let out_path_str = bridge::to_skill_path(&out_guard.0.to_string_lossy());
+
         let result = bridge::execute_allegro_command(
             &app,
-            "boomflow_LibPath_SetVar",
+            "boomflow_LibPath_SetVarFromFile",
             vec![
                 Value::String(var_name),
-                Value::String(paths_encoded),
+                Value::String(in_path_str),
                 Value::Bool(persist_env),
+                Value::String(out_path_str),
             ],
             Some("lib_path"),
             false,
@@ -572,6 +675,13 @@ pub async fn lib_path_set_var(app: AppHandle, payload: Value) -> CommandResult<V
         )?;
         parse_skill_json_ok(
             &result,
+            "LIB_PATH_SET_INVALID",
+            "Failed to update library path in Allegro.",
+            "LIB_PATH_SET_FAILED",
+            "Failed to update library path in Allegro.",
+        )?;
+        read_lib_path_snapshot_file(
+            &out_guard.0,
             "LIB_PATH_SET_INVALID",
             "Failed to update library path in Allegro.",
             "LIB_PATH_SET_FAILED",
@@ -584,10 +694,7 @@ pub async fn lib_path_set_var(app: AppHandle, payload: Value) -> CommandResult<V
 #[tauri::command]
 pub async fn lib_path_add_to_vars(app: AppHandle, payload: Value) -> CommandResult<Value> {
     run_blocking_command(move || {
-        let dir_path = string_field(&payload, "dirPath", "")
-            .replace(['|', '\r', '\n'], "")
-            .trim()
-            .to_string();
+        let dir_path = normalize_lib_path_input(&string_field(&payload, "dirPath", ""));
         if dir_path.is_empty() {
             return Err(CommandError::new(
                 "LIB_PATH_DIR_EMPTY",
@@ -623,14 +730,21 @@ pub async fn lib_path_add_to_vars(app: AppHandle, payload: Value) -> CommandResu
             "prepend"
         };
 
+        let in_guard = lib_path_temp_file("add_in", "txt");
+        let out_guard = lib_path_temp_file("add_out", "json");
+        write_lib_path_input_file(&in_guard.0, &[dir_path])?;
+        let in_path_str = bridge::to_skill_path(&in_guard.0.to_string_lossy());
+        let out_path_str = bridge::to_skill_path(&out_guard.0.to_string_lossy());
+
         let result = bridge::execute_allegro_command(
             &app,
-            "boomflow_LibPath_AddToVars",
+            "boomflow_LibPath_AddToVarsFromFile",
             vec![
-                Value::String(dir_path),
+                Value::String(in_path_str),
                 Value::String(vars.join(",")),
                 Value::Bool(persist_env),
                 Value::String(position.to_string()),
+                Value::String(out_path_str),
             ],
             Some("lib_path"),
             false,
@@ -638,6 +752,13 @@ pub async fn lib_path_add_to_vars(app: AppHandle, payload: Value) -> CommandResu
         )?;
         parse_skill_json_ok(
             &result,
+            "LIB_PATH_ADD_INVALID",
+            "Failed to add library path in Allegro.",
+            "LIB_PATH_ADD_FAILED",
+            "Failed to add library path in Allegro.",
+        )?;
+        read_lib_path_snapshot_file(
+            &out_guard.0,
             "LIB_PATH_ADD_INVALID",
             "Failed to add library path in Allegro.",
             "LIB_PATH_ADD_FAILED",
@@ -651,10 +772,12 @@ pub async fn lib_path_add_to_vars(app: AppHandle, payload: Value) -> CommandResu
 pub async fn lib_path_restore_backup(app: AppHandle, payload: Value) -> CommandResult<Value> {
     run_blocking_command(move || {
         let persist_env = bool_field(&payload, "persistEnv", true);
+        let out_guard = lib_path_temp_file("restore_out", "json");
+        let out_path_str = bridge::to_skill_path(&out_guard.0.to_string_lossy());
         let result = bridge::execute_allegro_command(
             &app,
-            "boomflow_LibPath_RestoreBackup",
-            vec![Value::Bool(persist_env)],
+            "boomflow_LibPath_RestoreBackupToFile",
+            vec![Value::Bool(persist_env), Value::String(out_path_str)],
             Some("lib_path"),
             false,
             30_000,
@@ -665,7 +788,52 @@ pub async fn lib_path_restore_backup(app: AppHandle, payload: Value) -> CommandR
             "Failed to restore previous library paths in Allegro.",
             "LIB_PATH_RESTORE_FAILED",
             "No library path backup available.",
+        )?;
+        read_lib_path_snapshot_file(
+            &out_guard.0,
+            "LIB_PATH_RESTORE_INVALID",
+            "Failed to restore previous library paths in Allegro.",
+            "LIB_PATH_RESTORE_FAILED",
+            "No library path backup available.",
         )
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_lib_path_input_converts_backslashes_and_strips_newlines() {
+        assert_eq!(
+            normalize_lib_path_input("  D:\\Cadence\\new_lib\\test\r\n "),
+            "D:/Cadence/new_lib/test"
+        );
+        assert_eq!(
+            normalize_lib_path_input("X:/07_HQ_RD/21_HW/62_Technical/33_EE_EDA_Library"),
+            "X:/07_HQ_RD/21_HW/62_Technical/33_EE_EDA_Library"
+        );
+    }
+
+    #[test]
+    fn read_lib_path_snapshot_file_decodes_utf8_and_gbk_paths() {
+        let guard = lib_path_temp_file("test_snap", "json");
+        let payload = "{\"ok\":true,\"designName\":\"test.brd\",\"envFile\":\"D:/Cadence/SPB_Data/pcbenv/env\",\"hasBackup\":false,\"paths\":{\"psmpath\":[{\"path\":\"D:/封装库/PSM\",\"exists\":true,\"isRelative\":false}],\"padpath\":[],\"steppath\":[],\"devpath\":[]}}";
+        let encoded = encode_allegro_text(payload);
+        fs::write(&guard.0, encoded).expect("write test snapshot");
+
+        let parsed = read_lib_path_snapshot_file(
+            &guard.0,
+            "INVALID",
+            "invalid",
+            "FAILED",
+            "failed",
+        )
+        .expect("parse GBK snapshot");
+        assert_eq!(
+            parsed["paths"]["psmpath"][0]["path"].as_str(),
+            Some("D:/封装库/PSM")
+        );
+    }
 }

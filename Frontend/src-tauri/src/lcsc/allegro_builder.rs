@@ -963,14 +963,14 @@ fn render_batch_skill(
              when(numberp(maxLen) && maxLen < 255\n\
                errset(axlDBControl('maxNameLength 255))\n\
              )\n\
-             padPath = axlGetVariable(\"PADPATH\")\n\
-             when(stringp(padPath) padPath = parseString(padPath \" \"))\n\
+             padPath = if(getd('axlGetVariableList) then axlGetVariableList(\"PADPATH\") else axlGetVariable(\"PADPATH\"))\n\
+             padPath = cond((dtpr(padPath) padPath) (stringp(padPath) if(getd('axlGetVariableList) then list(padPath) else parseString(padPath \" \"))) (t nil))\n\
              axlSetVariable(\"PADPATH\" cons(\"{pcb_str}\" padPath))\n\
-             psmPath = axlGetVariable(\"PSMPATH\")\n\
-             when(stringp(psmPath) psmPath = parseString(psmPath \" \"))\n\
+             psmPath = if(getd('axlGetVariableList) then axlGetVariableList(\"PSMPATH\") else axlGetVariable(\"PSMPATH\"))\n\
+             psmPath = cond((dtpr(psmPath) psmPath) (stringp(psmPath) if(getd('axlGetVariableList) then list(psmPath) else parseString(psmPath \" \"))) (t nil))\n\
              axlSetVariable(\"PSMPATH\" cons(\"{pcb_str}\" psmPath))\n\
-             stepPath = axlGetVariable(\"STEPPATH\")\n\
-             when(stringp(stepPath) stepPath = parseString(stepPath \" \"))\n\
+             stepPath = if(getd('axlGetVariableList) then axlGetVariableList(\"STEPPATH\") else axlGetVariable(\"STEPPATH\"))\n\
+             stepPath = cond((dtpr(stepPath) stepPath) (stringp(stepPath) if(getd('axlGetVariableList) then list(stepPath) else parseString(stepPath \" \"))) (t nil))\n\
              axlSetVariable(\"STEPPATH\" cons(\"{step_str}\" stepPath))\n\
            )\n\
          )\n"
