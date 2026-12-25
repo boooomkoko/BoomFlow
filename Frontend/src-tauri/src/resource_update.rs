@@ -45,6 +45,16 @@ struct PendingUpdateMeta {
     version: String,
     signature: String,
     sha256: String,
+    #[serde(default)]
+    auto_apply_attempted: bool,
+    #[serde(default)]
+    auto_apply_paused_reason: Option<String>,
+    #[serde(default)]
+    release_notes: Option<String>,
+    #[serde(default)]
+    release_url: Option<String>,
+    #[serde(default)]
+    release_date: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +105,7 @@ struct ResourceUpdateRuntime {
     active_endpoint_index: usize,
     available_update: Option<Update>,
     downloaded_update: Option<Update>,
+    downloaded_meta: Option<PendingUpdateMeta>,
     downloaded_file: Option<PathBuf>,
     running_action: Option<&'static str>,
     action_seq: u64,
@@ -162,6 +173,7 @@ impl ResourceUpdateManager {
                 active_endpoint_index: 0,
                 available_update: None,
                 downloaded_update: None,
+                downloaded_meta: None,
                 downloaded_file: None,
                 running_action: None,
                 action_seq: 0,
@@ -174,20 +186,28 @@ impl ResourceUpdateManager {
     /// Checks whether a verified newer update was already downloaded in a previous session
     /// and immediately launches its unattended installer before the main window is shown.
     ///
+    /// Separates "allow one automatic startup attempt for this version" from "verified cache
+    /// remains available for offline manual retry": if UAC is cancelled (1223), permission is
+    /// denied (5), or NSIS is cancelled mid-install, the verified package stays on disk with
+    /// `auto_apply_attempted = true` and hydrates into `downloaded` (`canApply = true`) without
+    /// causing a restart loop.
+    ///
     /// Returns `true` only if the installer was launched (on Windows this exits the process).
     pub fn try_apply_pending_update_on_start(&self, app: &AppHandle) -> bool {
+        cleanup_stale_temp_updater_dirs();
+
         let config = match self.inner.lock() {
             Ok(runtime) => runtime.config.clone(),
             Err(_) => return false,
         };
-        if !config.enabled || config.portable_mode || !config.auto_apply_on_next_start {
+        if !config.enabled || config.portable_mode {
             return false;
         }
 
         let file_path = downloaded_temp_path(app);
         let meta_path = meta_path_for(&file_path);
 
-        let (version, bytes) = match load_verified_pending_update_for_auto_apply(
+        let (version, mut meta, bytes) = match load_verified_pending_update_for_auto_apply(
             &file_path,
             &meta_path,
             &config.app_version,
@@ -200,13 +220,13 @@ impl ResourceUpdateManager {
                 return false;
             }
             PendingAutoApplyLoad::ReadError { version, error } => {
-                cleanup_pending_update_paths(&file_path);
                 log::warn!(
                     "[updater] failed to read pending update {} on startup: {}",
                     version,
                     error
                 );
                 if is_antivirus_io_error(&error) {
+                    cleanup_pending_update_paths(&file_path);
                     self.record_startup_antivirus_error(
                         &version,
                         "Downloaded update was blocked or quarantined by antivirus software.",
@@ -215,8 +235,32 @@ impl ResourceUpdateManager {
                 }
                 return false;
             }
-            PendingAutoApplyLoad::Ready { version, bytes } => (version, bytes),
+            PendingAutoApplyLoad::Ready {
+                version,
+                meta,
+                bytes,
+            } => (version, meta, bytes),
         };
+
+        let cached_size = bytes.len() as u64;
+
+        // If automatic startup install is disabled or was already attempted once for this
+        // cached version (e.g. user previously cancelled UAC or NSIS), keep the verified cache
+        // ready in-app for offline manual retry instead of looping.
+        if !config.auto_apply_on_next_start || meta.auto_apply_attempted {
+            log::info!(
+                "[updater] pending update {} is verified on disk (auto_apply_attempted={}); keeping ready for manual apply",
+                version,
+                meta.auto_apply_attempted
+            );
+            self.hydrate_verified_pending_update(
+                file_path,
+                meta,
+                cached_size,
+                format!("Update {version} is ready to apply."),
+            );
+            return false;
+        }
 
         #[cfg(windows)]
         {
@@ -224,26 +268,38 @@ impl ResourceUpdateManager {
                 match extract_windows_installer_from_bytes(&version, &bytes) {
                     Ok(extracted) => extracted,
                     Err(error) => {
-                        cleanup_pending_update_paths(&file_path);
                         log::warn!(
                             "[updater] failed to stage pending update {} installer on startup: {}",
                             version,
                             error
                         );
                         if is_antivirus_io_error(&error) {
+                            meta.auto_apply_attempted = true;
+                            meta.auto_apply_paused_reason = Some(REASON_ANTIVIRUS_BLOCKED.to_string());
+                            let _ = write_pending_meta_atomically(&meta_path, &meta);
                             self.record_startup_antivirus_error(
                                 &version,
                                 "Update installer was blocked or quarantined by antivirus software.",
                                 error.to_string(),
                             );
+                        } else {
+                            cleanup_pending_update_paths(&file_path);
                         }
                         return false;
                     }
                 };
 
-            // Remove the pending cache before launching NSIS so cancelling or failing
-            // installation can never cause an infinite restart loop on the next launch.
-            cleanup_pending_update_paths(&file_path);
+            // Mark this version as auto-apply attempted BEFORE launching NSIS while keeping
+            // the verified cache intact so cancelling UAC/NSIS never loops and still allows
+            // offline manual retry.
+            meta.auto_apply_attempted = true;
+            if let Err(err) = write_pending_meta_atomically(&meta_path, &meta) {
+                log::warn!(
+                    "[updater] failed to mark auto_apply_attempted for {}: {}",
+                    version,
+                    err
+                );
+            }
 
             let install_dir = resolve_current_install_dir();
             match launch_nsis_installer_passive(&installer_path, install_dir.as_deref()) {
@@ -263,11 +319,33 @@ impl ResourceUpdateManager {
                         error
                     );
                     if is_antivirus_io_error(&error) {
+                        meta.auto_apply_paused_reason = Some(REASON_ANTIVIRUS_BLOCKED.to_string());
+                        let _ = write_pending_meta_atomically(&meta_path, &meta);
                         self.record_startup_antivirus_error(
                             &version,
                             "Update installer was blocked or quarantined by antivirus software.",
                             error.to_string(),
                         );
+                    } else {
+                        let pause_reason = if is_uac_cancelled_io_error(&error) {
+                            "uac-cancelled"
+                        } else if is_permission_denied_io_error(&error) {
+                            "permission-denied"
+                        } else {
+                            "launch-failed"
+                        };
+                        meta.auto_apply_paused_reason = Some(pause_reason.to_string());
+                        let _ = write_pending_meta_atomically(&meta_path, &meta);
+                        let msg = if is_uac_cancelled_io_error(&error) {
+                            format!(
+                                "Update {version} is still downloaded and ready to apply when you choose."
+                            )
+                        } else {
+                            format!(
+                                "Automatic startup install of {version} did not start; click Apply & Restart to retry."
+                            )
+                        };
+                        self.hydrate_verified_pending_update(file_path, meta, cached_size, msg);
                     }
                     false
                 }
@@ -276,8 +354,52 @@ impl ResourceUpdateManager {
 
         #[cfg(not(windows))]
         {
-            let _ = (version, bytes);
+            let _ = (version, meta, bytes, cached_size);
             false
+        }
+    }
+
+    fn hydrate_verified_pending_update(
+        &self,
+        file_path: PathBuf,
+        meta: PendingUpdateMeta,
+        cached_size: u64,
+        message: String,
+    ) {
+        if let Ok(mut runtime) = self.inner.lock() {
+            let version = meta.version.clone();
+            let release_notes = meta.release_notes.clone();
+            let release_url = meta.release_url.clone().or_else(|| {
+                Some(build_github_release_url(
+                    &runtime.config.github_repo,
+                    Some(&version),
+                ))
+            });
+            let release_date = meta.release_date.clone();
+            runtime.available_update = None;
+            runtime.downloaded_update = None;
+            runtime.downloaded_meta = Some(meta);
+            runtime.downloaded_file = Some(file_path);
+            runtime.running_action = None;
+            runtime.status = build_status_snapshot(
+                &runtime.config,
+                ResourceUpdateFields {
+                    phase: "downloaded",
+                    message,
+                    reason: "downloaded".to_string(),
+                    available_version: Some(version.clone()),
+                    pending_version: Some(version),
+                    release_notes,
+                    release_url,
+                    release_date,
+                    download_percent: Some(100.0),
+                    transferred_bytes: Some(cached_size),
+                    total_bytes: Some(cached_size),
+                    last_checked_at: runtime.status.last_checked_at,
+                    last_applied_at: runtime.status.last_applied_at,
+                    last_error: None,
+                },
+            );
         }
     }
 
@@ -289,6 +411,7 @@ impl ResourceUpdateManager {
             ));
             runtime.available_update = None;
             runtime.downloaded_update = None;
+            runtime.downloaded_meta = None;
             runtime.downloaded_file = None;
             runtime.running_action = None;
             runtime.status = build_status_snapshot(
@@ -322,7 +445,9 @@ impl ResourceUpdateManager {
                 let enabled = runtime.config.enabled && runtime.config.auto_check_on_start;
                 let av_blocked_on_start = runtime.status.phase == "error"
                     && runtime.status.reason == REASON_ANTIVIRUS_BLOCKED;
-                (enabled, av_blocked_on_start)
+                let already_downloaded_on_start = runtime.status.phase == "downloaded"
+                    && runtime.downloaded_file.is_some();
+                (enabled, av_blocked_on_start || already_downloaded_on_start)
             })
             .unwrap_or((false, false));
         if should_auto_check {
@@ -426,15 +551,22 @@ impl ResourceUpdateManager {
     }
 
     pub async fn apply_update(&self, app: AppHandle) -> CommandResult<ResourceUpdateStatus> {
-        let (update, file_path, pubkey, previous_status) = {
+        let (update, version, signature, file_path, pubkey, previous_status) = {
             let mut runtime = self.lock_runtime()?;
             if !can_start_action(&runtime.config, runtime.running_action, "apply") {
                 return Ok(runtime.status.clone());
             }
-            let Some(update) = runtime.downloaded_update.clone() else {
+            let Some(file_path) = runtime.downloaded_file.clone() else {
                 return Ok(runtime.status.clone());
             };
-            let Some(file_path) = runtime.downloaded_file.clone() else {
+            let (update, version, signature) = if let Some(upd) = runtime.downloaded_update.clone()
+            {
+                let v = upd.version.clone();
+                let s = upd.signature.clone();
+                (Some(upd), v, s)
+            } else if let Some(meta) = runtime.downloaded_meta.clone() {
+                (None, meta.version, meta.signature)
+            } else {
                 return Ok(runtime.status.clone());
             };
             let pubkey = runtime.config.pubkey.clone();
@@ -457,11 +589,12 @@ impl ResourceUpdateManager {
                     transferred_bytes: runtime.status.transferred_bytes,
                     total_bytes: runtime.status.total_bytes,
                     last_checked_at: runtime.status.last_checked_at,
-                    last_applied_at: Some(now_ms()),
+                    // Do not stamp last_applied_at prematurely before installer launch succeeds.
+                    last_applied_at: previous_status.last_applied_at,
                     last_error: None,
                 },
             );
-            (update, file_path, pubkey, previous_status)
+            (update, version, signature, file_path, pubkey, previous_status)
         };
 
         self.emit_status(&app);
@@ -493,7 +626,8 @@ impl ResourceUpdateManager {
 
         #[cfg(windows)]
         {
-            if let Err(reason) = verify_update_signature(&bytes, &update.signature, &pubkey) {
+            let _ = &update;
+            if let Err(reason) = verify_update_signature(&bytes, &signature, &pubkey) {
                 cleanup_pending_update_paths(&file_path);
                 return Err(self.finish_with_error_reason(
                     &app,
@@ -506,9 +640,12 @@ impl ResourceUpdateManager {
             }
 
             let (installer_path, temp_dir) =
-                extract_windows_installer_from_bytes(&update.version, &bytes).map_err(|error| {
-                    cleanup_pending_update_paths(&file_path);
+                extract_windows_installer_from_bytes(&version, &bytes).map_err(|error| {
                     let antivirus_blocked = is_antivirus_io_error(&error);
+                    let clear_cache = !antivirus_blocked;
+                    if clear_cache {
+                        cleanup_pending_update_paths(&file_path);
+                    }
                     self.finish_with_error_reason(
                         &app,
                         if antivirus_blocked {
@@ -527,30 +664,34 @@ impl ResourceUpdateManager {
                             "Failed to extract the downloaded update installer."
                         },
                         error.to_string(),
-                        true,
+                        clear_cache,
                     )
                 })?;
 
-            // Terminate BoomFlow's own background headless Allegro worker cleanly BEFORE
-            // launching NSIS so PreInstall never races with a lingering child allegro.exe.
-            shutdown_background_workers_before_update(&app);
+            // Pause BoomFlow's own background headless Allegro worker cleanly BEFORE launching
+            // NSIS, remembering prior worker intent so UAC cancel can restore it cleanly.
+            let worker_was_wanted = pause_background_workers_before_update(&app);
+
+            // Mark auto_apply_attempted before launch while keeping the verified cache intact so
+            // cancelling NSIS mid-install never triggers a startup loop and still supports offline retry.
+            let meta_path = meta_path_for(&file_path);
+            let _ = mark_pending_meta_attempted(&meta_path, None);
 
             let install_dir = resolve_current_install_dir();
             match launch_nsis_installer_passive(&installer_path, install_dir.as_deref()) {
                 Ok(()) => {
-                    // Clean up the pending cache once NSIS is launched so cancelling NSIS
-                    // can never re-trigger startup auto-apply in a restart loop.
-                    cleanup_pending_update_paths(&file_path);
                     crate::lifecycle::prepare_for_exit(&app, true);
                     std::process::exit(0);
                 }
                 Err(error) => {
                     let _ = fs::remove_dir_all(&temp_dir);
+                    resume_background_workers_after_cancelled_update(&app, worker_was_wanted);
                     if is_uac_cancelled_io_error(&error) {
                         log::info!(
                             "[updater] user cancelled UAC elevation while applying update {}",
-                            update.version
+                            version
                         );
+                        let _ = mark_pending_meta_attempted(&meta_path, Some("uac-cancelled"));
                         if let Ok(mut runtime) = self.lock_runtime() {
                             runtime.running_action = None;
                             runtime.status = previous_status;
@@ -558,8 +699,15 @@ impl ResourceUpdateManager {
                         self.emit_status(&app);
                         return Ok(self.snapshot());
                     }
-                    cleanup_pending_update_paths(&file_path);
                     let antivirus_blocked = is_antivirus_io_error(&error);
+                    let _ = mark_pending_meta_attempted(
+                        &meta_path,
+                        Some(if antivirus_blocked {
+                            REASON_ANTIVIRUS_BLOCKED
+                        } else {
+                            "launch-failed"
+                        }),
+                    );
                     return Err(self.finish_with_error_reason(
                         &app,
                         if antivirus_blocked {
@@ -578,7 +726,7 @@ impl ResourceUpdateManager {
                             "Failed to apply the downloaded app update."
                         },
                         error.to_string(),
-                        true,
+                        false,
                     ));
                 }
             }
@@ -586,7 +734,17 @@ impl ResourceUpdateManager {
 
         #[cfg(not(windows))]
         {
-            let _ = (&pubkey, &previous_status);
+            let _ = (&version, &signature, &pubkey, &previous_status);
+            let Some(update) = update else {
+                return Err(self.finish_with_error_reason(
+                    &app,
+                    "APPLY_UPDATE_UNAVAILABLE",
+                    REASON_ERROR,
+                    "Cached update metadata is missing live updater handle.",
+                    "Please check for updates again.".to_string(),
+                    false,
+                ));
+            };
             // Clean up the pending cache once bytes are safely in memory.
             cleanup_pending_update_paths(&file_path);
 
@@ -632,16 +790,17 @@ impl ResourceUpdateManager {
         app: AppHandle,
         action: &'static str,
     ) -> CommandResult<ResourceUpdateStatus> {
-        let (status, action_token) = {
+        let (status, effective_action, action_token, force_download) = {
             let mut runtime = self.lock_runtime()?;
             if !can_start_action(&runtime.config, runtime.running_action, action) {
                 return Ok(runtime.status.clone());
             }
 
-            let token = match action {
+            match action {
                 "check" => {
                     runtime.available_update = None;
                     runtime.downloaded_update = None;
+                    runtime.downloaded_meta = None;
                     runtime.downloaded_file = None;
                     runtime.running_action = Some("check");
                     runtime.action_seq = runtime.action_seq.wrapping_add(1);
@@ -664,53 +823,83 @@ impl ResourceUpdateManager {
                             last_error: None,
                         },
                     );
-                    runtime.action_seq
+                    (runtime.status.clone(), "check", runtime.action_seq, false)
                 }
                 "download" => {
-                    let Some(update) = runtime.available_update.clone() else {
+                    if let Some(update) = runtime.available_update.clone() {
+                        let available_version = update.version.clone();
+                        let release_notes = normalize_release_notes(update.body.as_deref());
+                        let release_url = Some(resolve_update_release_url(&runtime.config, &update));
+                        let release_date = extract_release_date(&update);
+                        runtime.running_action = Some("download");
+                        runtime.action_seq = runtime.action_seq.wrapping_add(1);
+                        runtime.status = build_status_snapshot(
+                            &runtime.config,
+                            ResourceUpdateFields {
+                                phase: "downloading",
+                                message: format!("Downloading update {}.", available_version),
+                                reason: "downloading".to_string(),
+                                available_version: Some(available_version),
+                                pending_version: None,
+                                release_notes,
+                                release_url,
+                                release_date,
+                                download_percent: Some(0.0),
+                                transferred_bytes: Some(0),
+                                total_bytes: None,
+                                last_checked_at: runtime.status.last_checked_at,
+                                last_applied_at: runtime.status.last_applied_at,
+                                last_error: None,
+                            },
+                        );
+                        (runtime.status.clone(), "download", runtime.action_seq, false)
+                    } else if runtime.status.available_version.is_some() {
+                        // P2-2: Startup AV block leaves available_version without an in-memory
+                        // Update object. Re-fetch manifest and immediately proceed to download.
+                        runtime.running_action = Some("check");
+                        runtime.action_seq = runtime.action_seq.wrapping_add(1);
+                        runtime.status = build_status_snapshot(
+                            &runtime.config,
+                            ResourceUpdateFields {
+                                phase: "checking",
+                                message: "Refreshing update metadata before retrying download."
+                                    .to_string(),
+                                reason: "checking".to_string(),
+                                available_version: runtime.status.available_version.clone(),
+                                pending_version: None,
+                                release_notes: runtime.status.release_notes.clone(),
+                                release_url: runtime.status.release_url.clone(),
+                                release_date: runtime.status.release_date.clone(),
+                                download_percent: None,
+                                transferred_bytes: None,
+                                total_bytes: None,
+                                last_checked_at: Some(now_ms()),
+                                last_applied_at: runtime.status.last_applied_at,
+                                last_error: None,
+                            },
+                        );
+                        (runtime.status.clone(), "check", runtime.action_seq, true)
+                    } else {
                         return Ok(runtime.status.clone());
-                    };
-                    let available_version = update.version.clone();
-                    let release_notes = normalize_release_notes(update.body.as_deref());
-                    let release_url = Some(resolve_update_release_url(&runtime.config, &update));
-                    let release_date = extract_release_date(&update);
-                    runtime.running_action = Some("download");
-                    runtime.action_seq = runtime.action_seq.wrapping_add(1);
-                    runtime.status = build_status_snapshot(
-                        &runtime.config,
-                        ResourceUpdateFields {
-                            phase: "downloading",
-                            message: format!("Downloading update {}.", available_version),
-                            reason: "downloading".to_string(),
-                            available_version: Some(available_version),
-                            pending_version: None,
-                            release_notes,
-                            release_url,
-                            release_date,
-                            download_percent: Some(0.0),
-                            transferred_bytes: Some(0),
-                            total_bytes: None,
-                            last_checked_at: runtime.status.last_checked_at,
-                            last_applied_at: runtime.status.last_applied_at,
-                            last_error: None,
-                        },
-                    );
-                    runtime.action_seq
+                    }
                 }
                 _ => return Ok(runtime.status.clone()),
-            };
-
-            (runtime.status.clone(), token)
+            }
         };
 
         self.emit_status(&app);
 
         let manager = self.clone();
-        match action {
+        match effective_action {
             "check" => {
                 tauri::async_runtime::spawn(async move {
                     manager
-                        .run_check(app, CheckMode::Interactive, action_token)
+                        .run_check_with_options(
+                            app,
+                            CheckMode::Interactive,
+                            action_token,
+                            force_download,
+                        )
                         .await;
                 });
             }
@@ -726,6 +915,17 @@ impl ResourceUpdateManager {
     }
 
     async fn run_check(&self, app: AppHandle, mode: CheckMode, action_token: u64) {
+        self.run_check_with_options(app, mode, action_token, false)
+            .await;
+    }
+
+    async fn run_check_with_options(
+        &self,
+        app: AppHandle,
+        mode: CheckMode,
+        action_token: u64,
+        force_download: bool,
+    ) {
         let expected_action = mode.action_name();
         let config = match self.lock_runtime() {
             Ok(runtime) => {
@@ -801,12 +1001,13 @@ impl ResourceUpdateManager {
                 {
                     return;
                 }
-                cleanup_pending_update_paths(&file_path);
+                // Portable mode must never touch or delete installed edition's pending update cache.
                 runtime.config.feed_url_template = template;
                 runtime.config.manifest_url = endpoint;
                 runtime.active_endpoint_index = index;
                 runtime.available_update = Some(update.clone());
                 runtime.downloaded_update = None;
+                runtime.downloaded_meta = None;
                 runtime.downloaded_file = None;
                 runtime.running_action = None;
                 let release_notes = normalize_release_notes(update.body.as_deref());
@@ -861,6 +1062,7 @@ impl ResourceUpdateManager {
                 runtime.active_endpoint_index = index;
                 runtime.available_update = Some(update.clone());
                 runtime.downloaded_update = Some(update.clone());
+                runtime.downloaded_meta = read_pending_meta(&meta_path);
                 runtime.downloaded_file = Some(file_path);
                 runtime.running_action = None;
                 let release_notes = normalize_release_notes(update.body.as_deref());
@@ -911,14 +1113,17 @@ impl ResourceUpdateManager {
                     self.emit_status(&app);
                     return;
                 }
-                cleanup_pending_update_paths(&file_path);
+                // Preserve any previously verified cached package on disk until the replacement
+                // package finishes downloading and is atomically written to disk.
+                let will_download = force_download || runtime.config.auto_download;
                 runtime.config.feed_url_template = template;
                 runtime.config.manifest_url = endpoint;
                 runtime.active_endpoint_index = index;
                 runtime.available_update = Some(update.clone());
                 runtime.downloaded_update = None;
+                runtime.downloaded_meta = None;
                 runtime.downloaded_file = None;
-                runtime.running_action = if runtime.config.auto_download {
+                runtime.running_action = if will_download {
                     runtime.action_seq = runtime.action_seq.wrapping_add(1);
                     Some("download")
                 } else {
@@ -930,12 +1135,12 @@ impl ResourceUpdateManager {
                 runtime.status = build_status_snapshot(
                     &runtime.config,
                     ResourceUpdateFields {
-                        phase: if runtime.config.auto_download {
+                        phase: if will_download {
                             "downloading"
                         } else {
                             "available"
                         },
-                        message: if runtime.config.auto_download {
+                        message: if will_download {
                             format!("Update {} found. Downloading now.", update.version)
                         } else {
                             format!("Update {} is available.", update.version)
@@ -946,23 +1151,15 @@ impl ResourceUpdateManager {
                         release_notes,
                         release_url,
                         release_date,
-                        download_percent: if runtime.config.auto_download {
-                            Some(0.0)
-                        } else {
-                            None
-                        },
-                        transferred_bytes: if runtime.config.auto_download {
-                            Some(0)
-                        } else {
-                            None
-                        },
+                        download_percent: if will_download { Some(0.0) } else { None },
+                        transferred_bytes: if will_download { Some(0) } else { None },
                         total_bytes: None,
                         last_checked_at: Some(now_ms()),
                         last_applied_at: runtime.status.last_applied_at,
                         last_error: None,
                     },
                 );
-                runtime.config.auto_download
+                will_download
             };
             self.emit_status(&app);
 
@@ -1000,7 +1197,22 @@ impl ResourceUpdateManager {
             {
                 return;
             }
-            cleanup_pending_update_paths(&file_path);
+            // Never touch installed cache in portable mode; and if another source failed while
+            // we still hold a verified cached package newer than current_version, preserve it!
+            let should_clear_cache = !config.portable_mode
+                && (errors.is_empty()
+                    || !matches!(
+                        load_verified_pending_update_for_auto_apply(
+                            &file_path,
+                            &meta_path,
+                            &config.app_version,
+                            &config.pubkey,
+                        ),
+                        PendingAutoApplyLoad::Ready { .. }
+                    ));
+            if should_clear_cache {
+                cleanup_pending_update_paths(&file_path);
+            }
             runtime.config.feed_url_template = template;
             runtime.config.manifest_url = endpoint;
             runtime.active_endpoint_index = index;
@@ -1017,6 +1229,7 @@ impl ResourceUpdateManager {
             }
             runtime.available_update = None;
             runtime.downloaded_update = None;
+            runtime.downloaded_meta = None;
             runtime.downloaded_file = None;
             runtime.running_action = None;
             runtime.status = build_status_snapshot(
@@ -1171,13 +1384,25 @@ impl ResourceUpdateManager {
                 .await
             {
                 Ok(bytes) => {
-                    if let Err(error) = save_pending_update_files(
-                        &file_path,
-                        &meta_path,
-                        &candidate_update.version,
-                        &candidate_update.signature,
-                        &bytes,
-                    ) {
+                    let release_notes = normalize_release_notes(candidate_update.body.as_deref());
+                    let release_url = Some(resolve_update_release_url(
+                        &config,
+                        &candidate_update,
+                    ));
+                    let release_date = extract_release_date(&candidate_update);
+                    let meta = PendingUpdateMeta {
+                        version: candidate_update.version.trim().to_string(),
+                        signature: candidate_update.signature.trim().to_string(),
+                        sha256: compute_sha256_hex(&bytes),
+                        auto_apply_attempted: false,
+                        auto_apply_paused_reason: None,
+                        release_notes: release_notes.clone(),
+                        release_url: release_url.clone(),
+                        release_date: release_date.clone(),
+                    };
+                    if let Err(error) =
+                        save_pending_update_files_with_meta(&file_path, &meta_path, &meta, &bytes)
+                    {
                         let antivirus_blocked = is_antivirus_io_error(&error);
                         let _ = self.finish_with_error_reason(
                             &app,
@@ -1197,7 +1422,7 @@ impl ResourceUpdateManager {
                                 "Failed to write downloaded update to disk."
                             },
                             error.to_string(),
-                            true,
+                            false,
                         );
                         return;
                     }
@@ -1210,15 +1435,10 @@ impl ResourceUpdateManager {
                     runtime.config.manifest_url = endpoint;
                     runtime.active_endpoint_index = index;
                     runtime.downloaded_update = Some(candidate_update.clone());
+                    runtime.downloaded_meta = Some(meta);
                     runtime.downloaded_file = Some(file_path);
                     runtime.available_update = Some(candidate_update.clone());
                     runtime.running_action = None;
-                    let release_notes = normalize_release_notes(candidate_update.body.as_deref());
-                    let release_url = Some(resolve_update_release_url(
-                        &runtime.config,
-                        &candidate_update,
-                    ));
-                    let release_date = extract_release_date(&candidate_update);
                     runtime.status = build_status_snapshot(
                         &runtime.config,
                         ResourceUpdateFields {
@@ -1276,7 +1496,9 @@ impl ResourceUpdateManager {
                 "Failed to download the app update."
             },
             joined_errors,
-            true,
+            // Preserve any previously verified cached package on disk if downloading a newer
+            // replacement failed.
+            false,
         );
     }
 
@@ -1396,6 +1618,7 @@ impl ResourceUpdateManager {
             if clear_cached_file {
                 cleanup_downloaded_file(&runtime.downloaded_file);
                 runtime.downloaded_update = None;
+                runtime.downloaded_meta = None;
                 runtime.downloaded_file = None;
             }
             runtime.running_action = None;
@@ -1766,6 +1989,30 @@ async fn check_single_endpoint(
     Ok((endpoint, update))
 }
 
+fn compare_semver_prerelease(left: &str, right: &str) -> Ordering {
+    let left_parts: Vec<&str> = left.split('.').collect();
+    let right_parts: Vec<&str> = right.split('.').collect();
+    for (l, r) in left_parts.iter().zip(right_parts.iter()) {
+        let l_num = (!l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| l.parse::<u64>().ok())
+            .flatten();
+        let r_num = (!r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| r.parse::<u64>().ok())
+            .flatten();
+        let ord = match (l_num, r_num) {
+            (Some(ln), Some(rn)) => ln.cmp(&rn),
+            // SemVer 2.0.0 §11.4.3: numeric identifiers always have lower precedence than non-numeric.
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => l.cmp(r),
+        };
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    left_parts.len().cmp(&right_parts.len())
+}
+
 fn compare_version_core(left: &str, right: &str) -> Ordering {
     let split = |raw: &str| {
         let normalized = normalize_version_core(raw);
@@ -1797,7 +2044,7 @@ fn compare_version_core(left: &str, right: &str) -> Ordering {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(l), Some(r)) => l.cmp(&r),
+        (Some(l), Some(r)) => compare_semver_prerelease(&l, &r),
     }
 }
 
@@ -2039,7 +2286,35 @@ enum PendingAutoApplyLoad {
     NonePending,
     InvalidOrStale(String),
     ReadError { version: String, error: io::Error },
-    Ready { version: String, bytes: Vec<u8> },
+    Ready {
+        version: String,
+        meta: PendingUpdateMeta,
+        bytes: Vec<u8>,
+    },
+}
+
+fn cleanup_stale_temp_updater_dirs_in(base_dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(base_dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with("BoomFlow-") && name.contains("-updater-") {
+            let path = entry.path();
+            if path.is_dir() && fs::remove_dir_all(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+fn cleanup_stale_temp_updater_dirs() {
+    let removed = cleanup_stale_temp_updater_dirs_in(&env::temp_dir());
+    if removed > 0 {
+        log::info!("[updater] cleaned up {removed} stale temp installer staging director(ies)");
+    }
 }
 
 fn resolve_auto_apply_on_next_start(
@@ -2145,7 +2420,11 @@ fn load_verified_pending_update_for_auto_apply(
         return PendingAutoApplyLoad::InvalidOrStale(reason);
     }
 
-    PendingAutoApplyLoad::Ready { version, bytes }
+    PendingAutoApplyLoad::Ready {
+        version,
+        meta,
+        bytes,
+    }
 }
 
 fn sanitize_version_for_filename(version: &str) -> String {
@@ -2237,10 +2516,13 @@ fn extract_windows_installer_from_bytes(
     ))
 }
 
-fn escape_nsis_current_exe_arg(arg: &OsStr) -> String {
+fn escape_nsis_current_exe_arg_inner(arg: &OsStr, use_doubled_quotes: bool) -> String {
     let arg = arg.to_string_lossy();
     let mut cmd: Vec<char> = Vec::new();
-    let quote = arg.chars().any(|c| c == ' ' || c == '\t' || c == '/') || arg.is_empty();
+    let quote = arg
+        .chars()
+        .any(|c| matches!(c, ' ' | '\t' | '/' | '"' | '\'' | '`'))
+        || arg.is_empty();
     if quote {
         cmd.push('"');
     }
@@ -2250,7 +2532,15 @@ fn escape_nsis_current_exe_arg(arg: &OsStr) -> String {
             backslashes += 1;
         } else {
             if ch == '"' {
-                cmd.extend((0..=backslashes).map(|_| '\\'));
+                if use_doubled_quotes && quote {
+                    // Preserve literal backslashes before doubled quote (`""` inside `"..."` is
+                    // parsed as a literal `"` by Win32 CommandLineToArgvW AND keeps even quote
+                    // parity for NSIS GetOptions).
+                    cmd.extend((0..backslashes).map(|_| '\\'));
+                    cmd.push('"');
+                } else {
+                    cmd.extend((0..=backslashes).map(|_| '\\'));
+                }
             }
             backslashes = 0;
         }
@@ -2263,24 +2553,79 @@ fn escape_nsis_current_exe_arg(arg: &OsStr) -> String {
     cmd.into_iter().collect()
 }
 
+fn escape_nsis_current_exe_arg(arg: &OsStr) -> String {
+    escape_nsis_current_exe_arg_inner(arg, false)
+}
+
+/// Encodes restarted process arguments so NSIS `FileFunc.nsh` `${GetOptions} $CMDLINE "/ARGS" $R0`
+/// recovers the EXACT Win32 command-line argument string without stripping outer `"` quotes,
+/// mis-parsing `\"`, or opening stray `'` / `` ` `` quote states.
+fn encode_nsis_getoptions_args(current_args: &[OsString]) -> Option<String> {
+    if current_args.is_empty() {
+        return None;
+    }
+    let joined = current_args
+        .iter()
+        .map(|arg| escape_nsis_current_exe_arg(arg.as_os_str()))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if !joined.contains('\'') {
+        // Wrapping in `'...'` causes NSIS GetOptions to ignore all `"`, `` ` ``, `/`, and `\"`
+        // inside, and strip ONLY the outer `'...'` wrapper.
+        return Some(format!("'{joined}'"));
+    }
+    if !joined.contains('`') {
+        // Wrapping in `` `...` `` causes NSIS GetOptions to ignore all `"`, `'`, `/`, and `\"`
+        // inside, and strip ONLY the outer `` `...` `` wrapper.
+        return Some(format!("`{joined}`"));
+    }
+
+    // Rare fallback when args contain BOTH `'` and `` ` ``: use `""` for embedded quotes so
+    // GetOptions quote parity stays balanced, and avoid starting+ending with `"` where possible.
+    let mut encoded: Vec<String> = current_args
+        .iter()
+        .map(|arg| escape_nsis_current_exe_arg_inner(arg.as_os_str(), true))
+        .collect();
+    let mut fallback = encoded.join(" ");
+    if fallback.starts_with('"') && fallback.ends_with('"') {
+        // In Win32 CommandLineToArgvW, `X"rest"` == `"Xrest"` when `X` is non-special.
+        // Moving the opening `"` past a safe leading char ensures `$3 != $4` in GetOptions.
+        let first_arg = current_args[0].to_string_lossy();
+        if let Some(first_ch) = first_arg.chars().next() {
+            if !matches!(first_ch, ' ' | '\t' | '/' | '\\' | '"' | '\'' | '`') {
+                let mut rest = encoded[0][1..].to_string();
+                let ch_len = first_ch.len_utf8();
+                let prefix = rest[..ch_len].to_string();
+                rest.replace_range(..ch_len, "");
+                encoded[0] = format!("{prefix}\"{rest}");
+                fallback = encoded.join(" ");
+            }
+        }
+    }
+    Some(fallback)
+}
+
 fn build_passive_nsis_args(
     current_args: &[OsString],
-    elevated_install_dir: Option<&Path>,
+    target_install_dir: Option<&Path>,
+    elevated_launch: bool,
 ) -> OsString {
     let mut parts: Vec<OsString> = vec![
         OsString::from("/P"),
         OsString::from("/R"),
         OsString::from("/UPDATE"),
     ];
-    if elevated_install_dir.is_some() {
+    if elevated_launch {
         parts.push(OsString::from("/BF_ELEVATED"));
     }
     parts.push(OsString::from("/ARGS"));
-    for arg in current_args {
-        parts.push(OsString::from(escape_nsis_current_exe_arg(arg.as_os_str())));
+    if let Some(encoded_args) = encode_nsis_getoptions_args(current_args) {
+        parts.push(OsString::from(encoded_args));
     }
-    if let Some(install_dir) = elevated_install_dir {
-        // NSIS requires /D=<dir> to be the final parameter and unquoted even with spaces.
+    if let Some(install_dir) = target_install_dir {
+        // Always pass explicit /D=<dir> (even without elevation) so NSIS never falls back to
+        // a stale registry entry or default path. NSIS requires /D=<dir> last and unquoted.
         let raw = install_dir.to_string_lossy();
         let trimmed = raw.trim().trim_end_matches(['\\', '/']);
         if !trimmed.is_empty() && !trimmed.contains('"') {
@@ -2391,9 +2736,17 @@ fn is_current_process_elevated() -> bool {
 }
 
 #[cfg(windows)]
-fn shutdown_background_workers_before_update(app: &AppHandle) {
+fn pause_background_workers_before_update(app: &AppHandle) -> bool {
     if let Some(hub) = app.try_state::<crate::footprint_hub::FootprintHubState>() {
-        hub.shutdown_worker_for_exit(PRE_UPDATE_WORKER_SHUTDOWN_BUDGET);
+        return hub.pause_worker_for_update(PRE_UPDATE_WORKER_SHUTDOWN_BUDGET);
+    }
+    false
+}
+
+#[cfg(windows)]
+fn resume_background_workers_after_cancelled_update(app: &AppHandle, was_wanted: bool) {
+    if let Some(hub) = app.try_state::<crate::footprint_hub::FootprintHubState>() {
+        hub.resume_after_cancelled_update(was_wanted);
     }
 }
 
@@ -2427,18 +2780,27 @@ fn launch_nsis_installer_passive(
             .collect()
     }
 
-    let elevated_dir = install_dir
-        .filter(|dir| !is_current_process_elevated() && install_dir_requires_elevation(dir));
-    let needs_elevation = elevated_dir.is_some();
-    if let Some(dir) = elevated_dir {
-        log::info!(
-            "[updater] install directory '{}' requires Administrator elevation; launching NSIS via UAC (runas)",
-            dir.display()
-        );
+    let current_elevated = is_current_process_elevated();
+    let needs_elevation = !current_elevated
+        && install_dir
+            .map(install_dir_requires_elevation)
+            .unwrap_or(false);
+    if needs_elevation {
+        if let Some(dir) = install_dir {
+            log::info!(
+                "[updater] install directory '{}' requires Administrator elevation; launching NSIS via UAC (runas)",
+                dir.display()
+            );
+        }
     }
 
     let current_args: Vec<OsString> = env::args_os().skip(1).collect();
-    let params = build_passive_nsis_args(&current_args, elevated_dir);
+    // P2-3: Always explicitly pass verified install_dir via /D= (not only when elevating).
+    let params = build_passive_nsis_args(
+        &current_args,
+        install_dir,
+        needs_elevation || current_elevated,
+    );
     let verb_w = encode_wide(if needs_elevation { "runas" } else { "open" });
     let file_w = encode_wide(installer_path.as_os_str());
     let params_w = encode_wide(&params);
@@ -2605,16 +2967,46 @@ fn write_file_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     let tmp_path = temp_sibling_for(path);
     fs::write(&tmp_path, bytes)?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
-    }
-    if let Err(error) = fs::rename(&tmp_path, path) {
+    if let Err(error) = crate::settings::replace_file_atomic(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(error);
     }
     Ok(())
 }
 
+fn read_pending_meta(meta_path: &Path) -> Option<PendingUpdateMeta> {
+    let raw = fs::read(meta_path).ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
+fn write_pending_meta_atomically(meta_path: &Path, meta: &PendingUpdateMeta) -> io::Result<()> {
+    let encoded = serde_json::to_vec(meta)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    write_file_atomically(meta_path, &encoded)
+}
+
+fn mark_pending_meta_attempted(meta_path: &Path, reason: Option<&str>) -> io::Result<()> {
+    let Some(mut meta) = read_pending_meta(meta_path) else {
+        return Ok(());
+    };
+    meta.auto_apply_attempted = true;
+    if let Some(r) = reason {
+        meta.auto_apply_paused_reason = Some(r.to_string());
+    }
+    write_pending_meta_atomically(meta_path, &meta)
+}
+
+fn save_pending_update_files_with_meta(
+    file_path: &Path,
+    meta_path: &Path,
+    meta: &PendingUpdateMeta,
+    bytes: &[u8],
+) -> io::Result<()> {
+    write_file_atomically(file_path, bytes)?;
+    write_pending_meta_atomically(meta_path, meta)
+}
+
+#[cfg(test)]
 fn save_pending_update_files(
     file_path: &Path,
     meta_path: &Path,
@@ -2622,15 +3014,17 @@ fn save_pending_update_files(
     signature: &str,
     bytes: &[u8],
 ) -> io::Result<()> {
-    write_file_atomically(file_path, bytes)?;
     let meta = PendingUpdateMeta {
         version: version.trim().to_string(),
         signature: signature.trim().to_string(),
         sha256: compute_sha256_hex(bytes),
+        auto_apply_attempted: false,
+        auto_apply_paused_reason: None,
+        release_notes: None,
+        release_url: None,
+        release_date: None,
     };
-    let encoded = serde_json::to_vec(&meta)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    write_file_atomically(meta_path, &encoded)
+    save_pending_update_files_with_meta(file_path, meta_path, &meta, bytes)
 }
 
 fn load_matching_cached_update_size(
@@ -2853,6 +3247,23 @@ mod tests {
         assert_eq!(compare_version_core("v0.3.10", "0.3.9"), Ordering::Greater);
         assert_eq!(compare_version_core("0.4.0", "0.4.0-rc.1"), Ordering::Greater);
         assert_eq!(compare_version_core("0.3.8", "v0.3.8"), Ordering::Equal);
+        // SemVer 2.0.0 prerelease numeric identifier comparison (matches Go semver.Compare)
+        assert_eq!(
+            compare_version_core("0.3.24-rc.10", "0.3.24-rc.2"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_version_core("1.0.0-alpha", "1.0.0-alpha.1"),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_version_core("1.0.0-alpha.1", "1.0.0-alpha.beta"),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_version_core("1.0.0-beta.2", "1.0.0-beta.11"),
+            Ordering::Less
+        );
     }
 
     #[test]
@@ -3151,32 +3562,195 @@ mod tests {
         assert!(resolve_auto_apply_on_next_start(false, true, Some("true")));
     }
 
+    /// Exact faithful port of NSIS `FileFunc.nsh` `GetOptionsBody` for `/ARGS` round-trip verification.
+    fn simulate_nsis_get_options(cmdline: &str, option: &str) -> Option<String> {
+        let chars: Vec<char> = cmdline.chars().collect();
+        let delim = option.chars().next()?;
+        let opt_body: Vec<char> = option.chars().skip(1).collect();
+        let mut slice_start = 0usize;
+        let mut found = false;
+
+        loop {
+            let mut idx = slice_start;
+            let mut quote: Option<char> = None;
+            let mut hit_delim = false;
+
+            while idx < chars.len() {
+                let ch = chars[idx];
+                if ch == '"' || ch == '\'' || ch == '`' {
+                    if quote.is_none() {
+                        quote = Some(ch);
+                        idx += 1;
+                        continue;
+                    } else if quote == Some(ch) {
+                        quote = None;
+                        idx += 1;
+                        continue;
+                    }
+                }
+                if quote.is_some() {
+                    idx += 1;
+                    continue;
+                }
+                if ch == delim {
+                    hit_delim = true;
+                    break;
+                }
+                idx += 1;
+            }
+
+            if !found {
+                if !hit_delim {
+                    return None;
+                }
+                let after = idx + 1;
+                if after + opt_body.len() > chars.len() {
+                    return None;
+                }
+                let matches = chars[after..after + opt_body.len()]
+                    .iter()
+                    .zip(opt_body.iter())
+                    .all(|(a, b)| a.eq_ignore_ascii_case(b));
+                if !matches {
+                    slice_start = after;
+                    continue;
+                }
+                let mut val_start = after + opt_body.len();
+                while val_start < chars.len() && chars[val_start] == ' ' {
+                    val_start += 1;
+                }
+                slice_start = val_start;
+                found = true;
+            } else {
+                let mut val: String = chars[slice_start..idx].iter().collect();
+                while val.ends_with(' ') {
+                    val.pop();
+                }
+                let first = val.chars().next();
+                let last = val.chars().last();
+                if val.len() >= 2 && first == last && matches!(first, Some('"' | '\'' | '`')) {
+                    val = val[1..val.len() - 1].to_string();
+                }
+                return Some(val);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn parse_win32_argv(arg_line: &str) -> Vec<String> {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "shell32")]
+        extern "system" {
+            fn CommandLineToArgvW(lp_cmd_line: *const u16, p_num_args: *mut i32) -> *mut *mut u16;
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LocalFree(h_mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        }
+        let full = if arg_line.is_empty() {
+            "boomflow.exe".to_string()
+        } else {
+            format!("boomflow.exe {arg_line}")
+        };
+        let wide: Vec<u16> = OsStr::new(&full)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut argc: i32 = 0;
+        let argv = unsafe { CommandLineToArgvW(wide.as_ptr(), &mut argc) };
+        assert!(!argv.is_null(), "CommandLineToArgvW failed");
+        let mut out = Vec::new();
+        for idx in 1..argc {
+            unsafe {
+                let ptr = *argv.add(idx as usize);
+                let mut len = 0usize;
+                while *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let slice = std::slice::from_raw_parts(ptr, len);
+                out.push(String::from_utf16_lossy(slice));
+            }
+        }
+        unsafe {
+            LocalFree(argv as *mut std::ffi::c_void);
+        }
+        out
+    }
+
     #[test]
-    fn builds_passive_nsis_args_matching_tauri_updater() {
+    fn builds_passive_nsis_args_always_passing_target_dir_and_preserving_all_quotes() {
+        // P2-3: /D= is always passed when install_dir is provided, even without elevation
         assert_eq!(
-            build_passive_nsis_args(&[], None),
+            build_passive_nsis_args(&[], None, false),
             OsString::from("/P /R /UPDATE /ARGS")
         );
         assert_eq!(
-            build_passive_nsis_args(
-                &[
-                    OsString::from("--flag"),
-                    OsString::from("path with spaces"),
-                    OsString::from("/switch"),
-                ],
-                None
-            ),
-            OsString::from("/P /R /UPDATE /ARGS --flag \"path with spaces\" \"/switch\"")
+            build_passive_nsis_args(&[], Some(Path::new(r"D:\BoomFlow\")), false),
+            OsString::from(r"/P /R /UPDATE /ARGS /D=D:\BoomFlow")
         );
         assert_eq!(
             build_passive_nsis_args(
                 &[OsString::from("--mode"), OsString::from("fast")],
-                Some(Path::new(r"C:\Program Files\BoomFlow\"))
+                Some(Path::new(r"C:\Program Files\BoomFlow\")),
+                true
             ),
             OsString::from(
-                r"/P /R /UPDATE /BF_ELEVATED /ARGS --mode fast /D=C:\Program Files\BoomFlow"
+                r"/P /R /UPDATE /BF_ELEVATED /ARGS '--mode fast' /D=C:\Program Files\BoomFlow"
             )
         );
+
+        // P2-5: Round-trip through exact NSIS GetOptions + Win32 CommandLineToArgvW
+        let cases: &[&[&str]] = &[
+            &[r"D:\My Folder\sample.brd", "--label", "a/b"],
+            &[r"D:\My Folder\only one arg.brd"],
+            &["--flag", "path with spaces", "/switch"],
+            &[r"C:\Trailing Backslash\", "--empty", ""],
+            &["--quoted", r#"say "hi" /now"#],
+            &[r"C:\Bob's Folder\board.brd", "--label", "a/b"],
+            &["--tick", "a`b/c", "--normal"],
+            &[r"C:\Bob's `Dir`\board.brd", "--label", "a/b"],
+        ];
+
+        for case in cases {
+            let os_args: Vec<OsString> = case.iter().map(OsString::from).collect();
+            let params = build_passive_nsis_args(
+                &os_args,
+                Some(Path::new(r"C:\Program Files\BoomFlow")),
+                false,
+            );
+            let cmdline = format!("setup.exe {}", params.to_string_lossy());
+            let extracted = simulate_nsis_get_options(&cmdline, "/ARGS")
+                .expect("GetOptions must extract /ARGS");
+
+            #[cfg(windows)]
+            {
+                let parsed = parse_win32_argv(&extracted);
+                let expected: Vec<String> = case.iter().map(|s| (*s).to_string()).collect();
+                assert_eq!(
+                    parsed, expected,
+                    "single-hop round-trip mismatch for {case:?} (cmdline={cmdline}, extracted={extracted})"
+                );
+
+                // Also verify UAC self-elevation second hop (hooks.nsh re-wraps extracted $0)
+                let rewrapped = if !extracted.contains('\'') {
+                    format!("'{extracted}'")
+                } else if !extracted.contains('`') {
+                    format!("`{extracted}`")
+                } else {
+                    extracted.clone()
+                };
+                let elev_cmdline = format!(
+                    "setup.exe /P /UPDATE /R /BF_ELEVATED /ARGS {rewrapped} /D=C:\\Program Files\\BoomFlow"
+                );
+                let extracted_hop2 = simulate_nsis_get_options(&elev_cmdline, "/ARGS")
+                    .expect("second-hop GetOptions must extract /ARGS");
+                let parsed_hop2 = parse_win32_argv(&extracted_hop2);
+                assert_eq!(
+                    parsed_hop2, expected,
+                    "UAC self-elevation second-hop mismatch for {case:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -3289,11 +3863,41 @@ mod tests {
             "0.3.22",
             &pubkey_b64,
         ) {
-            PendingAutoApplyLoad::Ready { version, bytes } => {
+            PendingAutoApplyLoad::Ready {
+                version,
+                meta,
+                bytes,
+            } => {
                 assert_eq!(version, "0.3.23");
+                assert!(!meta.auto_apply_attempted);
                 assert_eq!(bytes, payload);
             }
             other => panic!("expected Ready, got {other:?}"),
+        }
+
+        // Marking auto_apply_attempted preserves verified binary + metadata for offline retry
+        mark_pending_meta_attempted(&meta_path, Some("uac-cancelled"))
+            .expect("mark attempted");
+        match load_verified_pending_update_for_auto_apply(
+            &file_path,
+            &meta_path,
+            "0.3.22",
+            &pubkey_b64,
+        ) {
+            PendingAutoApplyLoad::Ready {
+                version,
+                meta,
+                bytes,
+            } => {
+                assert_eq!(version, "0.3.23");
+                assert!(meta.auto_apply_attempted);
+                assert_eq!(
+                    meta.auto_apply_paused_reason.as_deref(),
+                    Some("uac-cancelled")
+                );
+                assert_eq!(bytes, payload);
+            }
+            other => panic!("expected Ready after pause, got {other:?}"),
         }
 
         // Same or older cached version -> InvalidOrStale (never downgrades or loops).
@@ -3331,5 +3935,28 @@ mod tests {
 
         cleanup_pending_update_paths(&file_path);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cleans_up_stale_temp_updater_staging_directories() {
+        let base = env::temp_dir().join(format!(
+            "boomflow-stale-updater-cleanup-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let stale_a = base.join("BoomFlow-0.3.23-updater-1111");
+        let stale_b = base.join("BoomFlow-0.3.24-updater-2222");
+        let keep = base.join("unrelated-dir");
+        fs::create_dir_all(&stale_a).unwrap();
+        fs::create_dir_all(&stale_b).unwrap();
+        fs::create_dir_all(&keep).unwrap();
+        fs::write(stale_a.join("setup.exe"), b"MZ").unwrap();
+
+        let removed = cleanup_stale_temp_updater_dirs_in(&base);
+        assert_eq!(removed, 2);
+        assert!(!stale_a.exists());
+        assert!(!stale_b.exists());
+        assert!(keep.is_dir());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

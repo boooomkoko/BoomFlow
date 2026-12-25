@@ -77,3 +77,7 @@ jobs:
         if: github.ref != 'refs/heads/main'
         working-directory: Frontend
         run: npm run check:desktop
+
+      - name: Run Tauri Rust unit tests
+        working-directory: Frontend/src-tauri
+        run: cargo test --locked --lib

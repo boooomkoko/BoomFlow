@@ -1,14 +1,18 @@
-# Desktop OTA（默认 GitHub Releases + 可选私有部署）
+# Desktop OTA（上游默认自托管主源 + GitHub Releases 备用源）
 
-BoomFlow Desktop 使用 Tauri v2 官方 `tauri-plugin-updater` 执行桌面端应用更新，支持两种模式：
+BoomFlow Desktop 使用 Tauri v2 官方 `tauri-plugin-updater` 执行桌面端应用更新，默认配置按仓库区分：
 
-1. **默认模式：GitHub Releases 静态 `latest.json`（零服务器成本，推荐开源使用）**
-   - 默认地址：`https://github.com/boooomkoko/BoomFlow/releases/latest/download/latest.json`
-   - 可通过构建/运行环境变量 `BOOMFLOW_GITHUB_REPO`（格式 `owner/repo`）切换到你的 Fork 仓库
-   - 推送形如 `v0.1.15` 的 Git Tag 即可通过 `.github/workflows/release.yml` 自动编译 Windows NSIS 安装包、生成 `.sig` 签名与 `latest.json` 并发布到 GitHub Releases
-2. **可选模式：私有部署 / 自托管 OTA 服务（保留完整后端 `Backend/`）**
-   - 设置 `BOOMFLOW_RESOURCE_OTA_BASE_URL`（如 `https://ota.example.com`）或 `BOOMFLOW_RESOURCE_OTA_FEED_URL` 即可切换回自托管 `Backend/` Go OTA 后端
-   - 如需开启启动统计上报，可额外显式设置 `BOOMFLOW_TELEMETRY_BASE_URL`（开源构建默认关闭遥测）
+1. **上游仓库（`boooomkoko/BoomFlow`）默认双源模式**：
+   - **主源**：自托管 Go OTA 服务 `https://ota.flow.boooom.cn/ota/stable/{{target}}/{{arch}}/{{current_version}}`（有更新返回动态清单，无更新返回 `204`）
+   - **备用源**：GitHub Releases 静态清单 `https://github.com/boooomkoko/BoomFlow/releases/latest/download/latest.json`
+   - 正式安装版默认开启：**启动检查、每小时定时查新、后台自动下载、下次启动自动拉起安装**（也可在应用内点击立即安装并重启）；若启动自动拉起或 UAC 取消，已验签安装包缓存会保留在本地并暂停该版本自动拉起，支持断网手动重试。
+   - 便携版（`*-portable.zip`）与安装版共用双源查新，但**不自动下载、不拉起 NSIS 安装**，检测到新版后引导跳转 GitHub Releases 手动下载替换。
+2. **Fork 仓库 / 零服务器模式（仅 GitHub Releases）**：
+   - 当 `BOOMFLOW_GITHUB_REPO` 不为 `boooomkoko/BoomFlow`（或显式设置 `BOOMFLOW_RESOURCE_OTA_BASE_URL=none`）时，仅使用 GitHub Releases 静态 `latest.json`
+   - 推送形如 `v0.3.24` 的 Git Tag 即可通过 `.github/workflows/release.yml` 自动编译 Windows NSIS 安装包、生成 `.sig` 签名、便携版 ZIP 与 `latest.json` 并发布到 GitHub Releases
+3. **私有部署 / 自托管 OTA 服务（保留完整后端 `Backend/`）**：
+   - 设置 `BOOMFLOW_RESOURCE_OTA_BASE_URL`（如 `https://ota.example.com`）或 `BOOMFLOW_RESOURCE_OTA_FEED_URL` 即可指向自有 `Backend/` Go OTA 后端
+   - 如需开启启动统计上报，可额外显式设置 `BOOMFLOW_TELEMETRY_BASE_URL`（非官方构建默认关闭遥测）
 
 ---
 
@@ -74,7 +78,7 @@ $env:BOOMFLOW_TELEMETRY_BASE_URL='https://ota.example.com'
 
 ## 一句话理解私有 OTA 流程
 
-先安装旧版本桌面程序，再把更高版本签名打包并发布到私有 OTA 服务（下文以 `ota.flow.boooom.cn` + 1Panel 为例），旧版本启动后去查询是否有新版本，后台下载完成后由用户确认安装并重启。
+先安装旧版本桌面程序，再把更高版本签名打包并发布到私有 OTA 服务（下文以 `ota.flow.boooom.cn` + 1Panel 为例），旧版本启动或每小时定时查新发现新版本后自动在后台下载并验签缓存，用户可在应用内点击立即安装并重启，或选择稍后在下次启动时自动拉起安装。
 
 ## 1Panel 线上部署后端
 
@@ -431,8 +435,8 @@ BoomFlow Desktop 当前使用 Tauri 官方 updater 执行应用 OTA，更新包�
 
 1. `BOOMFLOW_TAURI_UPDATER_PUBKEY`：覆盖默认 minisign 公钥，用于公钥轮换或独立环境。
 2. `BOOMFLOW_RESOURCE_OTA_FEED_URL`：完整覆盖 updater feed URL 模板（支持静态 JSON 或占位符模板）。
-3. `BOOMFLOW_RESOURCE_OTA_BASE_URL`：切换为私有自托管 OTA 后端域名，客户端会拼接 `/ota/{channel}/{{target}}/{{arch}}/{{current_version}}`。
-4. 未设置以上私有 OTA 变量时，默认使用 GitHub Releases 静态清单：`https://github.com/{BOOMFLOW_GITHUB_REPO}/releases/latest/download/latest.json`（默认仓库 `boooomkoko/BoomFlow`）。
+3. `BOOMFLOW_RESOURCE_OTA_BASE_URL`：切换或禁用（`none`/`off`）自托管 OTA 后端域名，客户端会拼接 `/ota/{channel}/{{target}}/{{arch}}/{{current_version}}`；上游默认仓库 `boooomkoko/BoomFlow` 未显式覆盖时默认启用 `https://ota.flow.boooom.cn` 作为主源。
+4. `BOOMFLOW_RESOURCE_OTA_FALLBACK_FEED_URL`：覆盖或禁用（`none`/`off`）备用源；默认回退到 GitHub Releases 静态清单 `https://github.com/{BOOMFLOW_GITHUB_REPO}/releases/latest/download/latest.json`（Fork 仓库在未配置 `BOOMFLOW_RESOURCE_OTA_BASE_URL` 时仅使用该静态清单）。
 5. 启动统计遥测默认关闭，仅在显式配置 `BOOMFLOW_TELEMETRY_BASE_URL` 时启用。
 
 历史上的 `RESOURCE_OTA` 命名现在仅作为兼容配置名称使用；实际更新路径是 Tauri app updater，不再执行 Electron 时代的资源热更新。轮换公钥时必须同步完成客户端新包构建、服务端新签名发布和旧版本兼容验证。

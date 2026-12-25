@@ -88,7 +88,8 @@ export function OtaUpdateDialog({
   }
 
   function handleRetryDownload() {
-    setDismissedKey(dialogKey);
+    // Do not dismiss upfront: keep the dialog visible until the backend transitions out of
+    // error into checking/downloading (or surfaces an updated error if retry fails immediately).
     onRetryDownload?.();
   }
 

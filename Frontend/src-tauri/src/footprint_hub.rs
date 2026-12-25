@@ -85,6 +85,23 @@ impl FootprintHubState {
             }
         }
     }
+
+    /// Pauses background workers before launching an OTA installer, returning whether
+    /// the warm worker was previously desired so it can be restored if UAC is cancelled.
+    pub(crate) fn pause_worker_for_update(&self, wait_budget: std::time::Duration) -> bool {
+        let was_wanted = self.worker_wanted.load(Ordering::SeqCst);
+        self.shutdown_worker_for_exit(wait_budget);
+        was_wanted
+    }
+
+    /// Restores worker intent and clears the cancellation flag if an OTA update launch
+    /// was cancelled (e.g. UAC 1223) or failed before the process exited.
+    pub(crate) fn resume_after_cancelled_update(&self, was_wanted: bool) {
+        self.cancel_flag.store(false, Ordering::SeqCst);
+        if was_wanted {
+            self.worker_wanted.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
