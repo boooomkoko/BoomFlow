@@ -57,11 +57,66 @@ interface PadEditorDialogProps {
 
 const CREATE_FIGURE_OPTIONS: { value: PadFigureKind; label: string }[] = [
   { value: "RECTANGLE", label: "矩形 (Rectangle)" },
+  { value: "ROUNDED_RECTANGLE", label: "圆角矩形 (Rounded Rect)" },
   { value: "SQUARE", label: "正方形 (Square)" },
   { value: "CIRCLE", label: "圆形 (Circle)" },
   { value: "OBLONG_X", label: "长圆形 (Oblong)" },
   { value: "OCTAGON", label: "八边形 (Octagon)" }
 ];
+
+const DEFAULT_ROUNDED_CORNERS = "UL-UR-LL-LR";
+
+const ROUNDED_CORNER_OPTIONS = [
+  { code: "UL", label: "左上" },
+  { code: "UR", label: "右上" },
+  { code: "LL", label: "左下" },
+  { code: "LR", label: "右下" }
+] as const;
+
+const ROUNDED_RADIUS_PRESETS_MM = [0.05, 0.1, 0.15, 0.2];
+const ROUNDED_RADIUS_PRESETS_MIL = [2, 4, 6, 8];
+
+function parseCornersSet(raw?: string | null): Set<string> {
+  if (!raw || !raw.trim()) return new Set(["UL", "UR", "LL", "LR"]);
+  const upper = raw.trim().toUpperCase();
+  if (upper === "ALL") return new Set(["UL", "UR", "LL", "LR"]);
+  const valid = new Set(["UL", "UR", "LL", "LR"]);
+  const out = new Set<string>();
+  for (const tok of upper.split(/[^A-Z0-9]+/)) {
+    if (valid.has(tok)) out.add(tok);
+  }
+  return out.size > 0 ? out : new Set(["UL", "UR", "LL", "LR"]);
+}
+
+function formatCornersSet(set: Set<string>): string {
+  const ordered = ["UL", "UR", "LL", "LR"].filter((c) => set.has(c));
+  return ordered.length > 0 ? ordered.join("-") : DEFAULT_ROUNDED_CORNERS;
+}
+
+function maxCornerRadiusMm(widthMm: number, heightMm: number): number {
+  const m = Math.min(widthMm, heightMm);
+  if (!Number.isFinite(m) || m <= 0) return 0;
+  return Math.floor((m / 2) * 10000) / 10000;
+}
+
+function defaultCornerRadiusMm(widthMm: number, heightMm: number): number {
+  const maxR = maxCornerRadiusMm(widthMm, heightMm);
+  if (maxR <= 0) return 0;
+  // IPC-7351C convention: 25% of shorter side, capped at 0.25mm
+  const ipc = Math.min(0.25, Math.round(Math.min(widthMm, heightMm) * 0.25 * 1000) / 1000);
+  return Math.max(0.01, Math.min(maxR, ipc));
+}
+
+function deriveOffsetCornerRadiusMm(
+  baseRadiusMm: number,
+  expandMm: number,
+  targetWidthMm: number,
+  targetHeightMm: number
+): number {
+  if (!Number.isFinite(baseRadiusMm) || baseRadiusMm <= 0) return 0;
+  const maxR = maxCornerRadiusMm(targetWidthMm, targetHeightMm);
+  return Math.max(0, Math.min(maxR, Math.round((baseRadiusMm + expandMm) * 10000) / 10000));
+}
 
 function makeDisabledLayer(figure: PadFigureKind): PadLayerDim {
   return {
@@ -70,6 +125,8 @@ function makeDisabledLayer(figure: PadFigureKind): PadLayerDim {
     rawFigure: figure,
     widthMm: 0,
     heightMm: 0,
+    cornerRadiusMm: 0,
+    corners: null,
     offsetXMm: 0,
     offsetYMm: 0,
     shapeExpandMm: 0
@@ -83,6 +140,8 @@ function makeLayer(figure: PadFigureKind, widthMm: number, heightMm: number, ena
     rawFigure: figure,
     widthMm,
     heightMm,
+    cornerRadiusMm: 0,
+    corners: null,
     offsetXMm: 0,
     offsetYMm: 0,
     shapeExpandMm: 0
@@ -206,18 +265,27 @@ function suggestCreatePadName(preset: PadCreatePreset, spec: PadstackSpec, unit:
     if (fig === "CIRCLE") return `${prefix}${wTok}c${holePart}`;
     if (fig === "SQUARE") return `${prefix}${wTok}sq${holePart}`;
     if (fig === "OCTAGON") return `${prefix}${wTok}oct${holePart}`;
+    if (fig === "ROUNDED_RECTANGLE") {
+      const rTok = fmtPadNameDim(spec.copper.cornerRadiusMm ?? 0, unit);
+      return `${prefix}${wTok}_${hTok}r${rTok}_${holePart}`;
+    }
     const suf = fig === "OBLONG_X" || fig === "OBLONG_Y" ? "ob" : "r";
     return `${prefix}${wTok}_${hTok}${suf}${holePart}`;
   }
   if (fig === "CIRCLE") return `smdc${wTok}`;
   if (fig === "SQUARE") return `smd${wTok}sq`;
   if (fig === "OCTAGON") return `smd${wTok}oct`;
+  if (fig === "ROUNDED_RECTANGLE") {
+    const rTok = fmtPadNameDim(spec.copper.cornerRadiusMm ?? 0, unit);
+    return `smd${wTok}_${hTok}r${rTok}`;
+  }
   if (fig === "OBLONG_X" || fig === "OBLONG_Y") return `smd${wTok}_${hTok}ob`;
   return `smd${wTok}_${hTok}`;
 }
 
 const FIGURE_OPTIONS: { value: PadFigureKind; label: string }[] = [
   { value: "RECTANGLE", label: "矩形 (Rectangle)" },
+  { value: "ROUNDED_RECTANGLE", label: "圆角矩形 (Rounded Rect)" },
   { value: "SQUARE", label: "正方形 (Square)" },
   { value: "CIRCLE", label: "圆形 (Circle)" },
   { value: "OBLONG_X", label: "长圆形 (Oblong)" },
@@ -228,6 +296,7 @@ const FIGURE_OPTIONS: { value: PadFigureKind; label: string }[] = [
 const STANDARD_MASK_FIGURE_OPTIONS: { value: PadFigureKind; label: string }[] = [
   { value: "SHAPE", label: "异形 (.ssm)" },
   { value: "RECTANGLE", label: "矩形" },
+  { value: "ROUNDED_RECTANGLE", label: "圆角矩形" },
   { value: "CIRCLE", label: "圆形" },
   { value: "OBLONG_X", label: "长圆形" }
 ];
@@ -259,6 +328,7 @@ function normalizeEditableFigure(fig: PadFigureKind): PadFigureKind {
   if (fig === "OBLONG_Y") return "OBLONG_X";
   if (
     fig === "RECTANGLE" ||
+    fig === "ROUNDED_RECTANGLE" ||
     fig === "SQUARE" ||
     fig === "CIRCLE" ||
     fig === "OBLONG_X" ||
@@ -378,7 +448,9 @@ function tracePadShape(
   cy: number,
   wPx: number,
   hPx: number,
-  fig: string
+  fig: string,
+  radiusPx = 0,
+  corners?: string | null
 ) {
   const hw = wPx / 2;
   const hh = hPx / 2;
@@ -391,6 +463,19 @@ function tracePadShape(
     const r = Math.min(hw, hh);
     ctx.roundRect(cx - hw, cy - hh, wPx, hPx, r);
     return;
+  }
+  if (fig === "ROUNDED_RECTANGLE") {
+    const r = Math.max(0, Math.min(radiusPx, hw, hh));
+    if (r > 0.25) {
+      const set = parseCornersSet(corners);
+      ctx.roundRect(cx - hw, cy - hh, wPx, hPx, [
+        set.has("UL") ? r : 0,
+        set.has("UR") ? r : 0,
+        set.has("LR") ? r : 0,
+        set.has("LL") ? r : 0
+      ]);
+      return;
+    }
   }
   if (fig === "OCTAGON") {
     const cut = Math.min(wPx, hPx) * 0.2929;
@@ -534,7 +619,9 @@ function drawPadstackPreview(
       ly,
       layer.widthMm * scale,
       (layer.figure === "CIRCLE" ? layer.widthMm : layer.heightMm) * scale,
-      layer.figure
+      layer.figure,
+      (layer.cornerRadiusMm ?? 0) * scale,
+      layer.corners
     );
     return true;
   };
@@ -600,7 +687,9 @@ function drawPadstackPreview(
     ? "无铜皮"
     : spec.copper.figure === "SHAPE"
       ? `铜 异形(${spec.copper.shapeName || "SHAPE"})${Math.abs(cuExp) > 1e-4 ? ` ${cuExp > 0 ? "+" : ""}${mmToUi(cuExp, unit)}/边` : ""}`
-      : `铜 ${mmToUi(spec.copper.widthMm, unit)}×${mmToUi(spec.copper.figure === "CIRCLE" ? spec.copper.widthMm : spec.copper.heightMm, unit)}`;
+      : spec.copper.figure === "ROUNDED_RECTANGLE"
+        ? `铜 ${mmToUi(spec.copper.widthMm, unit)}×${mmToUi(spec.copper.heightMm, unit)} R${mmToUi(spec.copper.cornerRadiusMm ?? 0, unit)}`
+        : `铜 ${mmToUi(spec.copper.widthMm, unit)}×${mmToUi(spec.copper.figure === "CIRCLE" ? spec.copper.widthMm : spec.copper.heightMm, unit)}`;
 
   let smLabel = "阻焊关";
   if (sm.enabled) {
@@ -673,18 +762,22 @@ export function PadEditorDialog({
   // String inputs synced with spec & unit for smooth decimal typing
   const [cuWStr, setCuWStr] = useState("");
   const [cuHStr, setCuHStr] = useState("");
+  const [cuRadiusStr, setCuRadiusStr] = useState("");
   const [cuShapeExpStr, setCuShapeExpStr] = useState("0");
   const [smExpStr, setSmExpStr] = useState("");
   const [smWStr, setSmWStr] = useState("");
   const [smHStr, setSmHStr] = useState("");
+  const [smRadiusStr, setSmRadiusStr] = useState("");
   const [pmExpStr, setPmExpStr] = useState("");
   const [pmWStr, setPmWStr] = useState("");
   const [pmHStr, setPmHStr] = useState("");
+  const [pmRadiusStr, setPmRadiusStr] = useState("");
   const [drillWStr, setDrillWStr] = useState("");
   const [drillHStr, setDrillHStr] = useState("");
   const [antiClearStr, setAntiClearStr] = useState("");
   const [antiWStr, setAntiWStr] = useState("");
   const [antiHStr, setAntiHStr] = useState("");
+  const [antiRadiusStr, setAntiRadiusStr] = useState("");
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -693,9 +786,11 @@ export function PadEditorDialog({
     const pm = s.primaryEtchLayer === "BOTTOM" && !s.isThrough ? s.pasteMaskBot : s.pasteMaskTop;
     setCuWStr(mmToUi(s.copper.widthMm, u));
     setCuHStr(mmToUi(s.copper.figure === "CIRCLE" ? s.copper.widthMm : s.copper.heightMm, u));
+    setCuRadiusStr(mmToUi(s.copper.cornerRadiusMm ?? 0, u));
     setCuShapeExpStr(mmToUi(s.copper.shapeExpandMm ?? 0, u));
     setSmWStr(mmToUi(sm.widthMm, u));
     setSmHStr(mmToUi(sm.figure === "CIRCLE" ? sm.widthMm : sm.heightMm, u));
+    setSmRadiusStr(mmToUi(sm.cornerRadiusMm ?? 0, u));
     setSmExpStr(
       sm.figure === "SHAPE"
         ? mmToUi(sm.shapeExpandMm ?? 0, u)
@@ -703,6 +798,7 @@ export function PadEditorDialog({
     );
     setPmWStr(mmToUi(pm.widthMm, u));
     setPmHStr(mmToUi(pm.figure === "CIRCLE" ? pm.widthMm : pm.heightMm, u));
+    setPmRadiusStr(mmToUi(pm.cornerRadiusMm ?? 0, u));
     setPmExpStr(
       pm.figure === "SHAPE"
         ? mmToUi(pm.shapeExpandMm ?? 0, u)
@@ -712,6 +808,7 @@ export function PadEditorDialog({
     setDrillHStr(mmToUi(s.drill.heightMm, u));
     setAntiWStr(mmToUi(s.antiPad.widthMm, u));
     setAntiHStr(mmToUi(s.antiPad.figure === "CIRCLE" ? s.antiPad.widthMm : s.antiPad.heightMm, u));
+    setAntiRadiusStr(mmToUi(s.antiPad.cornerRadiusMm ?? 0, u));
     setAntiClearStr(mmToUi(s.antiPad.enabled ? (s.antiPad.widthMm - s.copper.widthMm) / 2 : 0.25, u));
   };
 
@@ -866,8 +963,15 @@ export function PadEditorDialog({
       return;
     }
     const isSqOrCir = nextFig === "CIRCLE" || nextFig === "SQUARE";
+    const isRounded = nextFig === "ROUNDED_RECTANGLE";
     const nextCuW = clampPos(spec.copper.widthMm || 0.5);
     const nextCuH = isSqOrCir ? nextCuW : clampPos(spec.copper.heightMm || nextCuW);
+    const nextCuR = isRounded
+      ? spec.copper.cornerRadiusMm && spec.copper.cornerRadiusMm > 0
+        ? Math.min(spec.copper.cornerRadiusMm, maxCornerRadiusMm(nextCuW, nextCuH))
+        : defaultCornerRadiusMm(nextCuW, nextCuH)
+      : 0;
+    const nextCorners = isRounded ? formatCornersSet(parseCornersSet(spec.copper.corners)) : null;
     const smExp = uiToMm(smExpStr, unit) ?? 0.05;
     const pmExp = uiToMm(pmExpStr, unit) ?? 0;
     const antiClear = uiToMm(antiClearStr, unit) ?? 0.25;
@@ -880,6 +984,8 @@ export function PadEditorDialog({
         figure: nextFig,
         widthMm: nextCuW,
         heightMm: nextCuH,
+        cornerRadiusMm: nextCuR,
+        corners: nextCorners,
         shapeExpandMm: 0
       }
     };
@@ -887,50 +993,181 @@ export function PadEditorDialog({
       next = {
         ...next,
         internalCopper: next.internalCopper.enabled
-          ? { ...next.internalCopper, figure: nextFig, widthMm: nextCuW, heightMm: nextCuH }
+          ? {
+              ...next.internalCopper,
+              figure: nextFig,
+              widthMm: nextCuW,
+              heightMm: nextCuH,
+              cornerRadiusMm: nextCuR,
+              corners: nextCorners
+            }
           : next.internalCopper,
         bottomCopper: next.bottomCopper.enabled
-          ? { ...next.bottomCopper, figure: nextFig, widthMm: nextCuW, heightMm: nextCuH }
+          ? {
+              ...next.bottomCopper,
+              figure: nextFig,
+              widthMm: nextCuW,
+              heightMm: nextCuH,
+              cornerRadiusMm: nextCuR,
+              corners: nextCorners
+            }
           : next.bottomCopper
       };
     }
-    next = applyPrimaryMaskUpdate(next, "sm", (l) =>
-      l.enabled && (l.figure !== "SHAPE" || l.shapeSourceLayer === "COPPER")
-        ? {
-            ...l,
-            figure: nextFig,
-            widthMm: clampPos(nextCuW + smExp * 2),
-            heightMm: clampPos(nextCuH + smExp * 2),
-            shapeExpandMm: 0,
-            shapeSourceLayer: "SELF"
-          }
-        : l
-    );
-    next = applyPrimaryMaskUpdate(next, "pm", (l) =>
-      l.enabled && (l.figure !== "SHAPE" || l.shapeSourceLayer === "COPPER")
-        ? {
-            ...l,
-            figure: nextFig,
-            widthMm: clampPos(nextCuW + pmExp * 2),
-            heightMm: clampPos(nextCuH + pmExp * 2),
-            shapeExpandMm: 0,
-            shapeSourceLayer: "SELF"
-          }
-        : l
-    );
+    next = applyPrimaryMaskUpdate(next, "sm", (l) => {
+      if (!l.enabled || (l.figure === "SHAPE" && l.shapeSourceLayer !== "COPPER")) return l;
+      const nw = clampPos(nextCuW + smExp * 2);
+      const nh = clampPos(nextCuH + smExp * 2);
+      return {
+        ...l,
+        figure: nextFig,
+        widthMm: nw,
+        heightMm: nh,
+        cornerRadiusMm: isRounded ? deriveOffsetCornerRadiusMm(nextCuR, smExp, nw, nh) : 0,
+        corners: nextCorners,
+        shapeExpandMm: 0,
+        shapeSourceLayer: "SELF"
+      };
+    });
+    next = applyPrimaryMaskUpdate(next, "pm", (l) => {
+      if (!l.enabled || (l.figure === "SHAPE" && l.shapeSourceLayer !== "COPPER")) return l;
+      const nw = clampPos(nextCuW + pmExp * 2);
+      const nh = clampPos(nextCuH + pmExp * 2);
+      return {
+        ...l,
+        figure: nextFig,
+        widthMm: nw,
+        heightMm: nh,
+        cornerRadiusMm: isRounded ? deriveOffsetCornerRadiusMm(nextCuR, pmExp, nw, nh) : 0,
+        corners: nextCorners,
+        shapeExpandMm: 0,
+        shapeSourceLayer: "SELF"
+      };
+    });
     if (next.isThrough && next.antiPad.enabled && next.antiPad.figure !== "SHAPE") {
+      const nw = clampPos(nextCuW + antiClear * 2);
+      const nh = clampPos(nextCuH + antiClear * 2);
       next = {
         ...next,
         antiPad: {
           ...next.antiPad,
           figure: nextFig,
-          widthMm: clampPos(nextCuW + antiClear * 2),
-          heightMm: clampPos(nextCuH + antiClear * 2)
+          widthMm: nw,
+          heightMm: nh,
+          cornerRadiusMm: isRounded ? deriveOffsetCornerRadiusMm(nextCuR, antiClear, nw, nh) : 0,
+          corners: nextCorners
         }
       };
     }
     setSpec(next);
     syncStringsFromSpec(next, unit);
+  };
+
+  const handleCopperRadiusChange = (raw: string) => {
+    setCuRadiusStr(raw);
+    if (!spec) return;
+    const rMm = uiToMm(raw, unit);
+    if (rMm === null || rMm < 0) return;
+    const effectiveR = Math.min(rMm, maxCornerRadiusMm(spec.copper.widthMm, spec.copper.heightMm));
+
+    let next: PadstackSpec = {
+      ...spec,
+      copper: {
+        ...spec.copper,
+        cornerRadiusMm: rMm,
+        corners: spec.copper.corners || DEFAULT_ROUNDED_CORNERS
+      }
+    };
+    if (next.isThrough && syncInnerAndBotCopper) {
+      next = {
+        ...next,
+        internalCopper:
+          next.internalCopper.enabled && next.internalCopper.figure === "ROUNDED_RECTANGLE"
+            ? { ...next.internalCopper, cornerRadiusMm: rMm }
+            : next.internalCopper,
+        bottomCopper:
+          next.bottomCopper.enabled && next.bottomCopper.figure === "ROUNDED_RECTANGLE"
+            ? { ...next.bottomCopper, cornerRadiusMm: rMm }
+            : next.bottomCopper
+      };
+    }
+    if (linkMaskToCopper) {
+      const oldSm = spec.primaryEtchLayer === "BOTTOM" && !spec.isThrough ? spec.solderMaskBot : spec.solderMaskTop;
+      const oldPm = spec.primaryEtchLayer === "BOTTOM" && !spec.isThrough ? spec.pasteMaskBot : spec.pasteMaskTop;
+      const smExp = (oldSm.widthMm - spec.copper.widthMm) / 2;
+      const pmExp = (oldPm.widthMm - spec.copper.widthMm) / 2;
+      const antiClr = (spec.antiPad.widthMm - spec.copper.widthMm) / 2;
+      next = applyPrimaryMaskUpdate(next, "sm", (l) =>
+        l.enabled && l.figure === "ROUNDED_RECTANGLE"
+          ? { ...l, cornerRadiusMm: deriveOffsetCornerRadiusMm(effectiveR, smExp, l.widthMm, l.heightMm) }
+          : l
+      );
+      next = applyPrimaryMaskUpdate(next, "pm", (l) =>
+        l.enabled && l.figure === "ROUNDED_RECTANGLE"
+          ? { ...l, cornerRadiusMm: deriveOffsetCornerRadiusMm(effectiveR, pmExp, l.widthMm, l.heightMm) }
+          : l
+      );
+      if (next.isThrough && next.antiPad.enabled && next.antiPad.figure === "ROUNDED_RECTANGLE") {
+        next = {
+          ...next,
+          antiPad: {
+            ...next.antiPad,
+            cornerRadiusMm: deriveOffsetCornerRadiusMm(effectiveR, antiClr, next.antiPad.widthMm, next.antiPad.heightMm)
+          }
+        };
+      }
+      const nextSm = next.primaryEtchLayer === "BOTTOM" && !next.isThrough ? next.solderMaskBot : next.solderMaskTop;
+      const nextPm = next.primaryEtchLayer === "BOTTOM" && !next.isThrough ? next.pasteMaskBot : next.pasteMaskTop;
+      setSmRadiusStr(mmToUi(nextSm.cornerRadiusMm ?? 0, unit));
+      setPmRadiusStr(mmToUi(nextPm.cornerRadiusMm ?? 0, unit));
+      setAntiRadiusStr(mmToUi(next.antiPad.cornerRadiusMm ?? 0, unit));
+    }
+    setSpec(next);
+  };
+
+  const handleCopperCornersChange = (nextCorners: string) => {
+    if (!spec) return;
+    let next: PadstackSpec = {
+      ...spec,
+      copper: { ...spec.copper, corners: nextCorners }
+    };
+    if (next.isThrough && syncInnerAndBotCopper) {
+      next = {
+        ...next,
+        internalCopper:
+          next.internalCopper.enabled && next.internalCopper.figure === "ROUNDED_RECTANGLE"
+            ? { ...next.internalCopper, corners: nextCorners }
+            : next.internalCopper,
+        bottomCopper:
+          next.bottomCopper.enabled && next.bottomCopper.figure === "ROUNDED_RECTANGLE"
+            ? { ...next.bottomCopper, corners: nextCorners }
+            : next.bottomCopper
+      };
+    }
+    if (linkMaskToCopper) {
+      next = applyPrimaryMaskUpdate(next, "sm", (l) =>
+        l.enabled && l.figure === "ROUNDED_RECTANGLE" ? { ...l, corners: nextCorners } : l
+      );
+      next = applyPrimaryMaskUpdate(next, "pm", (l) =>
+        l.enabled && l.figure === "ROUNDED_RECTANGLE" ? { ...l, corners: nextCorners } : l
+      );
+      if (next.isThrough && next.antiPad.enabled && next.antiPad.figure === "ROUNDED_RECTANGLE") {
+        next = { ...next, antiPad: { ...next.antiPad, corners: nextCorners } };
+      }
+    }
+    setSpec(next);
+  };
+
+  const handleToggleCopperCorner = (code: string) => {
+    if (!spec) return;
+    const set = parseCornersSet(spec.copper.corners);
+    if (set.has(code)) {
+      if (set.size <= 1) return;
+      set.delete(code);
+    } else {
+      set.add(code);
+    }
+    handleCopperCornersChange(formatCornersSet(set));
   };
 
   const handleCopperShapeExpandChange = (raw: string) => {
@@ -988,15 +1225,25 @@ export function PadEditorDialog({
         };
       }
       const isSqOrCir = nextFig === "CIRCLE" || nextFig === "SQUARE";
+      const isRounded = nextFig === "ROUNDED_RECTANGLE";
       const baseW = clampPos(spec.copper.widthMm || l.widthMm || 0.5);
       const baseH = isSqOrCir ? baseW : clampPos(spec.copper.heightMm || l.heightMm || baseW);
       const defExp = kind === "sm" ? 0.05 : 0;
+      const nw = clampPos(baseW + defExp * 2);
+      const nh = clampPos(baseH + defExp * 2);
+      const nextR = isRounded
+        ? spec.copper.figure === "ROUNDED_RECTANGLE"
+          ? deriveOffsetCornerRadiusMm(spec.copper.cornerRadiusMm ?? 0, defExp, nw, nh)
+          : defaultCornerRadiusMm(nw, nh)
+        : 0;
       return {
         ...l,
         enabled: true,
         figure: nextFig,
-        widthMm: clampPos(baseW + defExp * 2),
-        heightMm: clampPos(baseH + defExp * 2),
+        widthMm: nw,
+        heightMm: nh,
+        cornerRadiusMm: nextR,
+        corners: isRounded ? spec.copper.corners || DEFAULT_ROUNDED_CORNERS : null,
         shapeExpandMm: 0,
         shapeSourceLayer: "SELF"
       };
@@ -1102,23 +1349,51 @@ export function PadEditorDialog({
       };
     }
     if (linkMaskToCopper) {
-      next = applyPrimaryMaskUpdate(next, "sm", (l) =>
-        l.enabled
-          ? { ...l, widthMm: clampPos(nextW + smExpW * 2), heightMm: clampPos(nextH + smExpH * 2) }
-          : l
-      );
-      next = applyPrimaryMaskUpdate(next, "pm", (l) =>
-        l.enabled
-          ? { ...l, widthMm: clampPos(nextW + pmExpW * 2), heightMm: clampPos(nextH + pmExpH * 2) }
-          : l
-      );
+      const cuEffR =
+        spec.copper.figure === "ROUNDED_RECTANGLE"
+          ? Math.min(spec.copper.cornerRadiusMm ?? 0, maxCornerRadiusMm(nextW, nextH))
+          : 0;
+      next = applyPrimaryMaskUpdate(next, "sm", (l) => {
+        if (!l.enabled) return l;
+        const nw = clampPos(nextW + smExpW * 2);
+        const nh = clampPos(nextH + smExpH * 2);
+        return {
+          ...l,
+          widthMm: nw,
+          heightMm: nh,
+          cornerRadiusMm:
+            l.figure === "ROUNDED_RECTANGLE" && spec.copper.figure === "ROUNDED_RECTANGLE"
+              ? deriveOffsetCornerRadiusMm(cuEffR, smExpW, nw, nh)
+              : l.cornerRadiusMm
+        };
+      });
+      next = applyPrimaryMaskUpdate(next, "pm", (l) => {
+        if (!l.enabled) return l;
+        const nw = clampPos(nextW + pmExpW * 2);
+        const nh = clampPos(nextH + pmExpH * 2);
+        return {
+          ...l,
+          widthMm: nw,
+          heightMm: nh,
+          cornerRadiusMm:
+            l.figure === "ROUNDED_RECTANGLE" && spec.copper.figure === "ROUNDED_RECTANGLE"
+              ? deriveOffsetCornerRadiusMm(cuEffR, pmExpW, nw, nh)
+              : l.cornerRadiusMm
+        };
+      });
       if (next.isThrough && next.antiPad.enabled) {
+        const nw = clampPos(nextW + antiExpW * 2);
+        const nh = clampPos(nextH + antiExpH * 2);
         next = {
           ...next,
           antiPad: {
             ...next.antiPad,
-            widthMm: clampPos(nextW + antiExpW * 2),
-            heightMm: clampPos(nextH + antiExpH * 2)
+            widthMm: nw,
+            heightMm: nh,
+            cornerRadiusMm:
+              next.antiPad.figure === "ROUNDED_RECTANGLE" && spec.copper.figure === "ROUNDED_RECTANGLE"
+                ? deriveOffsetCornerRadiusMm(cuEffR, antiExpW, nw, nh)
+                : next.antiPad.cornerRadiusMm
           }
         };
       }
@@ -1126,10 +1401,13 @@ export function PadEditorDialog({
       const nextPm = next.primaryEtchLayer === "BOTTOM" && !next.isThrough ? next.pasteMaskBot : next.pasteMaskTop;
       setSmWStr(mmToUi(nextSm.widthMm, unit));
       setSmHStr(mmToUi(nextSm.heightMm, unit));
+      setSmRadiusStr(mmToUi(nextSm.cornerRadiusMm ?? 0, unit));
       setPmWStr(mmToUi(nextPm.widthMm, unit));
       setPmHStr(mmToUi(nextPm.heightMm, unit));
+      setPmRadiusStr(mmToUi(nextPm.cornerRadiusMm ?? 0, unit));
       setAntiWStr(mmToUi(next.antiPad.widthMm, unit));
       setAntiHStr(mmToUi(next.antiPad.heightMm, unit));
+      setAntiRadiusStr(mmToUi(next.antiPad.cornerRadiusMm ?? 0, unit));
     }
     setSpec(next);
   };
@@ -1144,21 +1422,61 @@ export function PadEditorDialog({
     const nh = clampPos(
       (spec.copper.figure === "CIRCLE" ? spec.copper.widthMm : spec.copper.heightMm) + expMm * 2
     );
-    const next = applyPrimaryMaskUpdate(spec, kind, (l) => ({
-      ...l,
-      enabled: true,
-      figure: l.enabled ? l.figure : spec.copper.figure,
-      widthMm: nw,
-      heightMm: nh
-    }));
+    const cuEffR =
+      spec.copper.figure === "ROUNDED_RECTANGLE"
+        ? Math.min(spec.copper.cornerRadiusMm ?? 0, maxCornerRadiusMm(spec.copper.widthMm, spec.copper.heightMm))
+        : 0;
+    const next = applyPrimaryMaskUpdate(spec, kind, (l) => {
+      const fig = l.enabled ? l.figure : spec.copper.figure;
+      const nextR =
+        fig === "ROUNDED_RECTANGLE"
+          ? spec.copper.figure === "ROUNDED_RECTANGLE"
+            ? deriveOffsetCornerRadiusMm(cuEffR, expMm, nw, nh)
+            : Math.min(l.cornerRadiusMm ?? 0, maxCornerRadiusMm(nw, nh))
+          : 0;
+      return {
+        ...l,
+        enabled: true,
+        figure: fig,
+        widthMm: nw,
+        heightMm: nh,
+        cornerRadiusMm: nextR,
+        corners: fig === "ROUNDED_RECTANGLE" ? l.corners || spec.copper.corners || DEFAULT_ROUNDED_CORNERS : l.corners
+      };
+    });
     setSpec(next);
+    const updated =
+      kind === "sm"
+        ? next.primaryEtchLayer === "BOTTOM" && !next.isThrough
+          ? next.solderMaskBot
+          : next.solderMaskTop
+        : next.primaryEtchLayer === "BOTTOM" && !next.isThrough
+          ? next.pasteMaskBot
+          : next.pasteMaskTop;
     if (kind === "sm") {
       setSmWStr(mmToUi(nw, unit));
       setSmHStr(mmToUi(nh, unit));
+      setSmRadiusStr(mmToUi(updated.cornerRadiusMm ?? 0, unit));
     } else {
       setPmWStr(mmToUi(nw, unit));
       setPmHStr(mmToUi(nh, unit));
+      setPmRadiusStr(mmToUi(updated.cornerRadiusMm ?? 0, unit));
     }
+  };
+
+  const handleMaskRadiusChange = (kind: "sm" | "pm", raw: string) => {
+    if (kind === "sm") setSmRadiusStr(raw);
+    else setPmRadiusStr(raw);
+    if (!spec) return;
+    const rMm = uiToMm(raw, unit);
+    if (rMm === null || rMm < 0) return;
+    const next = applyPrimaryMaskUpdate(spec, kind, (l) => ({
+      ...l,
+      enabled: true,
+      cornerRadiusMm: rMm,
+      corners: l.corners || spec.copper.corners || DEFAULT_ROUNDED_CORNERS
+    }));
+    setSpec(next);
   };
 
   const handleMaskAbsSizeChange = (kind: "sm" | "pm", axis: "w" | "h", raw: string) => {
@@ -1206,12 +1524,48 @@ export function PadEditorDialog({
     if (clr === null) return;
     const nw = clampPos(spec.copper.widthMm + clr * 2);
     const nh = clampPos((spec.copper.figure === "CIRCLE" ? spec.copper.widthMm : spec.copper.heightMm) + clr * 2);
+    const fig = spec.antiPad.enabled ? spec.antiPad.figure : spec.copper.figure;
+    const cuEffR =
+      spec.copper.figure === "ROUNDED_RECTANGLE"
+        ? Math.min(spec.copper.cornerRadiusMm ?? 0, maxCornerRadiusMm(spec.copper.widthMm, spec.copper.heightMm))
+        : 0;
+    const nextR =
+      fig === "ROUNDED_RECTANGLE"
+        ? spec.copper.figure === "ROUNDED_RECTANGLE"
+          ? deriveOffsetCornerRadiusMm(cuEffR, clr, nw, nh)
+          : Math.min(spec.antiPad.cornerRadiusMm ?? 0, maxCornerRadiusMm(nw, nh))
+        : 0;
     setSpec({
       ...spec,
-      antiPad: { ...spec.antiPad, enabled: true, figure: spec.antiPad.enabled ? spec.antiPad.figure : spec.copper.figure, widthMm: nw, heightMm: nh }
+      antiPad: {
+        ...spec.antiPad,
+        enabled: true,
+        figure: fig,
+        widthMm: nw,
+        heightMm: nh,
+        cornerRadiusMm: nextR,
+        corners: fig === "ROUNDED_RECTANGLE" ? spec.antiPad.corners || spec.copper.corners || DEFAULT_ROUNDED_CORNERS : spec.antiPad.corners
+      }
     });
     setAntiWStr(mmToUi(nw, unit));
     setAntiHStr(mmToUi(nh, unit));
+    setAntiRadiusStr(mmToUi(nextR, unit));
+  };
+
+  const handleAntiRadiusChange = (raw: string) => {
+    setAntiRadiusStr(raw);
+    if (!spec) return;
+    const rMm = uiToMm(raw, unit);
+    if (rMm === null || rMm < 0) return;
+    setSpec({
+      ...spec,
+      antiPad: {
+        ...spec.antiPad,
+        enabled: true,
+        cornerRadiusMm: rMm,
+        corners: spec.antiPad.corners || spec.copper.corners || DEFAULT_ROUNDED_CORNERS
+      }
+    });
   };
 
   const handleAntiAbsSizeChange = (axis: "w" | "h", raw: string) => {
@@ -1259,6 +1613,30 @@ export function PadEditorDialog({
         return;
       }
     }
+    const validateRoundedRadius = (label: string, layer: PadLayerDim): boolean => {
+      if (!layer.enabled || layer.figure !== "ROUNDED_RECTANGLE") return true;
+      const r = layer.cornerRadiusMm ?? 0;
+      const maxR = maxCornerRadiusMm(layer.widthMm, layer.heightMm);
+      if (r < 0) {
+        toast.error(`${label}圆角半径不能小于 0`);
+        return false;
+      }
+      if (r > maxR + 0.0005) {
+        toast.error(`${label}圆角半径不能大于短边的一半（上限 ${mmToUi(maxR, unit)} ${unit}）`);
+        return false;
+      }
+      return true;
+    };
+    const smCheck = spec.primaryEtchLayer === "BOTTOM" && !spec.isThrough ? spec.solderMaskBot : spec.solderMaskTop;
+    const pmCheck = spec.primaryEtchLayer === "BOTTOM" && !spec.isThrough ? spec.pasteMaskBot : spec.pasteMaskTop;
+    if (
+      !validateRoundedRadius("铜皮", spec.copper) ||
+      !validateRoundedRadius("阻焊", smCheck) ||
+      !validateRoundedRadius("钢网", pmCheck) ||
+      (spec.isThrough && !validateRoundedRadius("Anti-Pad ", spec.antiPad))
+    ) {
+      return;
+    }
     if (spec.isThrough && spec.drill.holeType !== "NONE" && spec.drill.widthMm <= 0) {
       toast.error("通孔焊盘的钻孔直径/槽宽必须大于 0");
       return;
@@ -1305,6 +1683,13 @@ export function PadEditorDialog({
   const cuShapePresets = unit === "mil" ? CU_SHAPE_PRESETS_MIL : CU_SHAPE_PRESETS_MM;
   const smPresets = unit === "mil" ? SM_PRESETS_MIL : SM_PRESETS_MM;
   const pmPresets = unit === "mil" ? PM_PRESETS_MIL : PM_PRESETS_MM;
+  const roundedPresets = unit === "mil" ? ROUNDED_RADIUS_PRESETS_MIL : ROUNDED_RADIUS_PRESETS_MM;
+  const cuMaxR = spec ? maxCornerRadiusMm(spec.copper.widthMm, spec.copper.heightMm) : 0;
+  const cuRadiusVal = spec?.copper.cornerRadiusMm ?? 0;
+  const cuRadiusOverflow = Boolean(
+    spec && spec.copper.figure === "ROUNDED_RECTANGLE" && cuRadiusVal > cuMaxR + 0.0005
+  );
+  const activeCornerSet = parseCornersSet(spec?.copper.corners);
   const shapeOptions: SearchComboboxOption[] = (spec?.availableShapes ?? []).map((name) => ({
     value: name,
     label: name,
@@ -1617,41 +2002,153 @@ export function PadEditorDialog({
                       )}
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      <div className="min-w-0 space-y-1">
-                        <Label className="text-[11px] text-muted-foreground">形状</Label>
-                        <Select value={spec.copper.figure} onValueChange={(v) => handleFigureChange(v as PadFigureKind)}>
-                          <SelectTrigger className="w-full text-xs">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {FIGURE_OPTIONS.map((opt) => (
-                              <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                                {opt.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div className="min-w-0 space-y-1">
+                          <Label className="text-[11px] text-muted-foreground">形状</Label>
+                          <Select value={spec.copper.figure} onValueChange={(v) => handleFigureChange(v as PadFigureKind)}>
+                            <SelectTrigger className="w-full text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {(isCreateMode ? CREATE_FIGURE_OPTIONS : FIGURE_OPTIONS).map((opt) => (
+                                <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                                  {opt.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <Label className="text-[11px] text-muted-foreground">
+                            {spec.copper.figure === "CIRCLE" ? `直径 (${unit})` : `宽 W (${unit})`}
+                          </Label>
+                          <Input
+                            value={cuWStr}
+                            onChange={(e) => handleCopperSizeChange("w", e.target.value)}
+                            className="font-mono text-xs"
+                          />
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <Label className="text-[11px] text-muted-foreground">高 H ({unit})</Label>
+                          <Input
+                            disabled={spec.copper.figure === "CIRCLE" || spec.copper.figure === "SQUARE"}
+                            value={cuHStr}
+                            onChange={(e) => handleCopperSizeChange("h", e.target.value)}
+                            className="font-mono text-xs"
+                          />
+                        </div>
                       </div>
-                      <div className="min-w-0 space-y-1">
-                        <Label className="text-[11px] text-muted-foreground">
-                          {spec.copper.figure === "CIRCLE" ? `直径 (${unit})` : `宽 W (${unit})`}
-                        </Label>
-                        <Input
-                          value={cuWStr}
-                          onChange={(e) => handleCopperSizeChange("w", e.target.value)}
-                          className="font-mono text-xs"
-                        />
-                      </div>
-                      <div className="min-w-0 space-y-1">
-                        <Label className="text-[11px] text-muted-foreground">高 H ({unit})</Label>
-                        <Input
-                          disabled={spec.copper.figure === "CIRCLE" || spec.copper.figure === "SQUARE"}
-                          value={cuHStr}
-                          onChange={(e) => handleCopperSizeChange("h", e.target.value)}
-                          className="font-mono text-xs"
-                        />
-                      </div>
+                      {spec.copper.figure === "ROUNDED_RECTANGLE" && (
+                        <div className="space-y-2 border-t border-border/60 pt-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Label className="shrink-0 text-[11px] text-muted-foreground">
+                              圆角半径 R ({unit})
+                            </Label>
+                            <Input
+                              value={cuRadiusStr}
+                              onChange={(e) => handleCopperRadiusChange(e.target.value)}
+                              className={cn(
+                                "w-24 font-mono text-xs",
+                                cuRadiusOverflow && "border-amber-500 focus-visible:ring-amber-500/40"
+                              )}
+                            />
+                            <div className="flex flex-wrap items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopperRadiusChange(
+                                    mmToUi(defaultCornerRadiusMm(spec.copper.widthMm, spec.copper.heightMm), unit)
+                                  )
+                                }
+                                className={cn(
+                                  "cursor-pointer border border-border/80 bg-muted/35 px-1.5 py-0.5 font-mono text-[10px] text-foreground transition-colors hover:border-primary/50 hover:bg-primary/10",
+                                  SHADCN_CONTROL_RADIUS
+                                )}
+                              >
+                                25% (IPC)
+                              </button>
+                              {roundedPresets.map((v) => {
+                                const presetMm = unit === "mil" ? v * 0.0254 : v;
+                                const disabled = presetMm > cuMaxR + 0.0005;
+                                return (
+                                  <button
+                                    key={v}
+                                    type="button"
+                                    disabled={disabled}
+                                    onClick={() => handleCopperRadiusChange(String(v))}
+                                    className={cn(
+                                      "cursor-pointer border border-border/80 bg-muted/35 px-1.5 py-0.5 font-mono text-[10px] text-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:pointer-events-none disabled:opacity-40",
+                                      SHADCN_CONTROL_RADIUS
+                                    )}
+                                  >
+                                    {v} {unit}
+                                  </button>
+                                );
+                              })}
+                              <button
+                                type="button"
+                                onClick={() => handleCopperRadiusChange(mmToUi(cuMaxR, unit))}
+                                className={cn(
+                                  "cursor-pointer border border-border/80 bg-muted/35 px-1.5 py-0.5 font-mono text-[10px] text-foreground transition-colors hover:border-primary/50 hover:bg-primary/10",
+                                  SHADCN_CONTROL_RADIUS
+                                )}
+                              >
+                                最大 ({mmToUi(cuMaxR, unit)})
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="text-[10px] text-muted-foreground">倒角位置:</span>
+                              {ROUNDED_CORNER_OPTIONS.map((c) => {
+                                const active = activeCornerSet.has(c.code);
+                                return (
+                                  <button
+                                    key={c.code}
+                                    type="button"
+                                    onClick={() => handleToggleCopperCorner(c.code)}
+                                    className={cn(
+                                      "cursor-pointer border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                                      SHADCN_CONTROL_RADIUS,
+                                      active
+                                        ? "border-primary/50 bg-primary/12 text-primary"
+                                        : "border-border/80 bg-muted/25 text-muted-foreground hover:text-foreground"
+                                    )}
+                                  >
+                                    {c.label}
+                                  </button>
+                                );
+                              })}
+                              {activeCornerSet.size < 4 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopperCornersChange(DEFAULT_ROUNDED_CORNERS)}
+                                  className="cursor-pointer px-1 text-[10px] text-primary hover:underline"
+                                >
+                                  全选四角
+                                </button>
+                              )}
+                            </div>
+                            {cuRadiusOverflow ? (
+                              <div className="flex items-center gap-1.5 text-[10px] text-amber-600 dark:text-amber-400">
+                                <span>不能超过短边一半 ({mmToUi(cuMaxR, unit)} {unit})</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopperRadiusChange(mmToUi(cuMaxR, unit))}
+                                  className="cursor-pointer font-medium underline"
+                                >
+                                  设为上限
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="font-mono text-[10px] text-muted-foreground">
+                                上限 {mmToUi(cuMaxR, unit)} {unit} (≤ 短边/2)
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1688,12 +2185,25 @@ export function PadEditorDialog({
                               shapeExpandMm: hasOwnSsm ? (l.shapeExpandMm ?? 0) : 0.05
                             };
                           }
+                          const nextFig = l.enabled ? l.figure : spec.copper.figure;
+                          const nextW = l.widthMm > 0 ? l.widthMm : nw;
+                          const nextH = l.heightMm > 0 ? l.heightMm : nh;
+                          const nextR =
+                            nextFig === "ROUNDED_RECTANGLE"
+                              ? l.cornerRadiusMm && l.cornerRadiusMm > 0
+                                ? Math.min(l.cornerRadiusMm, maxCornerRadiusMm(nextW, nextH))
+                                : spec.copper.figure === "ROUNDED_RECTANGLE"
+                                  ? deriveOffsetCornerRadiusMm(spec.copper.cornerRadiusMm ?? 0, expMm, nextW, nextH)
+                                  : defaultCornerRadiusMm(nextW, nextH)
+                              : 0;
                           return {
                             ...l,
                             enabled: true,
-                            figure: l.enabled ? l.figure : spec.copper.figure,
-                            widthMm: l.widthMm > 0 ? l.widthMm : nw,
-                            heightMm: l.heightMm > 0 ? l.heightMm : nh
+                            figure: nextFig,
+                            widthMm: nextW,
+                            heightMm: nextH,
+                            cornerRadiusMm: nextR,
+                            corners: nextFig === "ROUNDED_RECTANGLE" ? l.corners || spec.copper.corners || DEFAULT_ROUNDED_CORNERS : l.corners
                           };
                         });
                         setSpec(next);
@@ -1823,7 +2333,12 @@ export function PadEditorDialog({
                         </div>
                       ) : (
                         <>
-                          <div className="grid grid-cols-3 gap-2">
+                          <div
+                            className={cn(
+                              "grid gap-2",
+                              activeSm.figure === "ROUNDED_RECTANGLE" ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"
+                            )}
+                          >
                             <div className="min-w-0 space-y-1">
                               <Label className="text-[11px] text-muted-foreground">单边外扩 ({unit})</Label>
                               <Input
@@ -1849,6 +2364,16 @@ export function PadEditorDialog({
                                 className="font-mono text-xs"
                               />
                             </div>
+                            {activeSm.figure === "ROUNDED_RECTANGLE" && (
+                              <div className="min-w-0 space-y-1">
+                                <Label className="text-[11px] text-muted-foreground">圆角 R ({unit})</Label>
+                                <Input
+                                  value={smRadiusStr}
+                                  onChange={(e) => handleMaskRadiusChange("sm", e.target.value)}
+                                  className="font-mono text-xs"
+                                />
+                              </div>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-1">
                             <span className="text-[10px] text-muted-foreground">常用单边开窗:</span>
@@ -1904,12 +2429,25 @@ export function PadEditorDialog({
                               shapeExpandMm: hasOwnSsm ? (l.shapeExpandMm ?? 0) : 0
                             };
                           }
+                          const nextFig = l.enabled ? l.figure : spec.copper.figure;
+                          const nextW = l.widthMm > 0 ? l.widthMm : nw;
+                          const nextH = l.heightMm > 0 ? l.heightMm : nh;
+                          const nextR =
+                            nextFig === "ROUNDED_RECTANGLE"
+                              ? l.cornerRadiusMm && l.cornerRadiusMm > 0
+                                ? Math.min(l.cornerRadiusMm, maxCornerRadiusMm(nextW, nextH))
+                                : spec.copper.figure === "ROUNDED_RECTANGLE"
+                                  ? deriveOffsetCornerRadiusMm(spec.copper.cornerRadiusMm ?? 0, expMm, nextW, nextH)
+                                  : defaultCornerRadiusMm(nextW, nextH)
+                              : 0;
                           return {
                             ...l,
                             enabled: true,
-                            figure: l.enabled ? l.figure : spec.copper.figure,
-                            widthMm: l.widthMm > 0 ? l.widthMm : nw,
-                            heightMm: l.heightMm > 0 ? l.heightMm : nh
+                            figure: nextFig,
+                            widthMm: nextW,
+                            heightMm: nextH,
+                            cornerRadiusMm: nextR,
+                            corners: nextFig === "ROUNDED_RECTANGLE" ? l.corners || spec.copper.corners || DEFAULT_ROUNDED_CORNERS : l.corners
                           };
                         });
                         setSpec(next);
@@ -2039,7 +2577,12 @@ export function PadEditorDialog({
                         </div>
                       ) : (
                         <>
-                          <div className="grid grid-cols-3 gap-2">
+                          <div
+                            className={cn(
+                              "grid gap-2",
+                              activePm.figure === "ROUNDED_RECTANGLE" ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"
+                            )}
+                          >
                             <div className="min-w-0 space-y-1">
                               <Label className="text-[11px] text-muted-foreground">单边扩/缩 ({unit})</Label>
                               <Input
@@ -2065,6 +2608,16 @@ export function PadEditorDialog({
                                 className="font-mono text-xs"
                               />
                             </div>
+                            {activePm.figure === "ROUNDED_RECTANGLE" && (
+                              <div className="min-w-0 space-y-1">
+                                <Label className="text-[11px] text-muted-foreground">圆角 R ({unit})</Label>
+                                <Input
+                                  value={pmRadiusStr}
+                                  onChange={(e) => handleMaskRadiusChange("pm", e.target.value)}
+                                  className="font-mono text-xs"
+                                />
+                              </div>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-1">
                             <span className="text-[10px] text-muted-foreground">常用钢网:</span>
@@ -2197,14 +2750,30 @@ export function PadEditorDialog({
                           const nh = clampPos(
                             (spec.copper.figure === "CIRCLE" ? spec.copper.widthMm : spec.copper.heightMm) + clr * 2
                           );
+                          const nextFig = spec.antiPad.enabled ? spec.antiPad.figure : spec.copper.figure;
+                          const nextW = spec.antiPad.widthMm > 0 ? spec.antiPad.widthMm : nw;
+                          const nextH = spec.antiPad.heightMm > 0 ? spec.antiPad.heightMm : nh;
+                          const nextR =
+                            nextFig === "ROUNDED_RECTANGLE"
+                              ? spec.antiPad.cornerRadiusMm && spec.antiPad.cornerRadiusMm > 0
+                                ? Math.min(spec.antiPad.cornerRadiusMm, maxCornerRadiusMm(nextW, nextH))
+                                : spec.copper.figure === "ROUNDED_RECTANGLE"
+                                  ? deriveOffsetCornerRadiusMm(spec.copper.cornerRadiusMm ?? 0, clr, nextW, nextH)
+                                  : defaultCornerRadiusMm(nextW, nextH)
+                              : 0;
                           const next = {
                             ...spec,
                             antiPad: {
                               ...spec.antiPad,
                               enabled: on,
-                              figure: spec.antiPad.enabled ? spec.antiPad.figure : spec.copper.figure,
-                              widthMm: spec.antiPad.widthMm > 0 ? spec.antiPad.widthMm : nw,
-                              heightMm: spec.antiPad.heightMm > 0 ? spec.antiPad.heightMm : nh
+                              figure: nextFig,
+                              widthMm: nextW,
+                              heightMm: nextH,
+                              cornerRadiusMm: nextR,
+                              corners:
+                                nextFig === "ROUNDED_RECTANGLE"
+                                  ? spec.antiPad.corners || spec.copper.corners || DEFAULT_ROUNDED_CORNERS
+                                  : spec.antiPad.corners
                             }
                           };
                           setSpec(next);
@@ -2213,7 +2782,12 @@ export function PadEditorDialog({
                       />
                     </div>
                     {spec.antiPad.enabled && (
-                      <div className="grid grid-cols-3 gap-2">
+                      <div
+                        className={cn(
+                          "grid gap-2",
+                          spec.antiPad.figure === "ROUNDED_RECTANGLE" ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"
+                        )}
+                      >
                         <div className="min-w-0 space-y-1">
                           <Label className="text-[11px] text-muted-foreground">单边避让 ({unit})</Label>
                           <Input
@@ -2239,6 +2813,16 @@ export function PadEditorDialog({
                             className="font-mono text-xs"
                           />
                         </div>
+                        {spec.antiPad.figure === "ROUNDED_RECTANGLE" && (
+                          <div className="min-w-0 space-y-1">
+                            <Label className="text-[11px] text-muted-foreground">圆角 R ({unit})</Label>
+                            <Input
+                              value={antiRadiusStr}
+                              onChange={(e) => handleAntiRadiusChange(e.target.value)}
+                              className="font-mono text-xs"
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

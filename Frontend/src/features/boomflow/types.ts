@@ -2462,6 +2462,7 @@ export interface EditDraResult {
 
 export type PadFigureKind =
   | "RECTANGLE"
+  | "ROUNDED_RECTANGLE"
   | "SQUARE"
   | "CIRCLE"
   | "OBLONG_X"
@@ -2476,6 +2477,8 @@ export interface PadLayerDim {
   rawFigure: string;
   widthMm: number;
   heightMm: number;
+  cornerRadiusMm?: number;
+  corners?: string | null;
   offsetXMm: number;
   offsetYMm: number;
   shapeName?: string | null;

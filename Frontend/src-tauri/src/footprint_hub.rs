@@ -489,6 +489,10 @@ pub struct PadLayerDim {
     pub width_mm: f64,
     pub height_mm: f64,
     #[serde(default)]
+    pub corner_radius_mm: f64,
+    #[serde(default)]
+    pub corners: Option<String>,
+    #[serde(default)]
     pub offset_x_mm: f64,
     #[serde(default)]
     pub offset_y_mm: f64,
@@ -512,6 +516,8 @@ impl PadLayerDim {
             raw_figure: figure.to_string(),
             width_mm: 0.0,
             height_mm: 0.0,
+            corner_radius_mm: 0.0,
+            corners: None,
             offset_x_mm: 0.0,
             offset_y_mm: 0.0,
             shape_name: None,
@@ -3227,6 +3233,7 @@ fn localize_skill_receipt_token(raw: &str) -> String {
         "BFH_ERR_PAD_TEMP_WRITE" => "无法写出临时 .pad 文件".into(),
         "BFH_ERR_PAD_TO_DISK" => "axlPadstackToDisk 导出 .pad 失败".into(),
         "BFH_ERR_PAD_CREATE" => "axlDBCreatePadStack 创建焊盘定义失败，请检查尺寸、异形 .ssm 或钻孔参数".into(),
+        "BFH_ERR_ROUNDED_RECT_UNSUPPORTED" => "当前 Allegro 版本不支持原生圆角矩形焊盘（需 Cadence SPB 17.2 及以上）".into(),
         "BFH_ERR_DRA_SAVE_LOCKED" => "axlSaveDesign 保存 .dra 失败（请确认未被 Allegro 锁定）".into(),
         "BFH_ERR_DRA_OPEN_REFRESH" => "无法打开目标 .dra 刷新焊盘".into(),
         "BFH_NOTE_PSM_COMPILED" => "已编译.psm".into(),
@@ -5777,13 +5784,82 @@ fn normalize_pad_figure(raw: &str) -> String {
     match raw.trim().to_ascii_uppercase().as_str() {
         "CIRCLE" | "CIRCULAR" => "CIRCLE".to_string(),
         "SQUARE" => "SQUARE".to_string(),
-        "RECTANGLE" | "RECT" | "ROUNDED_RECTANGLE" | "CHAMFERED_RECTANGLE" => "RECTANGLE".to_string(),
+        "ROUNDED_RECTANGLE" | "ROUNDED_RECT" | "RRECT" => "ROUNDED_RECTANGLE".to_string(),
+        "RECTANGLE" | "RECT" | "CHAMFERED_RECTANGLE" => "RECTANGLE".to_string(),
         "OBLONG_X" | "OBLONG" => "OBLONG_X".to_string(),
         "OBLONG_Y" => "OBLONG_Y".to_string(),
         "OCTAGON" | "OCTAGONAL" => "OCTAGON".to_string(),
         "SHAPE" => "SHAPE".to_string(),
         _ => "OTHER".to_string(),
     }
+}
+
+fn normalize_pad_corners(raw: Option<&str>) -> String {
+    let Some(text) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return "UL-UR-LL-LR".to_string();
+    };
+    let upper = text.to_ascii_uppercase();
+    if upper == "ALL" {
+        return "UL-UR-LL-LR".to_string();
+    }
+    let mut has_ul = false;
+    let mut has_ur = false;
+    let mut has_ll = false;
+    let mut has_lr = false;
+    for tok in upper.split(|c: char| !c.is_ascii_alphanumeric()) {
+        match tok {
+            "UL" => has_ul = true,
+            "UR" => has_ur = true,
+            "LL" => has_ll = true,
+            "LR" => has_lr = true,
+            _ => {}
+        }
+    }
+    let mut out = Vec::with_capacity(4);
+    if has_ul {
+        out.push("UL");
+    }
+    if has_ur {
+        out.push("UR");
+    }
+    if has_ll {
+        out.push("LL");
+    }
+    if has_lr {
+        out.push("LR");
+    }
+    if out.is_empty() {
+        "UL-UR-LL-LR".to_string()
+    } else {
+        out.join("-")
+    }
+}
+
+fn layer_uses_rounded_rectangle(dim: &PadLayerDim) -> bool {
+    if !dim.enabled || !dim.figure.eq_ignore_ascii_case("ROUNDED_RECTANGLE") {
+        return false;
+    }
+    let w = dim.width_mm.max(0.01);
+    let h = dim.height_mm.max(0.01);
+    let max_r = (w.min(h) / 2.0).max(0.0);
+    dim.corner_radius_mm.max(0.0).min(max_r) > 0.0005
+}
+
+fn spec_uses_rounded_rectangle(spec: &PadstackSpec) -> bool {
+    let mut layers: Vec<&PadLayerDim> = vec![
+        &spec.copper,
+        &spec.solder_mask_top,
+        &spec.solder_mask_bot,
+        &spec.paste_mask_top,
+        &spec.paste_mask_bot,
+    ];
+    if spec.is_through {
+        layers.push(&spec.internal_copper);
+        layers.push(&spec.bottom_copper);
+        layers.push(&spec.anti_pad);
+        layers.push(&spec.thermal_pad);
+    }
+    layers.into_iter().any(layer_uses_rounded_rectangle)
 }
 
 fn skill_figure_symbol(fig: &str, w_mm: f64, h_mm: f64) -> &'static str {
@@ -6116,6 +6192,26 @@ fn emit_pad_layer_skill(layer: &str, pad_type: &str, dim: &PadLayerDim) -> Optio
             ));
         }
     }
+    if dim.figure.eq_ignore_ascii_case("ROUNDED_RECTANGLE") {
+        let w_q = (w * 10000.0).round() / 10000.0;
+        let h_q = (h * 10000.0).round() / 10000.0;
+        let max_r_safe = ((w_q.min(h_q) / 2.0) * 10000.0).floor() / 10000.0;
+        let r = ((dim.corner_radius_mm.max(0.0).min(max_r_safe)) * 10000.0).floor() / 10000.0;
+        if r > 0.0005 {
+            let corners = normalize_pad_corners(dim.corners.as_deref());
+            let corners_lit = bridge::to_skill_literal(&corners);
+            return Some(format!(
+                "            make_axlPadStackPad(?layer {layer_lit} ?type '{pad_type} ?figure 'ROUNDED_RECTANGLE ?figureSize list({w_q:.4} * inv {h_q:.4} * inv) ?corners {corners_lit} ?radius {r:.4} * inv ?offset list({ox:.4} * inv {oy:.4} * inv))",
+                ox = dim.offset_x_mm,
+                oy = dim.offset_y_mm
+            ));
+        }
+        return Some(format!(
+            "            make_axlPadStackPad(?layer {layer_lit} ?type '{pad_type} ?figure 'RECTANGLE ?figureSize list({w_q:.4} * inv {h_q:.4} * inv) ?offset list({ox:.4} * inv {oy:.4} * inv))",
+            ox = dim.offset_x_mm,
+            oy = dim.offset_y_mm
+        ));
+    }
     let fig_sym = skill_figure_symbol(&dim.figure, w, h);
     Some(format!(
         "            make_axlPadStackPad(?layer {layer_lit} ?type '{pad_type} ?figure {fig_sym} ?figureSize list({w:.4} * inv {h:.4} * inv) ?offset list({ox:.4} * inv {oy:.4} * inv))",
@@ -6176,7 +6272,7 @@ fn render_read_pad_skill(
     };
     let _ = writeln!(
         skill,
-        r#"let((rpt psRes ps scale port first p ly tp fig fs bb w h oxRaw oyRaw ox oy nm fl sh ht plat psType dw dh dox doy probes q qRes qp figs rp contours cStr openedDra usedDra)
+        r#"let((rpt psRes ps scale port first p ly tp fig fs bb w h oxRaw oyRaw ox oy cr cn nm fl sh ht plat psType dw dh dox doy probes q qRes qp figs rp contours cStr openedDra usedDra)
 {reset_block}    rpt = outfile({receipt_lit} "w")
     usedDra = nil
     axlSetVariable("padpath" {pad_expr})
@@ -6234,6 +6330,8 @@ fn render_read_pad_skill(
                 oyRaw = if(listp(p->offset) && numberp(cadr(p->offset)) then float(cadr(p->offset)) else 0.0)
                 ox = oxRaw * scale
                 oy = oyRaw * scale
+                cr = if(numberp(p->radius) then float(p->radius) * scale else 0.0)
+                cn = if(stringp(p->corners) then upperCase(p->corners) else "")
                 nm = or(p->name "")
                 fl = if(fig == "FLASH" then or(p->name p->flash "") else or(p->flash ""))
                 sh = if(fig == "SHAPE" then nm else "")
@@ -6258,8 +6356,11 @@ fn render_read_pad_skill(
                 bfh_wStr(port tp)
                 fprintf(port ",\"figure\":")
                 bfh_wStr(port fig)
-                fprintf(port ",\"widthMm\":%s,\"heightMm\":%s,\"offsetXMm\":%s,\"offsetYMm\":%s,\"flash\":"
-                    bfh_fmt(w) bfh_fmt(h) bfh_fmt(ox) bfh_fmt(oy))
+                fprintf(port ",\"widthMm\":%s,\"heightMm\":%s,\"cornerRadiusMm\":%s,\"corners\":"
+                    bfh_fmt(w) bfh_fmt(h) bfh_fmt(cr))
+                bfh_wStr(port cn)
+                fprintf(port ",\"offsetXMm\":%s,\"offsetYMm\":%s,\"flash\":"
+                    bfh_fmt(ox) bfh_fmt(oy))
                 bfh_wStr(port fl)
                 fprintf(port ",\"shapeName\":")
                 bfh_wStr(port sh)
@@ -6299,6 +6400,8 @@ fn render_read_pad_skill(
                         oyRaw = if(listp(qp->offset) && numberp(cadr(qp->offset)) then float(cadr(qp->offset)) else 0.0)
                         ox = oxRaw * scale
                         oy = oyRaw * scale
+                        cr = if(numberp(qp->radius) then float(qp->radius) * scale else 0.0)
+                        cn = if(stringp(qp->corners) then upperCase(qp->corners) else "")
                         nm = or(qp->name "")
                         fl = if(fig == "FLASH" then or(qp->name qp->flash "") else or(qp->flash ""))
                         sh = if(fig == "SHAPE" then nm else "")
@@ -6323,8 +6426,11 @@ fn render_read_pad_skill(
                         bfh_wStr(port tp)
                         fprintf(port ",\"figure\":")
                         bfh_wStr(port fig)
-                        fprintf(port ",\"widthMm\":%s,\"heightMm\":%s,\"offsetXMm\":%s,\"offsetYMm\":%s,\"flash\":"
-                            bfh_fmt(w) bfh_fmt(h) bfh_fmt(ox) bfh_fmt(oy))
+                        fprintf(port ",\"widthMm\":%s,\"heightMm\":%s,\"cornerRadiusMm\":%s,\"corners\":"
+                            bfh_fmt(w) bfh_fmt(h) bfh_fmt(cr))
+                        bfh_wStr(port cn)
+                        fprintf(port ",\"offsetXMm\":%s,\"offsetYMm\":%s,\"flash\":"
+                            bfh_fmt(ox) bfh_fmt(oy))
                         bfh_wStr(port fl)
                         fprintf(port ",\"shapeName\":")
                         bfh_wStr(port sh)
@@ -6531,13 +6637,18 @@ fn render_save_pad_skill(
 
     let target_name_lit = bridge::to_skill_literal(target_name);
     let target_lower_lit = bridge::to_skill_literal(&target_name.to_ascii_lowercase());
+    let rounded_check_block = if spec_uses_rounded_rectangle(spec) {
+        "    when(!ssmErr && !member(\"ROUNDED_RECTANGLE\" or(car(errset(axlPadFigureTypes() nil)) nil))\n        ssmErr = \"BFH_ERR_ROUNDED_RECT_UNSUPPORTED\"\n    )\n"
+    } else {
+        ""
+    };
 
     let _ = writeln!(
         skill,
         r#"let((rpt scale inv drillData padList psRes createdName diskRes wd cand1 cand2 cand3 srcFile mvOk ssmErr seedOpen rp polys expPolys targetPoly shRes compRes)
     rpt = outfile({receipt_lit} "w")
     ssmErr = nil
-{ssm_compile_block}{reset_block}    if(ssmErr then
+{ssm_compile_block}{reset_block}{rounded_check_block}    if(ssmErr then
         fprintf(rpt "ERR\t0\t%s\n" ssmErr)
     else
         axlSetVariable("padpath" {pad_expr})
@@ -6567,12 +6678,16 @@ fn render_save_pad_skill(
                 (t nil)
             )
             if(listp(diskRes) && car(diskRes) && srcFile then
-                when(isFile({staged_pad_lit}) errset(deleteFile({staged_pad_lit}) nil))
-                mvOk = errset(axlOSFileMove(srcFile {staged_pad_lit}) nil)
-                if(listp(mvOk) && car(mvOk) && isFile({staged_pad_lit}) then
+                if(lowerCase(axlOSSlash(srcFile)) == lowerCase(axlOSSlash({staged_pad_lit})) then
                     fprintf(rpt "OK\t0\tSAVED\n")
                 else
-                    fprintf(rpt "ERR\t0\tBFH_ERR_PAD_TEMP_WRITE\n")
+                    when(isFile({staged_pad_lit}) errset(deleteFile({staged_pad_lit}) nil))
+                    mvOk = errset(axlOSFileMove(srcFile {staged_pad_lit}) nil)
+                    if(listp(mvOk) && car(mvOk) && isFile({staged_pad_lit}) then
+                        fprintf(rpt "OK\t0\tSAVED\n")
+                    else
+                        fprintf(rpt "ERR\t0\tBFH_ERR_PAD_TEMP_WRITE\n")
+                    )
                 )
             else
                 fprintf(rpt "ERR\t0\tBFH_ERR_PAD_TO_DISK\n")
@@ -6836,6 +6951,13 @@ fn assign_pad_slot(target: &mut PadLayerDim, target_primary: &mut bool, dim: Pad
     if !target.enabled || (is_primary && !*target_primary) {
         *target = dim;
         *target_primary = is_primary;
+    } else if is_primary == *target_primary && target.figure == dim.figure {
+        if target.corner_radius_mm <= 0.0 && dim.corner_radius_mm > 0.0 {
+            target.corner_radius_mm = dim.corner_radius_mm;
+        }
+        if target.corners.is_none() && dim.corners.is_some() {
+            target.corners = dim.corners;
+        }
     }
 }
 
@@ -6955,6 +7077,16 @@ fn parse_raw_pad_json_to_spec(
                 .to_ascii_uppercase();
             let w = p.get("widthMm").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
             let h = p.get("heightMm").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+            let corner_radius_mm = p
+                .get("cornerRadiusMm")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+                .max(0.0);
+            let corners_raw = p
+                .get("corners")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             let ox = p.get("offsetXMm").and_then(Value::as_f64).unwrap_or(0.0);
             let oy = p.get("offsetYMm").and_then(Value::as_f64).unwrap_or(0.0);
             let flash = p
@@ -6982,7 +7114,12 @@ fn parse_raw_pad_json_to_spec(
                 continue;
             };
             let norm_fig = normalize_pad_figure(&raw_fig);
-            if matches!(raw_fig.as_str(), "ROUNDED_RECTANGLE" | "CHAMFERED_RECTANGLE" | "DONUT") {
+            let corners = if norm_fig == "ROUNDED_RECTANGLE" {
+                Some(normalize_pad_corners(corners_raw))
+            } else {
+                corners_raw.map(|s| normalize_pad_corners(Some(s)))
+            };
+            if matches!(raw_fig.as_str(), "CHAMFERED_RECTANGLE" | "DONUT") {
                 let msg = format!(
                     "{layer} 原为 {raw_fig} 特殊形状，保存后会转为标准几何形状，建议优先另存为新 .pad。"
                 );
@@ -6996,6 +7133,8 @@ fn parse_raw_pad_json_to_spec(
                 raw_figure: raw_fig,
                 width_mm: w,
                 height_mm: if h > 0.0001 { h } else { w },
+                corner_radius_mm,
+                corners,
                 offset_x_mm: ox,
                 offset_y_mm: oy,
                 shape_name,
@@ -7870,6 +8009,8 @@ mod tests {
                 raw_figure: "CIRCLE".into(),
                 width_mm: 1.5,
                 height_mm: 1.5,
+                corner_radius_mm: 0.0,
+                corners: None,
                 offset_x_mm: 0.0,
                 offset_y_mm: 0.0,
                 shape_name: None,
@@ -7884,6 +8025,8 @@ mod tests {
                 raw_figure: "CIRCLE".into(),
                 width_mm: 1.5,
                 height_mm: 1.5,
+                corner_radius_mm: 0.0,
+                corners: None,
                 offset_x_mm: 0.0,
                 offset_y_mm: 0.0,
                 shape_name: None,
@@ -7898,6 +8041,8 @@ mod tests {
                 raw_figure: "CIRCLE".into(),
                 width_mm: 1.5,
                 height_mm: 1.5,
+                corner_radius_mm: 0.0,
+                corners: None,
                 offset_x_mm: 0.0,
                 offset_y_mm: 0.0,
                 shape_name: None,
@@ -7912,6 +8057,8 @@ mod tests {
                 raw_figure: "CIRCLE".into(),
                 width_mm: 1.9,
                 height_mm: 1.9,
+                corner_radius_mm: 0.0,
+                corners: None,
                 offset_x_mm: 0.0,
                 offset_y_mm: 0.0,
                 shape_name: None,
@@ -7927,6 +8074,8 @@ mod tests {
                 raw_figure: "CIRCLE".into(),
                 width_mm: 1.6,
                 height_mm: 1.6,
+                corner_radius_mm: 0.0,
+                corners: None,
                 offset_x_mm: 0.0,
                 offset_y_mm: 0.0,
                 shape_name: None,
@@ -7941,6 +8090,8 @@ mod tests {
                 raw_figure: "CIRCLE".into(),
                 width_mm: 1.6,
                 height_mm: 1.6,
+                corner_radius_mm: 0.0,
+                corners: None,
                 offset_x_mm: 0.0,
                 offset_y_mm: 0.0,
                 shape_name: None,
@@ -8246,5 +8397,67 @@ mod tests {
         assert!(meta.has_place_bound);
         assert_eq!(meta.place_bound_height_max.as_deref(), Some("2.40 MM"));
         assert_eq!(meta.place_bound_height_min.as_deref(), Some("0.10 MM"));
+    }
+
+    #[test]
+    fn rounded_rectangle_pad_roundtrip_and_skill_generation() {
+        assert_eq!(normalize_pad_corners(None), "UL-UR-LL-LR");
+        assert_eq!(normalize_pad_corners(Some("all")), "UL-UR-LL-LR");
+        assert_eq!(normalize_pad_corners(Some("lr-ul")), "UL-LR");
+        assert_eq!(normalize_pad_corners(Some("UR-LR")), "UR-LR");
+        assert_eq!(normalize_pad_corners(Some("invalid")), "UL-UR-LL-LR");
+
+        let raw_rr = serde_json::json!({
+            "name": "smd1m00_0m50r0m12",
+            "psType": "SMD",
+            "isThrough": false,
+            "drill": { "holeType": "NONE", "plating": "PLATED", "widthMm": 0.0, "heightMm": 0.0, "offsetXMm": 0.0, "offsetYMm": 0.0 },
+            "pads": [
+                { "layer": "ETCH/TOP", "type": "REGULAR", "figure": "ROUNDED_RECTANGLE", "widthMm": 1.0, "heightMm": 0.5, "cornerRadiusMm": 0.125, "corners": "UL-UR-LL-LR", "offsetXMm": 0.0, "offsetYMm": 0.0, "flash": "", "shapeName": "" },
+                { "layer": "PIN/SOLDERMASK_TOP", "type": "REGULAR", "figure": "ROUNDED_RECTANGLE", "widthMm": 1.15, "heightMm": 0.65, "cornerRadiusMm": 0.2, "corners": "UL-UR-LL-LR", "offsetXMm": 0.0, "offsetYMm": 0.0, "flash": "", "shapeName": "" },
+                { "layer": "PIN/PASTEMASK_TOP", "type": "REGULAR", "figure": "ROUNDED_RECTANGLE", "widthMm": 0.9, "heightMm": 0.4, "cornerRadiusMm": 0.0, "corners": "UR-LR", "offsetXMm": 0.0, "offsetYMm": 0.0, "flash": "", "shapeName": "" }
+            ]
+        });
+        let spec = parse_raw_pad_json_to_spec(
+            &raw_rr,
+            Path::new("E:/PAD/smd1m00_0m50r0m12.pad"),
+            false,
+            "E:/PAD".into(),
+        );
+        assert!(spec.warnings.is_empty(), "ROUNDED_RECTANGLE should not emit lossy warning: {:?}", spec.warnings);
+        assert_eq!(spec.copper.figure, "ROUNDED_RECTANGLE");
+        assert!((spec.copper.corner_radius_mm - 0.125).abs() < 1e-6);
+        assert_eq!(spec.copper.corners.as_deref(), Some("UL-UR-LL-LR"));
+        assert_eq!(spec.solder_mask_top.figure, "ROUNDED_RECTANGLE");
+        assert!((spec.solder_mask_top.corner_radius_mm - 0.2).abs() < 1e-6);
+
+        let pad_expr = r#"list("." "E:/PAD")"#;
+        let psm_expr = r#"list("." "E:/PSM")"#;
+        let save_rr = render_save_pad_skill(
+            Path::new("C:/tmp/rpt.txt"),
+            Path::new("C:/tmp/smd1m00_0m50r0m12.pad"),
+            "smd1m00_0m50r0m12",
+            &spec,
+            pad_expr,
+            psm_expr,
+            None,
+            &[],
+            true,
+        );
+        assert_skill_parens_balanced("save_rounded_rect", &save_rr);
+        assert!(save_rr.contains("axlPadFigureTypes"));
+        assert!(save_rr.contains("BFH_ERR_ROUNDED_RECT_UNSUPPORTED"));
+        assert!(save_rr.contains("?figure 'ROUNDED_RECTANGLE ?figureSize list(1.0000 * inv 0.5000 * inv) ?corners \"UL-UR-LL-LR\" ?radius 0.1250 * inv"));
+        assert!(save_rr.contains("?figure 'ROUNDED_RECTANGLE ?figureSize list(1.1500 * inv 0.6500 * inv) ?corners \"UL-UR-LL-LR\" ?radius 0.2000 * inv"));
+        // Zero-radius paste mask should cleanly downgrade to standard RECTANGLE
+        assert!(save_rr.contains("?layer \"PASTEMASK_TOP\" ?type 'REGULAR ?figure 'RECTANGLE"));
+
+        // Radius exceeding half shorter side is safely clamped below half of formatted min(w, h)
+        let mut clamped_spec = spec.clone();
+        clamped_spec.copper.width_mm = 1.0;
+        clamped_spec.copper.height_mm = 0.5003;
+        clamped_spec.copper.corner_radius_mm = 0.9;
+        let clamped_skill = emit_pad_layer_skill("TOP", "REGULAR", &clamped_spec.copper).unwrap();
+        assert!(clamped_skill.contains("?radius 0.2501 * inv"), "got: {clamped_skill}");
     }
 }
