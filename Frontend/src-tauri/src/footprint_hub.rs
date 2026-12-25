@@ -3048,7 +3048,9 @@ fn skill_path_list_expr(dirs: &[String], cadence_root: Option<&Path>, extra: &[S
 
 fn write_runner_scr(scr_path: &Path, il_path: &Path) -> CommandResult<()> {
     let il_lit = bridge::to_skill_path_literal(&il_path.to_string_lossy());
-    let src = format!("setwindow pcb\nskill (load {il_lit})\nskill (axlKillDesign)\nexit\n");
+    let src = format!(
+        "setwindow pcb\nset orcad_no_new_design_form\nskill (load {il_lit})\nskill (errset (axlKillDesign) nil)\nexit\n"
+    );
     fs::write(scr_path, src).map_err(|e| {
         CommandError::new(
             "SKILL_SCR_WRITE_FAILED",

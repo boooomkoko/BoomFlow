@@ -416,9 +416,6 @@ pub fn build_allegro_batch_with_progress(
         let _ = fs::write(&bat_path, bat_src);
     }
 
-    let guard_pcbenv_dirs = candidate_pcbenv_dirs(effective_cadence_root.as_deref());
-    let _ui_guard = AllegroUiStateGuard::capture(&guard_pcbenv_dirs);
-
     report(
         0.35,
         if encrypted_env_mode {
@@ -434,86 +431,17 @@ pub fn build_allegro_batch_with_progress(
         },
     );
 
-    let mut tried_launch_labels: Vec<String> = Vec::new();
-    let output = if encrypted_env_mode {
-        // Encrypted / DLP compatibility mode:
-        // - Visible GUI Allegro window (NO `-nographic`, NO `CREATE_NO_WINDOW`) so DLP UI/Qt
-        //   hooks initialize cleanly instead of crashing with 0xC0000005.
-        // - Keep user's real `HOME` and omit `-safe` so `allegro.exe` (as a DLP-controlled
-        //   process) transparently decrypts its own `pcbenv/allegro.ini` & license cache.
-        // - Still apply strict single-version Cadence `CDSROOT`/`PATH` isolation to prevent
-        //   cross-version 0xC000007B DLL conflicts.
-        let pcbenv_dirs = candidate_pcbenv_dirs(effective_cadence_root.as_deref());
-        let plan = build_visible_launch_plan(&pcbenv_dirs, target_version);
-        execute_allegro_plan(
-            &plan,
-            &mut tried_launch_labels,
-            |spec| {
-                let _ = fs::remove_file(&jrl_path);
-                let mut cmd = Command::new(allegro_exe);
-                cmd.current_dir(&exec_pcb_dir);
-                if let Some(root) = effective_cadence_root.as_deref() {
-                    crate::system::apply_cadence_process_env(&mut cmd, root);
-                } else {
-                    crate::util::apply_ascii_temp_env(&mut cmd);
-                }
-                spec.apply_args(&mut cmd);
-                cmd.arg("-j").arg(&jrl_path);
-                cmd.arg("-s").arg(&scr_path);
-                cmd.output().map_err(|e| {
-                    CommandError::new(
-                        "ALLEGRO_EXEC_FAILED",
-                        "Failed to launch Allegro PCB Editor window process.",
-                        format!("{}: {}", allegro_exe.display(), e),
-                    )
-                })
-            },
-        )?
-    } else {
-        // Standard silent headless mode:
-        // Isolate Allegro's HOME/pcbenv, prefer `-safe -product <base_license>` matching the target
-        // Cadence major.minor version (avoiding cross-version 17.2+ product names on SPB 16.6) so
-        // Allegro itself NEVER reads/writes user UI layout (`allegro.ini`, `.geo`, `.mru`, or Qt
-        // `dockState`/`windowState`), wrap with a recursive Windows Registry UI guard, and apply
-        // strict single-version Cadence `CDSROOT`/`PATH` isolation.
-        let isolated_home = work_dir.join("isolated_home");
-        let isolated_pcbenv = isolated_home.join("pcbenv");
-        let _ = fs::create_dir_all(&isolated_pcbenv);
-        let pcbenv_dirs = candidate_pcbenv_dirs(effective_cadence_root.as_deref());
-        let plan = seed_isolated_pcbenv_and_plan(&isolated_pcbenv, &pcbenv_dirs, target_version);
-
-        execute_allegro_plan(
-            &plan,
-            &mut tried_launch_labels,
-            |spec| {
-                let _ = fs::remove_file(&jrl_path);
-                let mut cmd = Command::new(allegro_exe);
-                cmd.current_dir(&exec_pcb_dir);
-                if let Some(root) = effective_cadence_root.as_deref() {
-                    crate::system::apply_cadence_process_env(&mut cmd, root);
-                } else {
-                    crate::util::apply_ascii_temp_env(&mut cmd);
-                }
-                cmd.env("HOME", &isolated_home);
-                spec.apply_args(&mut cmd);
-                cmd.arg("-nographic")
-                    .arg("-j")
-                    .arg(&jrl_path)
-                    .arg("-s")
-                    .arg(&scr_path);
-                #[cfg(windows)]
-                cmd.creation_flags(CREATE_NO_WINDOW);
-                cmd.output().map_err(|e| {
-                    CommandError::new(
-                        "ALLEGRO_EXEC_FAILED",
-                        "Failed to launch Allegro PCB Editor batch process.",
-                        format!("{}: {}", allegro_exe.display(), e),
-                    )
-                })
-            },
-        )?
-    };
-    drop(_ui_guard);
+    let batch_timeout = compute_allegro_batch_timeout(active_components.len());
+    let run = run_allegro_script_batch(
+        allegro_exe,
+        effective_cadence_root.as_deref(),
+        &exec_pcb_dir,
+        &scr_path,
+        &jrl_path,
+        work_dir,
+        encrypted_env_mode,
+        batch_timeout,
+    )?;
 
     if stage_pcb_needed {
         sync_staged_pcb_outputs(&exec_pcb_dir, pcb_out_dir)?;
@@ -569,7 +497,14 @@ pub fn build_allegro_batch_with_progress(
             );
         } else if dra.is_file() {
             had_failure = true;
-            let warn = format!("{} 生成了 .dra 但未生成 .psm", comp.footprint_name);
+            let warn = if run.timed_out {
+                format!(
+                    "{} 生成了 .dra 但未生成 .psm（{}）",
+                    comp.footprint_name, run.failure_note
+                )
+            } else {
+                format!("{} 生成了 .dra 但未生成 .psm", comp.footprint_name)
+            };
             warnings.push(warn.clone());
             per_component.insert(
                 comp.lcsc_code.clone(),
@@ -586,17 +521,7 @@ pub fn build_allegro_batch_with_progress(
             let err_note = receipt_map
                 .get(&format!("ERR:{}", comp.lcsc_code))
                 .cloned()
-                .unwrap_or_else(|| {
-                    let jrl_errors = extract_journal_errors(&jrl_path);
-                    format_allegro_failure_note_detailed(
-                        output.status.code(),
-                        String::from_utf8_lossy(&output.stdout).trim(),
-                        String::from_utf8_lossy(&output.stderr).trim(),
-                        &jrl_errors,
-                        &tried_launch_labels,
-                        encrypted_env_mode,
-                    )
-                });
+                .unwrap_or_else(|| run.failure_note.clone());
             warnings.push(format!("{} 封装生成失败: {}", comp.footprint_name, err_note));
             per_component.insert(
                 comp.lcsc_code.clone(),
@@ -648,6 +573,13 @@ pub(crate) fn discover_pcbenv_dirs(cadence_root: Option<&Path>) -> Vec<PathBuf> 
     candidate_pcbenv_dirs(cadence_root)
 }
 
+fn compute_allegro_batch_timeout(component_count: usize) -> std::time::Duration {
+    let secs = 90u64
+        .saturating_add((component_count as u64).saturating_mul(30))
+        .min(1800);
+    std::time::Duration::from_secs(secs)
+}
+
 fn run_command_with_timeout(
     cmd: &mut Command,
     timeout: std::time::Duration,
@@ -664,6 +596,8 @@ fn run_command_with_timeout(
         CommandError::new(err_code, err_msg, format!("{}: {}", exe_display.display(), e))
     })?;
     let _internal_pid_guard = crate::system::track_internal_allegro_pid(child.id());
+    #[cfg(windows)]
+    let mut job = win_job::KillOnCloseJob::new().inspect(|j| j.assign(&child));
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
     let t_out = std::thread::spawn(move || {
@@ -689,6 +623,8 @@ fn run_command_with_timeout(
                 if std::time::Instant::now() >= deadline {
                     timed_out = true;
                     let _ = child.kill();
+                    #[cfg(windows)]
+                    drop(job.take());
                     break child.wait().map_err(|e| {
                         CommandError::new(
                             err_code,
@@ -701,6 +637,8 @@ fn run_command_with_timeout(
             }
             Err(e) => {
                 let _ = child.kill();
+                #[cfg(windows)]
+                drop(job.take());
                 return Err(CommandError::new(
                     err_code,
                     err_msg,
@@ -709,6 +647,8 @@ fn run_command_with_timeout(
             }
         }
     };
+    #[cfg(windows)]
+    drop(job.take());
     let stdout = t_out.join().unwrap_or_default();
     let stderr = t_err.join().unwrap_or_default();
     Ok((
@@ -835,7 +775,7 @@ pub(crate) fn run_allegro_script_batch(
     let jrl_errors = extract_journal_errors(jrl_path);
     let failure_note = if any_timed_out {
         format!(
-            "Allegro 批处理执行超时（>{}s）{}",
+            "Allegro 批处理执行超时（>{}s，可能因意外弹窗、License 阻塞或加密软件拦截导致，已自动终止后台进程）{}",
             timeout.as_secs(),
             if jrl_errors.is_empty() {
                 String::new()
@@ -909,6 +849,11 @@ fn render_runner_scr(
     let mut s = String::new();
     let _ = writeln!(s, "setwindow pcb");
     let _ = writeln!(s, "set noconfirm");
+    // Suppress the OrCAD PCB Designer / OrCAD X "Create a New Design" modal dialog
+    // (`AVSPBDesignInitPrompt`, introduced in SPB 17.2 HF048 and active through SPB 25.1).
+    // Without this, `new` / `newdrawfillin` pops up a modal GUI dialog even under `-nographic`,
+    // interrupts `.scr` replay, and leaves the hidden Allegro process hung forever even after OK.
+    let _ = writeln!(s, "set orcad_no_new_design_form");
     // SPB 16.6 defaults long name size to 31 when `-safe` skips user pcbenv/env.
     let _ = writeln!(s, "set allegro_long_name_size = 255");
     let _ = writeln!(
@@ -920,6 +865,7 @@ fn render_runner_scr(
     // 1. Build irregular shape symbols (.ssm)
     for (idx, shape) in shapes.iter().enumerate() {
         let tmp_dra = work_dir.join(format!("{}.dra", shape.name));
+        let _ = writeln!(s, "skill errset(axlKillDesign() nil)");
         let _ = writeln!(s, "new");
         let _ = writeln!(
             s,
@@ -931,6 +877,7 @@ fn render_runner_scr(
 
     // 2. Build all padstacks (.pad) in a single scratch Package drawing
     let scratch_dra = work_dir.join("_bf_pad_scratch.dra");
+    let _ = writeln!(s, "skill errset(axlKillDesign() nil)");
     let _ = writeln!(s, "new");
     let _ = writeln!(
         s,
@@ -942,6 +889,7 @@ fn render_runner_scr(
     // 3. Build each component package (.dra + .psm + STEP mapping)
     for (idx, comp) in components.iter().enumerate() {
         let dra_path = pcb_out_dir.join(format!("{}.dra", comp.footprint_name));
+        let _ = writeln!(s, "skill errset(axlKillDesign() nil)");
         let _ = writeln!(s, "new");
         let _ = writeln!(
             s,
@@ -997,6 +945,7 @@ fn render_runner_scr(
         }
     }
 
+    let _ = writeln!(s, "skill errset(axlKillDesign() nil)");
     let _ = writeln!(s, "exit");
     s
 }
@@ -1084,6 +1033,7 @@ fn render_batch_skill(
         il,
         "procedure( _bfLcscInitEnv()\n\
            let((padPath psmPath stepPath maxLen)\n\
+             errset(axlSetVariable(\"orcad_no_new_design_form\" t))\n\
              errset(axlSetVariable(\"allegro_long_name_size\" 255))\n\
              maxLen = car(errset(axlDBControl('maxNameLength)))\n\
              when(numberp(maxLen) && maxLen < 255\n\
@@ -3255,7 +3205,7 @@ impl WarmAllegroWorker {
             &work_dir,
         );
         let scr_body = format!(
-            "setwindow pcb\nskill load({})\nskill axlKillDesign()\nexit\n",
+            "setwindow pcb\nset orcad_no_new_design_form\nskill load({})\nskill errset(axlKillDesign() nil)\nexit\n",
             crate::bridge::to_skill_path_literal(&boot_il_path.to_string_lossy())
         );
 
@@ -4029,6 +3979,67 @@ mod tests {
             false,
         );
         assert!(scr.contains("set allegro_long_name_size = 255"));
+    }
+
+    #[test]
+    fn runner_scr_suppresses_orcad_new_design_form_and_clears_dirty_design() {
+        let step_map = BTreeMap::new();
+        let shapes = vec![ShapeDef {
+            name: "ssm_poly".to_string(),
+            points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+        }];
+        let scr = render_runner_scr(
+            Path::new("C:/tmp/pcb"),
+            Path::new("C:/tmp/work"),
+            Path::new("C:/tmp/work/build_all.il"),
+            &shapes,
+            &[],
+            &step_map,
+            false,
+        );
+        let suppress_idx = scr
+            .find("set orcad_no_new_design_form")
+            .expect("runner.scr must set orcad_no_new_design_form");
+        let first_new_idx = scr.find("\nnew\n").expect("runner.scr must contain new");
+        assert!(
+            suppress_idx < first_new_idx,
+            "set orcad_no_new_design_form must appear before the first new/newdrawfillin"
+        );
+        assert!(
+            scr.contains("skill errset(axlKillDesign() nil)\nnew\n"),
+            "runner.scr must discard dirty in-memory state before new"
+        );
+        assert!(
+            scr.ends_with("skill errset(axlKillDesign() nil)\nexit\n"),
+            "runner.scr must discard dirty in-memory state before exit"
+        );
+
+        let il = render_batch_skill(
+            Path::new("C:/tmp/pcb"),
+            None,
+            Path::new("C:/tmp/work"),
+            &shapes,
+            &[],
+            &[],
+            &[],
+            &step_map,
+            false,
+            false,
+            true,
+            Path::new("C:/tmp/work/receipt.txt"),
+        );
+        assert!(
+            il.contains("errset(axlSetVariable(\"orcad_no_new_design_form\" t))"),
+            "build_all.il must also keep orcad_no_new_design_form enabled in SKILL"
+        );
+    }
+
+    #[test]
+    fn batch_timeout_scales_with_component_count_and_caps_cleanly() {
+        assert_eq!(compute_allegro_batch_timeout(0).as_secs(), 90);
+        assert_eq!(compute_allegro_batch_timeout(1).as_secs(), 120);
+        assert_eq!(compute_allegro_batch_timeout(5).as_secs(), 240);
+        assert_eq!(compute_allegro_batch_timeout(100).as_secs(), 1800);
     }
 
     #[test]

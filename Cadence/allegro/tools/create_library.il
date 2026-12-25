@@ -237,6 +237,7 @@ let((nPins positions nPerSide leftCount rightCount nCols nRows startX startY lef
 
     ; --- Header: create new package symbol ---
     fprintf(port "setwindow pcb\n")
+    fprintf(port "set orcad_no_new_design_form\n")
     fprintf(port "new\n")
     fprintf(port "newdrawfillin \"%s.dra\" \"Package Symbol\"\n" partName)
     fprintf(port "prmed\n")

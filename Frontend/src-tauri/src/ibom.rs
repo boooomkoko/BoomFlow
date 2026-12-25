@@ -829,7 +829,9 @@ pub async fn ibom_export_file(
         })?;
 
         let job_lit = bridge::to_skill_path_literal(&job_il.to_string_lossy());
-        let scr_src = format!("setwindow pcb\nskill (load {job_lit})\nskill (axlKillDesign)\nexit\n");
+        let scr_src = format!(
+            "setwindow pcb\nset orcad_no_new_design_form\nskill (load {job_lit})\nskill (errset (axlKillDesign) nil)\nexit\n"
+        );
         fs::write(&scr_path, scr_src).map_err(|e| {
             let _ = fs::remove_dir_all(&work_dir);
             CommandError::new("IBOM_SCR_WRITE_FAILED", "无法写入 Allegro 启动脚本。", e.to_string())
