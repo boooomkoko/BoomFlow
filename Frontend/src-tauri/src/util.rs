@@ -238,13 +238,27 @@ enum DbcsBackslashTrailKind {
     ShiftJis,
 }
 
-#[cfg(windows)]
+/// Code page passed to MultiByteToWideChar / WideCharToMultiByte.
+/// Production: CP_ACP (0) = live system ANSI code page (what Allegro/Capture use).
+/// Unit tests: pinned to 936 (GBK) so GBK fixtures are deterministic on any runner
+/// locale (GitHub windows-latest is CP1252).
+#[cfg(all(windows, not(test)))]
+const ANSI_CODE_PAGE_ARG: u32 = 0;
+#[cfg(all(windows, test))]
+const ANSI_CODE_PAGE_ARG: u32 = 936;
+
+#[cfg(all(windows, not(test)))]
 fn active_windows_acp() -> Option<u32> {
     extern "system" {
         fn GetACP() -> u32;
     }
     let cp = unsafe { GetACP() };
     (cp != 0).then_some(cp)
+}
+
+#[cfg(all(windows, test))]
+fn active_windows_acp() -> Option<u32> {
+    Some(936)
 }
 
 #[cfg(not(windows))]
@@ -267,17 +281,22 @@ fn decode_ansi_acp_with_flags(bytes: &[u8], flags: u32) -> Option<String> {
             cch_wide_char: i32,
         ) -> i32;
     }
-    const CP_ACP: u32 = 0;
     let len = i32::try_from(bytes.len()).ok()?;
     unsafe {
-        let wide_len =
-            MultiByteToWideChar(CP_ACP, flags, bytes.as_ptr(), len, std::ptr::null_mut(), 0);
+        let wide_len = MultiByteToWideChar(
+            ANSI_CODE_PAGE_ARG,
+            flags,
+            bytes.as_ptr(),
+            len,
+            std::ptr::null_mut(),
+            0,
+        );
         if wide_len <= 0 {
             return None;
         }
         let mut wide_buf = vec![0u16; wide_len as usize];
         let written = MultiByteToWideChar(
-            CP_ACP,
+            ANSI_CODE_PAGE_ARG,
             flags,
             bytes.as_ptr(),
             len,
@@ -330,12 +349,11 @@ fn encode_ansi_acp(text: &str) -> Option<Vec<u8>> {
             lp_used_default_char: *mut i32,
         ) -> i32;
     }
-    const CP_ACP: u32 = 0;
     let wide: Vec<u16> = text.encode_utf16().collect();
     let wide_len = i32::try_from(wide.len()).ok()?;
     unsafe {
         let mb_len = WideCharToMultiByte(
-            CP_ACP,
+            ANSI_CODE_PAGE_ARG,
             0,
             wide.as_ptr(),
             wide_len,
@@ -349,7 +367,7 @@ fn encode_ansi_acp(text: &str) -> Option<Vec<u8>> {
         }
         let mut out = vec![0u8; mb_len as usize];
         let written = WideCharToMultiByte(
-            CP_ACP,
+            ANSI_CODE_PAGE_ARG,
             0,
             wide.as_ptr(),
             wide_len,
