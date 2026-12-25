@@ -14,7 +14,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_updater::{target as updater_target, Update, UpdaterExt};
 
 use crate::{
@@ -32,8 +32,11 @@ const FINAL_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const AUTO_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const REASON_ERROR: &str = "error";
 const REASON_ANTIVIRUS_BLOCKED: &str = "antivirus-blocked";
+const WIN_ERROR_ACCESS_DENIED: i32 = 5;
 const WIN_ERROR_VIRUS_INFECTED: i32 = 225;
 const WIN_ERROR_VIRUS_DELETED: i32 = 226;
+const WIN_ERROR_CANCELLED: i32 = 1223;
+const PRE_UPDATE_WORKER_SHUTDOWN_BUDGET: Duration = Duration::from_millis(750);
 const EMBEDDED_CURRENT_RELEASE_NOTES: &str =
     include_str!(concat!(env!("OUT_DIR"), "/current_release_notes.txt"));
 
@@ -242,7 +245,8 @@ impl ResourceUpdateManager {
             // installation can never cause an infinite restart loop on the next launch.
             cleanup_pending_update_paths(&file_path);
 
-            match launch_nsis_installer_passive(&installer_path) {
+            let install_dir = resolve_current_install_dir();
+            match launch_nsis_installer_passive(&installer_path, install_dir.as_deref()) {
                 Ok(()) => {
                     log::info!(
                         "[updater] launched pending update {} installer on startup; exiting for upgrade",
@@ -422,7 +426,7 @@ impl ResourceUpdateManager {
     }
 
     pub async fn apply_update(&self, app: AppHandle) -> CommandResult<ResourceUpdateStatus> {
-        let (update, file_path) = {
+        let (update, file_path, pubkey, previous_status) = {
             let mut runtime = self.lock_runtime()?;
             if !can_start_action(&runtime.config, runtime.running_action, "apply") {
                 return Ok(runtime.status.clone());
@@ -433,6 +437,8 @@ impl ResourceUpdateManager {
             let Some(file_path) = runtime.downloaded_file.clone() else {
                 return Ok(runtime.status.clone());
             };
+            let pubkey = runtime.config.pubkey.clone();
+            let previous_status = runtime.status.clone();
 
             runtime.running_action = Some("apply");
             runtime.action_seq = runtime.action_seq.wrapping_add(1);
@@ -455,7 +461,7 @@ impl ResourceUpdateManager {
                     last_error: None,
                 },
             );
-            (update, file_path)
+            (update, file_path, pubkey, previous_status)
         };
 
         self.emit_status(&app);
@@ -485,38 +491,133 @@ impl ResourceUpdateManager {
             )
         })?;
 
-        // Clean up the pending cache once bytes are safely in memory: on Windows
-        // `update.install(&bytes)` exits immediately after spawning NSIS, so leaving
-        // the cache on disk would re-trigger startup auto-apply if NSIS is cancelled.
-        cleanup_pending_update_paths(&file_path);
+        #[cfg(windows)]
+        {
+            if let Err(reason) = verify_update_signature(&bytes, &update.signature, &pubkey) {
+                cleanup_pending_update_paths(&file_path);
+                return Err(self.finish_with_error_reason(
+                    &app,
+                    "APPLY_UPDATE_SIGNATURE_FAILED",
+                    REASON_ERROR,
+                    "Downloaded update failed signature verification.",
+                    reason,
+                    true,
+                ));
+            }
 
-        update.install(&bytes).map_err(|error| {
+            let (installer_path, temp_dir) =
+                extract_windows_installer_from_bytes(&update.version, &bytes).map_err(|error| {
+                    cleanup_pending_update_paths(&file_path);
+                    let antivirus_blocked = is_antivirus_io_error(&error);
+                    self.finish_with_error_reason(
+                        &app,
+                        if antivirus_blocked {
+                            "APPLY_UPDATE_ANTIVIRUS_BLOCKED"
+                        } else {
+                            "APPLY_UPDATE_EXTRACT_FAILED"
+                        },
+                        if antivirus_blocked {
+                            REASON_ANTIVIRUS_BLOCKED
+                        } else {
+                            REASON_ERROR
+                        },
+                        if antivirus_blocked {
+                            "Update installer was blocked or quarantined by antivirus software."
+                        } else {
+                            "Failed to extract the downloaded update installer."
+                        },
+                        error.to_string(),
+                        true,
+                    )
+                })?;
+
+            // Terminate BoomFlow's own background headless Allegro worker cleanly BEFORE
+            // launching NSIS so PreInstall never races with a lingering child allegro.exe.
+            shutdown_background_workers_before_update(&app);
+
+            let install_dir = resolve_current_install_dir();
+            match launch_nsis_installer_passive(&installer_path, install_dir.as_deref()) {
+                Ok(()) => {
+                    // Clean up the pending cache once NSIS is launched so cancelling NSIS
+                    // can never re-trigger startup auto-apply in a restart loop.
+                    cleanup_pending_update_paths(&file_path);
+                    crate::lifecycle::prepare_for_exit(&app, true);
+                    std::process::exit(0);
+                }
+                Err(error) => {
+                    let _ = fs::remove_dir_all(&temp_dir);
+                    if is_uac_cancelled_io_error(&error) {
+                        log::info!(
+                            "[updater] user cancelled UAC elevation while applying update {}",
+                            update.version
+                        );
+                        if let Ok(mut runtime) = self.lock_runtime() {
+                            runtime.running_action = None;
+                            runtime.status = previous_status;
+                        }
+                        self.emit_status(&app);
+                        return Ok(self.snapshot());
+                    }
+                    cleanup_pending_update_paths(&file_path);
+                    let antivirus_blocked = is_antivirus_io_error(&error);
+                    return Err(self.finish_with_error_reason(
+                        &app,
+                        if antivirus_blocked {
+                            "APPLY_UPDATE_ANTIVIRUS_BLOCKED"
+                        } else {
+                            "APPLY_UPDATE_FAILED"
+                        },
+                        if antivirus_blocked {
+                            REASON_ANTIVIRUS_BLOCKED
+                        } else {
+                            REASON_ERROR
+                        },
+                        if antivirus_blocked {
+                            "Update installer was blocked or quarantined by antivirus software."
+                        } else {
+                            "Failed to apply the downloaded app update."
+                        },
+                        error.to_string(),
+                        true,
+                    ));
+                }
+            }
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = (&pubkey, &previous_status);
+            // Clean up the pending cache once bytes are safely in memory.
             cleanup_pending_update_paths(&file_path);
-            let antivirus_blocked = is_antivirus_std_error(&error);
-            self.finish_with_error_reason(
-                &app,
-                if antivirus_blocked {
-                    "APPLY_UPDATE_ANTIVIRUS_BLOCKED"
-                } else {
-                    "APPLY_UPDATE_FAILED"
-                },
-                if antivirus_blocked {
-                    REASON_ANTIVIRUS_BLOCKED
-                } else {
-                    REASON_ERROR
-                },
-                if antivirus_blocked {
-                    "Update installer was blocked or quarantined by antivirus software."
-                } else {
-                    "Failed to apply the downloaded app update."
-                },
-                error.to_string(),
-                true,
-            )
-        })?;
 
-        cleanup_pending_update_paths(&file_path);
-        app.restart()
+            update.install(&bytes).map_err(|error| {
+                cleanup_pending_update_paths(&file_path);
+                let antivirus_blocked = is_antivirus_std_error(&error);
+                self.finish_with_error_reason(
+                    &app,
+                    if antivirus_blocked {
+                        "APPLY_UPDATE_ANTIVIRUS_BLOCKED"
+                    } else {
+                        "APPLY_UPDATE_FAILED"
+                    },
+                    if antivirus_blocked {
+                        REASON_ANTIVIRUS_BLOCKED
+                    } else {
+                        REASON_ERROR
+                    },
+                    if antivirus_blocked {
+                        "Update installer was blocked or quarantined by antivirus software."
+                    } else {
+                        "Failed to apply the downloaded app update."
+                    },
+                    error.to_string(),
+                    true,
+                )
+            })?;
+
+            cleanup_pending_update_paths(&file_path);
+            app.restart()
+        }
     }
 
     fn snapshot(&self) -> ResourceUpdateStatus {
@@ -2162,15 +2263,29 @@ fn escape_nsis_current_exe_arg(arg: &OsStr) -> String {
     cmd.into_iter().collect()
 }
 
-fn build_passive_nsis_args(current_args: &[OsString]) -> OsString {
+fn build_passive_nsis_args(
+    current_args: &[OsString],
+    elevated_install_dir: Option<&Path>,
+) -> OsString {
     let mut parts: Vec<OsString> = vec![
         OsString::from("/P"),
         OsString::from("/R"),
         OsString::from("/UPDATE"),
-        OsString::from("/ARGS"),
     ];
+    if elevated_install_dir.is_some() {
+        parts.push(OsString::from("/BF_ELEVATED"));
+    }
+    parts.push(OsString::from("/ARGS"));
     for arg in current_args {
         parts.push(OsString::from(escape_nsis_current_exe_arg(arg.as_os_str())));
+    }
+    if let Some(install_dir) = elevated_install_dir {
+        // NSIS requires /D=<dir> to be the final parameter and unquoted even with spaces.
+        let raw = install_dir.to_string_lossy();
+        let trimmed = raw.trim().trim_end_matches(['\\', '/']);
+        if !trimmed.is_empty() && !trimmed.contains('"') {
+            parts.push(OsString::from(format!("/D={trimmed}")));
+        }
     }
     let mut joined = OsString::new();
     for (idx, part) in parts.iter().enumerate() {
@@ -2182,8 +2297,111 @@ fn build_passive_nsis_args(current_args: &[OsString]) -> OsString {
     joined
 }
 
+fn strip_extended_path_prefix_for_nsis(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        if !rest.to_ascii_uppercase().starts_with(r"UNC\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
 #[cfg(windows)]
-fn launch_nsis_installer_passive(installer_path: &Path) -> io::Result<()> {
+fn resolve_current_install_dir() -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    let parent = exe.parent()?;
+    Some(strip_extended_path_prefix_for_nsis(parent))
+}
+
+fn is_permission_denied_io_error(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied
+        || error.raw_os_error() == Some(WIN_ERROR_ACCESS_DENIED)
+}
+
+fn is_uac_cancelled_io_error(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(WIN_ERROR_CANCELLED)
+}
+
+fn probe_dir_write_permission_denied(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let probe_path = dir.join(format!(
+        ".~boomflow_ota_write_probe_{}_{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe_path)
+    {
+        Ok(file) => {
+            drop(file);
+            let _ = fs::remove_file(&probe_path);
+            false
+        }
+        Err(error) => is_permission_denied_io_error(&error),
+    }
+}
+
+fn probe_existing_file_write_permission_denied(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    // Files that merely have the read-only attribute are self-healed by hooks.nsh without UAC.
+    if fs::metadata(path)
+        .map(|meta| meta.permissions().readonly())
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    match fs::OpenOptions::new().write(true).open(path) {
+        Ok(_) => false,
+        // Only treat explicit PermissionDenied / ERROR_ACCESS_DENIED (5) as requiring elevation;
+        // ERROR_SHARING_VIOLATION (32) indicates a running-process lock, not missing ACL rights.
+        Err(error) => is_permission_denied_io_error(&error),
+    }
+}
+
+fn install_dir_requires_elevation(install_dir: &Path) -> bool {
+    if probe_dir_write_permission_denied(install_dir) {
+        return true;
+    }
+    let cadence_dir = install_dir.join("Cadence");
+    if probe_dir_write_permission_denied(&cadence_dir) {
+        return true;
+    }
+    let capture_dir = cadence_dir.join("capture");
+    if probe_dir_write_permission_denied(&capture_dir) {
+        return true;
+    }
+    probe_existing_file_write_permission_denied(&cadence_dir.join("boomflow_bridge_server.exe"))
+        || probe_existing_file_write_permission_denied(&capture_dir.join("OFF-PAGE.OLB"))
+}
+
+#[cfg(windows)]
+fn is_current_process_elevated() -> bool {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn IsUserAnAdmin() -> i32;
+    }
+    unsafe { IsUserAnAdmin() != 0 }
+}
+
+#[cfg(windows)]
+fn shutdown_background_workers_before_update(app: &AppHandle) {
+    if let Some(hub) = app.try_state::<crate::footprint_hub::FootprintHubState>() {
+        hub.shutdown_worker_for_exit(PRE_UPDATE_WORKER_SHUTDOWN_BUDGET);
+    }
+}
+
+#[cfg(windows)]
+fn launch_nsis_installer_passive(
+    installer_path: &Path,
+    install_dir: Option<&Path>,
+) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
 
     #[link(name = "shell32")]
@@ -2199,6 +2417,7 @@ fn launch_nsis_installer_passive(installer_path: &Path) -> io::Result<()> {
     }
 
     const SW_SHOW: i32 = 5;
+    const SE_ERR_ACCESSDENIED: isize = 5;
 
     fn encode_wide(value: impl AsRef<OsStr>) -> Vec<u16> {
         value
@@ -2208,9 +2427,19 @@ fn launch_nsis_installer_passive(installer_path: &Path) -> io::Result<()> {
             .collect()
     }
 
+    let elevated_dir = install_dir
+        .filter(|dir| !is_current_process_elevated() && install_dir_requires_elevation(dir));
+    let needs_elevation = elevated_dir.is_some();
+    if let Some(dir) = elevated_dir {
+        log::info!(
+            "[updater] install directory '{}' requires Administrator elevation; launching NSIS via UAC (runas)",
+            dir.display()
+        );
+    }
+
     let current_args: Vec<OsString> = env::args_os().skip(1).collect();
-    let params = build_passive_nsis_args(&current_args);
-    let verb_w = encode_wide("open");
+    let params = build_passive_nsis_args(&current_args, elevated_dir);
+    let verb_w = encode_wide(if needs_elevation { "runas" } else { "open" });
     let file_w = encode_wide(installer_path.as_os_str());
     let params_w = encode_wide(&params);
 
@@ -2230,6 +2459,8 @@ fn launch_nsis_installer_passive(installer_path: &Path) -> io::Result<()> {
         let os_err = io::Error::last_os_error();
         if os_err.raw_os_error().unwrap_or(0) != 0 {
             Err(os_err)
+        } else if needs_elevation && ret == SE_ERR_ACCESSDENIED {
+            Err(io::Error::from_raw_os_error(WIN_ERROR_CANCELLED))
         } else {
             Err(io::Error::other(format!(
                 "ShellExecuteW failed with code {ret}"
@@ -2351,6 +2582,7 @@ fn is_antivirus_io_error(error: &io::Error) -> bool {
     is_antivirus_os_code(error.raw_os_error()) || is_antivirus_error_text(&error.to_string())
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn is_antivirus_std_error(error: &(dyn StdError + 'static)) -> bool {
     let mut current: Option<&(dyn StdError + 'static)> = Some(error);
     while let Some(err) = current {
@@ -2922,17 +3154,71 @@ mod tests {
     #[test]
     fn builds_passive_nsis_args_matching_tauri_updater() {
         assert_eq!(
-            build_passive_nsis_args(&[]),
+            build_passive_nsis_args(&[], None),
             OsString::from("/P /R /UPDATE /ARGS")
         );
         assert_eq!(
-            build_passive_nsis_args(&[
-                OsString::from("--flag"),
-                OsString::from("path with spaces"),
-                OsString::from("/switch"),
-            ]),
+            build_passive_nsis_args(
+                &[
+                    OsString::from("--flag"),
+                    OsString::from("path with spaces"),
+                    OsString::from("/switch"),
+                ],
+                None
+            ),
             OsString::from("/P /R /UPDATE /ARGS --flag \"path with spaces\" \"/switch\"")
         );
+        assert_eq!(
+            build_passive_nsis_args(
+                &[OsString::from("--mode"), OsString::from("fast")],
+                Some(Path::new(r"C:\Program Files\BoomFlow\"))
+            ),
+            OsString::from(
+                r"/P /R /UPDATE /BF_ELEVATED /ARGS --mode fast /D=C:\Program Files\BoomFlow"
+            )
+        );
+    }
+
+    #[test]
+    fn strips_extended_prefix_and_classifies_elevation_probe_errors() {
+        assert_eq!(
+            strip_extended_path_prefix_for_nsis(Path::new(r"\\?\C:\Program Files\BoomFlow")),
+            PathBuf::from(r"C:\Program Files\BoomFlow")
+        );
+        assert_eq!(
+            strip_extended_path_prefix_for_nsis(Path::new(r"\\?\UNC\server\share\BoomFlow")),
+            PathBuf::from(r"\\?\UNC\server\share\BoomFlow")
+        );
+        assert!(is_permission_denied_io_error(&io::Error::from_raw_os_error(
+            WIN_ERROR_ACCESS_DENIED
+        )));
+        assert!(!is_permission_denied_io_error(&io::Error::from_raw_os_error(32)));
+        assert!(is_uac_cancelled_io_error(&io::Error::from_raw_os_error(
+            WIN_ERROR_CANCELLED
+        )));
+        assert!(!is_uac_cancelled_io_error(&io::Error::from_raw_os_error(
+            WIN_ERROR_ACCESS_DENIED
+        )));
+
+        // Writable user install directory (even with read-only OLB) must not require UAC elevation.
+        let dir = env::temp_dir().join(format!("boomflow-ota-perm-test-{}", uuid::Uuid::new_v4()));
+        let capture_dir = dir.join("Cadence").join("capture");
+        fs::create_dir_all(&capture_dir).expect("create test dirs");
+        let bridge_exe = dir.join("Cadence").join("boomflow_bridge_server.exe");
+        let offpage_olb = capture_dir.join("OFF-PAGE.OLB");
+        fs::write(&bridge_exe, b"stub").expect("write bridge stub");
+        fs::write(&offpage_olb, b"stub").expect("write olb stub");
+        assert!(!install_dir_requires_elevation(&dir));
+
+        let mut ro_perms = fs::metadata(&offpage_olb).unwrap().permissions();
+        ro_perms.set_readonly(true);
+        fs::set_permissions(&offpage_olb, ro_perms).expect("set readonly");
+        assert!(!install_dir_requires_elevation(&dir));
+
+        let mut rw_perms = fs::metadata(&offpage_olb).unwrap().permissions();
+        rw_perms.set_readonly(false);
+        fs::set_permissions(&offpage_olb, rw_perms).expect("clear readonly");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

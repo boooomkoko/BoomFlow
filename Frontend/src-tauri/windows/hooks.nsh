@@ -16,6 +16,109 @@
 Var BoomFlowAdjustedDir
 Var BoomFlowDirTopText
 Var BoomFlowDirGroupText
+Var BoomFlowElevationTried
+
+!macro BoomFlowIsUserAdmin outVar
+  System::Call 'shell32::IsUserAnAdmin() i.${outVar}'
+!macroend
+
+; Probes whether an existing directory allows creating a temporary file, setting errVar to 0
+; when writable (or non-existent) and to the Win32 GetLastError() code on failure (e.g. 5 =
+; ERROR_ACCESS_DENIED). Uses FILE_FLAG_DELETE_ON_CLOSE so no probe file is left behind.
+!macro BoomFlowProbeDirWritable dirPath errVar
+  !define bfDirProbeUid ${__LINE__}
+  StrCpy ${errVar} 0
+  ${If} ${FileExists} "${dirPath}\*.*"
+    StrCpy $2 "${dirPath}\.~boomflow_write_probe.tmp"
+    ; GENERIC_WRITE (0x40000000), share=0, CREATE_ALWAYS (2),
+    ; FILE_ATTRIBUTE_TEMPORARY (0x100) | FILE_FLAG_DELETE_ON_CLOSE (0x04000100)
+    System::Call 'kernel32::CreateFileW(w r2, i 0x40000000, i 0, p 0, i 2, i 0x04000100, p 0) p.r0 ?e'
+    Pop ${errVar}
+    ${If} $0 <> -1
+      System::Call 'kernel32::CloseHandle(p r0)'
+      Delete "$2"
+      StrCpy ${errVar} 0
+    ${ElseIf} ${errVar} = 0
+      StrCpy ${errVar} 5
+    ${EndIf}
+  ${EndIf}
+  !undef bfDirProbeUid
+!macroend
+
+; Attempts a single UAC elevation ("runas") for non-silent installer runs when $INSTDIR
+; requires Administrator write permission. Uses /BF_ELEVATED + $BoomFlowElevationTried to
+; prevent loops, reads switches directly from $CMDLINE (safe before installer.nsi Var decls),
+; and passes unquoted /D=$INSTDIR last. Calls Quit on success.
+!macro BoomFlowTrySelfElevate
+  !define bfElevUid ${__LINE__}
+  IfSilent bf_elev_skip_${bfElevUid} 0
+  ${If} $BoomFlowElevationTried = 1
+    Goto bf_elev_skip_${bfElevUid}
+  ${EndIf}
+
+  ClearErrors
+  ${GetOptions} $CMDLINE "/BF_ELEVATED" $0
+  ${IfNot} ${Errors}
+    StrCpy $BoomFlowElevationTried 1
+    Goto bf_elev_skip_${bfElevUid}
+  ${EndIf}
+
+  !insertmacro BoomFlowIsUserAdmin $0
+  ${If} $0 <> 0
+    StrCpy $BoomFlowElevationTried 1
+    Goto bf_elev_skip_${bfElevUid}
+  ${EndIf}
+
+  StrCpy $BoomFlowElevationTried 1
+  StrCpy $1 ""
+  ClearErrors
+  ${GetOptions} $CMDLINE "/P" $0
+  ${IfNot} ${Errors}
+    StrCpy $1 "$1 /P"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $CMDLINE "/UPDATE" $0
+  ${IfNot} ${Errors}
+    StrCpy $1 "$1 /UPDATE"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $CMDLINE "/NS" $0
+  ${IfNot} ${Errors}
+    StrCpy $1 "$1 /NS"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $CMDLINE "/R" $0
+  ${IfNot} ${Errors}
+    StrCpy $1 "$1 /R"
+  ${EndIf}
+  StrCpy $1 "$1 /BF_ELEVATED"
+  ClearErrors
+  ${GetOptions} $CMDLINE "/ARGS" $0
+  ${IfNot} ${Errors}
+    ${If} $0 != ""
+      StrCpy $1 "$1 /ARGS $0"
+    ${EndIf}
+  ${EndIf}
+  ${If} $INSTDIR != ""
+    ; NSIS requires /D=<dir> to be the final parameter and unquoted even with spaces.
+    StrCpy $1 "$1 /D=$INSTDIR"
+  ${EndIf}
+
+  ; Trim leading space if present
+  StrCpy $0 $1 1
+  ${If} $0 == " "
+    StrCpy $1 $1 "" 1
+  ${EndIf}
+
+  StrCpy $2 "$EXEPATH"
+  System::Call 'shell32::ShellExecuteW(p $HWNDPARENT, w "runas", w r2, w r1, w "", i 1) p.r0'
+  ${If} $0 > 32
+    Quit
+  ${EndIf}
+
+  bf_elev_skip_${bfElevUid}:
+  !undef bfElevUid
+!macroend
 
 ; Input:  string on top of stack
 ; Output: integer on top of stack (1 = contains Chinese / non-ASCII char, 0 = pure ASCII or empty)
@@ -111,11 +214,15 @@ FunctionEnd
 ; $LOCALAPPDATA\<ProductName> path containing Chinese/non-ASCII characters (such as a
 ; Chinese Windows username), switch the suggested default directory to a writable pure-ASCII path.
 Function BoomFlowOnGuiInit
+  Push $0
+  Push $1
+  Push $2
   Push $R0
   Push $R1
   Push $R2
 
   StrCpy $BoomFlowAdjustedDir ""
+  StrCpy $BoomFlowElevationTried 0
 
   IfSilent bf_guiinit_done 0
   ClearErrors
@@ -127,6 +234,21 @@ Function BoomFlowOnGuiInit
   ${GetOptions} $CMDLINE "/UPDATE" $R0
   ${IfNot} ${Errors}
     Goto bf_guiinit_done
+  ${EndIf}
+
+  ; For interactive upgrades/reinstalls over an existing BoomFlow install in a protected
+  ; directory (e.g. C:\Program Files\BoomFlow or Admin-owned C:\BoomFlow), self-elevate
+  ; before PageReinstall runs uninstall.exe so both uninstall and install run elevated.
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\boomflow.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\Cadence\boomflow_bridge_server.exe"
+    !insertmacro BoomFlowProbeDirWritable "$INSTDIR" $R1
+    ${If} $R1 = 0
+      !insertmacro BoomFlowProbeDirWritable "$INSTDIR\Cadence" $R1
+    ${EndIf}
+    ${If} $R1 = 5
+      !insertmacro BoomFlowTrySelfElevate
+    ${EndIf}
   ${EndIf}
 
   Push $INSTDIR
@@ -210,6 +332,9 @@ Function BoomFlowOnGuiInit
   Pop $R2
   Pop $R1
   Pop $R0
+  Pop $2
+  Pop $1
+  Pop $0
 FunctionEnd
 
 ; Input:  Directory page state on top of stack (1=invalid non-ASCII, 2=auto-adjusted, 3=normal)
@@ -383,13 +508,103 @@ FunctionEnd
     !undef bfAsciiUid
 !macroend
 
+; Probes whether $INSTDIR (and existing Cadence subdirectories) are writable by the current
+; process. Sets errVar to 0 when writable, or to the Win32 GetLastError() code on failure.
+!macro BoomFlowCheckInstallDirWritable isUninstall errVar
+  !define bfInstDirUid ${__LINE__}
+  StrCpy ${errVar} 0
+
+  !if ${isUninstall} == 0
+    ${IfNot} ${FileExists} "$INSTDIR\*.*"
+      ClearErrors
+      CreateDirectory "$INSTDIR"
+      ${IfNot} ${FileExists} "$INSTDIR\*.*"
+        StrCpy $2 "$INSTDIR"
+        System::Call 'kernel32::CreateDirectoryW(w r2, p 0) i.r0 ?e'
+        Pop ${errVar}
+        ${If} ${errVar} = 0
+        ${OrIf} ${errVar} = 3 ; ERROR_PATH_NOT_FOUND when a protected parent cannot be created
+          StrCpy ${errVar} 5
+        ${EndIf}
+        Goto bf_instdir_done_${bfInstDirUid}
+      ${EndIf}
+    ${EndIf}
+  !endif
+
+  !insertmacro BoomFlowProbeDirWritable "$INSTDIR" ${errVar}
+  ${If} ${errVar} <> 0
+    Goto bf_instdir_done_${bfInstDirUid}
+  ${EndIf}
+
+  !insertmacro BoomFlowProbeDirWritable "$INSTDIR\Cadence" ${errVar}
+  ${If} ${errVar} <> 0
+    Goto bf_instdir_done_${bfInstDirUid}
+  ${EndIf}
+
+  !insertmacro BoomFlowProbeDirWritable "$INSTDIR\Cadence\capture" ${errVar}
+
+  bf_instdir_done_${bfInstDirUid}:
+  !undef bfInstDirUid
+!macroend
+
+; Probes whether an existing file can be opened for write without sharing conflicts.
+; Automatically clears accidental FILE_ATTRIBUTE_READONLY before classifying ERROR_ACCESS_DENIED.
+; Sets errVar to 0 if writable (or missing), or to the Win32 GetLastError() code:
+;   5    = ERROR_ACCESS_DENIED (ACL / elevation / security software)
+;   32   = ERROR_SHARING_VIOLATION (locked by a running process)
+;   33   = ERROR_LOCK_VIOLATION (byte-range lock)
+;   225/226 = ERROR_VIRUS_INFECTED / ERROR_VIRUS_DELETED (antivirus quarantine)
+!macro BoomFlowProbeFileWriteAccess filePath errVar
+  !define bfFileProbeUid ${__LINE__}
+  StrCpy ${errVar} 0
+  ${If} ${FileExists} "${filePath}"
+    StrCpy $2 "${filePath}"
+    ; GENERIC_WRITE (0x40000000), FILE_SHARE_READ (1), OPEN_EXISTING (3)
+    System::Call 'kernel32::CreateFileW(w r2, i 0x40000000, i 1, p 0, i 3, i 0, p 0) p.r0 ?e'
+    Pop ${errVar}
+    ${If} $0 <> -1
+      System::Call 'kernel32::CloseHandle(p r0)'
+      StrCpy ${errVar} 0
+    ${ElseIf} ${errVar} = 5
+      ; Check whether failure is caused solely by FILE_ATTRIBUTE_READONLY (0x1)
+      System::Call 'kernel32::GetFileAttributesW(w r2) i.r0'
+      ${If} $0 <> -1
+        IntOp $1 $0 & 1
+        ${If} $1 <> 0
+          IntOp $0 $0 & 0xFFFFFFFE
+          System::Call 'kernel32::SetFileAttributesW(w r2, i r0) i.r1'
+          ${If} $1 <> 0
+            System::Call 'kernel32::CreateFileW(w r2, i 0x40000000, i 1, p 0, i 3, i 0, p 0) p.r0 ?e'
+            Pop ${errVar}
+            ${If} $0 <> -1
+              System::Call 'kernel32::CloseHandle(p r0)'
+              StrCpy ${errVar} 0
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+    ${ElseIf} ${errVar} = 0
+      StrCpy ${errVar} 32
+    ${EndIf}
+  ${EndIf}
+  !undef bfFileProbeUid
+!macroend
+
 !macro BoomFlowFindProcess procName
   !if "${INSTALLMODE}" == "currentUser"
     nsis_tauri_utils::FindProcessCurrentUser "${procName}"
+    Pop $R0
+    ; FindProcessCurrentUser calls OpenProcessToken and skips elevated (Administrator)
+    ; processes of the same user when this installer runs un-elevated. Fall back to
+    ; snapshot-only FindProcess so elevated Cadence / bridge processes are never missed.
+    ${If} $R0 <> 0
+      nsis_tauri_utils::FindProcess "${procName}"
+      Pop $R0
+    ${EndIf}
   !else
     nsis_tauri_utils::FindProcess "${procName}"
+    Pop $R0
   !endif
-  Pop $R0
 !macroend
 
 !macro BoomFlowKillProcess procName
@@ -403,17 +618,43 @@ FunctionEnd
 
 !macro BoomFlowEnsureCadenceUnlocked isUninstall
   !define bfUid ${__LINE__}
+  Push $0
+  Push $1
+  Push $2
   Push $R0
+  Push $R1
+  Push $R2
   Push $R3
   Push $R4
   Push $R5
   Push $R6
   Push $R7
+  Push $R8
+  Push $R9
+
+  StrCpy $R9 0 ; passive-mode automatic retry counter (absorbs brief exit races)
 
   bf_cadence_check_${bfUid}:
-    StrCpy $R3 0 ; 1 if any Cadence GUI process is running
-    StrCpy $R4 0 ; 1 if bridge process or target files are still locked
-    StrCpy $R5 "" ; human-readable list of blocking apps
+    StrCpy $R3 0  ; 1 if any Cadence GUI process is running
+    StrCpy $R4 0  ; 1 if bridge process or target files are blocked
+    StrCpy $R5 "" ; human-readable list of blocking processes / locked files
+    StrCpy $R6 "" ; human-readable list of permission-denied or AV-blocked paths
+    StrCpy $R8 0  ; block kind: 0=none, 1=process/lock, 2=antivirus(225/226), 3=permission(5)
+
+    ; 1) Verify directory write permissions FIRST so ERROR_ACCESS_DENIED (e.g. C:\Program Files\BoomFlow
+    ;    or Admin-owned C:\BoomFlow under RequestExecutionLevel user) is NEVER misreported as a
+    ;    Cadence file lock, and automatically trigger UAC elevation during install/OTA updates.
+    !insertmacro BoomFlowCheckInstallDirWritable ${isUninstall} $R1
+    ${If} $R1 <> 0
+      !if ${isUninstall} == 0
+        ${If} $R1 = 5
+          !insertmacro BoomFlowTrySelfElevate
+        ${EndIf}
+      !endif
+      StrCpy $R8 3
+      StrCpy $R6 "  - $INSTDIR (Win32 Error $R1)$\r$\n"
+      Goto bf_cadence_prompt_${bfUid}
+    ${EndIf}
 
     ; On a fresh first-time install (no existing bridge/library files and no running bridge),
     ; an open Allegro/Capture cannot lock anything we are about to install.
@@ -426,7 +667,7 @@ FunctionEnd
       ${EndIf}
     !endif
 
-    ; Detect running Cadence GUI processes (never force-kill them to avoid losing unsaved PCB/schematic work)
+    ; 2) Detect running Cadence GUI processes (including elevated Admin instances; never force-kill)
     !insertmacro BoomFlowFindProcess "allegro.exe"
     ${If} $R0 = 0
       StrCpy $R3 1
@@ -457,92 +698,201 @@ FunctionEnd
       StrCpy $R5 "$R5  - OrCAD Capture (Capture.exe)$\r$\n"
     ${EndIf}
 
-    ; If no Cadence GUI is running, silently terminate any orphaned bridge server process
-    ${If} $R3 = 0
-      !insertmacro BoomFlowFindProcess "boomflow_bridge_server.exe"
-      ${If} $R0 = 0
-        !insertmacro BoomFlowKillProcess "boomflow_bridge_server.exe"
-        Sleep 500
-      ${EndIf}
+    ${If} $R3 = 1
+      StrCpy $R8 1
+      Goto bf_cadence_maybe_retry_${bfUid}
+    ${EndIf}
 
-      ; Re-check whether bridge process or key files remain locked
-      !insertmacro BoomFlowFindProcess "boomflow_bridge_server.exe"
-      ${If} $R0 = 0
-        StrCpy $R4 1
+    ; 3) No Cadence GUI detected: silently terminate any orphaned bridge server process
+    !insertmacro BoomFlowFindProcess "boomflow_bridge_server.exe"
+    ${If} $R0 = 0
+      !insertmacro BoomFlowKillProcess "boomflow_bridge_server.exe"
+      Sleep 500
+    ${EndIf}
+
+    ; Re-check whether bridge process survived (e.g. elevated Administrator child process)
+    !insertmacro BoomFlowFindProcess "boomflow_bridge_server.exe"
+    ${If} $R0 = 0
+      StrCpy $R4 1
+      StrCpy $R8 1
+      !insertmacro BoomFlowIsUserAdmin $0
+      ${If} $0 = 0
+        ${If} $LANGUAGE == 2052 ; LANG_SIMPCHINESE
+          StrCpy $R5 "$R5  - BoomFlow Bridge Server (boomflow_bridge_server.exe，可能为管理员权限残留进程)$\r$\n"
+        ${Else}
+          StrCpy $R5 "$R5  - BoomFlow Bridge Server (boomflow_bridge_server.exe - may be running as Administrator)$\r$\n"
+        ${EndIf}
+      ${Else}
         StrCpy $R5 "$R5  - BoomFlow Bridge Server (boomflow_bridge_server.exe)$\r$\n"
-      ${EndIf}
-
-      ${If} ${FileExists} "$INSTDIR\Cadence\boomflow_bridge_server.exe"
-        ClearErrors
-        FileOpen $R6 "$INSTDIR\Cadence\boomflow_bridge_server.exe" a
-        ${If} ${Errors}
-          StrCpy $R4 1
-          ${If} $R5 == ""
-            StrCpy $R5 "$R5  - Cadence\boomflow_bridge_server.exe$\r$\n"
-          ${EndIf}
-        ${Else}
-          FileClose $R6
-        ${EndIf}
-      ${EndIf}
-
-      ${If} ${FileExists} "$INSTDIR\Cadence\capture\OFF-PAGE.OLB"
-        ClearErrors
-        FileOpen $R6 "$INSTDIR\Cadence\capture\OFF-PAGE.OLB" a
-        ${If} ${Errors}
-          StrCpy $R4 1
-          StrCpy $R5 "$R5  - Cadence\capture\OFF-PAGE.OLB$\r$\n"
-        ${Else}
-          FileClose $R6
-        ${EndIf}
-      ${EndIf}
-
-      ${If} $R4 = 0
-        Goto bf_cadence_done_${bfUid}
       ${EndIf}
     ${EndIf}
 
-    ; Build clear localized prompt explaining the exact blocking Cadence process / file lock
-    !if ${isUninstall} == 1
-      ${If} $LANGUAGE == 2052 ; LANG_SIMPCHINESE
-        StrCpy $R7 "检测到以下 Cadence 软件或桥接进程正在运行：$\r$\n$\r$\n$R5$\r$\n它们会占用 BoomFlow 安装目录中的桥接程序（boomflow_bridge_server.exe）或元件库文件，导致卸载无法清理干净或弹出文件占用报错。$\r$\n$\r$\n请先保存当前设计并关闭上述软件，然后点击「重试」继续卸载；或点击「取消」中止卸载。"
+    ; 4) Probe key installation files with exact Win32 GetLastError classification
+    !insertmacro BoomFlowProbeFileWriteAccess "$INSTDIR\Cadence\boomflow_bridge_server.exe" $R1
+    ${If} $R1 <> 0
+      StrCpy $R4 1
+      ${If} $R1 = 225
+      ${OrIf} $R1 = 226
+        StrCpy $R8 2
+        StrCpy $R6 "$R6  - Cadence\boomflow_bridge_server.exe (Win32 Error $R1)$\r$\n"
+      ${ElseIf} $R1 = 5
+        ${If} $R8 = 0
+          StrCpy $R8 3
+        ${EndIf}
+        StrCpy $R6 "$R6  - Cadence\boomflow_bridge_server.exe (Win32 Error 5)$\r$\n"
       ${Else}
-        StrCpy $R7 "The following Cadence application(s) or BoomFlow bridge process(es) are currently running:$\r$\n$\r$\n$R5$\r$\nThey lock files inside the BoomFlow install directory (such as boomflow_bridge_server.exe or OFF-PAGE.OLB), preventing a clean uninstall.$\r$\n$\r$\nPlease save your work and close the application(s) above, then click Retry to continue, or Cancel to abort."
+        ${If} $R8 = 0
+          StrCpy $R8 1
+        ${EndIf}
+        ${If} $R5 == ""
+          StrCpy $R5 "$R5  - Cadence\boomflow_bridge_server.exe (Win32 Error $R1)$\r$\n"
+        ${EndIf}
       ${EndIf}
-    !else
-      ${If} $LANGUAGE == 2052 ; LANG_SIMPCHINESE
-        StrCpy $R7 "检测到以下 Cadence 软件或桥接进程正在运行：$\r$\n$\r$\n$R5$\r$\n它们会占用 BoomFlow 安装目录中的桥接程序（boomflow_bridge_server.exe）或元件库文件，直接继续安装会触发文件占用报错。$\r$\n$\r$\n请先保存当前设计并关闭上述软件，然后点击「重试」继续安装；或点击「取消」中止安装。"
+    ${EndIf}
+
+    !insertmacro BoomFlowProbeFileWriteAccess "$INSTDIR\Cadence\capture\OFF-PAGE.OLB" $R1
+    ${If} $R1 <> 0
+      StrCpy $R4 1
+      ${If} $R1 = 225
+      ${OrIf} $R1 = 226
+        StrCpy $R8 2
+        StrCpy $R6 "$R6  - Cadence\capture\OFF-PAGE.OLB (Win32 Error $R1)$\r$\n"
+      ${ElseIf} $R1 = 5
+        ${If} $R8 = 0
+          StrCpy $R8 3
+        ${EndIf}
+        StrCpy $R6 "$R6  - Cadence\capture\OFF-PAGE.OLB (Win32 Error 5)$\r$\n"
       ${Else}
-        StrCpy $R7 "The following Cadence application(s) or BoomFlow bridge process(es) are currently running:$\r$\n$\r$\n$R5$\r$\nThey lock files inside the BoomFlow install directory (such as boomflow_bridge_server.exe or OFF-PAGE.OLB), which causes file-in-use errors during installation.$\r$\n$\r$\nPlease save your work and close the application(s) above, then click Retry to continue, or Cancel to abort."
+        ${If} $R8 = 0
+          StrCpy $R8 1
+        ${EndIf}
+        StrCpy $R5 "$R5  - Cadence\capture\OFF-PAGE.OLB (Win32 Error $R1)$\r$\n"
+      ${EndIf}
+    ${EndIf}
+
+    ${If} $R4 = 0
+      Goto bf_cadence_done_${bfUid}
+    ${EndIf}
+
+    ; File-level ERROR_ACCESS_DENIED (without any running Cadence/bridge process): try UAC elevation
+    !if ${isUninstall} == 0
+      ${If} $R8 = 3
+        !insertmacro BoomFlowTrySelfElevate
+        Goto bf_cadence_prompt_${bfUid}
       ${EndIf}
     !endif
 
+    ${If} $R8 = 2
+    ${OrIf} $R8 = 3
+      Goto bf_cadence_prompt_${bfUid}
+    ${EndIf}
+
+  bf_cadence_maybe_retry_${bfUid}:
+    ; In passive OTA mode (/P), absorb one brief teardown race (e.g. BoomFlow / Capture exiting)
+    ; before interrupting the user with a modal dialog.
+    !if ${isUninstall} == 0
+      ${If} $PassiveMode = 1
+      ${AndIf} $R9 = 0
+        IntOp $R9 $R9 + 1
+        Sleep 800
+        Goto bf_cadence_check_${bfUid}
+      ${EndIf}
+    !endif
+
+  bf_cadence_prompt_${bfUid}:
+    ; Build clear localized prompt matching the exact failure category ($R8)
+    ${If} $R8 = 3
+      !if ${isUninstall} == 1
+        ${If} $LANGUAGE == 2052 ; LANG_SIMPCHINESE
+          StrCpy $R7 "当前没有权限修改 BoomFlow 安装目录中的文件：$\r$\n$\r$\n$R6$\r$\n常见原因：安装目录位于系统受保护路径（如 C:\Program Files\BoomFlow）或需要管理员权限，也可能是安全/加密软件限制了写入。$\r$\n$\r$\n请右键使用「以管理员身份运行」卸载程序（或在安全软件中放行后），点击「重试」继续；或点击「取消」中止卸载。"
+        ${Else}
+          StrCpy $R7 "Insufficient permissions to modify files in the BoomFlow install folder:$\r$\n$\r$\n$R6$\r$\nThis usually happens when BoomFlow is installed in a protected folder (e.g. C:\Program Files\BoomFlow) requiring Administrator rights, or blocked by security software.$\r$\n$\r$\nPlease run the uninstaller as Administrator (or allow access in security software) and click Retry, or click Cancel to abort."
+        ${EndIf}
+      !else
+        ${If} $LANGUAGE == 2052 ; LANG_SIMPCHINESE
+          StrCpy $R7 "当前没有权限写入 BoomFlow 安装目录：$\r$\n$\r$\n$R6$\r$\n常见原因：BoomFlow 安装在需要管理员权限的路径（如 C:\Program Files\BoomFlow），您刚才取消了管理员授权弹窗，或安全/企业加密软件拦截了目录写入。$\r$\n$\r$\n请确认授予管理员权限（或右键安装包「以管理员身份运行」/ 检查安全软件拦截），然后点击「重试」继续安装；或点击「取消」中止安装。"
+        ${Else}
+          StrCpy $R7 "Insufficient permissions to write to the BoomFlow install folder:$\r$\n$\r$\n$R6$\r$\nThis usually happens when BoomFlow is installed in an Administrator-protected folder (e.g. C:\Program Files\BoomFlow), UAC elevation was declined, or security software blocked directory writes.$\r$\n$\r$\nPlease run the installer as Administrator (or allow access in security software) and click Retry, or click Cancel to abort."
+        ${EndIf}
+      !endif
+    ${ElseIf} $R8 = 2
+      ${If} $LANGUAGE == 2052 ; LANG_SIMPCHINESE
+        StrCpy $R7 "检测到安全/杀毒软件拦截了 BoomFlow 安装目录中的文件访问：$\r$\n$\r$\n$R6$\r$\n请将 BoomFlow 安装目录（$INSTDIR）添加到杀毒软件白名单/排除项后，点击「重试」继续；或点击「取消」中止。"
+      ${Else}
+        StrCpy $R7 "Antivirus or security software blocked access to BoomFlow files:$\r$\n$\r$\n$R6$\r$\nPlease add the BoomFlow install folder ($INSTDIR) to your antivirus exclusions and click Retry, or click Cancel to abort."
+      ${EndIf}
+    ${Else}
+      !if ${isUninstall} == 1
+        ${If} $LANGUAGE == 2052 ; LANG_SIMPCHINESE
+          StrCpy $R7 "检测到以下 Cadence 软件或桥接进程正在运行（或文件被占用）：$\r$\n$\r$\n$R5$\r$\n它们会占用 BoomFlow 安装目录中的桥接程序（boomflow_bridge_server.exe）或元件库文件，导致卸载无法清理干净或弹出文件占用报错。$\r$\n$\r$\n请先保存当前设计并关闭上述软件（若窗口已关闭仍提示，请检查任务管理器「详细信息」中是否有残留进程），然后点击「重试」继续卸载；或点击「取消」中止卸载。"
+        ${Else}
+          StrCpy $R7 "The following Cadence application(s), bridge process(es), or locked file(s) were detected:$\r$\n$\r$\n$R5$\r$\nThey lock files inside the BoomFlow install directory (such as boomflow_bridge_server.exe or OFF-PAGE.OLB), preventing a clean uninstall.$\r$\n$\r$\nPlease save your work and close the application(s) above (also check Task Manager Details for background/elevated processes), then click Retry to continue, or Cancel to abort."
+        ${EndIf}
+      !else
+        ${If} $LANGUAGE == 2052 ; LANG_SIMPCHINESE
+          StrCpy $R7 "检测到以下 Cadence 软件或桥接进程正在运行（或文件被占用）：$\r$\n$\r$\n$R5$\r$\n它们会占用 BoomFlow 安装目录中的桥接程序（boomflow_bridge_server.exe）或元件库文件，直接继续安装会触发文件占用报错。$\r$\n$\r$\n请先保存当前设计并关闭上述软件（若窗口已关闭仍提示，请检查任务管理器「详细信息」中是否有残留或管理员权限进程），然后点击「重试」继续安装；或点击「取消」中止安装。"
+        ${Else}
+          StrCpy $R7 "The following Cadence application(s), bridge process(es), or locked file(s) were detected:$\r$\n$\r$\n$R5$\r$\nThey lock files inside the BoomFlow install directory (such as boomflow_bridge_server.exe or OFF-PAGE.OLB), which causes file-in-use errors during installation.$\r$\n$\r$\nPlease save your work and close the application(s) above (also check Task Manager Details for background/elevated processes), then click Retry to continue, or Cancel to abort."
+        ${EndIf}
+      !endif
+    ${EndIf}
+
     IfSilent bf_cadence_silent_${bfUid} 0
-    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "$R7" IDRETRY bf_cadence_check_${bfUid}
+    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "$R7" IDRETRY bf_cadence_retry_${bfUid}
     Goto bf_cadence_abort_${bfUid}
+
+  bf_cadence_retry_${bfUid}:
+    ; If user clicks Retry on a permission error, allow one fresh UAC elevation attempt.
+    !if ${isUninstall} == 0
+      ${If} $R8 = 3
+        StrCpy $BoomFlowElevationTried 0
+      ${EndIf}
+    !endif
+    Goto bf_cadence_check_${bfUid}
 
   bf_cadence_silent_${bfUid}:
     System::Call 'kernel32::AttachConsole(i -1)i.r0'
     ${If} $0 <> 0
       System::Call 'kernel32::GetStdHandle(i -11)i.r0'
-      FileWrite $0 "BoomFlow setup aborted: Cadence or BoomFlow bridge process is locking installation files.$\r$\n"
+      ${If} $R8 = 3
+        FileWrite $0 "BoomFlow setup aborted: insufficient write permissions for installation directory ($INSTDIR). Please run as Administrator.$\r$\n"
+      ${ElseIf} $R8 = 2
+        FileWrite $0 "BoomFlow setup aborted: antivirus software blocked access to installation files.$\r$\n"
+      ${Else}
+        FileWrite $0 "BoomFlow setup aborted: Cadence or BoomFlow bridge process is locking installation files.$\r$\n"
+      ${EndIf}
     ${EndIf}
 
   bf_cadence_abort_${bfUid}:
+    Pop $R9
+    Pop $R8
     Pop $R7
     Pop $R6
     Pop $R5
     Pop $R4
     Pop $R3
+    Pop $R2
+    Pop $R1
     Pop $R0
+    Pop $2
+    Pop $1
+    Pop $0
     Abort
 
   bf_cadence_done_${bfUid}:
+    Pop $R9
+    Pop $R8
     Pop $R7
     Pop $R6
     Pop $R5
     Pop $R4
     Pop $R3
+    Pop $R2
+    Pop $R1
     Pop $R0
+    Pop $2
+    Pop $1
+    Pop $0
     !undef bfUid
 !macroend
 
