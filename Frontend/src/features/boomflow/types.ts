@@ -242,6 +242,12 @@ export interface ExportDiagnosticBundleResult {
   fileCount: number;
 }
 
+export interface RunInstallPayload {
+  cadenceRoot?: string;
+  allegroExe?: string;
+  captureExe?: string;
+}
+
 export interface InstallResult {
   status?: string;
   ilinitPath?: string;

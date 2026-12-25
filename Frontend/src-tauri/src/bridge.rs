@@ -243,6 +243,14 @@ pub fn get_boomflow_capture_bridge_path(app: &AppHandle) -> CommandResult<String
         .to_string())
 }
 
+pub fn get_boomflow_bridge_server_path(app: &AppHandle) -> CommandResult<String> {
+    Ok(get_boomflow_root(app)?
+        .join("Cadence")
+        .join("boomflow_bridge_server.exe")
+        .to_string_lossy()
+        .to_string())
+}
+
 fn get_boomflow_tool_path(app: &AppHandle, tool: &str) -> CommandResult<PathBuf> {
     Ok(get_boomflow_root(app)?
         .join("Cadence")

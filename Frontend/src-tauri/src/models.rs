@@ -19,7 +19,7 @@ pub fn normalize_close_action(value: &str) -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct SettingsState {
     pub cadence_root: String,
     pub allegro_exe: String,
@@ -364,6 +364,18 @@ pub struct BridgeCommandResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub result: Option<Value>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RunInstallPayload {
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub cadence_root: Option<String>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub allegro_exe: Option<String>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub capture_exe: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

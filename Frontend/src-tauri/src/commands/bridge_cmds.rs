@@ -1,5 +1,7 @@
 //! Bridge status, target selection, deployment install, ping, and environment diagnostics commands.
 
+use std::path::Path;
+
 use serde_json::json;
 use tauri::{AppHandle, Manager};
 
@@ -9,8 +11,9 @@ use crate::{
     error::CommandResult,
     install,
     models::{
-        AutoDetectPayload, BridgeCommandResult, BridgeStatus, CaptureBridgeStatus, DiagnoseCheck,
-        DiagnoseResult, InstallResult, SelectAllegroBridgePortPayload, SelectCaptureDesignPayload,
+        BridgeCommandResult, BridgeStatus, CaptureBridgeStatus, DiagnoseCheck, DiagnoseResult,
+        InstallResult, RunInstallPayload, SelectAllegroBridgePortPayload,
+        SelectCaptureDesignPayload,
     },
     session_scope::SessionScopeManager,
     settings, system,
@@ -25,25 +28,42 @@ pub async fn diagnose(app: AppHandle) -> DiagnoseResult {
 
         let boomflow_main = bridge::get_boomflow_main_path(&app).unwrap_or_default();
         let capture_bridge = bridge::get_boomflow_capture_bridge_path(&app).unwrap_or_default();
+        let bridge_server = bridge::get_boomflow_bridge_server_path(&app).unwrap_or_default();
 
-        let allegro_ok = settings.allegro_exe.to_lowercase().ends_with(".exe")
-            && system::is_existing_file(&settings.allegro_exe);
-        let suggested_allegro = system::discover_allegro_executables(&AutoDetectPayload {
-            preferred_path: Some(settings.allegro_exe.clone()),
-            timeout_ms: None,
-        });
+        let cadence_env = system::resolve_cadence_env(&settings, None);
 
-        let capture_ok = settings.capture_exe.to_lowercase().ends_with(".exe")
-            && system::is_existing_file(&settings.capture_exe);
-        let suggested_capture = system::discover_capture_executables(&AutoDetectPayload {
-            preferred_path: Some(settings.capture_exe.clone()),
-            timeout_ms: None,
-        });
+        let allegro_ok = system::is_valid_allegro_executable(&settings.allegro_exe);
+        let capture_ok = system::is_valid_capture_executable(&settings.capture_exe);
+        let boomflow_main_ok = !boomflow_main.trim().is_empty() && Path::new(&boomflow_main).is_file();
+        let capture_bridge_ok_file =
+            !capture_bridge.trim().is_empty() && Path::new(&capture_bridge).is_file();
+        let bridge_server_ok = !bridge_server.trim().is_empty() && Path::new(&bridge_server).is_file();
 
-        let (allegro_bridge_ok, allegro_bridge_msg) =
-            install::check_allegro_bridge_configured(&settings.allegro_exe, &boomflow_main);
-        let (capture_bridge_ok, capture_bridge_msg) =
-            install::check_capture_bridge_configured(&settings.capture_exe, &capture_bridge);
+        let (allegro_bridge_ok, allegro_bridge_msg) = if !allegro_ok {
+            (
+                false,
+                "Allegro executable is not configured or does not exist.".to_string(),
+            )
+        } else if !boomflow_main_ok {
+            (false, format!("Allegro bridge script missing: {}", boomflow_main))
+        } else if !bridge_server_ok {
+            (false, format!("Bridge server binary missing: {}", bridge_server))
+        } else {
+            install::check_allegro_bridge_configured(&settings.allegro_exe, &boomflow_main)
+        };
+
+        let (capture_bridge_ok, capture_bridge_msg) = if !capture_ok {
+            (
+                false,
+                "Capture executable is not configured or does not exist.".to_string(),
+            )
+        } else if !capture_bridge_ok_file {
+            (false, format!("Capture bridge script missing: {}", capture_bridge))
+        } else if !bridge_server_ok {
+            (false, format!("Bridge server binary missing: {}", bridge_server))
+        } else {
+            install::check_capture_bridge_configured(&settings.capture_exe, &capture_bridge)
+        };
 
         let checks = vec![
             DiagnoseCheck {
@@ -51,10 +71,10 @@ pub async fn diagnose(app: AppHandle) -> DiagnoseResult {
                 ok: allegro_ok,
                 message: if allegro_ok {
                     format!("Allegro executable found: {}", settings.allegro_exe)
-                } else if suggested_allegro.found {
+                } else if !cadence_env.allegro_exe.is_empty() {
                     format!(
                         "Allegro executable path is invalid or empty. Suggested: {}",
-                        suggested_allegro.path
+                        cadence_env.allegro_exe
                     )
                 } else {
                     "Allegro executable path is empty.".to_string()
@@ -70,10 +90,10 @@ pub async fn diagnose(app: AppHandle) -> DiagnoseResult {
                 ok: capture_ok,
                 message: if capture_ok {
                     format!("Capture executable found: {}", settings.capture_exe)
-                } else if suggested_capture.found {
+                } else if !cadence_env.capture_exe.is_empty() {
                     format!(
                         "Capture executable path is invalid or empty. Suggested: {}",
-                        suggested_capture.path
+                        cadence_env.capture_exe
                     )
                 } else {
                     "Capture executable path is empty.".to_string()
@@ -172,6 +192,9 @@ pub async fn capture_ping(app: AppHandle) -> CommandResult<BridgeCommandResult> 
 }
 
 #[tauri::command]
-pub async fn run_install(app: AppHandle) -> CommandResult<InstallResult> {
-    run_blocking_command(move || install::run_install(&app)).await
+pub async fn run_install(
+    app: AppHandle,
+    payload: Option<RunInstallPayload>,
+) -> CommandResult<InstallResult> {
+    run_blocking_command(move || install::run_install(&app, payload.as_ref())).await
 }

@@ -29,6 +29,7 @@ impl SessionScopeManager {
         }
     }
 
+    #[allow(dead_code)]
     pub fn dispose_scope(&self, scope_id: &str) -> usize {
         let disposers = {
             let Ok(mut guard) = self.scopes.lock() else {

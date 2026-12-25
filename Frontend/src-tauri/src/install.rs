@@ -2,7 +2,10 @@ use std::{
     collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
-    sync::{LazyLock, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        LazyLock, Mutex,
+    },
 };
 
 use regex::Regex;
@@ -18,13 +21,17 @@ use crate::{
     bridge,
     error::{CommandError, CommandResult},
     lcsc,
-    models::{AutoDetectPayload, CadenceInstallation, InstallResult, SettingsState},
+    models::{
+        CadenceEnvStatus, CadenceInstallation, InstallResult, RunInstallPayload, SettingsPatch,
+        SettingsState,
+    },
     portable, settings, system,
 };
 
 const INSTALLED_CADENCE_HOOKS_FILE: &str = "installed_cadence_hooks.json";
 const BOOMFLOW_BUNDLE_ID: &str = "com.boomflow.desktop";
 static INSTALL_EXECUTION_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static HOOK_TEMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,9 +42,328 @@ struct InstalledCadenceHooksManifest {
     capture_autoload_paths: Vec<String>,
 }
 
-fn bridge_load_regex() -> Regex {
-    Regex::new(r"(?i)load\s*\([^)\r\n]*boomflow_bridge\.(?:il|ile|eil)[^)\r\n]*\)")
-        .expect("valid regex")
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BoomflowLoadMatch {
+    start: usize,
+    end: usize,
+    target_path: String,
+    is_commented: bool,
+    is_nested: bool,
+}
+
+fn is_boomflow_bridge_il_path(path: &str) -> bool {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let basename = trimmed
+        .rsplit(['/', '\\'])
+        .find(|seg| !seg.is_empty())
+        .unwrap_or_default();
+    matches!(
+        basename.to_ascii_lowercase().as_str(),
+        "boomflow_bridge.il" | "boomflow_bridge.ile" | "boomflow_bridge.eil"
+    )
+}
+
+fn normalize_skill_path_for_compare(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let stripped = trimmed
+        .strip_prefix("\\\\?\\")
+        .or_else(|| trimmed.strip_prefix("//?/"))
+        .unwrap_or(trimmed);
+    let forward = stripped.replace('\\', "/");
+    let is_unc = forward.starts_with("//");
+    let mut collapsed = String::with_capacity(forward.len());
+    let mut prev_slash = false;
+    for (idx, ch) in forward.chars().enumerate() {
+        if ch == '/' {
+            if is_unc && idx < 2 {
+                collapsed.push('/');
+            } else if !prev_slash {
+                collapsed.push('/');
+            }
+            prev_slash = true;
+        } else {
+            collapsed.push(ch);
+            prev_slash = false;
+        }
+    }
+    while collapsed.len() > 3 && collapsed.ends_with('/') {
+        collapsed.pop();
+    }
+    collapsed.to_ascii_lowercase()
+}
+
+fn is_skill_ident_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'?' | b'!' | b'\'')
+}
+
+/// Parses a SKILL double-quoted string literal starting at `bytes[start_quote] == b'"'`,
+/// returning `(unescaped_content, byte_index_after_closing_quote)`.
+fn parse_skill_string_literal(input: &str, start_quote: usize) -> Option<(String, usize)> {
+    let bytes = input.as_bytes();
+    if bytes.get(start_quote).copied() != Some(b'"') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut i = start_quote + 1;
+    let rest = &input[i..];
+    let mut chars = rest.char_indices().peekable();
+    while let Some((offset, ch)) = chars.next() {
+        if ch == '\\' {
+            if let Some((_, escaped)) = chars.next() {
+                match escaped {
+                    '\\' => out.push('\\'),
+                    '"' => out.push('"'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            } else {
+                return None;
+            }
+        } else if ch == '"' {
+            i = start_quote + 1 + offset + 1;
+            return Some((out, i));
+        } else {
+            out.push(ch);
+        }
+    }
+    let _ = i;
+    None
+}
+
+/// Attempts to parse a SKILL `load("...")` call starting at `start` (pointing at `l`/`L` of `load`).
+/// Properly respects quoted strings (so paths like `Program Files (x86)` never terminate early)
+/// and matches only exact `boomflow_bridge.{il,ile,eil}` basenames.
+fn parse_load_call_at(code: &str, start: usize, is_nested: bool) -> Option<(Option<BoomflowLoadMatch>, usize)> {
+    let bytes = code.as_bytes();
+    if start + 4 > bytes.len() || !bytes[start..start + 4].eq_ignore_ascii_case(b"load") {
+        return None;
+    }
+    if start > 0 && is_skill_ident_char(bytes[start - 1]) {
+        return None;
+    }
+    let mut i = start + 4;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if bytes.get(i).copied() != Some(b'(') {
+        return None;
+    }
+    i += 1;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if bytes.get(i).copied() != Some(b'"') {
+        return None;
+    }
+    let (extracted, mut j) = parse_skill_string_literal(code, i)?;
+
+    // Scan to matching closing ')' of `load(...)`, respecting quoted strings and nested parens.
+    let mut depth = 1usize;
+    while j < bytes.len() && depth > 0 {
+        match bytes[j] {
+            b'"' => {
+                let (_, next_j) = parse_skill_string_literal(code, j)?;
+                j = next_j;
+            }
+            b';' => return None, // unclosed before comment
+            b'(' => {
+                depth += 1;
+                j += 1;
+            }
+            b')' => {
+                depth -= 1;
+                j += 1;
+            }
+            _ => j += 1,
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    let matched = is_boomflow_bridge_il_path(&extracted).then(|| BoomflowLoadMatch {
+        start,
+        end: j,
+        target_path: extracted,
+        is_commented: false,
+        is_nested,
+    });
+    Some((matched, j))
+}
+
+fn scan_boomflow_loads_on_line(line: &str) -> Vec<BoomflowLoadMatch> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with(';') {
+        // Only treat a comment line as a commented BoomFlow load if the comment body itself
+        // is strictly a standalone `load("...boomflow_bridge.{il,ile,eil}")` expression.
+        let body = trimmed.trim_start_matches(';').trim();
+        if let Some((Some(mut m), end_idx)) = parse_load_call_at(body, 0, false) {
+            let tail = body[end_idx..].trim();
+            if tail.is_empty() || tail.starts_with(';') {
+                m.start = 0;
+                m.end = line.len();
+                m.is_commented = true;
+                m.is_nested = false;
+                return vec![m];
+            }
+        }
+        return Vec::new();
+    }
+
+    let bytes = line.as_bytes();
+    let mut matches = Vec::new();
+    let mut paren_depth = 0usize;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b';' => break,
+            b'"' => {
+                if let Some((_, next_i)) = parse_skill_string_literal(line, i) {
+                    i = next_i;
+                } else {
+                    break;
+                }
+            }
+            b'(' => {
+                paren_depth += 1;
+                i += 1;
+            }
+            b')' => {
+                paren_depth = paren_depth.saturating_sub(1);
+                i += 1;
+            }
+            b'l' | b'L' => {
+                if let Some((maybe_match, next_i)) = parse_load_call_at(line, i, paren_depth > 0) {
+                    if let Some(m) = maybe_match {
+                        matches.push(m);
+                    }
+                    i = next_i;
+                } else {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+
+    matches
+}
+
+/// Removes only the selected top-level BoomFlow `load(...)` expressions from `line`,
+/// preserving sibling SKILL statements (e.g. `load("D:/lib1.il")`) on the same line.
+/// Complex nested expressions (`when(... load(...))`) are left intact and flagged.
+fn strip_boomflow_loads_from_line(
+    line: &str,
+    matches: &[BoomflowLoadMatch],
+    should_remove: impl Fn(&BoomflowLoadMatch) -> bool,
+) -> (Option<String>, bool, bool) {
+    let selected: Vec<&BoomflowLoadMatch> = matches.iter().filter(|m| should_remove(m)).collect();
+    if selected.is_empty() {
+        return (Some(line.to_string()), false, false);
+    }
+
+    let mut has_nested = false;
+    let mut removable: Vec<&BoomflowLoadMatch> = Vec::new();
+    for m in selected {
+        if m.is_nested {
+            has_nested = true;
+        } else {
+            removable.push(m);
+        }
+    }
+
+    if removable.is_empty() {
+        return (Some(line.to_string()), false, has_nested);
+    }
+    if removable.iter().any(|m| m.is_commented) {
+        return (None, true, has_nested);
+    }
+
+    removable.sort_by_key(|m| m.start);
+    let mut rebuilt = String::with_capacity(line.len());
+    let mut cursor = 0usize;
+    for m in removable {
+        if m.start < cursor || m.end > line.len() {
+            continue;
+        }
+        let before = &line[cursor..m.start];
+        if !before.is_empty() {
+            rebuilt.push_str(before);
+        }
+        cursor = m.end;
+    }
+    if cursor < line.len() {
+        let after = &line[cursor..];
+        // Avoid double spaces at the splice point while preserving original indentation
+        let needs_trim_left = rebuilt.ends_with(' ') || rebuilt.ends_with('\t') || rebuilt.is_empty();
+        if needs_trim_left {
+            rebuilt.push_str(after.trim_start_matches([' ', '\t']));
+        } else {
+            rebuilt.push_str(after);
+        }
+    }
+    let cleaned = rebuilt.trim_end_matches([' ', '\t']).to_string();
+    if cleaned.trim().is_empty() {
+        (None, true, has_nested)
+    } else {
+        (Some(cleaned), true, has_nested)
+    }
+}
+
+fn write_file_atomically_with_backup(
+    target_path: &Path,
+    bytes: &[u8],
+    original_raw_for_backup: Option<&[u8]>,
+) -> std::io::Result<()> {
+    if target_path.is_file() {
+        if fs::metadata(target_path)?.permissions().readonly() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "target file is read-only",
+            ));
+        }
+    }
+    if let Some(parent) = target_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let seq = HOOK_TEMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let base_name = target_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("boomflow_hook");
+    let tmp_path = target_path.with_file_name(format!(
+        "{base_name}.{}.{seq}.tmp",
+        std::process::id()
+    ));
+
+    fs::write(&tmp_path, bytes)?;
+
+    if let Some(orig_bytes) = original_raw_for_backup {
+        if !orig_bytes.is_empty() {
+            let backup_path = target_path.with_file_name(format!("{base_name}.boomflow.bak"));
+            if !backup_path.exists() {
+                let _ = fs::write(&backup_path, orig_bytes);
+            }
+        }
+    }
+
+    if let Err(err) = settings::replace_file_atomic(&tmp_path, target_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn default_app_data_dir() -> Option<PathBuf> {
@@ -51,11 +377,29 @@ fn default_app_data_dir() -> Option<PathBuf> {
 fn resolve_cleanup_app_data_dir(install_dir: Option<&Path>) -> Option<PathBuf> {
     if let Some(dir) = install_dir {
         if let Some(portable_data) = portable::portable_data_dir_for_root(dir) {
+            if portable_data.join(INSTALLED_CADENCE_HOOKS_FILE).is_file()
+                || portable_data.join("settings.json").is_file()
+                || portable_data.is_dir()
+            {
+                return Some(portable_data);
+            }
+            if let Some(base) = default_app_data_dir() {
+                let fallback = portable::portable_fallback_app_data_dir(&base);
+                if fallback.is_dir() {
+                    return Some(fallback);
+                }
+            }
             return Some(portable_data);
         }
     }
     if let Some(portable_root) = portable::portable_root() {
-        return Some(portable_root.join(portable::PORTABLE_DATA_DIR_NAME));
+        let portable_data = portable_root.join(portable::PORTABLE_DATA_DIR_NAME);
+        if portable_data.is_dir() {
+            return Some(portable_data);
+        }
+        if let Some(base) = default_app_data_dir() {
+            return Some(portable::portable_fallback_app_data_dir(&base));
+        }
     }
     default_app_data_dir()
 }
@@ -419,13 +763,8 @@ fn add_pcbenv_ilinit_candidates(base_path: &str, target: &mut Vec<String>) {
     }
 }
 
-fn collect_likely_allegro_roots(allegro_exe_path: &str) -> Vec<String> {
-    if allegro_exe_path.trim().is_empty() {
-        return Vec::new();
-    }
-
-    let mut roots = Vec::new();
-    let exe_path = PathBuf::from(allegro_exe_path);
+fn infer_cadence_root_structural(exe_path: &Path) -> Option<String> {
+    let raw = exe_path.to_string_lossy();
     let spb_regex = Regex::new(r"(?i)^(?:SPB|OrCAD)[_-]?\d+(?:\.\d+)?.*$").expect("valid regex");
     for segment in exe_path.components() {
         let value = segment.as_os_str().to_string_lossy().to_string();
@@ -438,26 +777,59 @@ fn collect_likely_allegro_roots(allegro_exe_path: &str) -> Vec<String> {
                     .to_string_lossy()
                     .eq_ignore_ascii_case(&value)
                 {
-                    roots.push(normalize_path(&upto));
-                    break;
+                    return Some(normalize_path(&upto));
                 }
             }
             break;
         }
     }
 
-    if roots.is_empty() {
-        if let Some(exe_dir) = exe_path.parent() {
-            if let Some(parent) = exe_dir.parent() {
-                if let Some(grand_parent) = parent.parent() {
-                    roots.push(normalize_path(grand_parent));
+    // Unified custom layout rule: step strictly above `tools` (handles `tools/bin`,
+    // `tools/pcb/bin`, `tools/capture` without ever treating `tools` or `tools/pcb` as root).
+    let mut cur = exe_path.parent();
+    while let Some(dir) = cur {
+        if dir
+            .file_name()
+            .map(|n| n.to_string_lossy().eq_ignore_ascii_case("tools"))
+            .unwrap_or(false)
+        {
+            if let Some(root) = dir.parent() {
+                let normalized = normalize_path(root);
+                if !normalized.is_empty() {
+                    return Some(normalized);
                 }
-                roots.push(normalize_path(parent));
+            }
+        }
+        cur = dir.parent();
+    }
+
+    // Flat custom layout (<CustomRoot>/allegro.exe or <CustomRoot>/capture.exe)
+    if let Some(parent) = exe_path.parent() {
+        let parent_name = parent
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(
+            parent_name.as_str(),
+            "bin" | "bin64" | "pcb" | "capture" | "tools"
+        ) {
+            let normalized = normalize_path(parent);
+            if !normalized.is_empty() {
+                return Some(normalized);
             }
         }
     }
 
-    dedup_paths_preserve_order(roots)
+    let _ = raw;
+    None
+}
+
+fn collect_likely_allegro_roots(allegro_exe_path: &str) -> Vec<String> {
+    if allegro_exe_path.trim().is_empty() {
+        return Vec::new();
+    }
+    let exe_path = PathBuf::from(allegro_exe_path.trim());
+    infer_cadence_root_structural(&exe_path).into_iter().collect()
 }
 
 /// Allegro's #1 built-in install-level `allegro.ilinit` location (`<SPB_root>/share/pcb/etc`),
@@ -604,16 +976,6 @@ fn push_unique_path(target: &mut Vec<String>, path: String) {
     }
 }
 
-fn first_non_empty_path(values: &[&str]) -> String {
-    values
-        .iter()
-        .copied()
-        .map(str::trim)
-        .find(|value| !value.is_empty())
-        .unwrap_or_default()
-        .to_string()
-}
-
 fn collect_installation_allegro_ilinit_candidates(
     installation: &CadenceInstallation,
 ) -> Vec<String> {
@@ -638,16 +1000,20 @@ fn ilinit_file_contains_boomflow_load(path: &Path) -> bool {
     let Ok((content, _, _)) = read_ilinit_file(path) else {
         return false;
     };
-    let pattern = bridge_load_regex();
-    content.lines().any(|line| pattern.is_match(line))
+    content
+        .lines()
+        .any(|line| !scan_boomflow_loads_on_line(line).is_empty())
 }
 
 /// Installs BoomFlow's Allegro autoload hook cleanly:
+/// 0. Requires at least one verified existing Allegro installation root — NEVER writes a
+///    user-level `pcbenv/allegro.ilinit` on machines with no Allegro installation.
 /// 1. Primary: write `<SPB_root>/share/pcb/etc/allegro.ilinit` for every detected SPB installation
 ///    (Allegro's built-in `etc` slot — immune to `HOME`, `USERPROFILE`, `CDS_SITE`, or multi-`SPB_Data`).
-/// 2. Fallback: if no SPB root is known or any `<SPB_root>/share/pcb/etc` write fails (e.g.
-///    `Program Files` without admin privileges), write to the active user `pcbenv/allegro.ilinit`
-///    (and `<SPB_root>/share/local/pcb/skill/allegro.ilinit` if user `pcbenv` also fails).
+/// 2. Fallback: if any `<SPB_root>/share/pcb/etc` write fails (e.g. `Program Files` without admin
+///    privileges), write to the active user `pcbenv/allegro.ilinit` (covers all roots), or per-root
+///    `<SPB_root>/share/local/pcb/skill/allegro.ilinit` if user `pcbenv` also fails (tracking
+///    success/failure independently for every root rather than stopping after the first).
 /// 3. Deduplicate/sync secondary valid `allegro.ilinit` files that already contain a BoomFlow line:
 ///    remove redundant lines once every SPB root succeeded via `share/pcb/etc`, or update in-place
 ///    when running in fallback mode so Allegro never double-loads or references stale paths.
@@ -657,12 +1023,20 @@ fn install_allegro_ilinit_hooks_with(
     env_snap: &AllegroEnvSnapshot,
     mut on_log: impl FnMut(String),
 ) -> (Vec<String>, Vec<String>) {
+    let existing_roots: Vec<String> = dedup_paths_preserve_order(allegro_roots.to_vec())
+        .into_iter()
+        .filter(|root| Path::new(root).is_dir())
+        .collect();
+    if existing_roots.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+
     let mut written_paths = Vec::new();
     let mut warnings = Vec::new();
-    let mut etc_errors = Vec::new();
+    let mut failed_etc_roots: Vec<(String, String)> = Vec::new();
 
     // 1. Primary install-level <SPB_root>/share/pcb/etc/allegro.ilinit
-    for root in allegro_roots {
+    for root in &existing_roots {
         if let Some(etc_ilinit) = install_etc_ilinit_path(root) {
             match upsert_boomflow_ilinit(&etc_ilinit, boomflow_main_path) {
                 Ok((status, path)) => {
@@ -670,56 +1044,79 @@ fn install_allegro_ilinit_hooks_with(
                     push_unique_path(&mut written_paths, path);
                 }
                 Err(error) => {
-                    etc_errors.push(format!("Allegro ({etc_ilinit}): {} {}", error.message, error.detail));
+                    failed_etc_roots.push((
+                        root.clone(),
+                        format!("Allegro ({etc_ilinit}): {} {}", error.message, error.detail),
+                    ));
                 }
             }
         }
     }
 
-    let all_roots_patched_in_etc = !allegro_roots.is_empty() && etc_errors.is_empty();
+    let all_roots_patched_in_etc = failed_etc_roots.is_empty();
+    let mut user_fallback_succeeded = false;
 
-    // 2. Fallback to active user pcbenv (and share/local/pcb/skill) if install-level write failed
-    //    or no SPB root was discovered.
+    // 2. Fallback to active user pcbenv (and per-root share/local/pcb/skill) if any install-level
+    //    write failed.
     if !all_roots_patched_in_etc {
-        let mut fallback_succeeded = false;
+        let mut user_fallback_error: Option<String> = None;
         let active_user = resolve_active_user_ilinit_path(env_snap);
         if !active_user.is_empty() {
             match upsert_boomflow_ilinit(&active_user, boomflow_main_path) {
                 Ok((status, path)) => {
-                    on_log(format!("[install] Allegro user fallback ilinit ({status}): {path}"));
+                    on_log(format!(
+                        "[install] Allegro user fallback ilinit ({status}): {path}"
+                    ));
                     push_unique_path(&mut written_paths, path);
-                    fallback_succeeded = true;
+                    user_fallback_succeeded = true;
                 }
-                Err(error) => warnings.push(format!(
-                    "Allegro ({active_user}): {} {}",
-                    error.message, error.detail
-                )),
+                Err(error) => {
+                    user_fallback_error = Some(format!(
+                        "Allegro ({active_user}): {} {}",
+                        error.message, error.detail
+                    ));
+                }
             }
         }
-        if !fallback_succeeded {
-            for root in allegro_roots {
+
+        if user_fallback_succeeded {
+            for (_root, note) in &failed_etc_roots {
+                on_log(format!("[install] {note} (fell back cleanly to user pcbenv)"));
+            }
+        } else {
+            let mut any_root_uncovered = false;
+            for (root, etc_err) in &failed_etc_roots {
+                let mut covered_by_site = false;
                 if let Some(site_skill) = valid_install_site_ilinit_path(root) {
                     match upsert_boomflow_ilinit(&site_skill, boomflow_main_path) {
                         Ok((status, path)) => {
-                            on_log(format!("[install] Allegro site fallback ilinit ({status}): {path}"));
+                            on_log(format!(
+                                "[install] Allegro site fallback ilinit ({status}): {path}"
+                            ));
+                            on_log(format!(
+                                "[install] {etc_err} (fell back cleanly to site skill)"
+                            ));
                             push_unique_path(&mut written_paths, path);
-                            fallback_succeeded = true;
-                            break;
+                            covered_by_site = true;
                         }
-                        Err(error) => warnings.push(format!(
-                            "Allegro ({site_skill}): {} {}",
-                            error.message, error.detail
-                        )),
+                        Err(error) => {
+                            warnings.push(format!(
+                                "Allegro ({site_skill}): {} {}",
+                                error.message, error.detail
+                            ));
+                        }
                     }
                 }
+                if !covered_by_site {
+                    any_root_uncovered = true;
+                    warnings.push(etc_err.clone());
+                }
             }
-        }
-        if fallback_succeeded {
-            for note in etc_errors {
-                on_log(format!("[install] {note} (fell back cleanly)"));
+            if any_root_uncovered {
+                if let Some(user_err) = user_fallback_error {
+                    warnings.push(user_err);
+                }
             }
-        } else {
-            warnings.extend(etc_errors);
         }
     }
 
@@ -740,7 +1137,7 @@ fn install_allegro_ilinit_hooks_with(
             ),
         );
     }
-    for root in allegro_roots {
+    for root in &existing_roots {
         if let Some(spb_data) = sibling_spb_data_ilinit_path(root) {
             push_unique_path(&mut secondary_candidates, spb_data);
         }
@@ -759,31 +1156,24 @@ fn install_allegro_ilinit_hooks_with(
         if !ilinit_file_contains_boomflow_load(Path::new(&candidate)) {
             continue;
         }
-        if all_roots_patched_in_etc {
-            if remove_boomflow_from_ilinit(Path::new(&candidate)) {
+        if all_roots_patched_in_etc || user_fallback_succeeded {
+            if matches!(
+                remove_boomflow_from_ilinit_for_owner(Path::new(&candidate), None),
+                HookRemovalOutcome::Removed
+            ) {
                 on_log(format!(
-                    "[install] Deduplicated secondary allegro.ilinit (now loaded via share/pcb/etc): {candidate}"
+                    "[install] Deduplicated secondary allegro.ilinit: {candidate}"
                 ));
             }
         } else if let Ok((status, path)) = upsert_boomflow_ilinit(&candidate, boomflow_main_path) {
-            on_log(format!("[install] Updated secondary allegro.ilinit ({status}): {path}"));
+            on_log(format!(
+                "[install] Updated secondary allegro.ilinit ({status}): {path}"
+            ));
             push_unique_path(&mut written_paths, path);
         }
     }
 
     (written_paths, warnings)
-}
-
-fn normalize_line_for_compare(line: &str) -> String {
-    line.split_whitespace().collect::<String>().to_lowercase()
-}
-
-fn is_active_boomflow_load_line(line: &str, pattern: &Regex) -> bool {
-    let trimmed = line.trim_start();
-    if trimmed.starts_with(';') {
-        return false;
-    }
-    pattern.is_match(trimmed)
 }
 
 fn build_boomflow_load_line(boomflow_main_path: &str) -> String {
@@ -804,10 +1194,20 @@ fn upsert_boomflow_ilinit(
     }
 
     let load_line = build_boomflow_load_line(boomflow_main_path);
-    let normalized_target = normalize_line_for_compare(&load_line);
-    let bridge_load_pattern = bridge_load_regex();
+    let expected_target = normalize_skill_path_for_compare(boomflow_main_path);
     let target_path = PathBuf::from(ilinit_path);
     let exists = target_path.is_file();
+    let original_raw = if exists {
+        Some(fs::read(&target_path).map_err(|error| {
+            CommandError::new(
+                "ILINIT_READ_FAILED",
+                "Cannot read allegro.ilinit.",
+                format!("{}: {}", target_path.display(), error),
+            )
+        })?)
+    } else {
+        None
+    };
     let (previous_text, encoding, had_bom) = if exists {
         read_ilinit_file(&target_path).map_err(|error| {
             CommandError::new(
@@ -822,29 +1222,48 @@ fn upsert_boomflow_ilinit(
 
     let source_text = previous_text.replace("\r\n", "\n");
     let lines = source_text.lines().collect::<Vec<_>>();
-    let matched_lines = lines
+    let scanned: Vec<Vec<BoomflowLoadMatch>> = lines
         .iter()
-        .filter(|line| bridge_load_pattern.is_match(line))
-        .count();
-    let active_exact_lines = lines
+        .map(|line| scan_boomflow_loads_on_line(line))
+        .collect();
+
+    let total_matches: usize = scanned.iter().map(Vec::len).sum();
+    let active_exact_matches: usize = scanned
         .iter()
-        .filter(|line| {
-            is_active_boomflow_load_line(line, &bridge_load_pattern)
-                && normalize_line_for_compare(line) == normalized_target
+        .flatten()
+        .filter(|m| {
+            !m.is_commented && normalize_skill_path_for_compare(&m.target_path) == expected_target
         })
         .count();
-    if matched_lines == 1 && active_exact_lines == 1 && !had_bom {
+
+    if total_matches == 1 && active_exact_matches == 1 && !had_bom {
         return Ok((
             "already_configured".to_string(),
             normalize_path(target_path),
         ));
     }
 
-    let mut next_lines = lines
-        .into_iter()
-        .filter(|line| !bridge_load_pattern.is_match(line))
-        .map(|line| line.to_string())
-        .collect::<Vec<_>>();
+    let mut next_lines = Vec::with_capacity(lines.len() + 1);
+    let mut kept_exact_nested = false;
+    for (line, matches) in lines.iter().zip(scanned.iter()) {
+        if matches.is_empty() {
+            next_lines.push((*line).to_string());
+            continue;
+        }
+        let has_exact_nested = matches.iter().any(|m| {
+            m.is_nested
+                && !m.is_commented
+                && normalize_skill_path_for_compare(&m.target_path) == expected_target
+        });
+        if has_exact_nested {
+            kept_exact_nested = true;
+        }
+        let (stripped, _changed, _nested) = strip_boomflow_loads_from_line(line, matches, |_| true);
+        if let Some(remaining) = stripped {
+            next_lines.push(remaining);
+        }
+    }
+
     while next_lines
         .last()
         .map(|line| line.trim().is_empty())
@@ -852,7 +1271,9 @@ fn upsert_boomflow_ilinit(
     {
         next_lines.pop();
     }
-    next_lines.push(load_line);
+    if !kept_exact_nested {
+        next_lines.push(load_line);
+    }
     let line_ending = if previous_text.contains("\r\n") {
         "\r\n"
     } else {
@@ -860,17 +1281,13 @@ fn upsert_boomflow_ilinit(
     };
     let next_text = format!("{}{}", next_lines.join(line_ending), line_ending);
 
-    if let Some(parent) = target_path.parent() {
-        fs::create_dir_all(parent).map_err(|error| {
-            CommandError::new(
-                "ILINIT_WRITE_FAILED",
-                "Cannot write allegro.ilinit.",
-                format!("{}: {}", parent.display(), error),
-            )
-        })?;
-    }
     let encoded_bytes = encode_ilinit_text(&next_text, encoding);
-    fs::write(&target_path, encoded_bytes).map_err(|error| {
+    write_file_atomically_with_backup(
+        &target_path,
+        &encoded_bytes,
+        original_raw.as_deref(),
+    )
+    .map_err(|error| {
         CommandError::new(
             "ILINIT_WRITE_FAILED",
             "Cannot write allegro.ilinit.",
@@ -878,7 +1295,7 @@ fn upsert_boomflow_ilinit(
         )
     })?;
 
-    let status = if matched_lines > 0 {
+    let status = if total_matches > 0 {
         "updated"
     } else if exists {
         "appended"
@@ -888,24 +1305,50 @@ fn upsert_boomflow_ilinit(
     Ok((status.to_string(), normalize_path(target_path)))
 }
 
-fn collect_likely_capture_roots(capture_exe_path: &str) -> Vec<String> {
-    if capture_exe_path.trim().is_empty() {
+fn collect_active_capture_autoload_candidates(capture_exe_path: &str) -> Vec<String> {
+    let trimmed = capture_exe_path.trim();
+    if trimmed.is_empty() {
         return Vec::new();
     }
-    let mut roots = Vec::new();
-    let exe_path = PathBuf::from(capture_exe_path);
+    let mut candidates = Vec::new();
+    let exe_path = PathBuf::from(trimmed);
     if let Some(exe_dir) = exe_path.parent() {
-        roots.push(normalize_path(exe_dir));
-        if let Some(parent) = exe_dir.parent() {
-            roots.push(normalize_path(parent));
-            if let Some(grand_parent) = parent.parent() {
-                roots.push(normalize_path(grand_parent));
+        if exe_dir.is_dir() {
+            candidates.push(normalize_path(
+                exe_dir.join("tclscripts").join("capAutoLoad"),
+            ));
+            if let Some(parent) = exe_dir.parent() {
+                // Handles `<root>/tools/bin/capture.exe` -> `<root>/tools/capture/tclscripts/capAutoLoad`
+                if exe_dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().eq_ignore_ascii_case("bin"))
+                    .unwrap_or(false)
+                {
+                    candidates.push(normalize_path(
+                        parent
+                            .join("capture")
+                            .join("tclscripts")
+                            .join("capAutoLoad"),
+                    ));
+                }
             }
         }
     }
-    roots.sort();
-    roots.dedup();
-    roots
+    if let Some(root) = infer_cadence_root_structural(&exe_path) {
+        if Path::new(&root).is_dir() {
+            candidates.push(normalize_path(
+                PathBuf::from(&root)
+                    .join("tools")
+                    .join("capture")
+                    .join("tclscripts")
+                    .join("capAutoLoad"),
+            ));
+            candidates.push(normalize_path(
+                PathBuf::from(&root).join("tclscripts").join("capAutoLoad"),
+            ));
+        }
+    }
+    dedup_paths_preserve_order(candidates)
 }
 
 fn add_capture_autoload_candidates_from_root(root_path: &str, target: &mut Vec<String>) {
@@ -923,9 +1366,9 @@ fn add_capture_autoload_candidates_from_root(root_path: &str, target: &mut Vec<S
     {
         if let Some(exe_dir) = root.parent() {
             base_dirs.push(exe_dir.to_path_buf());
-            if let Some(parent) = exe_dir.parent() {
-                base_dirs.push(parent.to_path_buf());
-            }
+        }
+        if let Some(inferred) = infer_cadence_root_structural(&root) {
+            base_dirs.push(PathBuf::from(inferred));
         }
     } else if root.is_dir() {
         base_dirs.push(root);
@@ -945,17 +1388,10 @@ fn add_capture_autoload_candidates_from_root(root_path: &str, target: &mut Vec<S
     }
 }
 
+/// Global Capture autoload directory scan — used strictly for uninstall cleanup and diagnostic
+/// bundle collection, NEVER for positive active-instance diagnosis or blind installs.
 pub(crate) fn collect_capture_autoload_candidates(capture_exe_path: &str) -> Vec<String> {
-    let mut candidates = Vec::new();
-    if !capture_exe_path.trim().is_empty() {
-        add_capture_autoload_candidates_from_root(capture_exe_path, &mut candidates);
-        if let Some(parent) = Path::new(capture_exe_path).parent() {
-            add_capture_autoload_candidates_from_root(&normalize_path(parent), &mut candidates);
-        }
-    }
-    for root in collect_likely_capture_roots(capture_exe_path) {
-        add_capture_autoload_candidates_from_root(&root, &mut candidates);
-    }
+    let mut candidates = collect_active_capture_autoload_candidates(capture_exe_path);
     add_capture_autoload_candidates_from_root(
         &env::var("CDSROOT").unwrap_or_default(),
         &mut candidates,
@@ -978,12 +1414,22 @@ fn collect_installation_capture_autoload_candidates(
 ) -> Vec<String> {
     let mut candidates = Vec::new();
     if let Some(capture_exe) = installation.capture_exe.as_deref() {
-        add_capture_autoload_candidates_from_root(capture_exe, &mut candidates);
-        if let Some(parent) = Path::new(capture_exe).parent() {
-            add_capture_autoload_candidates_from_root(&normalize_path(parent), &mut candidates);
-        }
+        candidates.extend(collect_active_capture_autoload_candidates(capture_exe));
     }
-    add_capture_autoload_candidates_from_root(&installation.root, &mut candidates);
+    if Path::new(&installation.root).is_dir() {
+        candidates.push(normalize_path(
+            PathBuf::from(&installation.root)
+                .join("tools")
+                .join("capture")
+                .join("tclscripts")
+                .join("capAutoLoad"),
+        ));
+        candidates.push(normalize_path(
+            PathBuf::from(&installation.root)
+                .join("tclscripts")
+                .join("capAutoLoad"),
+        ));
+    }
     dedup_paths_preserve_order(candidates)
 }
 
@@ -1009,21 +1455,116 @@ fn pick_capture_autoload_dir(candidates: &[String]) -> CommandResult<String> {
     Ok(candidates[0].clone())
 }
 
+fn escape_tcl_double_quoted(path: &str) -> String {
+    let forward = path.replace('\\', "/");
+    let mut escaped = String::with_capacity(forward.len() + 8);
+    for ch in forward.chars() {
+        match ch {
+            '\\' | '"' | '$' | '[' | ']' | '{' | '}' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+fn unescape_tcl_double_quoted(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(next_ch) = chars.next() {
+                match next_ch {
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    other => out.push(other),
+                }
+            } else {
+                out.push('\\');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn build_capture_autoload_script(capture_bridge_path: &str) -> String {
-    let normalized = capture_bridge_path.replace('\\', "/").replace('"', "\\\"");
+    let escaped = escape_tcl_double_quoted(capture_bridge_path);
     [
         "# Auto-generated by BoomFlow.",
         "# Loads BoomFlow Capture bridge on OrCAD Capture startup via capAutoLoad.",
+        &format!("set _boomflow_capture_bridge \"{}\"", escaped),
         "if {![info exists ::BoomFlowCapture::started] || !$::BoomFlowCapture::started} {",
-        &format!("  if {{[file exists \"{}\"]}} {{", normalized),
-        &format!("    set rc [catch {{source \"{}\"}} err]", normalized),
+        "  if {[file exists $_boomflow_capture_bridge]} {",
+        "    set rc [catch {source $_boomflow_capture_bridge} err]",
         "    if {$rc != 0} {",
         "      puts \"BoomFlow Capture Bridge autoload failed: $err\"",
         "    }",
         "  }",
         "}",
+        "unset -nocomplain _boomflow_capture_bridge",
     ]
     .join("\n")
+}
+
+/// Extracts the referenced `capture_bridge.tcl` target path from a `boomflow_autoload.tcl`
+/// script (supporting both the Tcl-escaped variable format and legacy inline `source "..."`).
+fn extract_capture_autoload_target_path(content: &str) -> Option<String> {
+    fn extract_quoted_after_marker(line: &str, marker: &str) -> Option<String> {
+        let pos = line.find(marker)?;
+        let rest = &line[pos + marker.len()..];
+        let quote_start = rest.find('"')?;
+        let after_quote = &rest[quote_start + 1..];
+        let mut raw = String::new();
+        let mut chars = after_quote.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                raw.push('\\');
+                if let Some(escaped) = chars.next() {
+                    raw.push(escaped);
+                } else {
+                    return None;
+                }
+            } else if ch == '"' {
+                return Some(unescape_tcl_double_quoted(&raw));
+            } else {
+                raw.push(ch);
+            }
+        }
+        None
+    }
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(path) = extract_quoted_after_marker(trimmed, "set _boomflow_capture_bridge ") {
+            if !path.trim().is_empty() {
+                return Some(path);
+            }
+        }
+    }
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        for marker in ["source ", "file exists "] {
+            if let Some(path) = extract_quoted_after_marker(trimmed, marker) {
+                if path.to_ascii_lowercase().contains("capture_bridge.tcl")
+                    || path.to_ascii_lowercase().contains("boomflow")
+                {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn upsert_capture_autoload_script(
@@ -1067,22 +1608,13 @@ fn upsert_capture_autoload_script(
         ));
     }
 
-    if let Some(parent) = target_path.parent() {
-        fs::create_dir_all(parent).map_err(|error| {
-            CommandError::new(
-                "CAPAUTOLOAD_WRITE_FAILED",
-                "Cannot write Capture autoload script.",
-                format!("{}: {}", parent.display(), error),
-            )
-        })?;
-    }
-
     let line_ending = if previous_text.contains("\r\n") {
         "\r\n"
     } else {
         "\n"
     };
-    fs::write(&target_path, next_text.replace('\n', line_ending)).map_err(|error| {
+    let final_bytes = next_text.replace('\n', line_ending).into_bytes();
+    write_file_atomically_with_backup(&target_path, &final_bytes, None).map_err(|error| {
         CommandError::new(
             "CAPAUTOLOAD_WRITE_FAILED",
             "Cannot write Capture autoload script.",
@@ -1101,6 +1633,13 @@ fn check_allegro_bridge_configured_with(
     boomflow_main_path: &str,
     env_snap: &AllegroEnvSnapshot,
 ) -> (bool, String) {
+    if allegro_exe_path.trim().is_empty() {
+        return (
+            false,
+            "Allegro executable is not configured".to_string(),
+        );
+    }
+
     let candidates = collect_valid_allegro_ilinit_candidates_with(allegro_exe_path, env_snap);
     let existing_paths = candidates
         .iter()
@@ -1118,9 +1657,7 @@ fn check_allegro_bridge_configured_with(
         return (false, hint);
     }
 
-    let bridge_load_pattern = bridge_load_regex();
-    let expected_load = build_boomflow_load_line(boomflow_main_path);
-    let expected_target = normalize_line_for_compare(&expected_load);
+    let expected_target = normalize_skill_path_for_compare(boomflow_main_path);
 
     let mut first_read_error = None;
     let mut first_other_load = None;
@@ -1141,20 +1678,21 @@ fn check_allegro_bridge_configured_with(
             first_readable_path = Some(ilinit_path.clone());
         }
 
+        let all_matches: Vec<BoomflowLoadMatch> = content
+            .lines()
+            .flat_map(scan_boomflow_loads_on_line)
+            .collect();
+
         let has_load = !had_bom
-            && content.lines().any(|line| {
-                is_active_boomflow_load_line(line, &bridge_load_pattern)
-                    && normalize_line_for_compare(line) == expected_target
+            && all_matches.iter().any(|m| {
+                !m.is_commented
+                    && normalize_skill_path_for_compare(&m.target_path) == expected_target
             });
         if has_load {
             return (true, format!("Configured: {}", ilinit_path));
         }
 
-        if first_other_load.is_none()
-            && content
-                .lines()
-                .any(|line| bridge_load_pattern.is_match(line))
-        {
+        if first_other_load.is_none() && !all_matches.is_empty() {
             first_other_load = Some(ilinit_path.clone());
         }
     }
@@ -1179,12 +1717,25 @@ pub fn check_allegro_bridge_configured(
     check_allegro_bridge_configured_with(allegro_exe_path, boomflow_main_path, &env_snap)
 }
 
-/// 检查 Capture autoload 是否已配置
+/// 检查 Capture autoload 是否已配置（严格限定在当前选定 Capture 实例所属目录下，不跨版本借用）
 pub fn check_capture_bridge_configured(
     capture_exe_path: &str,
     capture_bridge_path: &str,
 ) -> (bool, String) {
-    let candidates = collect_capture_autoload_candidates(capture_exe_path);
+    if capture_exe_path.trim().is_empty() {
+        return (
+            false,
+            "Capture executable is not configured".to_string(),
+        );
+    }
+    if !Path::new(capture_bridge_path).is_file() {
+        return (
+            false,
+            format!("Capture bridge script missing: {}", capture_bridge_path),
+        );
+    }
+
+    let candidates = collect_active_capture_autoload_candidates(capture_exe_path);
     let autoload_path = candidates
         .iter()
         .map(|dir| PathBuf::from(dir).join("boomflow_autoload.tcl"))
@@ -1208,154 +1759,217 @@ pub fn check_capture_bridge_configured(
     }
 }
 
-pub fn run_install(app: &AppHandle) -> CommandResult<InstallResult> {
-    let _install_guard = INSTALL_EXECUTION_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+struct InstallExecutionOutput {
+    result: InstallResult,
+    settings_patch: Option<SettingsPatch>,
+}
 
-    let boomflow_main_path = bridge::get_boomflow_main_path(app)?;
-    if !Path::new(&boomflow_main_path).is_file() {
-        return Err(CommandError::new(
-            "SKILL_MAIN_MISSING",
-            "Missing boomflow_bridge.il.",
-            boomflow_main_path,
-        ));
-    }
-
-    let capture_bridge_path = normalize_path(bridge::get_boomflow_capture_bridge_path(app)?);
-    if !Path::new(&capture_bridge_path).is_file() {
-        return Err(CommandError::new(
-            "CAPTURE_BRIDGE_SCRIPT_MISSING",
-            "Missing Capture bridge script.",
-            capture_bridge_path,
-        ));
-    }
-
-    let current_settings = settings::read_settings(app);
-    let allegro_preferred = first_non_empty_path(&[
-        &current_settings.allegro_exe,
-        &current_settings.cadence_root,
-    ]);
-    let capture_preferred = first_non_empty_path(&[
-        &current_settings.capture_exe,
-        &current_settings.cadence_root,
-    ]);
-    let allegro_detect = system::discover_allegro_executables(&AutoDetectPayload {
-        preferred_path: Some(allegro_preferred),
-        timeout_ms: Some(7000),
-    });
-    let capture_detect = system::discover_capture_executables(&AutoDetectPayload {
-        preferred_path: Some(capture_preferred),
-        timeout_ms: Some(7000),
-    });
-
-    let mut discovery_paths = vec![
-        current_settings.cadence_root.clone(),
-        current_settings.allegro_exe.clone(),
-        current_settings.capture_exe.clone(),
-        allegro_detect.path.clone(),
-        capture_detect.path.clone(),
-        env::var("CDSROOT").unwrap_or_default(),
-        env::var("CDSHOME").unwrap_or_default(),
-    ];
-    discovery_paths.extend(allegro_detect.candidates.iter().cloned());
-    discovery_paths.extend(capture_detect.candidates.iter().cloned());
-    let installations = system::discover_cadence_installations_from_paths(&discovery_paths);
-
-    let mut patch = crate::models::SettingsPatch::default();
-    if current_settings.allegro_exe.trim().is_empty() && allegro_detect.found {
-        patch.allegro_exe = Some(allegro_detect.path.clone());
-    }
-    if current_settings.capture_exe.trim().is_empty() && capture_detect.found {
-        patch.capture_exe = Some(capture_detect.path.clone());
-    }
-    if current_settings.cadence_root.trim().is_empty() {
-        if let Some(installation) = installations.first() {
-            patch.cadence_root = Some(installation.root.clone());
-        }
-    }
-    if patch.allegro_exe.is_some() || patch.capture_exe.is_some() || patch.cadence_root.is_some()
-    {
-        let _ = settings::save_settings(app, patch)?;
-    }
-
-    let settings_after_detect = settings::read_settings(app);
-    let mut ilinit_paths = Vec::new();
-    let mut capture_autoload_paths = Vec::new();
-    let mut warnings = Vec::new();
-    let mut version_set = BTreeSet::new();
+fn execute_install_plan(
+    boomflow_main_path: &str,
+    capture_bridge_path: &str,
+    bridge_server_path: &str,
+    installations: &[CadenceInstallation],
+    active_env: &CadenceEnvStatus,
+    env_snap: &AllegroEnvSnapshot,
+    mut on_log: impl FnMut(String),
+) -> CommandResult<InstallExecutionOutput> {
     let mut allegro_roots = Vec::new();
+    let mut capture_targets: Vec<(String, Vec<String>)> = Vec::new();
+    let mut version_set = BTreeSet::new();
 
-    for installation in &installations {
-        if !installation.version.is_empty() {
+    for installation in installations {
+        let mut has_any = false;
+        if let Some(ref exe) = installation.allegro_exe {
+            if system::is_valid_allegro_executable(exe) && Path::new(&installation.root).is_dir() {
+                push_unique_path(&mut allegro_roots, installation.root.clone());
+                has_any = true;
+            }
+        }
+        if let Some(ref exe) = installation.capture_exe {
+            if system::is_valid_capture_executable(exe) && Path::new(&installation.root).is_dir() {
+                let candidates = collect_installation_capture_autoload_candidates(installation);
+                if !candidates.is_empty() {
+                    capture_targets.push((installation.version.clone(), candidates));
+                    has_any = true;
+                }
+            }
+        }
+        if has_any && !installation.version.is_empty() {
             version_set.insert(installation.version.clone());
         }
+    }
 
-        if installation.allegro_exe.is_some() {
-            push_unique_path(&mut allegro_roots, installation.root.clone());
-        }
-
-        if installation.capture_exe.is_some() {
-            let candidates = collect_installation_capture_autoload_candidates(installation);
-            match pick_capture_autoload_dir(&candidates)
-                .and_then(|path| upsert_capture_autoload_script(&path, &capture_bridge_path))
-            {
-                Ok((_status, path)) => push_unique_path(&mut capture_autoload_paths, path),
-                Err(error) => warnings.push(format!(
-                    "{} Capture: {} {}",
-                    installation.version, error.message, error.detail
-                )),
+    // Also include valid standalone active executables if they were not already covered above
+    if system::is_valid_allegro_executable(&active_env.allegro_exe) {
+        if let Some(root) = system::infer_cadence_root_from_exe(Path::new(&active_env.allegro_exe)) {
+            let root_str = normalize_path(root);
+            if Path::new(&root_str).is_dir() {
+                push_unique_path(&mut allegro_roots, root_str);
             }
         }
     }
-
-    for root in collect_likely_allegro_roots(&settings_after_detect.allegro_exe) {
-        push_unique_path(&mut allegro_roots, root);
+    if capture_targets.is_empty() && system::is_valid_capture_executable(&active_env.capture_exe) {
+        let candidates = collect_active_capture_autoload_candidates(&active_env.capture_exe);
+        if !candidates.is_empty() {
+            let label = if !active_env.version.is_empty() {
+                active_env.version.clone()
+            } else {
+                "Capture".to_string()
+            };
+            capture_targets.push((label, candidates));
+        }
     }
 
-    // Install Allegro autoload hook into <SPB_root>/share/pcb/etc/allegro.ilinit first
-    // (immune to HOME/USERPROFILE/CDS_SITE drift), falling back to user pcbenv when read-only.
-    let env_snap = AllegroEnvSnapshot::from_system();
-    let (installed_ilinits, allegro_warnings) = install_allegro_ilinit_hooks_with(
-        &allegro_roots,
-        &boomflow_main_path,
-        &env_snap,
-        |line| bridge::emit_log(app, line),
-    );
-    for path in installed_ilinits {
-        push_unique_path(&mut ilinit_paths, path);
-    }
-    warnings.extend(allegro_warnings);
+    let has_allegro_target = !allegro_roots.is_empty();
+    let has_capture_target = !capture_targets.is_empty();
 
-    if capture_autoload_paths.is_empty() {
-        let capture_candidates =
-            collect_capture_autoload_candidates(&settings_after_detect.capture_exe);
-        match pick_capture_autoload_dir(&capture_candidates)
-            .and_then(|path| upsert_capture_autoload_script(&path, &capture_bridge_path))
-        {
-            Ok((_status, path)) => push_unique_path(&mut capture_autoload_paths, path),
-            Err(error) => {
-                let capture_expected = capture_detect.found
-                    || !settings_after_detect.capture_exe.trim().is_empty()
-                    || installations.iter().any(|item| item.capture_exe.is_some());
-                if capture_expected || ilinit_paths.is_empty() || error.code != "CAPAUTOLOAD_NOT_FOUND"
+    // Never create files or report success when no genuine Allegro or Capture target exists.
+    if !has_allegro_target && !has_capture_target {
+        return Err(CommandError::new(
+            "BRIDGE_INSTALL_TARGET_NOT_FOUND",
+            "No valid Cadence Allegro or OrCAD Capture installation was found.",
+            "Ensure a valid Cadence installation directory containing allegro.exe or capture.exe is selected.",
+        ));
+    }
+
+    // Both Allegro and Capture depend on the native Go bridge server binary.
+    if bridge_server_path.trim().is_empty() || !Path::new(bridge_server_path).is_file() {
+        return Err(CommandError::new(
+            "BRIDGE_SERVER_MISSING",
+            "Missing boomflow_bridge_server.exe.",
+            bridge_server_path.to_string(),
+        ));
+    }
+
+    let allegro_script_ok = !boomflow_main_path.trim().is_empty()
+        && Path::new(boomflow_main_path).is_file();
+    let capture_script_ok = !capture_bridge_path.trim().is_empty()
+        && Path::new(capture_bridge_path).is_file();
+
+    // Missing script on an uninstalled side must NOT block installing the present side.
+    if has_allegro_target && !allegro_script_ok && !has_capture_target {
+        return Err(CommandError::new(
+            "SKILL_MAIN_MISSING",
+            "Missing boomflow_bridge.il.",
+            boomflow_main_path.to_string(),
+        ));
+    }
+    if has_capture_target && !capture_script_ok && !has_allegro_target {
+        return Err(CommandError::new(
+            "CAPTURE_BRIDGE_SCRIPT_MISSING",
+            "Missing Capture bridge script.",
+            capture_bridge_path.to_string(),
+        ));
+    }
+
+    let mut ilinit_paths = Vec::new();
+    let mut capture_autoload_paths = Vec::new();
+    let mut warnings = Vec::new();
+
+    // Install Allegro hooks ONLY when at least one verified Allegro installation exists
+    if has_allegro_target {
+        if !allegro_script_ok {
+            warnings.push(format!(
+                "Allegro skipped: missing boomflow_bridge.il ({boomflow_main_path})"
+            ));
+        } else {
+            let (installed_ilinits, allegro_warnings) = install_allegro_ilinit_hooks_with(
+                &allegro_roots,
+                boomflow_main_path,
+                env_snap,
+                &mut on_log,
+            );
+            for path in installed_ilinits {
+                push_unique_path(&mut ilinit_paths, path);
+            }
+            warnings.extend(allegro_warnings);
+        }
+    }
+
+    // Install Capture hooks ONLY for verified Capture installations
+    if has_capture_target {
+        if !capture_script_ok {
+            warnings.push(format!(
+                "Capture skipped: missing capture_bridge.tcl ({capture_bridge_path})"
+            ));
+        } else {
+            for (label, candidates) in &capture_targets {
+                match pick_capture_autoload_dir(candidates)
+                    .and_then(|path| upsert_capture_autoload_script(&path, capture_bridge_path))
                 {
-                    warnings.push(format!(
-                        "Capture fallback: {} {}",
+                    Ok((status, path)) => {
+                        on_log(format!("[install] Capture autoload ({status}): {path}"));
+                        push_unique_path(&mut capture_autoload_paths, path);
+                    }
+                    Err(error) => warnings.push(format!(
+                        "{label} Capture: {} {}",
                         error.message, error.detail
-                    ));
+                    )),
                 }
             }
         }
     }
 
+    // If every installed side failed to write any hook, fail cleanly (never return false success).
     if ilinit_paths.is_empty() && capture_autoload_paths.is_empty() {
         return Err(CommandError::new(
             "BRIDGE_INSTALL_TARGET_NOT_FOUND",
-            "Cannot locate a writable Cadence bridge install target.",
+            "Failed to configure any installed Cadence target.",
             warnings.join("\n"),
         ));
     }
+
+    // Independently verify active instance's configured hooks when present
+    if system::is_valid_allegro_executable(&active_env.allegro_exe) && allegro_script_ok {
+        let (ok, msg) = check_allegro_bridge_configured_with(
+            &active_env.allegro_exe,
+            boomflow_main_path,
+            env_snap,
+        );
+        if !ok {
+            warnings.push(format!("Active Allegro verification: {msg}"));
+        }
+    }
+    if system::is_valid_capture_executable(&active_env.capture_exe) && capture_script_ok {
+        let (ok, msg) =
+            check_capture_bridge_configured(&active_env.capture_exe, capture_bridge_path);
+        if !ok {
+            warnings.push(format!("Active Capture verification: {msg}"));
+        }
+    }
+
+    // Align persisted settings strictly to the single resolved active installation root.
+    let active_root = if !active_env.root.trim().is_empty() && Path::new(&active_env.root).is_dir()
+    {
+        active_env.root.clone()
+    } else if let Some(first) = installations.first() {
+        first.root.clone()
+    } else {
+        String::new()
+    };
+    let active_allegro = if system::is_valid_allegro_executable(&active_env.allegro_exe) {
+        active_env.allegro_exe.clone()
+    } else {
+        String::new()
+    };
+    let active_capture = if system::is_valid_capture_executable(&active_env.capture_exe) {
+        active_env.capture_exe.clone()
+    } else {
+        String::new()
+    };
+    let settings_patch = if !active_root.is_empty()
+        || !active_allegro.is_empty()
+        || !active_capture.is_empty()
+    {
+        Some(SettingsPatch {
+            cadence_root: Some(active_root),
+            allegro_exe: Some(active_allegro.clone()),
+            capture_exe: Some(active_capture.clone()),
+            ..SettingsPatch::default()
+        })
+    } else {
+        None
+    };
 
     let cadence_versions = version_set.into_iter().collect::<Vec<_>>();
     let status = if warnings.is_empty() {
@@ -1364,32 +1978,152 @@ pub fn run_install(app: &AppHandle) -> CommandResult<InstallResult> {
         "completed_with_warnings"
     };
 
-    record_installed_cadence_hooks(app, &ilinit_paths, &capture_autoload_paths);
-
-    let allegro_probe_exe = if settings_after_detect.allegro_exe.trim().is_empty() {
+    let allegro_probe_exe = if active_allegro.is_empty() {
         "allegro.exe"
     } else {
-        settings_after_detect.allegro_exe.trim()
+        active_allegro.as_str()
     };
-    let capture_probe_exe = if settings_after_detect.capture_exe.trim().is_empty() {
+    let capture_probe_exe = if active_capture.is_empty() {
         "capture.exe"
     } else {
-        settings_after_detect.capture_exe.trim()
+        active_capture.as_str()
     };
-    let allegro_running = system::is_allegro_process_running(allegro_probe_exe);
-    let capture_running = system::is_capture_process_running(capture_probe_exe);
+    let allegro_running =
+        has_allegro_target && system::is_allegro_process_running(allegro_probe_exe);
+    let capture_running =
+        has_capture_target && system::is_capture_process_running(capture_probe_exe);
 
-    Ok(InstallResult {
-        status: Some(status.to_string()),
-        ilinit_path: ilinit_paths.first().cloned(),
-        capture_autoload_path: capture_autoload_paths.first().cloned(),
-        ilinit_paths,
-        capture_autoload_paths,
-        cadence_versions,
-        warnings,
-        allegro_running,
-        capture_running,
+    Ok(InstallExecutionOutput {
+        result: InstallResult {
+            status: Some(status.to_string()),
+            ilinit_path: ilinit_paths.first().cloned(),
+            capture_autoload_path: capture_autoload_paths.first().cloned(),
+            ilinit_paths,
+            capture_autoload_paths,
+            cadence_versions,
+            warnings,
+            allegro_running,
+            capture_running,
+        },
+        settings_patch,
     })
+}
+
+pub fn run_install(
+    app: &AppHandle,
+    requested: Option<&RunInstallPayload>,
+) -> CommandResult<InstallResult> {
+    let _install_guard = INSTALL_EXECUTION_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let boomflow_main_path = normalize_path(bridge::get_boomflow_main_path(app)?);
+    let capture_bridge_path = normalize_path(bridge::get_boomflow_capture_bridge_path(app)?);
+    let bridge_server_path = normalize_path(bridge::get_boomflow_bridge_server_path(app)?);
+
+    let current_settings = settings::read_settings(app);
+    let req_root = requested
+        .and_then(|p| p.cadence_root.as_deref())
+        .map(system::normalize_windows_path)
+        .filter(|v| !v.is_empty());
+    let req_allegro = requested
+        .and_then(|p| p.allegro_exe.as_deref())
+        .map(system::normalize_windows_path)
+        .filter(|v| !v.is_empty());
+    let req_capture = requested
+        .and_then(|p| p.capture_exe.as_deref())
+        .map(system::normalize_windows_path)
+        .filter(|v| !v.is_empty());
+
+    // Build effective candidate settings WITHOUT overwriting saved settings.json before validation.
+    let mut candidate_settings = current_settings.clone();
+    if let Some(ref root) = req_root {
+        if !system::is_existing_directory(root) {
+            return Err(CommandError::new(
+                "BRIDGE_INSTALL_TARGET_NOT_FOUND",
+                "Selected Cadence installation directory does not exist.",
+                root.clone(),
+            ));
+        }
+        candidate_settings.cadence_root = root.clone();
+        // When an explicit root is requested, only keep EXEs under that root.
+        candidate_settings.allegro_exe = req_allegro
+            .clone()
+            .filter(|exe| system::path_is_under_root(exe, root))
+            .unwrap_or_default();
+        candidate_settings.capture_exe = req_capture
+            .clone()
+            .filter(|exe| system::path_is_under_root(exe, root))
+            .unwrap_or_default();
+    } else {
+        if let Some(ref exe) = req_allegro {
+            candidate_settings.allegro_exe = exe.clone();
+        }
+        if let Some(ref exe) = req_capture {
+            candidate_settings.capture_exe = exe.clone();
+        }
+    }
+
+    let resolved_env = system::resolve_cadence_env(&candidate_settings, req_root.as_deref());
+
+    // If the user explicitly supplied a manual root, verify at least one valid installation exists
+    // at or under that requested root (do not silently ignore a bogus folder by grabbing another drive).
+    let target_installations: Vec<CadenceInstallation> = if let Some(ref explicit_root) = req_root {
+        let scoped: Vec<CadenceInstallation> = resolved_env
+            .installations
+            .iter()
+            .filter(|inst| {
+                system::paths_equal_ignore_case(&inst.root, explicit_root)
+                    || system::path_is_under_root(&inst.root, explicit_root)
+            })
+            .cloned()
+            .collect();
+        if scoped.is_empty() {
+            return Err(CommandError::new(
+                "BRIDGE_INSTALL_TARGET_NOT_FOUND",
+                "Selected directory does not contain a valid Cadence Allegro or Capture installation.",
+                explicit_root.clone(),
+            ));
+        }
+        scoped
+    } else {
+        resolved_env.installations.clone()
+    };
+
+    let active_env = if let Some(ref explicit_root) = req_root {
+        // Re-resolve strictly against the scoped root so active_env matches target_installations
+        if let Some(first) = target_installations.first() {
+            system::resolve_cadence_env(&candidate_settings, Some(&first.root))
+        } else {
+            system::resolve_cadence_env(&candidate_settings, Some(explicit_root))
+        }
+    } else {
+        resolved_env
+    };
+
+    let env_snap = AllegroEnvSnapshot::from_system();
+    let output = execute_install_plan(
+        &boomflow_main_path,
+        &capture_bridge_path,
+        &bridge_server_path,
+        &target_installations,
+        &active_env,
+        &env_snap,
+        |line| bridge::emit_log(app, line),
+    )?;
+
+    // Persist verified settings ONLY after hook installation succeeded.
+    if let Some(patch) = output.settings_patch {
+        let _ = settings::save_settings(app, patch)?;
+    }
+
+    record_installed_cadence_hooks(
+        app,
+        &output.result.ilinit_paths,
+        &output.result.capture_autoload_paths,
+    );
+
+    Ok(output.result)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -1397,27 +2131,112 @@ pub struct UninstallCleanupSummary {
     pub cleaned_ilinit_files: usize,
     pub removed_capture_autoload_files: usize,
     pub removed_temp_entries: usize,
+    pub skipped_foreign_ilinit_files: usize,
+    pub skipped_foreign_capture_autoload_files: usize,
+    pub failed_ilinit_paths: Vec<String>,
+    pub failed_capture_autoload_paths: Vec<String>,
+    pub errors: Vec<String>,
 }
 
-fn remove_boomflow_from_ilinit(ilinit_path: &Path) -> bool {
-    if !ilinit_path.is_file() {
-        return false;
+impl UninstallCleanupSummary {
+    pub fn has_failures(&self) -> bool {
+        !self.failed_ilinit_paths.is_empty()
+            || !self.failed_capture_autoload_paths.is_empty()
+            || !self.errors.is_empty()
     }
-    let Ok((previous_text, encoding, _had_bom)) = read_ilinit_file(ilinit_path) else {
-        return false;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HookRemovalOutcome {
+    NotPresent,
+    Removed,
+    SkippedForeign,
+    Failed(String),
+}
+
+fn path_belongs_to_owner_dir(target_path: &str, owner_dir: Option<&Path>) -> bool {
+    let Some(owner) = owner_dir else {
+        return true;
     };
-    let pattern = bridge_load_regex();
+    let owner_str = normalize_path(owner);
+    if owner_str.trim().is_empty() {
+        return true;
+    }
+    system::path_is_under_root(target_path, &owner_str)
+}
+
+fn remove_boomflow_from_ilinit_for_owner(
+    ilinit_path: &Path,
+    owner_install_dir: Option<&Path>,
+) -> HookRemovalOutcome {
+    if !ilinit_path.is_file() {
+        return HookRemovalOutcome::NotPresent;
+    }
+    let (previous_text, encoding, _had_bom) = match read_ilinit_file(ilinit_path) {
+        Ok(res) => res,
+        Err(err) => {
+            return HookRemovalOutcome::Failed(format!(
+                "Failed to read {}: {}",
+                ilinit_path.display(),
+                err
+            ));
+        }
+    };
+
     let source_text = previous_text.replace("\r\n", "\n");
     let lines = source_text.lines().collect::<Vec<_>>();
-    if !lines.iter().any(|line| pattern.is_match(line)) {
-        return false;
+    let scanned: Vec<Vec<BoomflowLoadMatch>> = lines
+        .iter()
+        .map(|line| scan_boomflow_loads_on_line(line))
+        .collect();
+
+    let mut has_owned = false;
+    let mut has_foreign = false;
+    for m in scanned.iter().flatten() {
+        if path_belongs_to_owner_dir(&m.target_path, owner_install_dir) {
+            has_owned = true;
+        } else {
+            has_foreign = true;
+        }
     }
 
-    let mut next_lines = lines
-        .into_iter()
-        .filter(|line| !pattern.is_match(line))
-        .map(|line| line.to_string())
-        .collect::<Vec<_>>();
+    if !has_owned {
+        return if has_foreign {
+            HookRemovalOutcome::SkippedForeign
+        } else {
+            HookRemovalOutcome::NotPresent
+        };
+    }
+
+    let mut next_lines = Vec::with_capacity(lines.len());
+    let mut any_changed = false;
+    let mut any_unremovable_nested = false;
+
+    for (line, matches) in lines.iter().zip(scanned.iter()) {
+        if matches.is_empty() {
+            next_lines.push((*line).to_string());
+            continue;
+        }
+        let (stripped, changed, nested) = strip_boomflow_loads_from_line(line, matches, |m| {
+            path_belongs_to_owner_dir(&m.target_path, owner_install_dir)
+        });
+        if changed {
+            any_changed = true;
+        }
+        if nested {
+            any_unremovable_nested = true;
+        }
+        if let Some(remaining) = stripped {
+            next_lines.push(remaining);
+        }
+    }
+
+    if !any_changed && any_unremovable_nested {
+        return HookRemovalOutcome::Failed(format!(
+            "Cannot safely auto-remove nested BoomFlow load expression in {}",
+            ilinit_path.display()
+        ));
+    }
 
     while next_lines
         .last()
@@ -1427,8 +2246,18 @@ fn remove_boomflow_from_ilinit(ilinit_path: &Path) -> bool {
         next_lines.pop();
     }
 
-    if next_lines.iter().all(|line| line.trim().is_empty()) {
-        fs::remove_file(ilinit_path).is_ok()
+    let write_res = if next_lines.iter().all(|line| line.trim().is_empty()) && !has_foreign {
+        if fs::metadata(ilinit_path)
+            .map(|m| m.permissions().readonly())
+            .unwrap_or(false)
+        {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "target allegro.ilinit is read-only",
+            ))
+        } else {
+            fs::remove_file(ilinit_path)
+        }
     } else {
         let line_ending = if previous_text.contains("\r\n") {
             "\r\n"
@@ -1436,29 +2265,93 @@ fn remove_boomflow_from_ilinit(ilinit_path: &Path) -> bool {
             "\n"
         };
         let next_text = format!("{}{}", next_lines.join(line_ending), line_ending);
-        fs::write(ilinit_path, encode_ilinit_text(&next_text, encoding)).is_ok()
+        write_file_atomically_with_backup(
+            ilinit_path,
+            &encode_ilinit_text(&next_text, encoding),
+            None,
+        )
+    };
+
+    match write_res {
+        Ok(()) => {
+            if any_unremovable_nested {
+                HookRemovalOutcome::Failed(format!(
+                    "Partially cleaned {}, but nested BoomFlow load expression remains",
+                    ilinit_path.display()
+                ))
+            } else {
+                HookRemovalOutcome::Removed
+            }
+        }
+        Err(err) => HookRemovalOutcome::Failed(format!(
+            "Failed to update/remove {}: {}",
+            ilinit_path.display(),
+            err
+        )),
     }
 }
 
-fn remove_capture_autoload_script(script_path: &Path) -> bool {
+fn remove_capture_autoload_script_for_owner(
+    script_path: &Path,
+    owner_install_dir: Option<&Path>,
+) -> HookRemovalOutcome {
     if !script_path.is_file() {
-        return false;
+        return HookRemovalOutcome::NotPresent;
     }
     let is_expected_name = script_path
         .file_name()
         .map(|name| name.to_string_lossy().eq_ignore_ascii_case("boomflow_autoload.tcl"))
         .unwrap_or(false);
     if !is_expected_name {
-        return false;
+        return HookRemovalOutcome::NotPresent;
     }
-    let Ok(content) = fs::read_to_string(script_path) else {
-        return false;
+    let content = match fs::read_to_string(script_path) {
+        Ok(text) => text,
+        Err(err) => {
+            return HookRemovalOutcome::Failed(format!(
+                "Failed to read {}: {}",
+                script_path.display(),
+                err
+            ));
+        }
     };
     let lower = content.to_lowercase();
     if !lower.contains("boomflow") && !lower.contains("capture_bridge.tcl") {
-        return false;
+        return HookRemovalOutcome::NotPresent;
     }
-    fs::remove_file(script_path).is_ok()
+
+    if let Some(owner) = owner_install_dir {
+        match extract_capture_autoload_target_path(&content) {
+            Some(target_path) => {
+                if !path_belongs_to_owner_dir(&target_path, Some(owner)) {
+                    return HookRemovalOutcome::SkippedForeign;
+                }
+            }
+            None => {
+                // Ownership cannot be verified safely; skip rather than deleting another copy's hook.
+                return HookRemovalOutcome::SkippedForeign;
+            }
+        }
+    }
+
+    if fs::metadata(script_path)
+        .map(|m| m.permissions().readonly())
+        .unwrap_or(false)
+    {
+        return HookRemovalOutcome::Failed(format!(
+            "Failed to remove {}: file is read-only",
+            script_path.display()
+        ));
+    }
+
+    match fs::remove_file(script_path) {
+        Ok(()) => HookRemovalOutcome::Removed,
+        Err(err) => HookRemovalOutcome::Failed(format!(
+            "Failed to remove {}: {}",
+            script_path.display(),
+            err
+        )),
+    }
 }
 
 fn cleanup_temp_artifacts(
@@ -1466,51 +2359,54 @@ fn cleanup_temp_artifacts(
     public_temp_dir: Option<&Path>,
     public_bridge_dir: Option<&Path>,
     install_dir: Option<&Path>,
+    clean_shared_global: bool,
 ) -> usize {
     let mut removed = 0usize;
 
-    for name in [
-        "boomflow_bridge",
-        "boomflow_capture_bridge",
-        "boomflow_allegro_ui_guard_pending.json",
-        "boomflow_footprint_hub",
-        "boomflow_ibom",
-        "boomflow_qte",
-    ] {
-        let path = temp_dir.join(name);
-        if path.is_dir() {
-            if fs::remove_dir_all(&path).is_ok() {
+    if clean_shared_global {
+        for name in [
+            "boomflow_bridge",
+            "boomflow_capture_bridge",
+            "boomflow_allegro_ui_guard_pending.json",
+            "boomflow_footprint_hub",
+            "boomflow_ibom",
+            "boomflow_qte",
+        ] {
+            let path = temp_dir.join(name);
+            if path.is_dir() {
+                if fs::remove_dir_all(&path).is_ok() {
+                    removed += 1;
+                }
+            } else if path.is_file() && fs::remove_file(&path).is_ok() {
                 removed += 1;
             }
-        } else if path.is_file() && fs::remove_file(&path).is_ok() {
-            removed += 1;
         }
-    }
 
-    if let Ok(entries) = fs::read_dir(temp_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            if name.starts_with("boomflow_bfh_worker_")
-                || name.starts_with("boomflow_lcsc_job_")
-                || name.starts_with("boomflow_bfh_lib_")
-                || name.starts_with("bf_es_")
-            {
-                let path = entry.path();
-                let ok = if path.is_dir() {
-                    fs::remove_dir_all(&path).is_ok()
-                } else {
-                    fs::remove_file(&path).is_ok()
-                };
-                if ok {
-                    removed += 1;
+        if let Ok(entries) = fs::read_dir(temp_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.starts_with("boomflow_bfh_worker_")
+                    || name.starts_with("boomflow_lcsc_job_")
+                    || name.starts_with("boomflow_bfh_lib_")
+                    || name.starts_with("bf_es_")
+                {
+                    let path = entry.path();
+                    let ok = if path.is_dir() {
+                        fs::remove_dir_all(&path).is_ok()
+                    } else {
+                        fs::remove_file(&path).is_ok()
+                    };
+                    if ok {
+                        removed += 1;
+                    }
                 }
             }
         }
-    }
 
-    for public_dir in [public_temp_dir, public_bridge_dir].into_iter().flatten() {
-        if public_dir.is_dir() && fs::remove_dir_all(public_dir).is_ok() {
-            removed += 1;
+        for public_dir in [public_temp_dir, public_bridge_dir].into_iter().flatten() {
+            if public_dir.is_dir() && fs::remove_dir_all(public_dir).is_ok() {
+                removed += 1;
+            }
         }
     }
 
@@ -1539,38 +2435,74 @@ fn run_uninstall_cleanup_with_candidates(
     let mut summary = UninstallCleanupSummary::default();
 
     for path in dedup_paths_preserve_order(ilinit_candidates.to_vec()) {
-        if remove_boomflow_from_ilinit(Path::new(&path)) {
-            summary.cleaned_ilinit_files += 1;
+        match remove_boomflow_from_ilinit_for_owner(Path::new(&path), install_dir) {
+            HookRemovalOutcome::Removed => summary.cleaned_ilinit_files += 1,
+            HookRemovalOutcome::SkippedForeign => summary.skipped_foreign_ilinit_files += 1,
+            HookRemovalOutcome::Failed(err) => {
+                summary.failed_ilinit_paths.push(path);
+                summary.errors.push(err);
+            }
+            HookRemovalOutcome::NotPresent => {}
         }
     }
 
     for path in dedup_paths_preserve_order(capture_autoload_files.to_vec()) {
-        if remove_capture_autoload_script(Path::new(&path)) {
-            summary.removed_capture_autoload_files += 1;
+        match remove_capture_autoload_script_for_owner(Path::new(&path), install_dir) {
+            HookRemovalOutcome::Removed => summary.removed_capture_autoload_files += 1,
+            HookRemovalOutcome::SkippedForeign => {
+                summary.skipped_foreign_capture_autoload_files += 1;
+            }
+            HookRemovalOutcome::Failed(err) => {
+                summary.failed_capture_autoload_paths.push(path);
+                summary.errors.push(err);
+            }
+            HookRemovalOutcome::NotPresent => {}
         }
     }
 
-    summary.removed_temp_entries =
-        cleanup_temp_artifacts(temp_dir, public_temp_dir, public_bridge_dir, install_dir);
+    // Do not wipe shared temp / Public bridge directories while another BoomFlow copy
+    // (e.g. portable copy B) still owns active Cadence hooks.
+    let clean_shared_global = summary.skipped_foreign_ilinit_files == 0
+        && summary.skipped_foreign_capture_autoload_files == 0;
+    summary.removed_temp_entries = cleanup_temp_artifacts(
+        temp_dir,
+        public_temp_dir,
+        public_bridge_dir,
+        install_dir,
+        clean_shared_global,
+    );
 
     if let Some(data_dir) = app_data_dir {
         let manifest_path = data_dir.join(INSTALLED_CADENCE_HOOKS_FILE);
-        let _ = fs::remove_file(manifest_path);
+        if summary.failed_ilinit_paths.is_empty()
+            && summary.failed_capture_autoload_paths.is_empty()
+        {
+            let _ = fs::remove_file(manifest_path);
+        } else {
+            let remaining = InstalledCadenceHooksManifest {
+                ilinit_paths: summary.failed_ilinit_paths.clone(),
+                capture_autoload_paths: summary.failed_capture_autoload_paths.clone(),
+            };
+            if let Ok(payload) = serde_json::to_string_pretty(&remaining) {
+                let _ = write_file_atomically_with_backup(&manifest_path, payload.as_bytes(), None);
+            }
+        }
     }
 
     summary
 }
 
-/// 卸载清理入口：移除所有写入 Cadence 的启动钩子（allegro.ilinit 中的 BoomFlow 加载行、
-/// OrCAD Capture capAutoLoad 下的 boomflow_autoload.tcl），恢复残留 UI Guard 快照并清理临时文件。
-/// 不会触碰用户的 pcbenv/env 快捷键与封装库路径，也不会误删其他第三方 SKILL 配置。
+/// 卸载清理入口：仅移除归属于当前副本的 Cadence 启动钩子（allegro.ilinit 中的 BoomFlow 加载语句、
+/// OrCAD Capture capAutoLoad 下的 boomflow_autoload.tcl），保留已被其他副本接管的钩子与第三方
+/// SKILL 配置，清理失败时保留清单记录以便重试。
 pub fn run_uninstall_cleanup(install_dir: Option<&Path>) -> UninstallCleanupSummary {
     // 1) 若存在因异常退出遗留的 Allegro UI Guard 快照，先尝试恢复注册表与 ini/geo
     lcsc::allegro_builder::recover_pending_allegro_ui_state();
 
     let fallback_install_dir = install_dir
         .map(Path::to_path_buf)
-        .or_else(portable::portable_root);
+        .or_else(portable::portable_root)
+        .or_else(portable::current_exe_dir);
     let effective_install_dir = fallback_install_dir.as_deref();
     let app_data_dir = resolve_cleanup_app_data_dir(effective_install_dir);
     let mut ilinit_candidates = Vec::new();
@@ -1739,11 +2671,26 @@ mod tests {
             fs::create_dir_all(dir).unwrap();
         }
 
-        // 1) Shared allegro.ilinit with third-party SKILL + BoomFlow (CRLF)
+        // 1) Shared allegro.ilinit with third-party SKILL + BoomFlow owned by install_dir (CRLF)
+        let owned_il = normalize_path(
+            install_dir
+                .join("Cadence")
+                .join("allegro")
+                .join("boomflow_bridge.il"),
+        );
+        let owned_tcl = normalize_path(
+            install_dir
+                .join("Cadence")
+                .join("capture")
+                .join("capture_bridge.tcl"),
+        );
         let shared_ilinit = pcbenv_shared.join("allegro.ilinit");
         fs::write(
             &shared_ilinit,
-            "; company skill\r\nload(\"D:/Tools/third_party.il\")\r\nload(\"C:/Users/me/AppData/Local/BoomFlow/Cadence/allegro/boomflow_bridge.il\")\r\n",
+            format!(
+                "; company skill\r\nload(\"D:/Tools/third_party.il\")\r\n{}\r\n",
+                build_boomflow_load_line(&owned_il)
+            ),
         )
         .unwrap();
 
@@ -1751,7 +2698,7 @@ mod tests {
         let only_ilinit = pcbenv_only.join("allegro.ilinit");
         fs::write(
             &only_ilinit,
-            "load(\"C:/Users/me/AppData/Local/BoomFlow/Cadence/allegro/boomflow_bridge.il\")\n",
+            format!("{}\n", build_boomflow_load_line(&owned_il)),
         )
         .unwrap();
 
@@ -1761,11 +2708,7 @@ mod tests {
 
         // 4) Capture autoload script + unrelated tcl script
         let bf_tcl = cap_autoload.join("boomflow_autoload.tcl");
-        fs::write(
-            &bf_tcl,
-            build_capture_autoload_script("C:/Users/me/AppData/Local/BoomFlow/Cadence/capture/capture_bridge.tcl"),
-        )
-        .unwrap();
+        fs::write(&bf_tcl, build_capture_autoload_script(&owned_tcl)).unwrap();
         let other_tcl = cap_autoload.join("other_plugin.tcl");
         fs::write(&other_tcl, "puts \"keep me\"\n").unwrap();
 
@@ -2114,5 +3057,432 @@ mod tests {
         fs::set_permissions(&ro_path, rw_perms).unwrap();
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn p1_3_skill_parser_preserves_same_line_third_party_similar_names_parens_and_spaces() {
+        let root = unique_temp_dir("p1-3-skill-parser");
+        fs::create_dir_all(&root).unwrap();
+        let paren_main = normalize_path(
+            root.join("Program Files (x86)")
+                .join("BoomFlow")
+                .join("Cadence")
+                .join("allegro")
+                .join("boomflow_bridge.il"),
+        );
+        let ilinit = root.join("allegro.ilinit");
+        let spb_exe = normalize_path(root.join("SPB_17.4").join("tools").join("bin").join("allegro.exe"));
+        let env_snap = AllegroEnvSnapshot {
+            allegro_pcbenv: normalize_path(&root),
+            ..Default::default()
+        };
+
+        // Same line with third-party load + old boomflow, plus similarly named myboomflow_bridge.il
+        fs::write(
+            &ilinit,
+            "load(\"D:/lib1.il\") load(\"C:/Old/Cadence/allegro/boomflow_bridge.il\")\nload(\"D:/myboomflow_bridge.il\")\nload(\"D:/lib2.il\")\n",
+        )
+        .unwrap();
+
+        // First upsert -> preserves lib1.il, myboomflow_bridge.il, lib2.il, and creates backup
+        let (st1, _) = upsert_boomflow_ilinit(&normalize_path(&ilinit), &paren_main).unwrap();
+        assert_eq!(st1, "updated");
+        assert!(root.join("allegro.ilinit.boomflow.bak").is_file());
+
+        // Second upsert with Program Files (x86) must be idempotent (already_configured, no duplicate!)
+        let (st2, _) = upsert_boomflow_ilinit(&normalize_path(&ilinit), &paren_main).unwrap();
+        assert_eq!(st2, "already_configured");
+
+        let content = fs::read_to_string(&ilinit).unwrap();
+        assert!(content.contains("load(\"D:/lib1.il\")"), "lib1.il lost: {content}");
+        assert!(
+            content.contains("load(\"D:/myboomflow_bridge.il\")"),
+            "myboomflow_bridge.il must not be deleted: {content}"
+        );
+        assert!(content.contains("load(\"D:/lib2.il\")"));
+        assert_eq!(
+            content.matches("boomflow_bridge.il").count(),
+            2, // 1 for myboomflow_bridge.il + 1 for real boomflow_bridge.il
+            "expected no duplicate boomflow load line: {content}"
+        );
+
+        // Diagnose with Program Files (x86) succeeds
+        let (ok, msg) = check_allegro_bridge_configured_with(&spb_exe, &paren_main, &env_snap);
+        assert!(ok, "diagnose should pass for (x86) path: {msg}");
+
+        // Diagnose MUST NOT confuse "BoomFlow" with "Boom Flow" (spaces inside quotes preserved!)
+        let spaced_main = paren_main.replace("BoomFlow", "Boom Flow");
+        let (ok_spaced, msg_spaced) =
+            check_allegro_bridge_configured_with(&spb_exe, &spaced_main, &env_snap);
+        assert!(
+            !ok_spaced,
+            "BoomFlow and Boom Flow must NOT compare equal: {msg_spaced}"
+        );
+
+        // Uninstall with owning Program Files (x86)\BoomFlow removes ONLY the BoomFlow load
+        let owner_dir = root.join("Program Files (x86)").join("BoomFlow");
+        let outcome = remove_boomflow_from_ilinit_for_owner(&ilinit, Some(&owner_dir));
+        assert_eq!(outcome, HookRemovalOutcome::Removed);
+        let after_uninstall = fs::read_to_string(&ilinit).unwrap();
+        assert!(after_uninstall.contains("load(\"D:/lib1.il\")"));
+        assert!(after_uninstall.contains("load(\"D:/myboomflow_bridge.il\")"));
+        assert!(after_uninstall.contains("load(\"D:/lib2.il\")"));
+        assert!(!after_uninstall.contains("Program Files (x86)"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn p1_2_uninstall_respects_copy_ownership_shared_temp_and_manifest_on_failure() {
+        let root = unique_temp_dir("p1-2-ownership");
+        let copy_a = root.join("InstalledA");
+        let copy_b = root.join("PortableB");
+        let app_data_a = root.join("appdata_a");
+        let app_data_b = root.join("appdata_b");
+        let temp_dir = root.join("temp");
+        let public_dir = root.join("public_bridge");
+        let pcbenv = root.join("pcbenv");
+        let cap_autoload = root.join("capAutoLoad");
+
+        for dir in [
+            &copy_a.join("Cadence").join("capture"),
+            &copy_b.join("Cadence").join("capture"),
+            &app_data_a,
+            &app_data_b,
+            &temp_dir.join("boomflow_bridge"),
+            &public_dir,
+            &pcbenv,
+            &cap_autoload,
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+
+        // Hooks currently point to PortableB (B took over from A)
+        let ilinit = pcbenv.join("allegro.ilinit");
+        let b_il = normalize_path(copy_b.join("Cadence").join("allegro").join("boomflow_bridge.il"));
+        let b_tcl = normalize_path(copy_b.join("Cadence").join("capture").join("capture_bridge.tcl"));
+        fs::write(&ilinit, format!("{}\n", build_boomflow_load_line(&b_il))).unwrap();
+        let bf_tcl = cap_autoload.join("boomflow_autoload.tcl");
+        fs::write(&bf_tcl, build_capture_autoload_script(&b_tcl)).unwrap();
+        fs::write(public_dir.join("active.bmp"), "b").unwrap();
+
+        // Cleaning Copy A MUST skip Copy B's hooks and preserve shared temp/public dirs
+        let sum_a = run_uninstall_cleanup_with_candidates(
+            &[normalize_path(&ilinit)],
+            &[normalize_path(&bf_tcl)],
+            Some(&app_data_a),
+            &temp_dir,
+            None,
+            Some(&public_dir),
+            Some(&copy_a),
+        );
+        assert!(!sum_a.has_failures());
+        assert_eq!(sum_a.cleaned_ilinit_files, 0);
+        assert_eq!(sum_a.removed_capture_autoload_files, 0);
+        assert_eq!(sum_a.skipped_foreign_ilinit_files, 1);
+        assert_eq!(sum_a.skipped_foreign_capture_autoload_files, 1);
+        assert!(ilinit.is_file(), "Copy B ilinit must survive cleaning Copy A");
+        assert!(bf_tcl.is_file(), "Copy B capture hook must survive cleaning Copy A");
+        assert!(
+            temp_dir.join("boomflow_bridge").is_dir(),
+            "Shared temp dir must survive while Copy B owns hooks"
+        );
+        assert!(public_dir.is_dir(), "Shared public dir must survive while Copy B owns hooks");
+
+        // Make ilinit read-only, then try cleaning Copy B -> failure reported and manifest retained!
+        let mut perms = fs::metadata(&ilinit).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&ilinit, perms).unwrap();
+        let manifest_b = app_data_b.join(INSTALLED_CADENCE_HOOKS_FILE);
+        fs::write(&manifest_b, "{}").unwrap();
+
+        let sum_b_fail = run_uninstall_cleanup_with_candidates(
+            &[normalize_path(&ilinit)],
+            &[normalize_path(&bf_tcl)],
+            Some(&app_data_b),
+            &temp_dir,
+            None,
+            Some(&public_dir),
+            Some(&copy_b),
+        );
+        assert!(sum_b_fail.has_failures(), "read-only hook removal must report failure");
+        assert_eq!(sum_b_fail.failed_ilinit_paths.len(), 1);
+        assert!(manifest_b.is_file(), "manifest must be retained on cleanup failure for retry");
+        let saved_manifest: InstalledCadenceHooksManifest =
+            serde_json::from_str(&fs::read_to_string(&manifest_b).unwrap()).unwrap();
+        assert_eq!(saved_manifest.ilinit_paths.len(), 1);
+
+        // Clear read-only and retry Copy B -> cleans completely and removes manifest
+        let mut rw = fs::metadata(&ilinit).unwrap().permissions();
+        rw.set_readonly(false);
+        fs::set_permissions(&ilinit, rw).unwrap();
+
+        let sum_b_ok = run_uninstall_cleanup_with_candidates(
+            &[normalize_path(&ilinit)],
+            &[normalize_path(&bf_tcl)],
+            Some(&app_data_b),
+            &temp_dir,
+            None,
+            Some(&public_dir),
+            Some(&copy_b),
+        );
+        assert!(!sum_b_ok.has_failures());
+        assert!(!ilinit.exists());
+        assert!(!bf_tcl.exists());
+        assert!(!manifest_b.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn p1_1_and_p1_5_install_matrix_and_active_version_diagnosis_isolation() {
+        let root = unique_temp_dir("p1-1-5-matrix");
+        let resources = root.join("BoomFlow").join("Cadence");
+        let main_il = resources.join("allegro").join("boomflow_bridge.il");
+        let cap_tcl = resources.join("capture").join("capture_bridge.tcl");
+        let go_srv = resources.join("boomflow_bridge_server.exe");
+        let user_home = root.join("UserHome");
+
+        fs::create_dir_all(main_il.parent().unwrap()).unwrap();
+        fs::create_dir_all(cap_tcl.parent().unwrap()).unwrap();
+        fs::create_dir_all(&user_home).unwrap();
+        fs::write(&main_il, "; main").unwrap();
+        fs::write(&cap_tcl, "# capture").unwrap();
+        fs::write(&go_srv, b"MZ").unwrap();
+
+        let env_snap = AllegroEnvSnapshot {
+            home: normalize_path(&user_home),
+            ..Default::default()
+        };
+
+        let empty_env = CadenceEnvStatus {
+            detected: false,
+            version: String::new(),
+            root: String::new(),
+            allegro_exe: String::new(),
+            capture_exe: String::new(),
+            has_olb_tcl: false,
+            has_allegro: false,
+            has_capture: false,
+            active_root: String::new(),
+            system_default_root: String::new(),
+            installations: Vec::new(),
+        };
+
+        // 1) No CAD target at all -> Err, zero files written in user_home!
+        let err_none = execute_install_plan(
+            &normalize_path(&main_il),
+            &normalize_path(&cap_tcl),
+            &normalize_path(&go_srv),
+            &[],
+            &empty_env,
+            &env_snap,
+            |_| {},
+        )
+        .err()
+        .expect("must fail when no Cadence target exists");
+        assert_eq!(err_none.code, "BRIDGE_INSTALL_TARGET_NOT_FOUND");
+        assert!(!user_home.join("pcbenv").exists(), "must not create user pcbenv with no Allegro");
+
+        // Empty allegro_exe / capture_exe diagnosis must also return false
+        let (al_ok, _) = check_allegro_bridge_configured_with("", &normalize_path(&main_il), &env_snap);
+        assert!(!al_ok);
+        let (cap_ok, _) = check_capture_bridge_configured("", &normalize_path(&cap_tcl));
+        assert!(!cap_ok);
+
+        // 2) Only Allegro installed, missing capture_bridge.tcl -> succeeds without writing Capture dir!
+        let spb174 = root.join("SPB_17.4");
+        let al174 = spb174.join("tools").join("bin").join("allegro.exe");
+        fs::create_dir_all(al174.parent().unwrap()).unwrap();
+        fs::write(&al174, b"").unwrap();
+        let inst_al_only = CadenceInstallation {
+            version: "SPB_17.4".to_string(),
+            root: normalize_path(&spb174),
+            allegro_exe: Some(normalize_path(&al174)),
+            capture_exe: None,
+            has_allegro: true,
+            has_capture: false,
+            has_olb_tcl: false,
+            is_system_default: false,
+            is_active: true,
+        };
+        let env_al_only = CadenceEnvStatus {
+            detected: true,
+            version: "SPB_17.4".to_string(),
+            root: normalize_path(&spb174),
+            allegro_exe: normalize_path(&al174),
+            capture_exe: String::new(),
+            has_olb_tcl: false,
+            has_allegro: true,
+            has_capture: false,
+            active_root: normalize_path(&spb174),
+            system_default_root: String::new(),
+            installations: vec![inst_al_only.clone()],
+        };
+        let missing_tcl = root.join("missing_capture.tcl");
+        let out_al = execute_install_plan(
+            &normalize_path(&main_il),
+            &normalize_path(&missing_tcl),
+            &normalize_path(&go_srv),
+            &[inst_al_only.clone()],
+            &env_al_only,
+            &env_snap,
+            |_| {},
+        )
+        .expect("Allegro-only install must not be blocked by missing Capture script");
+        assert_eq!(out_al.result.ilinit_paths.len(), 1);
+        assert!(out_al.result.capture_autoload_paths.is_empty());
+        assert!(!spb174.join("tools").join("capture").exists());
+
+        // 3) Missing Go bridge server binary -> fails with BRIDGE_SERVER_MISSING
+        let missing_srv = root.join("missing_server.exe");
+        let err_srv = execute_install_plan(
+            &normalize_path(&main_il),
+            &normalize_path(&cap_tcl),
+            &normalize_path(&missing_srv),
+            &[inst_al_only],
+            &env_al_only,
+            &env_snap,
+            |_| {},
+        )
+        .err()
+        .expect("missing Go bridge server must fail");
+        assert_eq!(err_srv.code, "BRIDGE_SERVER_MISSING");
+
+        // 4) Only Capture installed & tclscripts blocked by file -> fails cleanly (no false Allegro write!)
+        let spb221 = root.join("SPB_22.1");
+        let cap221 = spb221.join("tools").join("capture").join("capture.exe");
+        fs::create_dir_all(cap221.parent().unwrap()).unwrap();
+        fs::write(&cap221, b"").unwrap();
+        fs::write(spb221.join("tools").join("capture").join("tclscripts"), "blocker").unwrap();
+        let inst_cap_blocked = CadenceInstallation {
+            version: "SPB_22.1".to_string(),
+            root: normalize_path(&spb221),
+            allegro_exe: None,
+            capture_exe: Some(normalize_path(&cap221)),
+            has_allegro: false,
+            has_capture: true,
+            has_olb_tcl: false,
+            is_system_default: false,
+            is_active: true,
+        };
+        let env_cap_blocked = CadenceEnvStatus {
+            detected: true,
+            version: "SPB_22.1".to_string(),
+            root: normalize_path(&spb221),
+            allegro_exe: String::new(),
+            capture_exe: normalize_path(&cap221),
+            has_olb_tcl: false,
+            has_allegro: false,
+            has_capture: true,
+            active_root: normalize_path(&spb221),
+            system_default_root: String::new(),
+            installations: vec![inst_cap_blocked.clone()],
+        };
+        let err_cap = execute_install_plan(
+            &normalize_path(&main_il),
+            &normalize_path(&cap_tcl),
+            &normalize_path(&go_srv),
+            &[inst_cap_blocked],
+            &env_cap_blocked,
+            &env_snap,
+            |_| {},
+        )
+        .err()
+        .expect("Capture-only failure must fail instead of falling back to user Allegro hook");
+        assert_eq!(err_cap.code, "BRIDGE_INSTALL_TARGET_NOT_FOUND");
+        assert!(!user_home.join("pcbenv").exists());
+
+        // 5) P1-5: 17.4 Capture has NO hook while 24.1 Capture HAS hook -> 17.4 diagnosis MUST be false!
+        let cap174 = spb174.join("tools").join("capture").join("capture.exe");
+        let spb241 = root.join("SPB_24.1");
+        let cap241 = spb241.join("tools").join("capture").join("capture.exe");
+        let autoload241 = spb241
+            .join("tools")
+            .join("capture")
+            .join("tclscripts")
+            .join("capAutoLoad");
+        fs::create_dir_all(cap174.parent().unwrap()).unwrap();
+        fs::create_dir_all(&autoload241).unwrap();
+        fs::write(&cap174, b"").unwrap();
+        fs::write(&cap241, b"").unwrap();
+        upsert_capture_autoload_script(&normalize_path(&autoload241), &normalize_path(&cap_tcl))
+            .unwrap();
+
+        let (ok241, msg241) =
+            check_capture_bridge_configured(&normalize_path(&cap241), &normalize_path(&cap_tcl));
+        assert!(ok241, "24.1 should be configured: {msg241}");
+        let (ok174, msg174) =
+            check_capture_bridge_configured(&normalize_path(&cap174), &normalize_path(&cap_tcl));
+        assert!(
+            !ok174,
+            "17.4 MUST NOT borrow 24.1's Capture autoload hook: {msg174}"
+        );
+
+        // 6) P2-6 multi-version site fallback does not hide second version failure
+        let v1 = root.join("SPB_16.6");
+        let v2 = root.join("SPB_23.1");
+        let v1_etc = v1.join("share").join("pcb").join("etc").join("allegro.ilinit");
+        let v2_etc = v2.join("share").join("pcb").join("etc").join("allegro.ilinit");
+        let v2_site = v2
+            .join("share")
+            .join("local")
+            .join("pcb")
+            .join("skill")
+            .join("allegro.ilinit");
+        let blocked_user = root.join("blocked_user_file");
+        fs::create_dir_all(v1_etc.parent().unwrap()).unwrap();
+        fs::create_dir_all(v2_etc.parent().unwrap()).unwrap();
+        fs::create_dir_all(v2_site.parent().unwrap()).unwrap();
+        fs::write(&v1_etc, "; ro\n").unwrap();
+        fs::write(&v2_etc, "; ro\n").unwrap();
+        fs::write(&v2_site, "; ro\n").unwrap();
+        fs::write(&blocked_user, "not-a-dir").unwrap();
+        for p in [&v1_etc, &v2_etc, &v2_site] {
+            let mut perm = fs::metadata(p).unwrap().permissions();
+            perm.set_readonly(true);
+            fs::set_permissions(p, perm).unwrap();
+        }
+        let blocked_env = AllegroEnvSnapshot {
+            allegro_pcbenv: normalize_path(&blocked_user),
+            ..Default::default()
+        };
+        let (written_multi, warnings_multi) = install_allegro_ilinit_hooks_with(
+            &[normalize_path(&v1), normalize_path(&v2)],
+            &normalize_path(&main_il),
+            &blocked_env,
+            |_| {},
+        );
+        for p in [&v1_etc, &v2_etc, &v2_site] {
+            let mut perm = fs::metadata(p).unwrap().permissions();
+            perm.set_readonly(false);
+            fs::set_permissions(p, perm).unwrap();
+        }
+        assert_eq!(written_multi.len(), 1, "v1 site skill should succeed");
+        assert!(
+            !warnings_multi.is_empty(),
+            "v2 failure MUST be reported as warning instead of hidden by v1 site success"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn p2_7_tcl_autoload_script_escapes_special_chars_and_roundtrips_path() {
+        let special = r"C:\Boom$QA\Boom[QA]\Boom}QA\Boom{QA}\With Spaces\capture_bridge.tcl";
+        let script = build_capture_autoload_script(special);
+        assert!(script.contains(r"\$QA"), "script must escape $: {script}");
+        assert!(script.contains(r"\[QA\]"), "script must escape []: {script}");
+        assert!(script.contains(r"\}QA"), "script must escape }}: {script}");
+        assert!(script.contains(r"\{QA\}"), "script must escape {{}}: {script}");
+        assert!(script.contains("file exists $_boomflow_capture_bridge"));
+        assert!(script.contains("source $_boomflow_capture_bridge"));
+
+        let extracted = extract_capture_autoload_target_path(&script)
+            .expect("must extract target path from escaped script");
+        assert_eq!(
+            extracted,
+            "C:/Boom$QA/Boom[QA]/Boom}QA/Boom{QA}/With Spaces/capture_bridge.tcl"
+        );
     }
 }

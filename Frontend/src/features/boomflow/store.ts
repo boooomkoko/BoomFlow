@@ -573,10 +573,16 @@ function createAppStore() {
           const requestedAllegroExe = normalizeOptionalPath(opts.allegroExe) || form.allegroExe.trim();
           const requestedCaptureExe = normalizeOptionalPath(opts.captureExe) || form.captureExe.trim();
 
+          const pathIsUnderRoot = (candidate: string, root: string): boolean => {
+            const normCand = candidate.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+            const normRoot = root.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+            if (!normCand || !normRoot) return false;
+            return normCand === normRoot || normCand.startsWith(`${normRoot}\\`);
+          };
+
           let allegroResult: AutoDetectAllegroResult | null = null;
           let captureResult: AutoDetectAllegroResult | null = null;
           if (!opts.skipAutoDetect) {
-            // 1. 用 cadenceRoot 作为 preferredPath 自动检测
             const allegroPreferredPath = requestedCadenceRoot || requestedAllegroExe;
             const capturePreferredPath = requestedCadenceRoot || requestedCaptureExe;
             [allegroResult, captureResult] = await Promise.all([
@@ -585,34 +591,52 @@ function createAppStore() {
             ]);
           }
 
-          // 2. 更新 form 中的路径
-          const allegroExe = allegroResult?.found && allegroResult.path ? allegroResult.path : requestedAllegroExe;
-          const captureExe = captureResult?.found && captureResult.path ? captureResult.path : requestedCaptureExe;
+          // When a specific Cadence root was requested, keep EXEs strictly scoped to that root
+          // so we never mix Allegro from one SPB version with Capture from another.
+          const detectedAllegro =
+            allegroResult?.found && allegroResult.path
+              ? !requestedCadenceRoot || pathIsUnderRoot(allegroResult.path, requestedCadenceRoot)
+                ? allegroResult.path
+                : ""
+              : "";
+          const detectedCapture =
+            captureResult?.found && captureResult.path
+              ? !requestedCadenceRoot || pathIsUnderRoot(captureResult.path, requestedCadenceRoot)
+                ? captureResult.path
+                : ""
+              : "";
 
-          // 3. 从检测到的路径提取 Cadence 根目录
+          const allegroExe =
+            detectedAllegro ||
+            (!requestedCadenceRoot || pathIsUnderRoot(requestedAllegroExe, requestedCadenceRoot)
+              ? requestedAllegroExe
+              : "");
+          const captureExe =
+            detectedCapture ||
+            (!requestedCadenceRoot || pathIsUnderRoot(requestedCaptureExe, requestedCadenceRoot)
+              ? requestedCaptureExe
+              : "");
+
           const cadenceRoot =
             requestedCadenceRoot ||
             deriveCadenceRootFromExecutable(allegroExe) ||
             deriveCadenceRootFromExecutable(captureExe) ||
             form.cadenceRoot.trim();
 
-          set((s) => ({ form: { ...s.form, cadenceRoot, allegroExe, captureExe } }));
-
-          if (allegroExe) appendLog(`[setup] Allegro detected: ${allegroExe}`);
-          else appendLog("[setup] Allegro not found from cadence root.");
-          if (captureExe) appendLog(`[setup] Capture detected: ${captureExe}`);
-          else appendLog("[setup] Capture not found from cadence root.");
+          if (allegroExe) appendLog(`[setup] Allegro target: ${allegroExe}`);
+          else appendLog("[setup] Allegro not found for target root.");
+          if (captureExe) appendLog(`[setup] Capture target: ${captureExe}`);
+          else appendLog("[setup] Capture not found for target root.");
           if (cadenceRoot) appendLog(`[setup] Cadence root: ${cadenceRoot}`);
 
-          // 4. 保存设置
-          await boomflowApi.saveSettings({
-            cadenceRoot,
-            allegroExe,
-            captureExe
+          // Validate & install first; backend persists settings ONLY after target verification
+          // and hook installation succeed (never overwriting saved settings on invalid targets).
+          const installResult = await boomflowApi.runInstall({
+            cadenceRoot: cadenceRoot || undefined,
+            allegroExe: allegroExe || undefined,
+            captureExe: captureExe || undefined
           });
-
-          // 5. 安装桥接
-          const installResult = await boomflowApi.runInstall();
+          await get().loadSettings();
           await get().refreshCadenceEnv({ silent: true });
           return installResult;
         } catch (error) {

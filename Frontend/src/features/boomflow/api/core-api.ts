@@ -17,6 +17,7 @@ import type {
   InstallResult,
   LcscCadenceEnv,
   ResourceUpdateStatus,
+  RunInstallPayload,
   SaveTempSilkBmpResult,
   SetWindowAppearancePayload,
   SetWindowSizePayload,
@@ -449,7 +450,10 @@ export const coreApi = {
     "setCaptureActiveDesign",
     { command: "set_capture_active_design", argKey: "payload" }
   ),
-  runInstall: bindApiMethod<[], InstallResult>("runInstall", { command: "run_install" }),
+  runInstall: bindApiMethod<[RunInstallPayload?], InstallResult>("runInstall", {
+    command: "run_install",
+    argKey: "payload"
+  }),
   capturePing: bindApiMethod<[], BridgeCommandResult>("capturePing", {
     command: "capture_ping"
   }),

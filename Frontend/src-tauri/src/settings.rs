@@ -45,7 +45,7 @@ pub fn ensure_parent_dir(target: &Path) -> CommandResult<()> {
 }
 
 #[cfg(windows)]
-fn replace_file_atomic(tmp_path: &Path, target_path: &Path) -> std::io::Result<()> {
+pub(crate) fn replace_file_atomic(tmp_path: &Path, target_path: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     extern "system" {
         fn MoveFileExW(
@@ -77,21 +77,44 @@ fn replace_file_atomic(tmp_path: &Path, target_path: &Path) -> std::io::Result<(
 }
 
 #[cfg(not(windows))]
-fn replace_file_atomic(tmp_path: &Path, target_path: &Path) -> std::io::Result<()> {
+pub(crate) fn replace_file_atomic(tmp_path: &Path, target_path: &Path) -> std::io::Result<()> {
     fs::rename(tmp_path, target_path)
 }
 
-fn read_settings_from_path_unlocked(settings_path: &Path) -> SettingsState {
+fn read_settings_strict_unlocked(settings_path: &Path) -> CommandResult<SettingsState> {
     if !settings_path.is_file() {
-        return SettingsState::default();
+        return Ok(SettingsState::default());
     }
-    let raw = match fs::read_to_string(settings_path) {
-        Ok(value) => value,
-        Err(_) => return SettingsState::default(),
-    };
-    let mut parsed: SettingsState = serde_json::from_str(&raw).unwrap_or_default();
+    let raw = fs::read_to_string(settings_path).map_err(|error| {
+        CommandError::new(
+            "SETTINGS_READ_FAILED",
+            "Failed to read settings file.",
+            format!("{}: {}", settings_path.display(), error),
+        )
+    })?;
+    let mut parsed: SettingsState = serde_json::from_str(&raw).map_err(|error| {
+        CommandError::new(
+            "SETTINGS_CORRUPT",
+            "Settings file is corrupted and was preserved without overwriting.",
+            format!("{}: {}", settings_path.display(), error),
+        )
+    })?;
     parsed.close_action = crate::models::normalize_close_action(&parsed.close_action);
-    parsed
+    Ok(parsed)
+}
+
+fn read_settings_from_path_unlocked(settings_path: &Path) -> SettingsState {
+    match read_settings_strict_unlocked(settings_path) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            log::warn!(
+                "[settings] {} ({}); falling back to defaults in memory without overwriting file",
+                error.message,
+                error.detail
+            );
+            SettingsState::default()
+        }
+    }
 }
 
 fn write_settings_to_path_unlocked(
@@ -161,7 +184,7 @@ pub fn save_settings_at_path(
     let _guard = SETTINGS_IO_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut current = read_settings_from_path_unlocked(settings_path);
+    let mut current = read_settings_strict_unlocked(settings_path)?;
     current.apply_patch(patch);
     write_settings_to_path_unlocked(settings_path, &current)
 }
@@ -324,6 +347,64 @@ mod tests {
         )
         .expect("normalize invalid close_action");
         assert_eq!(normalized.close_action, "ask");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn partial_json_missing_optional_fields_preserves_cadence_root_and_corrupt_file_is_not_overwritten() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("boomflow-settings-compat-{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        // Missing aiModel, aiBaseUrl, aiApiKey, closeAction must still deserialize cleanly
+        fs::write(
+            &path,
+            r#"{ "cadenceRoot": "D:\\Cadence\\SPB_17.4", "allegroExe": "D:\\Cadence\\SPB_17.4\\tools\\bin\\allegro.exe" }"#,
+        )
+        .unwrap();
+
+        let loaded = read_settings_from_path(&path);
+        assert_eq!(loaded.cadence_root, r"D:\Cadence\SPB_17.4");
+        assert_eq!(loaded.allegro_exe, r"D:\Cadence\SPB_17.4\tools\bin\allegro.exe");
+        assert_eq!(loaded.ai_provider, "claude");
+        assert_eq!(loaded.ai_model, "");
+        assert_eq!(loaded.close_action, "ask");
+
+        // Patching closeAction preserves cadenceRoot and allegroExe
+        let patched = save_settings_at_path(
+            &path,
+            SettingsPatch {
+                close_action: Some("tray".to_string()),
+                ..SettingsPatch::default()
+            },
+        )
+        .expect("patch should succeed on valid partial json");
+        assert_eq!(patched.cadence_root, r"D:\Cadence\SPB_17.4");
+        assert_eq!(patched.allegro_exe, r"D:\Cadence\SPB_17.4\tools\bin\allegro.exe");
+        assert_eq!(patched.close_action, "tray");
+
+        // Corrupt JSON must NOT be silently overwritten with defaults on save
+        let corrupt_raw = r#"{ "cadenceRoot": "D:\\Cadence\\SPB_17.4", INVALID_JSON"#;
+        fs::write(&path, corrupt_raw).unwrap();
+        let err = save_settings_at_path(
+            &path,
+            SettingsPatch {
+                close_action: Some("quit".to_string()),
+                ..SettingsPatch::default()
+            },
+        )
+        .expect_err("corrupt settings.json must refuse partial overwrite");
+        assert_eq!(err.code, "SETTINGS_CORRUPT");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            corrupt_raw,
+            "original corrupt settings file must be preserved untouched"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

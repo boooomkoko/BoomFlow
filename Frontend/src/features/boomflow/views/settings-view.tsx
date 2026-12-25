@@ -179,9 +179,18 @@ export function SettingsView() {
     try {
       const result = await setupBridge();
       if (result) {
-        toast.success(t("installCompleted"), {
-          description: formatInstallResult(result, t)
-        });
+        const hasWarnings =
+          result.status === "completed_with_warnings" ||
+          (Array.isArray(result.warnings) && result.warnings.length > 0);
+        if (hasWarnings) {
+          toast.warning(t("installCompletedWithWarnings"), {
+            description: formatInstallResult(result, t)
+          });
+        } else {
+          toast.success(t("installCompleted"), {
+            description: formatInstallResult(result, t)
+          });
+        }
       }
     } catch (error) {
       const resolved = resolveError(error, "SETUP_BRIDGE_ERROR");

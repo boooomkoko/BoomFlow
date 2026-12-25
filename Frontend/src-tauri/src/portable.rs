@@ -88,15 +88,30 @@ pub fn is_portable_mode() -> bool {
     portable_root().is_some()
 }
 
-/// Resolves the portable data directory (`<dir>/data`) if `dir` is a portable root.
+/// Resolves the portable data directory (`<dir>/data`) if `dir` is a portable root
+/// (identified strictly by a portable marker file, never by an incidental `data/` folder).
 /// Does not depend on global process caching, making it suitable for `--uninstall-cleanup`.
 pub fn portable_data_dir_for_root(dir: &Path) -> Option<PathBuf> {
     let cleaned = strip_extended_path_prefix(dir);
-    if has_portable_marker(&cleaned) || cleaned.join(PORTABLE_DATA_DIR_NAME).is_dir() {
+    if has_portable_marker(&cleaned) {
         Some(cleaned.join(PORTABLE_DATA_DIR_NAME))
     } else {
         None
     }
+}
+
+/// Dedicated fallback data directory used when portable mode runs from a read-only location.
+/// Kept strictly separate from the installed edition's `com.boomflow.desktop` AppData folder
+/// so portable runs can never read, corrupt, or delete installed settings/OTA caches/manifests.
+pub fn portable_fallback_app_data_dir(base_app_data_dir: &Path) -> PathBuf {
+    let cleaned = strip_extended_path_prefix(base_app_data_dir);
+    if let (Some(parent), Some(name)) = (cleaned.parent(), cleaned.file_name()) {
+        let name_str = name.to_string_lossy();
+        if !name_str.is_empty() {
+            return parent.join(format!("{name_str}-portable"));
+        }
+    }
+    cleaned.join("portable-fallback")
 }
 
 fn ensure_writable_dir(dir: &Path) -> bool {
@@ -149,26 +164,39 @@ pub fn webview_data_dir() -> Option<PathBuf> {
     }
 }
 
-/// Unified app data directory resolver: uses `<exe_dir>/data` in portable mode (when writable)
-/// and falls back to Tauri's standard `app.path().app_data_dir()` otherwise.
+/// Unified app data directory resolver: uses `<exe_dir>/data` in portable mode (when writable),
+/// an isolated `<app_data_dir>-portable` fallback when running portable from a read-only folder,
+/// and Tauri's standard `app.path().app_data_dir()` in normal installed mode.
 pub fn app_data_dir(app: &AppHandle) -> CommandResult<PathBuf> {
     if let Some(dir) = portable_data_dir() {
         return Ok(dir);
     }
-    app.path().app_data_dir().map_err(|error| {
+    let base = app.path().app_data_dir().map_err(|error| {
         CommandError::new(
             "APP_DATA_DIR_UNAVAILABLE",
             "App data directory is unavailable.",
             error.to_string(),
         )
-    })
+    })?;
+    if is_portable_mode() {
+        let fallback = portable_fallback_app_data_dir(&base);
+        let _ = fs::create_dir_all(&fallback);
+        return Ok(fallback);
+    }
+    Ok(base)
 }
 
-/// Unified app log directory resolver: uses `<exe_dir>/data/logs` in portable mode (when writable)
-/// and falls back to Tauri's standard `app.path().app_log_dir()` otherwise.
+/// Unified app log directory resolver: uses `<exe_dir>/data/logs` in portable mode (when writable),
+/// `<app_data_dir>-portable/logs` when running portable from a read-only folder,
+/// and Tauri's standard `app.path().app_log_dir()` otherwise.
 pub fn app_log_dir(app: &AppHandle) -> CommandResult<PathBuf> {
     if let Some(dir) = portable_data_dir() {
         let log_dir = dir.join("logs");
+        let _ = fs::create_dir_all(&log_dir);
+        return Ok(log_dir);
+    }
+    if is_portable_mode() {
+        let log_dir = app_data_dir(app)?.join("logs");
         let _ = fs::create_dir_all(&log_dir);
         return Ok(log_dir);
     }
@@ -236,8 +264,20 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         assert_eq!(portable_data_dir_for_root(&root), None);
 
+        // An incidental `data` directory without a portable marker must NOT be treated as portable
+        fs::create_dir_all(root.join("data")).unwrap();
+        assert_eq!(portable_data_dir_for_root(&root), None);
+
         fs::write(root.join(".portable"), "").unwrap();
         assert_eq!(portable_data_dir_for_root(&root), Some(root.join("data")));
+
+        let fallback = portable_fallback_app_data_dir(Path::new(
+            r"C:\Users\demo\AppData\Roaming\com.boomflow.desktop",
+        ));
+        assert_eq!(
+            fallback,
+            PathBuf::from(r"C:\Users\demo\AppData\Roaming\com.boomflow.desktop-portable")
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -12,7 +12,10 @@ fn main() {
         }
         Some("--uninstall-cleanup") => {
             let install_dir = args.next();
-            boomflow_desktop_lib::run_uninstall_cleanup(install_dir.as_deref());
+            let exit_code = boomflow_desktop_lib::run_uninstall_cleanup(install_dir.as_deref());
+            if exit_code != 0 {
+                std::process::exit(exit_code);
+            }
             return;
         }
         _ => {}

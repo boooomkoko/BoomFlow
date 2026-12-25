@@ -33,8 +33,8 @@ import { Input } from "@/components/ui/input";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
-  AutoDetectAllegroResult,
   DiagnoseResult,
+  LcscCadenceEnv,
 } from "@/features/boomflow/types";
 import { resolveError } from "@/features/boomflow/utils";
 
@@ -59,29 +59,44 @@ const STARTUP_BRIDGE_PROMPT_DISMISSED_KEY = "boomflow-startup-bridge-prompt-dism
 const STARTUP_BRIDGE_CHECKED_VERSION_KEY = "boomflow-startup-bridge-checked-version";
 const APP_VERSION = import.meta.env.PACKAGE_VERSION;
 
-function detectFound(result: AutoDetectAllegroResult | null): boolean {
-  return Boolean(result?.found && result.path);
+function buildCadenceEnvFingerprint(env: LcscCadenceEnv | null | undefined): string {
+  if (!env) {
+    return `${APP_VERSION}|unknown`;
+  }
+  const installs = Array.isArray(env.installations)
+    ? env.installations
+        .map((inst) => {
+          const root = String(inst.root || "").trim().toLowerCase();
+          return `${root}:a${inst.hasAllegro ? 1 : 0}:c${inst.hasCapture ? 1 : 0}`;
+        })
+        .sort()
+        .join(",")
+    : "";
+  const active = `${String(env.root || "").trim().toLowerCase()}:a${env.hasAllegro ? 1 : 0}:c${env.hasCapture ? 1 : 0}`;
+  return `${APP_VERSION}|${active}|${installs}`;
 }
 
-function isPromptDismissedForVersion(): boolean {
-  return typeof window !== "undefined" &&
-    window.localStorage.getItem(STARTUP_BRIDGE_PROMPT_DISMISSED_KEY) === APP_VERSION;
+function isPromptDismissedForState(fingerprint: string): boolean {
+  if (typeof window === "undefined") return false;
+  const saved = window.localStorage.getItem(STARTUP_BRIDGE_PROMPT_DISMISSED_KEY);
+  return saved === fingerprint;
 }
 
-function isBridgeCheckedForVersion(): boolean {
-  return typeof window !== "undefined" &&
-    window.localStorage.getItem(STARTUP_BRIDGE_CHECKED_VERSION_KEY) === APP_VERSION;
+function isBridgeCheckedForState(fingerprint: string): boolean {
+  if (typeof window === "undefined") return false;
+  const saved = window.localStorage.getItem(STARTUP_BRIDGE_CHECKED_VERSION_KEY);
+  return saved === fingerprint;
 }
 
-function rememberBridgeChecked() {
+function rememberBridgeChecked(fingerprint: string) {
   if (typeof window !== "undefined") {
-    window.localStorage.setItem(STARTUP_BRIDGE_CHECKED_VERSION_KEY, APP_VERSION);
+    window.localStorage.setItem(STARTUP_BRIDGE_CHECKED_VERSION_KEY, fingerprint);
   }
 }
 
-function rememberPromptDismissed() {
+function rememberPromptDismissed(fingerprint: string) {
   if (typeof window !== "undefined") {
-    window.localStorage.setItem(STARTUP_BRIDGE_PROMPT_DISMISSED_KEY, APP_VERSION);
+    window.localStorage.setItem(STARTUP_BRIDGE_PROMPT_DISMISSED_KEY, fingerprint);
   }
 }
 
@@ -96,6 +111,8 @@ function formatConciseInstallError(error: unknown, t: (key: string) => string): 
   switch (resolved.code) {
     case "BRIDGE_INSTALL_TARGET_NOT_FOUND":
       return t("settings:installErrTargetNotFound");
+    case "BRIDGE_SERVER_MISSING":
+      return t("settings:installErrBridgeServerMissing");
     case "SKILL_MAIN_MISSING":
       return t("settings:installErrSkillMissing");
     case "CAPTURE_BRIDGE_SCRIPT_MISSING":
@@ -131,33 +148,58 @@ function summarizeInstallWarning(warnings: string[] | undefined): string | undef
   return first.length > 120 ? `${first.slice(0, 117)}...` : first;
 }
 
-function bridgeNeedsSetup(diagnose: DiagnoseResult | null): boolean {
+function isBridgeReadyForEnv(
+  diagnose: DiagnoseResult | null,
+  cadenceEnv: LcscCadenceEnv | null
+): boolean {
   if (!diagnose || !Array.isArray(diagnose.checks)) {
-    return true;
+    return false;
   }
-  const bridgeChecks = diagnose.checks.filter((check) =>
-    check.key === "boomflowMainIl" || check.key === "captureBridgeTcl"
-  );
-  return bridgeChecks.length === 0 || bridgeChecks.some((check) => !check.ok);
+  const byKey = new Map(diagnose.checks.map((check) => [check.key, check.ok]));
+  const allegroExeOk = Boolean(byKey.get("allegroExe"));
+  const allegroHookOk = Boolean(byKey.get("boomflowMainIl"));
+  const captureExeOk = Boolean(byKey.get("captureExe"));
+  const captureHookOk = Boolean(byKey.get("captureBridgeTcl"));
+
+  const hasAllegroInstalled = Boolean(cadenceEnv?.hasAllegro || allegroExeOk);
+  const hasCaptureInstalled = Boolean(cadenceEnv?.hasCapture || captureExeOk);
+
+  // If neither Allegro nor Capture EXE is installed/valid, bridge is NEVER considered ready
+  // even if stale hook files exist on disk.
+  if (!hasAllegroInstalled && !hasCaptureInstalled) {
+    return false;
+  }
+
+  const allegroSatisfied = !hasAllegroInstalled || (allegroExeOk && allegroHookOk);
+  const captureSatisfied = !hasCaptureInstalled || (captureExeOk && captureHookOk);
+  return allegroSatisfied && captureSatisfied;
 }
 
 function hasAnyConfiguredBridge(diagnose: DiagnoseResult | null): boolean {
   if (!diagnose || !Array.isArray(diagnose.checks)) {
     return false;
   }
-  return diagnose.checks.some(
-    (check) =>
-      (check.key === "boomflowMainIl" || check.key === "captureBridgeTcl") && check.ok
+  const byKey = new Map(diagnose.checks.map((check) => [check.key, check.ok]));
+  return (
+    (Boolean(byKey.get("allegroExe")) && Boolean(byKey.get("boomflowMainIl"))) ||
+    (Boolean(byKey.get("captureExe")) && Boolean(byKey.get("captureBridgeTcl")))
   );
 }
 
-function hasMissingInstalledBridge(diagnose: DiagnoseResult | null): boolean {
+function hasMissingInstalledBridge(
+  diagnose: DiagnoseResult | null,
+  cadenceEnv: LcscCadenceEnv | null
+): boolean {
   if (!diagnose || !Array.isArray(diagnose.checks)) {
     return false;
   }
   const byKey = new Map(diagnose.checks.map((check) => [check.key, check.ok]));
-  const allegroMissing = Boolean(byKey.get("allegroExe")) && !Boolean(byKey.get("boomflowMainIl"));
-  const captureMissing = Boolean(byKey.get("captureExe")) && !Boolean(byKey.get("captureBridgeTcl"));
+  const allegroInstalled = Boolean(cadenceEnv?.hasAllegro || byKey.get("allegroExe"));
+  const captureInstalled = Boolean(cadenceEnv?.hasCapture || byKey.get("captureExe"));
+  const allegroMissing =
+    allegroInstalled && !(Boolean(byKey.get("allegroExe")) && Boolean(byKey.get("boomflowMainIl")));
+  const captureMissing =
+    captureInstalled && !(Boolean(byKey.get("captureExe")) && Boolean(byKey.get("captureBridgeTcl")));
   return allegroMissing || captureMissing;
 }
 
@@ -170,9 +212,9 @@ export function StartupBridgeSetupDialog({
   const bridgeSetupBusy = useAppStore((s) => s.bridgeSetupBusy);
   const setupBridge = useAppStore((s) => s.setupBridge);
   const pickDirectory = useAppStore((s) => s.pickDirectory);
-  const setForm = useAppStore((s) => s.setForm);
   const mountedRef = useRef(true);
   const checkedRef = useRef(false);
+  const envFingerprintRef = useRef<string>(`${APP_VERSION}|unknown`);
   const noticeTimerRef = useRef<number | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
@@ -232,8 +274,6 @@ export function StartupBridgeSetupDialog({
 
     async function runStartupSetup() {
       const {
-        autoDetectAllegro,
-        autoDetectCapture,
         setupBridge: runSetupBridge,
         appendLog,
       } = useAppStore.getState();
@@ -241,53 +281,55 @@ export function StartupBridgeSetupDialog({
       setChecking(true);
       appendLog("[setup] First launch bridge setup check started.");
       try {
-        const diagnose = await boomflowApi.diagnose();
-
-        if (!mountedRef.current) {
-          return;
-        }
-
-        if (!bridgeNeedsSetup(diagnose)) {
-          appendLog("[setup] Bridge is already configured.");
-          rememberBridgeChecked();
-          forgetPromptDismissed();
-          return;
-        }
-
-        if (
-          isBridgeCheckedForVersion() &&
-          hasAnyConfiguredBridge(diagnose) &&
-          !hasMissingInstalledBridge(diagnose)
-        ) {
-          appendLog("[setup] Available Cadence bridge is already configured for this version.");
-          return;
-        }
-
-        if (isPromptDismissedForVersion()) {
-          appendLog("[setup] First launch bridge setup prompt is dismissed for this version.");
-          return;
-        }
-
-        const [allegroResult, captureResult] = await Promise.all([
-          autoDetectAllegro({ silent: true, persist: false }),
-          autoDetectCapture({ silent: true, persist: false }),
+        // Single parallel pass: diagnose + Cadence environment discovery (no redundant scans).
+        const [diagnose, cadenceEnv] = await Promise.all([
+          boomflowApi.diagnose(),
+          boomflowApi.getCadenceEnv().catch(() => null),
         ]);
 
         if (!mountedRef.current) {
           return;
         }
 
-        if (detectFound(allegroResult) || detectFound(captureResult)) {
+        const fingerprint = buildCadenceEnvFingerprint(cadenceEnv);
+        envFingerprintRef.current = fingerprint;
+
+        if (isBridgeReadyForEnv(diagnose, cadenceEnv)) {
+          appendLog("[setup] Bridge is already configured.");
+          rememberBridgeChecked(fingerprint);
+          forgetPromptDismissed();
+          return;
+        }
+
+        if (
+          isBridgeCheckedForState(fingerprint) &&
+          hasAnyConfiguredBridge(diagnose) &&
+          !hasMissingInstalledBridge(diagnose, cadenceEnv)
+        ) {
+          appendLog("[setup] Available Cadence bridge is already configured for this environment.");
+          return;
+        }
+
+        if (isPromptDismissedForState(fingerprint)) {
+          appendLog("[setup] First launch bridge setup prompt is dismissed for this environment.");
+          return;
+        }
+
+        if (cadenceEnv?.detected && (cadenceEnv.allegroExe || cadenceEnv.captureExe)) {
           appendLog("[setup] Cadence detected on first launch; installing bridge.");
           const result = await runSetupBridge({
-            allegroExe: allegroResult?.path,
-            captureExe: captureResult?.path,
+            cadenceRoot: cadenceEnv.root || undefined,
+            allegroExe: cadenceEnv.allegroExe || undefined,
+            captureExe: cadenceEnv.captureExe || undefined,
             skipAutoDetect: true,
           });
           if (mountedRef.current && result) {
             const allegroRunning = Boolean(result.allegroRunning);
             const captureRunning = Boolean(result.captureRunning);
-            rememberBridgeChecked();
+            const updatedEnv = await boomflowApi.getCadenceEnv().catch(() => cadenceEnv);
+            const nextFingerprint = buildCadenceEnvFingerprint(updatedEnv);
+            envFingerprintRef.current = nextFingerprint;
+            rememberBridgeChecked(nextFingerprint);
             forgetPromptDismissed();
             void useAppStore.getState().refreshBridgeStatus({ silent: true });
             appendLog(
@@ -303,7 +345,7 @@ export function StartupBridgeSetupDialog({
           return;
         }
 
-        appendLog("[setup] Cadence auto-detect failed on first launch.");
+        appendLog("[setup] Cadence auto-detect found no installation on first launch.");
         setManualPath(useAppStore.getState().form.cadenceRoot.trim());
         setOpen(true);
       } catch (error) {
@@ -344,15 +386,14 @@ export function StartupBridgeSetupDialog({
 
     setInstalling(true);
     setErrorMessage("");
-    setForm((previous) => ({
-      ...previous,
-      cadenceRoot,
-    }));
 
     try {
       const result = await setupBridge({ cadenceRoot });
       if (result) {
-        rememberBridgeChecked();
+        const updatedEnv = await boomflowApi.getCadenceEnv().catch(() => null);
+        const nextFingerprint = buildCadenceEnvFingerprint(updatedEnv);
+        envFingerprintRef.current = nextFingerprint;
+        rememberBridgeChecked(nextFingerprint);
         forgetPromptDismissed();
         void useAppStore.getState().refreshBridgeStatus({ silent: true });
         setPendingNotice(true);
@@ -389,7 +430,7 @@ export function StartupBridgeSetupDialog({
 
   function handleAcknowledgeNotice() {
     if (notice?.kind === "error") {
-      rememberPromptDismissed();
+      rememberPromptDismissed(envFingerprintRef.current);
     }
     setNotice(null);
   }
@@ -420,7 +461,7 @@ export function StartupBridgeSetupDialog({
         onOpenChange={(nextOpen) => {
           if (!installing) {
             if (!nextOpen) {
-              rememberPromptDismissed();
+              rememberPromptDismissed(envFingerprintRef.current);
             }
             setOpen(nextOpen);
           }
@@ -476,7 +517,7 @@ export function StartupBridgeSetupDialog({
               type="button"
               variant="outline"
               onClick={() => {
-                rememberPromptDismissed();
+                rememberPromptDismissed(envFingerprintRef.current);
                 setOpen(false);
               }}
               disabled={installing}

@@ -91,7 +91,7 @@ pub fn paths_equal_ignore_case(left: &str, right: &str) -> bool {
     !l.is_empty() && l == r
 }
 
-fn path_is_under_root(candidate: &str, root: &str) -> bool {
+pub fn path_is_under_root(candidate: &str, root: &str) -> bool {
     let cand_key = path_compare_key(candidate);
     let root_key = path_compare_key(root);
     if cand_key.is_empty() || root_key.is_empty() {
@@ -110,6 +110,33 @@ pub fn is_existing_file(path: &str) -> bool {
 
 pub fn is_existing_directory(path: &str) -> bool {
     Path::new(path).is_dir()
+}
+
+fn has_exact_file_name_ignore_case(path: &str, expected: &str) -> bool {
+    let normalized = normalize_windows_path(path);
+    if normalized.is_empty() {
+        return false;
+    }
+    Path::new(&normalized)
+        .file_name()
+        .map(|name| name.to_string_lossy().eq_ignore_ascii_case(expected))
+        .unwrap_or(false)
+}
+
+pub fn is_valid_allegro_executable(path: &str) -> bool {
+    let normalized = normalize_windows_path(path);
+    !normalized.is_empty()
+        && !is_slow_or_remote_discovery_path(&normalized)
+        && has_exact_file_name_ignore_case(&normalized, "allegro.exe")
+        && is_existing_file(&normalized)
+}
+
+pub fn is_valid_capture_executable(path: &str) -> bool {
+    let normalized = normalize_windows_path(path);
+    !normalized.is_empty()
+        && !is_slow_or_remote_discovery_path(&normalized)
+        && has_exact_file_name_ignore_case(&normalized, "capture.exe")
+        && is_existing_file(&normalized)
 }
 
 fn try_read_directory_names(base_dir: &str) -> Vec<String> {
@@ -185,7 +212,7 @@ pub fn discover_cadence_version() -> String {
 pub fn system_default_cadence_root() -> Option<String> {
     let raw = std::env::var("CDSROOT").ok()?;
     let normalized = normalize_windows_path(&raw);
-    if normalized.is_empty() {
+    if normalized.is_empty() || is_slow_or_remote_discovery_path(&normalized) {
         return None;
     }
     if let Some(root) = cadence_install_root_from_path(&normalized) {
@@ -200,13 +227,27 @@ pub fn discover_cadence_installations() -> Vec<CadenceInstallation> {
 
 pub fn discover_cadence_installations_from_paths(paths: &[String]) -> Vec<CadenceInstallation> {
     let mut roots: BTreeMap<String, String> = BTreeMap::new();
+    let mut custom_root_keys: BTreeSet<String> = BTreeSet::new();
 
     for path in paths {
-        collect_cadence_installation_roots_from_path(path, &mut roots);
+        let normalized = normalize_windows_path(path);
+        if normalized.is_empty() || is_slow_or_remote_discovery_path(&normalized) {
+            continue;
+        }
+        collect_cadence_installation_roots_from_path(&normalized, &mut roots);
+        if let Some(inferred) = infer_cadence_root_from_path(&normalized) {
+            custom_root_keys.insert(path_compare_key(&inferred));
+            insert_root_dedup(&mut roots, inferred);
+        }
     }
-    for root in collect_running_cadence_roots()
+    for root in collect_running_cadence_roots() {
+        if !is_slow_or_remote_discovery_path(&root) {
+            custom_root_keys.insert(path_compare_key(&root));
+            insert_root_dedup(&mut roots, root);
+        }
+    }
+    for root in collect_env_cadence_roots()
         .into_iter()
-        .chain(collect_env_cadence_roots())
         .chain(collect_common_cadence_roots())
         .chain(query_cadence_install_roots())
     {
@@ -216,7 +257,10 @@ pub fn discover_cadence_installations_from_paths(paths: &[String]) -> Vec<Cadenc
     let system_default = system_default_cadence_root().unwrap_or_default();
     let mut installations = roots
         .into_values()
-        .filter_map(|root| build_cadence_installation(&root, false, &system_default))
+        .filter_map(|root| {
+            let allow_custom = custom_root_keys.contains(&path_compare_key(&root));
+            build_cadence_installation(&root, allow_custom, &system_default)
+        })
         .collect::<Vec<_>>();
     installations.sort_by(|left, right| {
         version_score_from_path(&right.version)
@@ -317,8 +361,7 @@ pub fn resolve_cadence_env(
             .clone()
             .or_else(|| {
                 let configured = normalize_windows_path(&settings.allegro_exe);
-                (!configured.is_empty()
-                    && is_existing_file(&configured)
+                (is_valid_allegro_executable(&configured)
                     && path_is_under_root(&configured, &active.root))
                 .then_some(configured)
             })
@@ -328,8 +371,7 @@ pub fn resolve_cadence_env(
             .clone()
             .or_else(|| {
                 let configured = normalize_windows_path(&settings.capture_exe);
-                (!configured.is_empty()
-                    && is_existing_file(&configured)
+                (is_valid_capture_executable(&configured)
                     && path_is_under_root(&configured, &active.root))
                 .then_some(configured)
             })
@@ -352,7 +394,7 @@ pub fn resolve_cadence_env(
 
     let fallback_allegro = {
         let configured = normalize_windows_path(&settings.allegro_exe);
-        if !configured.is_empty() && is_existing_file(&configured) {
+        if is_valid_allegro_executable(&configured) {
             configured
         } else {
             String::new()
@@ -360,7 +402,7 @@ pub fn resolve_cadence_env(
     };
     let fallback_capture = {
         let configured = normalize_windows_path(&settings.capture_exe);
-        if !configured.is_empty() && is_existing_file(&configured) {
+        if is_valid_capture_executable(&configured) {
             configured
         } else {
             String::new()
@@ -785,16 +827,13 @@ pub fn collect_common_cadence_roots() -> Vec<String> {
 
 fn add_allegro_candidates_from_root(root_path: &str, target: &mut BTreeSet<String>) {
     let normalized_root = normalize_windows_path(root_path);
-    if normalized_root.is_empty() {
+    if normalized_root.is_empty() || is_slow_or_remote_discovery_path(&normalized_root) {
         return;
     }
 
     let mut push_candidate = |candidate_path: PathBuf| {
         let normalized = normalize_windows_path(candidate_path.to_string_lossy());
-        if !normalized.is_empty()
-            && normalized.to_lowercase().ends_with("allegro.exe")
-            && is_existing_file(&normalized)
-        {
+        if is_valid_allegro_executable(&normalized) {
             target.insert(normalized);
         }
     };
@@ -839,16 +878,13 @@ fn add_allegro_candidates_from_root(root_path: &str, target: &mut BTreeSet<Strin
 
 fn add_capture_candidates_from_root(root_path: &str, target: &mut BTreeSet<String>) {
     let normalized_root = normalize_windows_path(root_path);
-    if normalized_root.is_empty() {
+    if normalized_root.is_empty() || is_slow_or_remote_discovery_path(&normalized_root) {
         return;
     }
 
     let mut push_candidate = |candidate_path: PathBuf| {
         let normalized = normalize_windows_path(candidate_path.to_string_lossy());
-        if !normalized.is_empty()
-            && normalized.to_lowercase().ends_with("capture.exe")
-            && is_existing_file(&normalized)
-        {
+        if is_valid_capture_executable(&normalized) {
             target.insert(normalized);
         }
     };
@@ -886,7 +922,8 @@ fn add_capture_candidates_from_root(root_path: &str, target: &mut BTreeSet<Strin
 }
 
 pub fn discover_allegro_executables(payload: &AutoDetectPayload) -> AutoDetectResult {
-    let _timeout_ms = payload.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
+    let timeout_ms = payload.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).max(1);
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let preferred = payload
         .preferred_path
         .as_deref()
@@ -895,34 +932,52 @@ pub fn discover_allegro_executables(payload: &AutoDetectPayload) -> AutoDetectRe
     let mut candidate_roots = BTreeSet::new();
     let mut candidates = BTreeSet::new();
 
-    if !preferred.is_empty() {
+    if !preferred.is_empty() && !is_slow_or_remote_discovery_path(&preferred) {
         if is_existing_file(&preferred) {
-            candidates.insert(preferred.clone());
-        }
-        candidate_roots.insert(preferred.clone());
-        if let Some(parent) = Path::new(&preferred).parent() {
-            candidate_roots.insert(parent.to_string_lossy().to_string());
+            if is_valid_allegro_executable(&preferred) {
+                candidates.insert(preferred.clone());
+                if let Some(root) = infer_cadence_root_from_exe(Path::new(&preferred)) {
+                    candidate_roots.insert(normalize_windows_path(root.to_string_lossy()));
+                }
+            }
+        } else if is_existing_directory(&preferred) {
+            candidate_roots.insert(preferred.clone());
         }
     }
 
-    for value in collect_running_cadence_roots() {
-        candidate_roots.insert(value);
+    if Instant::now() < deadline {
+        for value in collect_running_cadence_roots() {
+            candidate_roots.insert(value);
+        }
     }
-    for value in collect_env_cadence_roots() {
-        candidate_roots.insert(value);
+    if Instant::now() < deadline {
+        for value in collect_env_cadence_roots() {
+            candidate_roots.insert(value);
+        }
     }
-    for value in collect_common_cadence_roots() {
-        candidate_roots.insert(value);
+    if Instant::now() < deadline {
+        for value in collect_common_cadence_roots() {
+            candidate_roots.insert(value);
+        }
     }
-    for value in query_cadence_install_roots() {
-        candidate_roots.insert(value);
+    if Instant::now() < deadline {
+        for value in query_cadence_install_roots() {
+            candidate_roots.insert(value);
+        }
     }
 
     for root in candidate_roots {
+        if Instant::now() >= deadline {
+            break;
+        }
         add_allegro_candidates_from_root(&root, &mut candidates);
     }
 
-    let preferred_root = cadence_install_root_from_path(&preferred).unwrap_or_else(|| preferred.clone());
+    let preferred_root = infer_cadence_root_from_path(&preferred)
+        .or_else(|| {
+            (!preferred.is_empty() && is_existing_directory(&preferred)).then_some(preferred.clone())
+        })
+        .unwrap_or_default();
     let mut ordered = candidates.into_iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| {
         let left_matches = !preferred_root.is_empty() && path_is_under_root(left, &preferred_root);
@@ -940,7 +995,8 @@ pub fn discover_allegro_executables(payload: &AutoDetectPayload) -> AutoDetectRe
 }
 
 pub fn discover_capture_executables(payload: &AutoDetectPayload) -> AutoDetectResult {
-    let _timeout_ms = payload.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
+    let timeout_ms = payload.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).max(1);
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let preferred = payload
         .preferred_path
         .as_deref()
@@ -949,34 +1005,52 @@ pub fn discover_capture_executables(payload: &AutoDetectPayload) -> AutoDetectRe
     let mut candidate_roots = BTreeSet::new();
     let mut candidates = BTreeSet::new();
 
-    if !preferred.is_empty() {
+    if !preferred.is_empty() && !is_slow_or_remote_discovery_path(&preferred) {
         if is_existing_file(&preferred) {
-            candidates.insert(preferred.clone());
-        }
-        candidate_roots.insert(preferred.clone());
-        if let Some(parent) = Path::new(&preferred).parent() {
-            candidate_roots.insert(parent.to_string_lossy().to_string());
+            if is_valid_capture_executable(&preferred) {
+                candidates.insert(preferred.clone());
+                if let Some(root) = infer_cadence_root_from_exe(Path::new(&preferred)) {
+                    candidate_roots.insert(normalize_windows_path(root.to_string_lossy()));
+                }
+            }
+        } else if is_existing_directory(&preferred) {
+            candidate_roots.insert(preferred.clone());
         }
     }
 
-    for value in collect_running_cadence_roots() {
-        candidate_roots.insert(value);
+    if Instant::now() < deadline {
+        for value in collect_running_cadence_roots() {
+            candidate_roots.insert(value);
+        }
     }
-    for value in collect_env_cadence_roots() {
-        candidate_roots.insert(value);
+    if Instant::now() < deadline {
+        for value in collect_env_cadence_roots() {
+            candidate_roots.insert(value);
+        }
     }
-    for value in collect_common_cadence_roots() {
-        candidate_roots.insert(value);
+    if Instant::now() < deadline {
+        for value in collect_common_cadence_roots() {
+            candidate_roots.insert(value);
+        }
     }
-    for value in query_cadence_install_roots() {
-        candidate_roots.insert(value);
+    if Instant::now() < deadline {
+        for value in query_cadence_install_roots() {
+            candidate_roots.insert(value);
+        }
     }
 
     for root in candidate_roots {
+        if Instant::now() >= deadline {
+            break;
+        }
         add_capture_candidates_from_root(&root, &mut candidates);
     }
 
-    let preferred_root = cadence_install_root_from_path(&preferred).unwrap_or_else(|| preferred.clone());
+    let preferred_root = infer_cadence_root_from_path(&preferred)
+        .or_else(|| {
+            (!preferred.is_empty() && is_existing_directory(&preferred)).then_some(preferred.clone())
+        })
+        .unwrap_or_default();
     let mut ordered = candidates.into_iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| {
         let left_matches = !preferred_root.is_empty() && path_is_under_root(left, &preferred_root);
@@ -1369,7 +1443,8 @@ pub fn infer_cadence_root_from_exe(exe_path: &Path) -> Option<PathBuf> {
     if let Some(root) = cadence_install_root_from_path(&raw) {
         return Some(PathBuf::from(root));
     }
-    // Fallback for custom-named root: .../tools/bin/allegro.exe or .../tools/capture/capture.exe
+    // Fallback for custom-named root: .../tools/bin/allegro.exe, .../tools/pcb/bin/allegro.exe,
+    // or .../tools/capture/capture.exe -> always step above `tools`.
     let mut cur = exe_path.parent();
     while let Some(dir) = cur {
         if dir
@@ -1385,6 +1460,42 @@ pub fn infer_cadence_root_from_exe(exe_path: &Path) -> Option<PathBuf> {
             }
         }
         cur = dir.parent();
+    }
+    // Flat custom layout (<CustomRoot>/allegro.exe or <CustomRoot>/capture.exe)
+    if let Some(parent) = exe_path.parent() {
+        let parent_name = parent
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(
+            parent_name.as_str(),
+            "bin" | "bin64" | "pcb" | "capture" | "tools"
+        ) {
+            let normalized = normalize_windows_path(parent.to_string_lossy());
+            if !normalized.is_empty() && is_existing_directory(&normalized) {
+                return Some(PathBuf::from(normalized));
+            }
+        }
+    }
+    None
+}
+
+pub fn infer_cadence_root_from_path(path: &str) -> Option<String> {
+    let normalized = normalize_windows_path(path);
+    if normalized.is_empty() || is_slow_or_remote_discovery_path(&normalized) {
+        return None;
+    }
+    if let Some(root) = cadence_install_root_from_path(&normalized) {
+        return Some(root);
+    }
+    if is_valid_allegro_executable(&normalized) || is_valid_capture_executable(&normalized) {
+        return infer_cadence_root_from_exe(Path::new(&normalized))
+            .map(|p| normalize_windows_path(p.to_string_lossy()));
+    }
+    if is_existing_directory(&normalized)
+        && build_cadence_installation(&normalized, true, "").is_some()
+    {
+        return Some(normalized);
     }
     None
 }
@@ -1967,6 +2078,90 @@ mod tests {
             "collect_common_cadence_roots should finish fast on local fixed drives only, took {:?}",
             scan_started.elapsed()
         );
+    }
+
+    #[test]
+    fn preferred_non_exe_files_are_rejected_and_custom_tools_layouts_infer_single_root() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("boomflow-discovery-rules-{stamp}"));
+        let custom_suite = base.join("CustomSuite");
+        let allegro_bin = custom_suite.join("tools").join("bin").join("allegro.exe");
+        let allegro_pcb_bin = custom_suite
+            .join("tools")
+            .join("pcb")
+            .join("bin")
+            .join("allegro.exe");
+        let capture_exe = custom_suite.join("tools").join("capture").join("capture.exe");
+        let notes_txt = base.join("notes.txt");
+
+        fs::create_dir_all(allegro_bin.parent().unwrap()).unwrap();
+        fs::create_dir_all(allegro_pcb_bin.parent().unwrap()).unwrap();
+        fs::create_dir_all(capture_exe.parent().unwrap()).unwrap();
+        fs::write(&allegro_bin, b"").unwrap();
+        fs::write(&allegro_pcb_bin, b"").unwrap();
+        fs::write(&capture_exe, b"").unwrap();
+        fs::write(&notes_txt, b"hello").unwrap();
+
+        assert!(!is_valid_allegro_executable(&notes_txt.to_string_lossy()));
+        assert!(!is_valid_capture_executable(&notes_txt.to_string_lossy()));
+
+        let detected_allegro = discover_allegro_executables(&AutoDetectPayload {
+            preferred_path: Some(normalize_windows_path(notes_txt.to_string_lossy())),
+            timeout_ms: Some(500),
+        });
+        assert!(
+            !detected_allegro
+                .candidates
+                .iter()
+                .any(|c| paths_equal_ignore_case(c, &notes_txt.to_string_lossy())),
+            "notes.txt must never be accepted as allegro.exe"
+        );
+
+        let detected_capture = discover_capture_executables(&AutoDetectPayload {
+            preferred_path: Some(normalize_windows_path(notes_txt.to_string_lossy())),
+            timeout_ms: Some(500),
+        });
+        assert!(
+            !detected_capture
+                .candidates
+                .iter()
+                .any(|c| paths_equal_ignore_case(c, &notes_txt.to_string_lossy())),
+            "notes.txt must never be accepted as capture.exe"
+        );
+
+        // Both tools\bin and tools\pcb\bin resolve strictly to CustomSuite (never tools or tools\pcb)
+        assert_eq!(
+            infer_cadence_root_from_exe(&allegro_bin),
+            Some(PathBuf::from(normalize_windows_path(
+                custom_suite.to_string_lossy()
+            )))
+        );
+        assert_eq!(
+            infer_cadence_root_from_exe(&allegro_pcb_bin),
+            Some(PathBuf::from(normalize_windows_path(
+                custom_suite.to_string_lossy()
+            )))
+        );
+
+        // CustomSuite is also recognized consistently in discover_cadence_installations_from_paths
+        let discovered = discover_cadence_installations_from_paths(&[normalize_windows_path(
+            allegro_bin.to_string_lossy(),
+        )]);
+        assert!(
+            discovered.iter().any(|inst| {
+                paths_equal_ignore_case(&inst.root, &custom_suite.to_string_lossy())
+                    && inst.version == "CustomSuite"
+                    && inst.has_allegro
+                    && inst.has_capture
+            }),
+            "CustomSuite should be discovered with version name 'CustomSuite': {:?}",
+            discovered
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
 
