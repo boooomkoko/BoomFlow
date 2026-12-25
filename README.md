@@ -344,7 +344,7 @@ BoomFlow/
 │  ├─ scripts/                   # 构建、UI 规范 AST 检查、本地签名、GitHub latest.json 生成与自托管 OTA 发布脚本
 │  └─ docs/                      # OTA 与 CI 文档
 ├─ Backend/                      # 可选私有自托管 OTA 服务端与内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.3.26）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
+├─ docs/                         # 发版日志（v0.2.0–v0.3.27）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
 └─ TODO.md                       # 近期计划、自定义 SKILL 托管路线图与版本演进记录
 ```
 
@@ -366,8 +366,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.26）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.27）</strong></summary>
 
+- [v0.3.27 完整更新日志](docs/releases/v0.3.27.md)（根治 SPB 17.2 HF048–25.1 OrCAD / OrCAD X 档位 License 下无头建库弹出 `Create a New Design` 模态窗并卡死在 75% 的问题：在 `runner.scr`、`_bfLcscInitEnv()`、`create_library.il`、`WarmAllegroWorker`、`footprint_hub` 与 `ibom` 全面注入 `orcad_no_new_design_form` 防护 / 每次 `new` 与 `exit` 前补充 `errset(axlKillDesign() nil)` 杜绝脏设计保存确认弹窗挂起 / 立创批处理统一收口至动态超时 `run_allegro_script_batch` 并接入 `KillOnCloseJob` 彻底杜绝后台僵尸 `allegro.exe` 残留）
 - [v0.3.26 完整更新日志](docs/releases/v0.3.26.md)（Allegro SKILL 双向纯 ASCII / `CP_ACP` 编码收口与桥接 `REQUEST:` 冒号拆分修复，同步覆盖自定义 SKILL 托管与跨板走线复制 / Gerber 一键导出全 7 项批处理步骤中文·空格路径纯 ASCII 自动暂存与无损回写、`pcbenv/env` `CP_ACP` 读写加引号、SPB 16.6 `?noLogview` 回退、跨盘符移动与正则转义及 11 步真实异常透传 / 立创 Allegro 批量建库中文目录暂存编译与 `create_pad.il` 跨盘符移动兜底）
 - [v0.3.25 完整更新日志](docs/releases/v0.3.25.md)（Cadence 安装/诊断/卸载全链路安全加固：严格目标与桥接文件校验、多版本诊断隔离、词法级 SKILL `allegro.ilinit` 解析与 `.boomflow.bak` 原子备份、Tcl 特殊字符转义、按副本归属卸载与残留重试 / NSIS 全量 37 文件预检·升级前备份·安装后字节大小校验与自动回滚、按安装目录精确限定桥接进程、无害唯一临时写探针与中止还原只读属性 / OTA 取消或非损坏失败保留离线缓存并恢复后台 worker、杀软拦截一键刷新重试、全量透传 `/D=` 与 `/ARGS` 引号转义、SemVer 预发布排序与旧临时目录清理 / `settings.json` 缺省兼容与损坏保护、便携版严格 marker 与独立回退目录隔离、CI 纳入 Rust 单测）
 - [v0.3.24 完整更新日志](docs/releases/v0.3.24.md)（封装库工作台焊盘编辑器新增原生圆角矩形焊盘 `ROUNDED_RECTANGLE` 全链路读写/四角控制/联动推导与 SPB 17.2+ 兼容校验 / 根治 OTA 升级与 NSIS 安装器在 `Program Files`·受限目录与管理员运行 Cadence 场景下误报 `OFF-PAGE.OLB` 占用问题：Win32 精确错误码分级、自动清除只读位、高权限进程快照兜底、`hooks.nsh` 与 Rust 双侧按需 UAC 提权及更新前后台 worker 优雅停机）
