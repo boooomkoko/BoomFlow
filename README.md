@@ -344,7 +344,7 @@ BoomFlow/
 │  ├─ scripts/                   # 构建、UI 规范 AST 检查、本地签名、GitHub latest.json 生成与自托管 OTA 发布脚本
 │  └─ docs/                      # OTA 与 CI 文档
 ├─ Backend/                      # 可选私有自托管 OTA 服务端与内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.3.24）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
+├─ docs/                         # 发版日志（v0.2.0–v0.3.25）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
 └─ TODO.md                       # 近期计划、自定义 SKILL 托管路线图与版本演进记录
 ```
 
@@ -366,8 +366,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.24）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.25）</strong></summary>
 
+- [v0.3.25 完整更新日志](docs/releases/v0.3.25.md)（Cadence 安装/诊断/卸载全链路安全加固：严格目标与桥接文件校验、多版本诊断隔离、词法级 SKILL `allegro.ilinit` 解析与 `.boomflow.bak` 原子备份、Tcl 特殊字符转义、按副本归属卸载与残留重试 / NSIS 全量 37 文件预检·升级前备份·安装后字节大小校验与自动回滚、按安装目录精确限定桥接进程、无害唯一临时写探针与中止还原只读属性 / OTA 取消或非损坏失败保留离线缓存并恢复后台 worker、杀软拦截一键刷新重试、全量透传 `/D=` 与 `/ARGS` 引号转义、SemVer 预发布排序与旧临时目录清理 / `settings.json` 缺省兼容与损坏保护、便携版严格 marker 与独立回退目录隔离、CI 纳入 Rust 单测）
 - [v0.3.24 完整更新日志](docs/releases/v0.3.24.md)（封装库工作台焊盘编辑器新增原生圆角矩形焊盘 `ROUNDED_RECTANGLE` 全链路读写/四角控制/联动推导与 SPB 17.2+ 兼容校验 / 根治 OTA 升级与 NSIS 安装器在 `Program Files`·受限目录与管理员运行 Cadence 场景下误报 `OFF-PAGE.OLB` 占用问题：Win32 精确错误码分级、自动清除只读位、高权限进程快照兜底、`hooks.nsh` 与 Rust 双侧按需 UAC 提权及更新前后台 worker 优雅停机）
 - [v0.3.23 完整更新日志](docs/releases/v0.3.23.md)（OrCAD Capture 全工具层次化原理图 Occurrence 支持 + 原生事件流实时联动 + NC 同步自定义属性 / Allegro 安装钩子重构为安装级 `share/pcb/etc` 优先 + 运行进程路径反推 + 消除 OTA 误改写与触发器重复注册警告 / 桥接纯 ASCII·GBK 编码加固 + 库路径防崩 + Gerber 预检流式文件传输与批量缓存提速 / 设置页新增一键导出只读诊断包与正式版滚动文件日志 / OTA 后台定时查新 + Minisign 验签 + 下次启动静默自动更新）
 - [v0.3.22 完整更新日志](docs/releases/v0.3.22.md)（Gerber 一键导出全面自定义引擎 + 纯矢量 PDF 底层水平镜像 `pdf_mirror` + 双栏选层器/行内设置/自定义预设/SMT 随预设联动/强制宽屏缓动 + 预检卡直达 Design QA 与自动摆位号 / PCB 位号丝印自动摆放升级「一键直达」与 15 档装配外框智能缩字居中 + 字块槽位保护 / 立创封装导出与「放入 Capture」全链路阶段进度条 / iBOM 模块化重构与切页免重导状态缓存 / 顶部返回按钮支持返回历史上一页）
