@@ -1657,6 +1657,14 @@ fn run_pipeline(
     // inherit a stale `ads_sdart` from a previous board, and atomically restores
     // the user's original pcbenv/env on exit or error.
     let mut env_guard = PcbEnvAdsSdartGuard::new(&context.pcb_env_path);
+    // RAII staging root: isolates Allegro external batch utilities (artwork/nctape/
+    // ncroute/plctxt/report/pdf_out/a2dxf/ipc356_out) into a pure-ASCII, space-free
+    // staging folder whenever the user's output path or board name contains Chinese /
+    // non-ASCII characters, spaces, or shell metacharacters, then syncs outputs back
+    // into the final Unicode output directory via native Win32 APIs.
+    let mut stage_root = QuickExportStageRoot::new();
+    let exec_pcbname = resolve_exec_pcbname(&pcbname);
+    let pcbname_needs_remap = exec_pcbname != pcbname;
 
     let (gerber_units, int_places, dec_places) = resolve_gerber_format_with_options(
         &payload.gerber_format,
@@ -1720,8 +1728,9 @@ fn run_pipeline(
         match call_skill_json(app, "boomflow_QTE_Step_UpdateShapes", vec![], 120_000) {
             Ok(_) => tracker.finish_step("updateShapes", st, "done", "Dynamic shapes updated".to_string(), 0, 0),
             Err(err) => {
-                tracker.push_diag("updateShapes", "warning", "updateShapes", err.message.clone(), None);
-                tracker.finish_step("updateShapes", st, "warning", err.message, 1, 0);
+                let err_text = format_step_error(&err);
+                tracker.push_diag("updateShapes", "warning", "updateShapes", err_text.clone(), None);
+                tracker.finish_step("updateShapes", st, "warning", err_text, 1, 0);
             }
         }
     }
@@ -1740,7 +1749,7 @@ fn run_pipeline(
             );
             tracker.finish_step("drill", st, "done", "No drill holes (skipped)".to_string(), 0, 0);
         } else {
-            let tmp_dir = crate::util::ascii_temp_dir().join("boomflow_qte");
+            let tmp_dir = batch_safe_temp_root().join("boomflow_qte");
             let _ = fs::create_dir_all(&tmp_dir);
             // Guard pcbenv/env during drill param generation so Allegro never writes
             // nc_param.txt into a stale ads_sdart directory from pcbenv/env!
@@ -1790,8 +1799,9 @@ fn run_pipeline(
                     let _ = fs::remove_file(&scr_path);
                     let _ = fs::remove_file(&sentinel_path);
                     overall_ok = false;
-                    tracker.push_diag("drill", "error", "drill", err.message.clone(), None);
-                    tracker.finish_step("drill", st, "error", err.message, 0, 1);
+                    let err_text = format_step_error(&err);
+                    tracker.push_diag("drill", "error", "drill", err_text.clone(), None);
+                    tracker.finish_step("drill", st, "error", err_text, 0, 1);
                 }
             }
         }
@@ -1820,8 +1830,9 @@ fn run_pipeline(
                 tracker.finish_step("fabDrawing", st, "done", summary, 0, 0);
             }
             Err(err) => {
-                tracker.push_diag("fabDrawing", "warning", "fabDrawing", err.message.clone(), None);
-                tracker.finish_step("fabDrawing", st, "warning", err.message, 1, 0);
+                let err_text = format_step_error(&err);
+                tracker.push_diag("fabDrawing", "warning", "fabDrawing", err_text.clone(), None);
+                tracker.finish_step("fabDrawing", st, "warning", err_text, 1, 0);
             }
         }
     }
@@ -1877,8 +1888,9 @@ fn run_pipeline(
             }
             Err(err) => {
                 overall_ok = false;
-                tracker.push_diag("setGerber", "error", "setGerber", err.message.clone(), None);
-                tracker.finish_step("setGerber", st, "error", err.message, 0, 1);
+                let err_text = format_step_error(&err);
+                tracker.push_diag("setGerber", "error", "setGerber", err_text.clone(), None);
+                tracker.finish_step("setGerber", st, "error", err_text, 0, 1);
             }
         }
     }
@@ -1886,15 +1898,16 @@ fn run_pipeline(
     // 5. Export Gerber Artwork, NC Drill, NC Route (via Allegro TempDb; never auto-saves .brd)
     if steps.gerber {
         let st = tracker.start_step("gerber", "Exporting Gerber artwork & NC drill...");
-        let _ = fs::create_dir_all(&cam_dir);
-        env_guard.set_ads_sdart(&cam_dir);
+        let (exec_cam_dir, is_staged) =
+            stage_root.prepare_step_dir("cam", &cam_dir, pcbname_needs_remap);
+        env_guard.set_ads_sdart(&exec_cam_dir);
         let disabled_csv = payload.disabled_films.join(",");
         match call_skill_json(
             app,
             "boomflow_QTE_Step_ExportGerber",
             vec![
-                Value::String(to_forward_slash(&cam_dir)),
-                Value::String(pcbname.clone()),
+                Value::String(to_forward_slash(&exec_cam_dir)),
+                Value::String(exec_pcbname.clone()),
                 json!(payload.run_db_doctor),
                 Value::String(gerber_units.to_string()),
                 json!(int_places),
@@ -1935,7 +1948,11 @@ fn run_pipeline(
                     .to_string();
                 let mut log_diags = Vec::new();
                 for lf in ["photoplot.log", "ncdrill.log", "nctape.log", "ncroute.log", "dbdoctor.log"] {
-                    log_diags.extend(parse_allegro_log_file(&log_dir, lf));
+                    log_diags.extend(parse_allegro_log_file_with_fallback(
+                        &log_dir,
+                        Some(&exec_cam_dir),
+                        lf,
+                    ));
                 }
                 // Once ncroute actually produced a .rou file, nctape's SPMHMF-365/366 notices
                 // ("slot holes cannot be drilled; process by NC routing instead") are informational.
@@ -1949,11 +1966,27 @@ fn run_pipeline(
                         }
                     }
                 }
+                let mut sync_err: Option<String> = None;
+                if is_staged {
+                    if let Err(e) = sync_staged_outputs(
+                        &exec_cam_dir,
+                        &cam_dir,
+                        true,
+                        &exec_pcbname,
+                        &pcbname,
+                    ) {
+                        sync_err = Some(e);
+                    }
+                }
                 let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
-                let errs = log_diags.iter().filter(|d| d.severity == "error").count();
+                let mut errs = log_diags.iter().filter(|d| d.severity == "error").count();
                 tracker.extend_diags("gerber", log_diags);
-
-                if !artwork_ok || !nctape_ok || (ncroute_needed && !ncroute_ok) {
+                if let Some(e) = sync_err {
+                    overall_ok = false;
+                    errs += 1;
+                    tracker.push_diag("gerber", "error", "gerber", e.clone(), None);
+                    tracker.finish_step("gerber", st, "error", e, warns, errs);
+                } else if !artwork_ok || !nctape_ok || (ncroute_needed && !ncroute_ok) {
                     overall_ok = false;
                     let summary = format!("artwork={artwork_ok}, nctape={nctape_ok}, ncroute={ncroute_ok}");
                     if errs == 0 {
@@ -1972,8 +2005,9 @@ fn run_pipeline(
             }
             Err(err) => {
                 overall_ok = false;
-                tracker.push_diag("gerber", "error", "gerber", err.message.clone(), None);
-                tracker.finish_step("gerber", st, "error", err.message, 0, 1);
+                let err_text = format_step_error(&err);
+                tracker.push_diag("gerber", "error", "gerber", err_text.clone(), None);
+                tracker.finish_step("gerber", st, "error", err_text, 0, 1);
             }
         }
     }
@@ -1981,13 +2015,14 @@ fn run_pipeline(
     // 7. Assembly Artwork (ADT / ADB)
     if steps.asm {
         let st = tracker.start_step("asm", "Exporting assembly Gerber (ADT/ADB)...");
-        let _ = fs::create_dir_all(&asm_dir);
-        env_guard.set_ads_sdart(&asm_dir);
+        let (exec_asm_dir, is_staged) =
+            stage_root.prepare_step_dir("asm", &asm_dir, pcbname_needs_remap);
+        env_guard.set_ads_sdart(&exec_asm_dir);
         match call_skill_json(
             app,
             "boomflow_QTE_Step_ExportAsm",
             vec![
-                Value::String(to_forward_slash(&asm_dir)),
+                Value::String(to_forward_slash(&exec_asm_dir)),
                 Value::String(gerber_units.to_string()),
                 json!(int_places),
                 json!(dec_places),
@@ -1998,16 +2033,30 @@ fn run_pipeline(
         ) {
             Ok(val) => {
                 let log_dir = val.get("logDir").and_then(Value::as_str).unwrap_or("");
-                let log_diags = parse_allegro_log_file(log_dir, "photoplot.log");
-                let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
+                let log_diags =
+                    parse_allegro_log_file_with_fallback(log_dir, Some(&exec_asm_dir), "photoplot.log");
+                let mut warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
                 tracker.extend_diags("asm", log_diags);
+                if is_staged {
+                    if let Err(e) = sync_staged_outputs(
+                        &exec_asm_dir,
+                        &asm_dir,
+                        true,
+                        &exec_pcbname,
+                        &pcbname,
+                    ) {
+                        warns += 1;
+                        tracker.push_diag("asm", "warning", "asm", e, None);
+                    }
+                }
                 let status = step_status_from_counts(warns, errs);
                 tracker.finish_step("asm", st, status, "ADT & ADB exported".to_string(), warns, errs);
             }
             Err(err) => {
-                tracker.push_diag("asm", "warning", "asm", err.message.clone(), None);
-                tracker.finish_step("asm", st, "warning", err.message, 1, 0);
+                let err_text = format_step_error(&err);
+                tracker.push_diag("asm", "warning", "asm", err_text.clone(), None);
+                tracker.finish_step("asm", st, "warning", err_text, 1, 0);
             }
         }
     }
@@ -2016,14 +2065,15 @@ fn run_pipeline(
     if steps.smt {
         let smt_format = normalize_smt_format(&payload.smt_format);
         let st = tracker.start_step("smt", "Exporting SMT paste, placement & BOM...");
-        let _ = fs::create_dir_all(&smt_dir);
-        env_guard.set_ads_sdart(&smt_dir);
+        let (exec_smt_dir, is_staged) =
+            stage_root.prepare_step_dir("smt", &smt_dir, pcbname_needs_remap);
+        env_guard.set_ads_sdart(&exec_smt_dir);
         match call_skill_json(
             app,
             "boomflow_QTE_Step_ExportSmt",
             vec![
-                Value::String(to_forward_slash(&smt_dir)),
-                Value::String(pcbname.clone()),
+                Value::String(to_forward_slash(&exec_smt_dir)),
+                Value::String(exec_pcbname.clone()),
                 Value::String(gerber_units.to_string()),
                 json!(int_places),
                 json!(dec_places),
@@ -2036,15 +2086,36 @@ fn run_pipeline(
             Ok(val) => {
                 let log_dir = val.get("logDir").and_then(Value::as_str).unwrap_or("");
                 let mut log_diags = Vec::new();
-                log_diags.extend(parse_allegro_log_file(log_dir, "photoplot.log"));
+                log_diags.extend(parse_allegro_log_file_with_fallback(
+                    log_dir,
+                    Some(&exec_smt_dir),
+                    "photoplot.log",
+                ));
                 if smt_format != "jlcpcb" {
                     for lf in ["plctxt.log", "report.log"] {
-                        log_diags.extend(parse_allegro_log_file(log_dir, lf));
+                        log_diags.extend(parse_allegro_log_file_with_fallback(
+                            log_dir,
+                            Some(&exec_smt_dir),
+                            lf,
+                        ));
                     }
                 }
                 let mut warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
                 tracker.extend_diags("smt", log_diags);
+
+                if is_staged {
+                    if let Err(e) = sync_staged_outputs(
+                        &exec_smt_dir,
+                        &smt_dir,
+                        true,
+                        &exec_pcbname,
+                        &pcbname,
+                    ) {
+                        warns += 1;
+                        tracker.push_diag("smt", "warning", "smt", e, None);
+                    }
+                }
 
                 let comp_json_path = smt_dir.join("_boomflow_components.json");
                 let mut csv_note = String::new();
@@ -2090,8 +2161,9 @@ fn run_pipeline(
                 tracker.finish_step("smt", st, status, step_msg, warns, errs);
             }
             Err(err) => {
-                tracker.push_diag("smt", "warning", "smt", err.message.clone(), None);
-                tracker.finish_step("smt", st, "warning", err.message, 1, 0);
+                let err_text = format_step_error(&err);
+                tracker.push_diag("smt", "warning", "smt", err_text.clone(), None);
+                tracker.finish_step("smt", st, "warning", err_text, 1, 0);
             }
         }
     }
@@ -2099,9 +2171,10 @@ fn run_pipeline(
     // 9. Assembly / Custom-Layer PDFs (with optional Bottom-Layer Horizontal Mirroring)
     if steps.pdf {
         let st = tracker.start_step("pdf", "Exporting assembly & custom PDFs...");
-        let _ = fs::create_dir_all(&pdf_dir);
+        let (exec_pdf_dir, is_staged) =
+            stage_root.prepare_step_dir("pdf", &pdf_dir, pcbname_needs_remap);
         let pdf_spec_path = write_pdf_jobs_spec(
-            &pcbname,
+            &exec_pcbname,
             &payload.pdf_mode,
             &payload.pdf_options,
             &payload.assembly_source,
@@ -2117,8 +2190,8 @@ fn run_pipeline(
             app,
             "boomflow_QTE_Step_ExportPdf",
             vec![
-                Value::String(to_forward_slash(&pdf_dir)),
-                Value::String(pcbname.clone()),
+                Value::String(to_forward_slash(&exec_pdf_dir)),
+                Value::String(exec_pcbname.clone()),
                 Value::String(payload.pdf_mode.clone()),
                 Value::String(
                     pdf_spec_path
@@ -2146,10 +2219,40 @@ fn run_pipeline(
         match pdf_res {
             Ok(val) => {
                 let log_dir = val.get("logDir").and_then(Value::as_str).unwrap_or("");
-                let log_diags = parse_allegro_log_file(log_dir, "pdf_out.log");
+                let log_diags =
+                    parse_allegro_log_file_with_fallback(log_dir, Some(&exec_pdf_dir), "pdf_out.log");
                 let mut warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
                 tracker.extend_diags("pdf", log_diags);
+
+                let staged_map = if is_staged {
+                    match sync_staged_outputs(
+                        &exec_pdf_dir,
+                        &pdf_dir,
+                        true,
+                        &exec_pcbname,
+                        &pcbname,
+                    ) {
+                        Ok(map) => map,
+                        Err(e) => {
+                            warns += 1;
+                            tracker.push_diag("pdf", "warning", "pdf", e, None);
+                            HashMap::new()
+                        }
+                    }
+                } else {
+                    HashMap::new()
+                };
+                let resolve_pdf_path = |raw: &str| -> PathBuf {
+                    resolve_synced_output_path(
+                        raw,
+                        is_staged,
+                        &staged_map,
+                        &pdf_dir,
+                        &exec_pcbname,
+                        &pcbname,
+                    )
+                };
 
                 // Post-process horizontal mirroring on designated Bottom/custom PDF pages
                 let merged = val.get("merged").and_then(Value::as_bool).unwrap_or(false);
@@ -2171,10 +2274,8 @@ fn run_pipeline(
                         .and_then(Value::as_str);
                     if !mirror_pages.is_empty() {
                         if let Some(file_str) = first_file {
-                            match pdf_mirror::mirror_pdf_file_pages(
-                                Path::new(file_str),
-                                &mirror_pages,
-                            ) {
+                            let target_pdf = resolve_pdf_path(file_str);
+                            match pdf_mirror::mirror_pdf_file_pages(&target_pdf, &mirror_pages) {
                                 Ok(n) => mirrored_total += n,
                                 Err(e) => {
                                     warns += 1;
@@ -2200,7 +2301,8 @@ fn run_pipeline(
                         })
                         .unwrap_or_default();
                     for mf in mirror_files {
-                        match pdf_mirror::mirror_pdf_file_pages(Path::new(&mf), &[0]) {
+                        let target_pdf = resolve_pdf_path(&mf);
+                        match pdf_mirror::mirror_pdf_file_pages(&target_pdf, &[0]) {
                             Ok(n) => mirrored_total += n,
                             Err(e) => {
                                 warns += 1;
@@ -2208,7 +2310,10 @@ fn run_pipeline(
                                     "pdf",
                                     "warning",
                                     "pdf-mirror",
-                                    format!("Failed to mirror PDF '{mf}': {e}"),
+                                    format!(
+                                        "Failed to mirror PDF '{}': {e}",
+                                        target_pdf.display()
+                                    ),
                                     None,
                                 );
                             }
@@ -2245,8 +2350,9 @@ fn run_pipeline(
                 tracker.finish_step("pdf", st, status, summary, warns, errs);
             }
             Err(err) => {
-                tracker.push_diag("pdf", "warning", "pdf", err.message.clone(), None);
-                tracker.finish_step("pdf", st, "warning", err.message, 1, 0);
+                let err_text = format_step_error(&err);
+                tracker.push_diag("pdf", "warning", "pdf", err_text.clone(), None);
+                tracker.finish_step("pdf", st, "warning", err_text, 1, 0);
             }
         }
     }
@@ -2263,31 +2369,65 @@ fn run_pipeline(
         } else {
             output_root.clone()
         };
+        let (exec_fab_pdf_dir, is_staged) =
+            stage_root.prepare_step_dir("fab_pdf", &fab_pdf_dir, pcbname_needs_remap);
         match call_skill_json(
             app,
             "boomflow_QTE_Step_ExportFabPdf",
             vec![
-                Value::String(to_forward_slash(&fab_pdf_dir)),
-                Value::String(pcbname.clone()),
+                Value::String(to_forward_slash(&exec_fab_pdf_dir)),
+                Value::String(exec_pcbname.clone()),
                 Value::String(outline_class.to_string()),
             ],
             180_000,
         ) {
             Ok(val) => {
                 let log_dir = val.get("logDir").and_then(Value::as_str).unwrap_or("");
-                let log_diags = parse_allegro_log_file(log_dir, "pdf_out.log");
-                let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
+                let log_diags = parse_allegro_log_file_with_fallback(
+                    log_dir,
+                    Some(&exec_fab_pdf_dir),
+                    "pdf_out.log",
+                );
+                let mut warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
                 tracker.extend_diags("fabPdf", log_diags);
+                let staged_map = if is_staged {
+                    match sync_staged_outputs(
+                        &exec_fab_pdf_dir,
+                        &fab_pdf_dir,
+                        false,
+                        &exec_pcbname,
+                        &pcbname,
+                    ) {
+                        Ok(map) => map,
+                        Err(e) => {
+                            warns += 1;
+                            tracker.push_diag("fabPdf", "warning", "fabPdf", e, None);
+                            HashMap::new()
+                        }
+                    }
+                } else {
+                    HashMap::new()
+                };
                 let file_str = val.get("file").and_then(Value::as_str).unwrap_or("");
                 let film = val.get("film").and_then(Value::as_str).unwrap_or("DRILL");
                 let size_bytes = val.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0);
-                if !file_str.is_empty() && Path::new(file_str).is_file() {
-                    fab_drawing_pdf_path = Some(file_str.to_string());
-                    // Also mirror into _PDF folder when both Gerber and Assembly PDF are enabled
-                    if steps.gerber && steps.pdf && pdf_dir.is_dir() {
-                        let pdf_copy = pdf_dir.join(format!("{pcbname}_FAB_DRAWING.pdf"));
-                        let _ = fs::copy(file_str, &pdf_copy);
+                if !file_str.is_empty() {
+                    let final_fab_pdf = resolve_synced_output_path(
+                        file_str,
+                        is_staged,
+                        &staged_map,
+                        &fab_pdf_dir,
+                        &exec_pcbname,
+                        &pcbname,
+                    );
+                    if final_fab_pdf.is_file() {
+                        fab_drawing_pdf_path = Some(final_fab_pdf.to_string_lossy().into_owned());
+                        // Also mirror into _PDF folder when both Gerber and Assembly PDF are enabled
+                        if steps.gerber && steps.pdf && pdf_dir.is_dir() {
+                            let pdf_copy = pdf_dir.join(format!("{pcbname}_FAB_DRAWING.pdf"));
+                            let _ = fs::copy(&final_fab_pdf, &pdf_copy);
+                        }
                     }
                 }
                 let kb = (size_bytes as f64) / 1024.0;
@@ -2302,8 +2442,9 @@ fn run_pipeline(
                 );
             }
             Err(err) => {
-                tracker.push_diag("fabPdf", "warning", "fabPdf", err.message.clone(), None);
-                tracker.finish_step("fabPdf", st, "warning", err.message, 1, 0);
+                let err_text = format_step_error(&err);
+                tracker.push_diag("fabPdf", "warning", "fabPdf", err_text.clone(), None);
+                tracker.finish_step("fabPdf", st, "warning", err_text, 1, 0);
             }
         }
     }
@@ -2311,9 +2452,10 @@ fn run_pipeline(
     // 10. Mechanical DXF (Custom layers, modes: both/top/bottom/merged, units, R14/R12, holes)
     if steps.dxf {
         let st = tracker.start_step("dxf", "Exporting Mechanical DXF...");
-        let _ = fs::create_dir_all(&dxf_dir);
+        let (exec_dxf_dir, is_staged) =
+            stage_root.prepare_step_dir("dxf", &dxf_dir, pcbname_needs_remap);
         let dxf_spec_path = write_dxf_jobs_spec(
-            &pcbname,
+            &exec_pcbname,
             outline_class,
             payload.dxf_include_cutout,
             payload.dxf_include_place_bound,
@@ -2323,8 +2465,8 @@ fn run_pipeline(
             app,
             "boomflow_QTE_Step_ExportDxf",
             vec![
-                Value::String(to_forward_slash(&dxf_dir)),
-                Value::String(pcbname.clone()),
+                Value::String(to_forward_slash(&exec_dxf_dir)),
+                Value::String(exec_pcbname.clone()),
                 Value::String(outline_class.to_string()),
                 json!(payload.dxf_include_cutout),
                 json!(payload.dxf_include_place_bound),
@@ -2348,10 +2490,23 @@ fn run_pipeline(
         match dxf_res {
             Ok(val) => {
                 let log_dir = val.get("logDir").and_then(Value::as_str).unwrap_or("");
-                let log_diags = parse_allegro_log_file(log_dir, "a2dxf.log");
-                let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
+                let log_diags =
+                    parse_allegro_log_file_with_fallback(log_dir, Some(&exec_dxf_dir), "a2dxf.log");
+                let mut warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
                 tracker.extend_diags("dxf", log_diags);
+                if is_staged {
+                    if let Err(e) = sync_staged_outputs(
+                        &exec_dxf_dir,
+                        &dxf_dir,
+                        true,
+                        &exec_pcbname,
+                        &pcbname,
+                    ) {
+                        warns += 1;
+                        tracker.push_diag("dxf", "warning", "dxf", e, None);
+                    }
+                }
                 let holes = val.get("holeShapesDrawn").and_then(Value::as_u64).unwrap_or(0);
                 let file_cnt = val
                     .get("files")
@@ -2367,8 +2522,9 @@ fn run_pipeline(
                 tracker.finish_step("dxf", st, status, summary, warns, errs);
             }
             Err(err) => {
-                tracker.push_diag("dxf", "warning", "dxf", err.message.clone(), None);
-                tracker.finish_step("dxf", st, "warning", err.message, 1, 0);
+                let err_text = format_step_error(&err);
+                tracker.push_diag("dxf", "warning", "dxf", err_text.clone(), None);
+                tracker.finish_step("dxf", st, "warning", err_text, 1, 0);
             }
         }
     }
@@ -2376,28 +2532,46 @@ fn run_pipeline(
     // 11. IPC-356 Bare-Board Netlist
     if steps.ipc {
         let st = tracker.start_step("ipc", "Exporting IPC-356 netlist...");
-        let _ = fs::create_dir_all(&cam_dir);
+        let (exec_ipc_dir, is_staged) =
+            stage_root.prepare_step_dir("ipc", &cam_dir, pcbname_needs_remap);
         match call_skill_json(
             app,
             "boomflow_QTE_Step_ExportIpc",
             vec![
-                Value::String(to_forward_slash(&cam_dir)),
-                Value::String(pcbname.clone()),
+                Value::String(to_forward_slash(&exec_ipc_dir)),
+                Value::String(exec_pcbname.clone()),
             ],
             120_000,
         ) {
             Ok(val) => {
                 let log_dir = val.get("logDir").and_then(Value::as_str).unwrap_or("");
-                let log_diags = parse_allegro_log_file(log_dir, "ipc356_out.log");
-                let warns = log_diags.iter().filter(|d| d.severity == "warning").count();
+                let log_diags = parse_allegro_log_file_with_fallback(
+                    log_dir,
+                    Some(&exec_ipc_dir),
+                    "ipc356_out.log",
+                );
+                let mut warns = log_diags.iter().filter(|d| d.severity == "warning").count();
                 let errs = log_diags.iter().filter(|d| d.severity == "error").count();
                 tracker.extend_diags("ipc", log_diags);
+                if is_staged {
+                    if let Err(e) = sync_staged_outputs(
+                        &exec_ipc_dir,
+                        &cam_dir,
+                        false,
+                        &exec_pcbname,
+                        &pcbname,
+                    ) {
+                        warns += 1;
+                        tracker.push_diag("ipc", "warning", "ipc", e, None);
+                    }
+                }
                 let status = step_status_from_counts(warns, errs);
                 tracker.finish_step("ipc", st, status, format!("{pcbname}.ipc exported"), warns, errs);
             }
             Err(err) => {
-                tracker.push_diag("ipc", "warning", "ipc", err.message.clone(), None);
-                tracker.finish_step("ipc", st, "warning", err.message, 1, 0);
+                let err_text = format_step_error(&err);
+                tracker.push_diag("ipc", "warning", "ipc", err_text.clone(), None);
+                tracker.finish_step("ipc", st, "warning", err_text, 1, 0);
             }
         }
     }
@@ -2637,6 +2811,192 @@ fn resolve_fab_drawing_plan(fab_drawing: &QuickExportFabDrawingOptions) -> (bool
     (run_fab_drawing, export_fab_pdf)
 }
 
+fn format_step_error(err: &CommandError) -> String {
+    let msg = err.message.trim();
+    let detail = err.detail.trim();
+    if detail.is_empty() || detail == msg || msg.contains(detail) {
+        msg.to_string()
+    } else if msg.is_empty() {
+        detail.to_string()
+    } else {
+        format!("{msg} ({detail})")
+    }
+}
+
+fn is_allegro_batch_safe_token(text: &str) -> bool {
+    !text.is_empty()
+        && text.is_ascii()
+        && text.bytes().all(|b| {
+            b > 0x20
+                && !matches!(
+                    b,
+                    b'&' | b'(' | b')' | b';' | b'%' | b'!' | b'^' | b'$' | b'`' | b'\'' | b',' | b'"'
+                )
+        })
+}
+
+fn needs_ascii_staging(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    !is_allegro_batch_safe_token(&s)
+}
+
+fn resolve_exec_pcbname(pcbname: &str) -> String {
+    if is_allegro_batch_safe_token(pcbname) {
+        pcbname.to_string()
+    } else {
+        "bf_board".to_string()
+    }
+}
+
+fn batch_safe_temp_root() -> PathBuf {
+    let primary = ascii_temp_dir();
+    if is_allegro_batch_safe_token(&primary.to_string_lossy()) {
+        primary
+    } else {
+        let fallback = crate::util::public_temp_dir();
+        let _ = fs::create_dir_all(&fallback);
+        fallback
+    }
+}
+
+struct QuickExportStageRoot {
+    root: Option<PathBuf>,
+}
+
+impl QuickExportStageRoot {
+    fn new() -> Self {
+        Self { root: None }
+    }
+
+    fn prepare_step_dir(
+        &mut self,
+        tag: &str,
+        final_dir: &Path,
+        pcbname_needs_remap: bool,
+    ) -> (PathBuf, bool) {
+        let _ = fs::create_dir_all(final_dir);
+        if !pcbname_needs_remap && !needs_ascii_staging(final_dir) {
+            return (final_dir.to_path_buf(), false);
+        }
+        let root = self.root.get_or_insert_with(|| {
+            let uid = uuid::Uuid::new_v4().simple();
+            batch_safe_temp_root()
+                .join("boomflow_qte_stage")
+                .join(format!("run_{uid}"))
+        });
+        let stage_dir = root.join(tag);
+        if stage_dir.is_dir() {
+            let _ = fs::remove_dir_all(&stage_dir);
+        }
+        if fs::create_dir_all(&stage_dir).is_ok() {
+            (stage_dir, true)
+        } else {
+            (final_dir.to_path_buf(), false)
+        }
+    }
+}
+
+impl Drop for QuickExportStageRoot {
+    fn drop(&mut self) {
+        if let Some(root) = &self.root {
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+}
+
+fn clean_dir_files_only(dir: &Path) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+}
+
+fn remap_staged_filename(name: &str, exec_pcbname: &str, final_pcbname: &str) -> String {
+    if exec_pcbname == final_pcbname {
+        return name.to_string();
+    }
+    let exec_len = exec_pcbname.len();
+    if name.len() >= exec_len
+        && name.is_char_boundary(exec_len)
+        && name[..exec_len].eq_ignore_ascii_case(exec_pcbname)
+    {
+        let rest = &name[exec_len..];
+        if rest.is_empty()
+            || rest.starts_with('.')
+            || rest.starts_with('_')
+            || rest.starts_with('-')
+        {
+            return format!("{final_pcbname}{rest}");
+        }
+    }
+    name.to_string()
+}
+
+fn sync_staged_outputs(
+    stage_dir: &Path,
+    final_dir: &Path,
+    clean_dest_first: bool,
+    exec_pcbname: &str,
+    final_pcbname: &str,
+) -> Result<HashMap<String, PathBuf>, String> {
+    fs::create_dir_all(final_dir)
+        .map_err(|e| format!("Failed to create output directory {}: {e}", final_dir.display()))?;
+    if clean_dest_first {
+        clean_dir_files_only(final_dir);
+    }
+    let mut remapped = HashMap::new();
+    let entries = fs::read_dir(stage_dir)
+        .map_err(|e| format!("Failed to read staged directory {}: {e}", stage_dir.display()))?;
+    for entry in entries.flatten() {
+        let src = entry.path();
+        if !src.is_file() {
+            continue;
+        }
+        let orig_name = entry.file_name().to_string_lossy().into_owned();
+        let final_name = remap_staged_filename(&orig_name, exec_pcbname, final_pcbname);
+        let dst = final_dir.join(&final_name);
+        if dst.is_file() {
+            let _ = fs::remove_file(&dst);
+        }
+        fs::copy(&src, &dst).map_err(|e| {
+            format!(
+                "Failed to copy staged file '{}' to '{}': {e}",
+                src.display(),
+                dst.display()
+            )
+        })?;
+        let key = to_forward_slash(&src).to_ascii_lowercase();
+        remapped.insert(key, dst);
+    }
+    Ok(remapped)
+}
+
+fn resolve_synced_output_path(
+    raw_path: &str,
+    is_staged: bool,
+    staged_map: &HashMap<String, PathBuf>,
+    final_dir: &Path,
+    exec_pcbname: &str,
+    final_pcbname: &str,
+) -> PathBuf {
+    let raw_p = PathBuf::from(raw_path);
+    if !is_staged {
+        return raw_p;
+    }
+    let key = to_forward_slash(&raw_p).to_ascii_lowercase();
+    if let Some(mapped) = staged_map.get(&key) {
+        return mapped.clone();
+    }
+    if let Some(file_name) = raw_p.file_name().and_then(|s| s.to_str()) {
+        return final_dir.join(remap_staged_filename(file_name, exec_pcbname, final_pcbname));
+    }
+    raw_p
+}
+
 fn call_skill_json(
     app: &AppHandle,
     func_name: &str,
@@ -2722,8 +3082,10 @@ impl PcbEnvAdsSdartGuard {
             return;
         };
         let target_str = to_forward_slash(target_dir);
-        let updated = rewrite_env_ads_sdart(&String::from_utf8_lossy(orig_bytes), &target_str);
-        if fs::write(env_path, updated.as_bytes()).is_ok() {
+        let decoded_orig = crate::util::decode_allegro_text_bytes(orig_bytes);
+        let updated = rewrite_env_ads_sdart(&decoded_orig, &target_str);
+        let encoded = crate::util::encode_allegro_text(&updated);
+        if fs::write(env_path, encoded).is_ok() {
             self.modified = true;
         }
     }
@@ -2741,7 +3103,12 @@ impl Drop for PcbEnvAdsSdartGuard {
 
 pub fn rewrite_env_ads_sdart(content: &str, target_dir: &str) -> String {
     let line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
-    let new_line = format!("set ads_sdart = {target_dir}");
+    let formatted_target = if target_dir.chars().any(char::is_whitespace) {
+        format!("\"{}\"", target_dir.replace('"', ""))
+    } else {
+        target_dir.to_string()
+    };
+    let new_line = format!("set ads_sdart = {formatted_target}");
     let mut replaced = false;
     let mut lines: Vec<String> = Vec::new();
 
@@ -2894,11 +3261,12 @@ fn write_temp_spec_file(prefix: &str, content: &str) -> Option<PathBuf> {
     if content.trim().is_empty() {
         return None;
     }
-    let tmp_dir = crate::util::ascii_temp_dir().join("boomflow_qte");
+    let tmp_dir = batch_safe_temp_root().join("boomflow_qte");
     let _ = fs::create_dir_all(&tmp_dir);
     let uid = uuid::Uuid::new_v4().simple();
     let path = tmp_dir.join(format!("{prefix}_{uid}.txt"));
-    fs::write(&path, content.as_bytes()).ok()?;
+    let encoded = crate::util::encode_allegro_text(content);
+    fs::write(&path, encoded).ok()?;
     Some(path)
 }
 
@@ -4134,14 +4502,29 @@ pub fn parse_allegro_log_text(
     out
 }
 
-fn parse_allegro_log_file(log_dir: &str, file_name: &str) -> Vec<QuickExportDiagnostic> {
-    if log_dir.trim().is_empty() {
-        return Vec::new();
+fn parse_allegro_log_file_with_fallback(
+    log_dir: &str,
+    fallback_dir: Option<&Path>,
+    file_name: &str,
+) -> Vec<QuickExportDiagnostic> {
+    let mut candidate: Option<PathBuf> = None;
+    if !log_dir.trim().is_empty() {
+        let p = PathBuf::from(log_dir).join(file_name);
+        if p.is_file() {
+            candidate = Some(p);
+        }
     }
-    let path = PathBuf::from(log_dir).join(file_name);
-    if !path.is_file() {
-        return Vec::new();
+    if candidate.is_none() {
+        if let Some(fb) = fallback_dir {
+            let p = fb.join(file_name);
+            if p.is_file() {
+                candidate = Some(p);
+            }
+        }
     }
+    let Some(path) = candidate else {
+        return Vec::new();
+    };
     let Ok(bytes) = fs::read(&path) else {
         return Vec::new();
     };
@@ -6151,5 +6534,119 @@ SUMMARY:
             lines_ovr[0],
             "Main_ASM_TOP\tLAYERS\tBOARD GEOMETRY/DESIGN_OUTLINE|PIN/TOP|REF DES/ASSEMBLY_TOP|PACKAGE GEOMETRY/SILKSCREEN_TOP\t0"
         );
+    }
+
+    #[test]
+    fn test_ascii_staging_detection_and_pcbname_resolution() {
+        assert!(!needs_ascii_staging(Path::new(r"D:\Proj\Output\Demo_V01_CAM")));
+        assert!(needs_ascii_staging(Path::new(
+            r"D:\My Projects\Sample_Dir\测试工程\Demo_Board_V01\Output\Demo_Board_V01_CAM"
+        )));
+        assert!(needs_ascii_staging(Path::new(r"D:\My Board\Output\CAM")));
+        assert!(needs_ascii_staging(Path::new(r"D:\Proj(1)\Output\CAM")));
+
+        assert_eq!(resolve_exec_pcbname("Demo_V01"), "Demo_V01");
+        assert_eq!(resolve_exec_pcbname("电源主板 V1"), "bf_board");
+    }
+
+    #[test]
+    fn test_stage_root_sync_remaps_unicode_paths_and_cleans_up_on_drop() {
+        let base = std::env::temp_dir().join(format!(
+            "bf_stage_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let final_cam = base.join("My Projects").join("测试工程").join("电源主板_CAM");
+        fs::create_dir_all(&final_cam).unwrap();
+        fs::write(final_cam.join("stale_old.art"), b"OLD").unwrap();
+
+        let stage_dir_copy: PathBuf;
+        {
+            let mut stage = QuickExportStageRoot::new();
+            let (exec_dir, is_staged) = stage.prepare_step_dir("cam", &final_cam, true);
+            assert!(is_staged);
+            assert!(
+                is_allegro_batch_safe_token(&exec_dir.to_string_lossy()),
+                "stage dir must be pure ASCII and space-free: {}",
+                exec_dir.display()
+            );
+            stage_dir_copy = exec_dir.clone();
+
+            fs::write(exec_dir.join("01_TOP.art"), b"GERBER").unwrap();
+            fs::write(exec_dir.join("bf_board.drl"), b"DRILL").unwrap();
+            fs::write(exec_dir.join("bf_board-1-4.drl"), b"DRILL_SPAN").unwrap();
+
+            let map = sync_staged_outputs(&exec_dir, &final_cam, true, "bf_board", "电源主板")
+                .expect("sync staged outputs");
+            assert!(!final_cam.join("stale_old.art").exists());
+            assert_eq!(fs::read(final_cam.join("01_TOP.art")).unwrap(), b"GERBER");
+            assert_eq!(fs::read(final_cam.join("电源主板.drl")).unwrap(), b"DRILL");
+            assert_eq!(fs::read(final_cam.join("电源主板-1-4.drl")).unwrap(), b"DRILL_SPAN");
+
+            // Additive sync (like fabPdf / ipc into cam_dir) must preserve prior files
+            let (exec_ipc, ipc_staged) = stage.prepare_step_dir("ipc", &final_cam, true);
+            assert!(ipc_staged);
+            let staged_ipc = exec_ipc.join("bf_board.ipc");
+            fs::write(&staged_ipc, b"IPC356").unwrap();
+            let ipc_map = sync_staged_outputs(&exec_ipc, &final_cam, false, "bf_board", "电源主板")
+                .expect("sync additive ipc");
+            assert!(final_cam.join("01_TOP.art").is_file());
+            let resolved_ipc = resolve_synced_output_path(
+                &to_forward_slash(&staged_ipc),
+                true,
+                &ipc_map,
+                &final_cam,
+                "bf_board",
+                "电源主板",
+            );
+            assert_eq!(resolved_ipc, final_cam.join("电源主板.ipc"));
+            assert_eq!(fs::read(&resolved_ipc).unwrap(), b"IPC356");
+            assert!(map.values().any(|p| p == &final_cam.join("电源主板.drl")));
+        }
+
+        // Stage root must be automatically removed on Drop
+        assert!(!stage_dir_copy.exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_pcb_env_guard_quotes_spaces_and_preserves_gbk_bytes() {
+        let tmp = std::env::temp_dir().join(format!(
+            "bf_env_gbk_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let env_file = tmp.join("env");
+        let orig_text = "# 用户配置\r\nset ads_sdart = old_dir\r\nset ads_sdlog = LogFile\r\n";
+        let orig_gbk = crate::util::encode_allegro_text(orig_text);
+        fs::write(&env_file, &orig_gbk).unwrap();
+
+        {
+            let mut guard = PcbEnvAdsSdartGuard::new(&env_file.to_string_lossy());
+            guard.set_ads_sdart(Path::new(r"D:\My Projects\测试工程\CAM"));
+            let mid_bytes = fs::read(&env_file).unwrap();
+            let mid_decoded = crate::util::decode_allegro_text_bytes(&mid_bytes);
+            assert!(mid_decoded.contains("# 用户配置"));
+            assert!(mid_decoded.contains("set ads_sdart = \"D:/My Projects/测试工程/CAM\""));
+            assert!(mid_decoded.contains("set ads_sdlog = LogFile"));
+        }
+
+        assert_eq!(fs::read(&env_file).unwrap(), orig_gbk);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_format_step_error_includes_detail() {
+        let e1 = CommandError::new(
+            "QUICK_EXPORT_SKILL_INVALID",
+            "boomflow_QTE_Step_ExportGerber returned an invalid response.",
+            "Allegro SKILL error: EVAL_FAILED:syntax error",
+        );
+        assert_eq!(
+            format_step_error(&e1),
+            "boomflow_QTE_Step_ExportGerber returned an invalid response. (Allegro SKILL error: EVAL_FAILED:syntax error)"
+        );
+
+        let e2 = CommandError::new("QUICK_EXPORT_SKILL_FAILED", "No design is open.", "No design is open.");
+        assert_eq!(format_step_error(&e2), "No design is open.");
     }
 }

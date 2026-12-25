@@ -2382,19 +2382,7 @@ fn build_preview_result(dst_ctx: &RawBoardContext, plan: EvaluatedPlan) -> Route
 // =============================================================================
 
 fn skill_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' | '\r' => out.push(' '),
-            c if c.is_ascii() => out.push(c),
-            _ => out.push('_'),
-        }
-    }
-    out.push('"');
-    out
+    bridge::to_skill_literal(s)
 }
 
 fn fmt_uu(mm: f64, uu_per_mm: f64, accuracy: i32) -> String {
@@ -3072,6 +3060,16 @@ mod tests {
         assert!(
             content.is_ascii(),
             "route_copy.il must stay strictly pure ASCII for Allegro SPB 16.6 compatibility"
+        );
+    }
+
+    #[test]
+    fn skill_escape_preserves_non_ascii_via_pure_ascii_acp_octal() {
+        let lit = skill_escape("电源_网络\\廫");
+        assert!(lit.is_ascii(), "commit_plan.il literal must be pure ASCII: {lit}");
+        assert_eq!(
+            bridge::normalize_skill_result_text(&Value::String(lit)),
+            "电源_网络\\廫"
         );
     }
 

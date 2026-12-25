@@ -2690,20 +2690,7 @@ let((formPath form)
 // =============================================================================
 
 fn escape_skill_string_for_file(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 4);
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => {}
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    bridge::to_skill_literal_multiline(text)
 }
 
 fn value_to_skill_expr(val: &Value) -> String {
@@ -4358,5 +4345,18 @@ defun(QTEFormCreate ()
 	fprintf(p "ENDFIELD\nENDTILE\nENDFORM\n")
 "#;
         assert!(try_extract_static_form_text(dynamic_snippet, "").is_none());
+    }
+
+    #[test]
+    fn escape_skill_string_for_file_is_pure_ascii_acp_octal_and_preserves_newlines() {
+        let sample = "D:\\项目\\测试目录\\廫\r\n第二行\t\"引号\"";
+        let lit = escape_skill_string_for_file(sample);
+        assert!(lit.is_ascii(), "generated .il string must be pure ASCII: {lit}");
+        assert!(lit.contains("\\n"));
+        assert!(!lit.contains('\n') && !lit.contains('\r'));
+        assert_eq!(
+            bridge::normalize_skill_result_text(&Value::String(lit)),
+            "D:\\项目\\测试目录\\廫\n第二行\t\"引号\""
+        );
     }
 }

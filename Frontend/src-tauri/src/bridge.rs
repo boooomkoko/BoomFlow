@@ -1207,11 +1207,50 @@ pub fn to_skill_path(input_path: &str) -> String {
     input_path.replace('\\', "/")
 }
 
+fn encode_skill_literal_inner(value: &str, preserve_newlines: bool) -> String {
+    let normalized = if preserve_newlines {
+        value.replace('\r', "")
+    } else {
+        value.replace(['\r', '\n'], " ")
+    };
+    let raw_bytes = crate::util::encode_allegro_text(&normalized);
+    let mut out = String::with_capacity(raw_bytes.len() + 2);
+    out.push('"');
+    for b in raw_bytes {
+        match b {
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            b'\n' if preserve_newlines => out.push_str("\\n"),
+            b'\t' => out.push_str("\\t"),
+            0x20..=0x7E => out.push(b as char),
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(&mut out, "\\{:03o}", b);
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Formats a Rust string as a strictly 7-bit printable ASCII SKILL string literal (`"..."`).
+///
+/// - Normalizes `\r`/`\n` to spaces to preserve single-line `REQUEST:<id>:<cmd>\n` IPC framing.
+/// - Encodes non-ASCII text using Windows `CP_ACP` (`crate::util::encode_allegro_text`) so
+///   Allegro 16.6–25.1 (native ANSI/GBK processes) receive the exact OS code-page bytes rather
+///   than UTF-8 mojibake.
+/// - Escapes `\`, `"`, `\t`, control bytes (`< 0x20`), and all non-ASCII bytes (`>= 0x7F`) as
+///   standard SKILL escapes / 3-digit zero-padded octal `\ooo` so the wire expression and `.il`
+///   files stay pure 7-bit ASCII (preventing SPB 16.6 `evalstring` UTF-8 syntax errors and DBCS
+///   `0x5C` trail-byte corruption).
 pub fn to_skill_literal(value: &str) -> String {
-    format!(
-        "\"{}\"",
-        value.replace(['\r', '\n'], " ").replace('"', "\\\"")
-    )
+    encode_skill_literal_inner(value, false)
+}
+
+/// Same as `to_skill_literal`, but preserves `\n` as a SKILL `\n` escape (stripping `\r`).
+/// Suitable for multi-line string values emitted into `.il` files loaded by Allegro.
+pub fn to_skill_literal_multiline(value: &str) -> String {
+    encode_skill_literal_inner(value, true)
 }
 
 pub fn to_skill_path_literal(input_path: &str) -> String {
@@ -1475,15 +1514,39 @@ pub fn allegro_expression_on_port(
         .and_then(Value::as_str)
         .unwrap_or("OK")
         .to_string();
-    emit_log(
-        app,
-        format!("[tcp-bridge] Request done: {request_id} ({status_text})"),
-    );
+    let result_val = response.get("result").cloned();
+    if status_text.eq_ignore_ascii_case("ERROR") {
+        let preview = result_val
+            .as_ref()
+            .map(normalize_skill_result_text)
+            .unwrap_or_default();
+        let compact: String = preview
+            .replace(['\r', '\n'], " ")
+            .chars()
+            .take(240)
+            .collect();
+        if compact.is_empty() {
+            emit_log(
+                app,
+                format!("[tcp-bridge] Request done: {request_id} ({status_text})"),
+            );
+        } else {
+            emit_log(
+                app,
+                format!("[tcp-bridge] Request done: {request_id} ({status_text}: {compact})"),
+            );
+        }
+    } else {
+        emit_log(
+            app,
+            format!("[tcp-bridge] Request done: {request_id} ({status_text})"),
+        );
+    }
     Ok(BridgeCommandResult {
         ok: true,
         via: "tcp-bridge".to_string(),
         status: status_text,
-        result: response.get("result").cloned(),
+        result: result_val,
     })
 }
 
@@ -1793,6 +1856,56 @@ mod tests {
             started.elapsed() < Duration::from_secs(6),
             "12 concurrent scans should reuse single-flight cache quickly, took {:?}",
             started.elapsed()
+        );
+    }
+
+    #[test]
+    fn to_skill_literal_escapes_ascii_backslashes_quotes_and_newlines() {
+        assert_eq!(
+            to_skill_literal("C:/Cadence/BoomFlow/quick_export.il"),
+            "\"C:/Cadence/BoomFlow/quick_export.il\""
+        );
+        assert_eq!(
+            to_skill_literal("line1\r\nline2\t\"q\"\\end"),
+            "\"line1  line2\\t\\\"q\\\"\\\\end\""
+        );
+        let json_str = r#"{"a":"x\"y","p":"C:\\foo"}"#;
+        let lit = to_skill_literal(json_str);
+        assert!(lit.is_ascii());
+        let decoded = normalize_skill_result_text(&Value::String(lit));
+        assert_eq!(decoded, json_str);
+    }
+
+    #[test]
+    fn to_skill_literal_encodes_chinese_paths_as_pure_ascii_acp_octal_and_roundtrips() {
+        // Covers spaces + CJK + trailing octal digits + GBK 0x5C trail byte ('廫')
+        let cases = [
+            "D:/My Projects/Sample_Dir/测试工程/Demo_Board_V01/Output/Demo_Board_V01_CAM",
+            "D:/项目/测试123/Output",
+            "D:/项/廫/new_board",
+        ];
+        for sample in cases {
+            let lit = to_skill_literal(sample);
+            assert!(
+                lit.bytes().all(|b| (0x20..=0x7E).contains(&b)),
+                "SKILL literal must be strictly 7-bit printable ASCII: {lit}"
+            );
+            assert!(lit.starts_with('"') && lit.ends_with('"'));
+            let roundtrip = normalize_skill_result_text(&Value::String(lit));
+            assert_eq!(roundtrip, sample);
+        }
+    }
+
+    #[test]
+    fn to_skill_literal_multiline_preserves_newlines_and_encodes_acp_octal() {
+        let sample = "第一行\r\n第二行\\廫\t\"ok\"";
+        let lit = to_skill_literal_multiline(sample);
+        assert!(lit.is_ascii(), "multiline SKILL literal must be pure ASCII: {lit}");
+        assert!(lit.contains("\\n"), "must preserve newline escape: {lit}");
+        assert!(!lit.contains('\n') && !lit.contains('\r'));
+        assert_eq!(
+            normalize_skill_result_text(&Value::String(lit)),
+            "第一行\n第二行\\廫\t\"ok\""
         );
     }
 }

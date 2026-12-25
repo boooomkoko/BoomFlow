@@ -520,7 +520,8 @@ let((candidate localEnv homeDir ep d norm)
 )
 
 procedure( boomflow_QTE_CopyTextFile(src dst)
-let((inP outP line)
+let((inP outP line ok)
+	ok = nil
 	when(isFile(src)
 		inP = car(errset(infile(src) nil))
 		when(inP
@@ -530,11 +531,33 @@ let((inP outP line)
 					fprintf(outP "%s" line)
 				)
 				close(outP)
+				ok = isFile(dst)
 			)
 			close(inP)
 		)
 	)
-	t
+	ok
+)
+)
+
+procedure( boomflow_QTE_RegexEscape(str)
+let((s out i len ch)
+	if(!stringp(str) then
+		""
+	else
+		s = str
+		len = strlen(s)
+		out = ""
+		for(i 1 len
+			ch = substring(s i 1)
+			if(member(ch '("\\" "." "+" "*" "?" "^" "$" "[" "]")) then
+				out = strcat(out "\\" ch)
+			else
+				out = strcat(out ch)
+			)
+		)
+		out
+	)
 )
 )
 
@@ -574,6 +597,10 @@ let((ret rc)
 	; warnings (outputs still created; warnings are parsed by Rust from log files),
 	; 0 / nil / >=2 = error.
 	ret = errset(axlRunBatchDBProgram(prog cmdString ?noUnload t ?noLogview t ?silent t) t)
+	unless(ret
+		; Fallback for older SPB 16.6 builds where ?noLogview may not be supported
+		ret = errset(axlRunBatchDBProgram(prog cmdString ?noUnload t ?silent t) t)
+	)
 	if(ret then
 		rc = car(ret)
 		if(rc == t || rc == 1 then
@@ -595,6 +622,10 @@ let((ret rc)
 	; (e.g. temporary DXF hole outlines) to a temporary #T<num>.tmp snapshot
 	; substituted for %s in cmdFmt, WITHOUT overwriting the user's .brd on disk.
 	ret = errset(axlRunBatchDBProgram(prog cmdFmt ?noUnload nil ?reloadDB nil ?noLogview t ?silent t) t)
+	unless(ret
+		; Fallback for older SPB 16.6 builds where ?noLogview may not be supported
+		ret = errset(axlRunBatchDBProgram(prog cmdFmt ?noUnload nil ?reloadDB nil ?silent t) t)
+	)
 	if(ret then
 		rc = car(ret)
 		if(rc == t || rc == 1 then
@@ -622,6 +653,12 @@ let((srcNorm dstNorm src dst)
 				when(isFile(src)
 					when(isFile(dst) errset(deleteFile(dst) nil))
 					errset(renameFile(src dst) nil)
+					; Cross-volume Windows move fallback (e.g. G:\ -> C:\Temp staging)
+					unless(isFile(dst)
+						when(boomflow_QTE_CopyTextFile(src dst)
+							errset(deleteFile(src) nil)
+						)
+					)
 				)
 			)
 		)
@@ -2637,7 +2674,7 @@ prog((artNorm workDir designPath designDir logDir gUnits iPl dPl sepPth doDbDoc
 	foreach(film members
 		unless(member(upperCase(film) '("ALL" "ADT" "ADB")) || disabledTbl[upperCase(film)]
 			cmdString = sprintf(nil "%s -f %s" cmdString film)
-			movePatterns = append1(movePatterns strcat("^" film "\\.art$"))
+			movePatterns = append1(movePatterns strcat("^" boomflow_QTE_RegexEscape(film) "\\.art$"))
 			renderedFilms = append1(renderedFilms film)
 		)
 	)
@@ -2752,7 +2789,7 @@ prog((asmNorm workDir designPath designDir logDir gUnits iPl dPl zSupp sEq targe
 	cmd = "artwork"
 	foreach(f targetFilms
 		cmd = sprintf(nil "%s -f %s" cmd f)
-		movePats = append1(movePats strcat("^" f "\\.art$"))
+		movePats = append1(movePats strcat("^" boomflow_QTE_RegexEscape(f) "\\.art$"))
 	)
 	boomflow_QTE_DeleteOutputs(workDir movePats)
 	cmd = sprintf(nil "%s %%s" cmd)
@@ -2854,7 +2891,7 @@ let((x0 y0 x1 y1 cur)
    children, which shifts centroids by 0.5-50+ mm off the pads!
    Priority:
      1. PACKAGE GEOMETRY/BODY_CENTER (explicit pick-and-place centroid mark, non-text)
-     2. PACKAGE GEOMETRY/PLACE_BOUND_<side> (then other side, non-text) — matches plctxt -c
+     2. PACKAGE GEOMETRY/PLACE_BOUND_<side> (then other side, non-text) -- matches plctxt -c
      3. Combined sym->pins pad bounding box (accurate even when origin is on Pin 1 or PLACE_BOUND is missing)
      4. PACKAGE GEOMETRY/ASSEMBLY_<side> (then other side, non-text shapes/lines)
      5. sym->xy (symbol origin) */
@@ -3026,11 +3063,11 @@ prog((smtNorm workDir designPath designDir logDir gUnits iPl dPl zSupp sEq smtFm
 		pasteCmd = "artwork"
 		when(pasteTop
 			pasteCmd = sprintf(nil "%s -f %s" pasteCmd pasteTop)
-			pastePats = append1(pastePats strcat("^" pasteTop "\\.art$"))
+			pastePats = append1(pastePats strcat("^" boomflow_QTE_RegexEscape(pasteTop) "\\.art$"))
 		)
 		when(pasteBot
 			pasteCmd = sprintf(nil "%s -f %s" pasteCmd pasteBot)
-			pastePats = append1(pastePats strcat("^" pasteBot "\\.art$"))
+			pastePats = append1(pastePats strcat("^" boomflow_QTE_RegexEscape(pasteBot) "\\.art$"))
 		)
 		boomflow_QTE_SetArtworkDir(smtNorm)
 		boomflow_QTE_WriteArtParam(workDir gUnits iPl dPl zSupp sEq)
@@ -4234,7 +4271,7 @@ let((words lines cur w cand)
 
 /* Draw one via symbol in Cross Section Chart as a single crisp filled shape (NVIDIA style):
    - Mechanical through / buried: 12-vertex I-beam shape with top & bottom pads 100% FLUSH
-     with start/end copper layer bands [cuBotY, cuTopY] — zero overhang!
+     with start/end copper layer bands [cuBotY, cuTopY] -- zero overhang!
    - Laser microvia: 4-vertex directional tapered trapezoid shape flush with start/end copper bands. */
 procedure( boomflow_QTE_DrawChartVia(cx sIdx eIdx isLaser cuTopY cuBotY numCu mmToDu layer)
 let((yTop yTopBot yBotTop yBot barrelHalf padHalf topHalf botHalf halfCu cnt)

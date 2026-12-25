@@ -384,8 +384,12 @@ let((form generatedFile targetFile)
 		return(strcat("EXISTS:" targetFile))
 	)
 	unless(axlOSFileMove(generatedFile targetFile)
-		printf(">>CreatePad move failed: %L -> %L\n" generatedFile targetFile)
-		return(nil)
+		if(axlOSFileCopy(generatedFile targetFile nil) then
+			deleteFile(generatedFile)
+		else
+			printf(">>CreatePad move failed: %L -> %L\n" generatedFile targetFile)
+			return(nil)
+		)
 	)
 	targetFile
 )

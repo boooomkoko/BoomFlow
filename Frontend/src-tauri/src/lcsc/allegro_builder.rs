@@ -75,6 +75,58 @@ pub fn build_allegro_batch(
     )
 }
 
+fn needs_allegro_ascii_staging(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    s.bytes().any(|b| {
+        !b.is_ascii()
+            || b < 0x20
+            || matches!(b, b'"' | b'$' | b'%' | b';' | b'&' | b'!')
+    })
+}
+
+fn sync_staged_pcb_outputs(staged_dir: &Path, final_dir: &Path) -> CommandResult<()> {
+    fs::create_dir_all(final_dir).map_err(|e| {
+        CommandError::new(
+            "ALLEGRO_PCB_DIR_FAILED",
+            "Failed to create Allegro PCB output directory.",
+            e.to_string(),
+        )
+    })?;
+    let entries = fs::read_dir(staged_dir).map_err(|e| {
+        CommandError::new(
+            "ALLEGRO_STAGE_READ_FAILED",
+            "Failed to read staged Allegro output directory.",
+            e.to_string(),
+        )
+    })?;
+    for entry in entries.flatten() {
+        let src = entry.path();
+        if !src.is_file() {
+            continue;
+        }
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(ext.as_str(), "dra" | "psm" | "pad" | "ssm") {
+            continue;
+        }
+        let Some(name) = src.file_name() else {
+            continue;
+        };
+        let dst = final_dir.join(name);
+        fs::copy(&src, &dst).map_err(|e| {
+            CommandError::new(
+                "ALLEGRO_STAGE_SYNC_FAILED",
+                "Failed to copy generated Allegro library file to output directory.",
+                format!("{} -> {}: {}", src.display(), dst.display(), e),
+            )
+        })?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn build_allegro_batch_with_progress(
     allegro_exe: &Path,
@@ -246,9 +298,74 @@ pub fn build_allegro_batch_with_progress(
         ),
     );
 
+    let stage_pcb_needed = needs_allegro_ascii_staging(pcb_out_dir);
+    let exec_pcb_dir = if stage_pcb_needed {
+        let dir = work_dir.join("stage_pcb");
+        fs::create_dir_all(&dir).map_err(|e| {
+            CommandError::new(
+                "ALLEGRO_WORK_DIR_FAILED",
+                "Failed to create staged Allegro PCB workspace.",
+                e.to_string(),
+            )
+        })?;
+        // Pre-seed any existing .ssm / .pad artifacts that active components reference when
+        // skip_existing prevented regenerating them into the staged workspace.
+        if skip_existing {
+            for comp in &active_components {
+                for pad in &comp.footprint.pads {
+                    for ssm in pad
+                        .shape_symbol_name
+                        .iter()
+                        .chain(pad.sm_shape_symbol_name.iter())
+                    {
+                        let src = pcb_out_dir.join(format!("{ssm}.ssm"));
+                        let dst = dir.join(format!("{ssm}.ssm"));
+                        if src.is_file() && !dst.is_file() {
+                            let _ = fs::copy(&src, &dst);
+                        }
+                    }
+                    let src = pcb_out_dir.join(format!("{}.pad", pad.padstack_name));
+                    let dst = dir.join(format!("{}.pad", pad.padstack_name));
+                    if src.is_file() && !dst.is_file() {
+                        let _ = fs::copy(&src, &dst);
+                    }
+                }
+                for hole in &comp.footprint.holes {
+                    let src = pcb_out_dir.join(format!("{}.pad", hole.padstack_name));
+                    let dst = dir.join(format!("{}.pad", hole.padstack_name));
+                    if src.is_file() && !dst.is_file() {
+                        let _ = fs::copy(&src, &dst);
+                    }
+                }
+            }
+        }
+        dir
+    } else {
+        pcb_out_dir.to_path_buf()
+    };
+
+    let exec_step_dir: Option<PathBuf> = match step_dir {
+        Some(sd) if bind_step_3d && needs_allegro_ascii_staging(sd) => {
+            let dir = work_dir.join("stage_step");
+            let _ = fs::create_dir_all(&dir);
+            for comp in &active_components {
+                if let Some(step_name) = step_files_by_code.get(&comp.lcsc_code) {
+                    let src = sd.join(step_name);
+                    let dst = dir.join(step_name);
+                    if src.is_file() && !dst.is_file() {
+                        let _ = fs::copy(&src, &dst);
+                    }
+                }
+            }
+            Some(dir)
+        }
+        Some(sd) => Some(sd.to_path_buf()),
+        None => None,
+    };
+
     let skill_src = render_batch_skill(
-        pcb_out_dir,
-        step_dir,
+        &exec_pcb_dir,
+        exec_step_dir.as_deref(),
         work_dir,
         &shapes,
         &unique_pads,
@@ -261,7 +378,7 @@ pub fn build_allegro_batch_with_progress(
         &receipt_path,
     );
     let scr_src = render_runner_scr(
-        pcb_out_dir,
+        &exec_pcb_dir,
         work_dir,
         &skill_path,
         &shapes,
@@ -277,7 +394,8 @@ pub fn build_allegro_batch_with_progress(
             e.to_string(),
         )
     })?;
-    fs::write(&scr_path, scr_src).map_err(|e| {
+    let scr_bytes = crate::util::encode_allegro_text(&scr_src);
+    fs::write(&scr_path, scr_bytes).map_err(|e| {
         CommandError::new(
             "ALLEGRO_SCR_WRITE_FAILED",
             "Failed to write Allegro runner script.",
@@ -292,7 +410,7 @@ pub fn build_allegro_batch_with_progress(
         let bat_src = render_manual_bat(
             effective_cadence_root.as_deref(),
             allegro_exe,
-            pcb_out_dir,
+            &exec_pcb_dir,
             &scr_path,
         );
         let _ = fs::write(&bat_path, bat_src);
@@ -333,7 +451,7 @@ pub fn build_allegro_batch_with_progress(
             |spec| {
                 let _ = fs::remove_file(&jrl_path);
                 let mut cmd = Command::new(allegro_exe);
-                cmd.current_dir(pcb_out_dir);
+                cmd.current_dir(&exec_pcb_dir);
                 if let Some(root) = effective_cadence_root.as_deref() {
                     crate::system::apply_cadence_process_env(&mut cmd, root);
                 } else {
@@ -370,7 +488,7 @@ pub fn build_allegro_batch_with_progress(
             |spec| {
                 let _ = fs::remove_file(&jrl_path);
                 let mut cmd = Command::new(allegro_exe);
-                cmd.current_dir(pcb_out_dir);
+                cmd.current_dir(&exec_pcb_dir);
                 if let Some(root) = effective_cadence_root.as_deref() {
                     crate::system::apply_cadence_process_env(&mut cmd, root);
                 } else {
@@ -396,6 +514,10 @@ pub fn build_allegro_batch_with_progress(
         )?
     };
     drop(_ui_guard);
+
+    if stage_pcb_needed {
+        sync_staged_pcb_outputs(&exec_pcb_dir, pcb_out_dir)?;
+    }
 
     report(
         0.92,
@@ -789,7 +911,11 @@ fn render_runner_scr(
     let _ = writeln!(s, "set noconfirm");
     // SPB 16.6 defaults long name size to 31 when `-safe` skips user pcbenv/env.
     let _ = writeln!(s, "set allegro_long_name_size = 255");
-    let _ = writeln!(s, "skill load(\"{}\")", to_skill_path(skill_path));
+    let _ = writeln!(
+        s,
+        "skill load({})",
+        crate::bridge::to_skill_path_literal(&skill_path.to_string_lossy())
+    );
 
     // 1. Build irregular shape symbols (.ssm)
     for (idx, shape) in shapes.iter().enumerate() {
@@ -937,11 +1063,11 @@ fn render_batch_skill(
     thermal_paste_windowing: bool,
     receipt_path: &Path,
 ) -> String {
-    let pcb_str = to_skill_path(pcb_out_dir);
-    let step_str = step_dir
-        .map(to_skill_path)
-        .unwrap_or_else(|| pcb_str.clone());
-    let receipt_str = to_skill_path(receipt_path);
+    let pcb_lit = crate::bridge::to_skill_path_literal(&pcb_out_dir.to_string_lossy());
+    let step_lit = step_dir
+        .map(|d| crate::bridge::to_skill_path_literal(&d.to_string_lossy()))
+        .unwrap_or_else(|| pcb_lit.clone());
+    let receipt_lit = crate::bridge::to_skill_path_literal(&receipt_path.to_string_lossy());
 
     let mut il = String::with_capacity(16384);
     let _ = writeln!(il, "; BoomFlow LCSC Allegro Batch Builder (SPB 16.6+)");
@@ -949,7 +1075,7 @@ fn render_batch_skill(
         il,
         "procedure( _bfLcscLog(line)\n\
            let((p)\n\
-             p = outfile(\"{receipt_str}\" \"a\")\n\
+             p = outfile({receipt_lit} \"a\")\n\
              when(p fprintf(p \"%s\\n\" line) close(p))\n\
            )\n\
          )\n"
@@ -965,13 +1091,13 @@ fn render_batch_skill(
              )\n\
              padPath = if(getd('axlGetVariableList) then axlGetVariableList(\"PADPATH\") else axlGetVariable(\"PADPATH\"))\n\
              padPath = cond((dtpr(padPath) padPath) (stringp(padPath) if(getd('axlGetVariableList) then list(padPath) else parseString(padPath \" \"))) (t nil))\n\
-             axlSetVariable(\"PADPATH\" cons(\"{pcb_str}\" padPath))\n\
+             axlSetVariable(\"PADPATH\" cons({pcb_lit} padPath))\n\
              psmPath = if(getd('axlGetVariableList) then axlGetVariableList(\"PSMPATH\") else axlGetVariable(\"PSMPATH\"))\n\
              psmPath = cond((dtpr(psmPath) psmPath) (stringp(psmPath) if(getd('axlGetVariableList) then list(psmPath) else parseString(psmPath \" \"))) (t nil))\n\
-             axlSetVariable(\"PSMPATH\" cons(\"{pcb_str}\" psmPath))\n\
+             axlSetVariable(\"PSMPATH\" cons({pcb_lit} psmPath))\n\
              stepPath = if(getd('axlGetVariableList) then axlGetVariableList(\"STEPPATH\") else axlGetVariable(\"STEPPATH\"))\n\
              stepPath = cond((dtpr(stepPath) stepPath) (stringp(stepPath) if(getd('axlGetVariableList) then list(stepPath) else parseString(stepPath \" \"))) (t nil))\n\
-             axlSetVariable(\"STEPPATH\" cons(\"{step_str}\" stepPath))\n\
+             axlSetVariable(\"STEPPATH\" cons({step_lit} stepPath))\n\
            )\n\
          )\n"
     );
@@ -1039,7 +1165,10 @@ fn render_batch_skill(
 
     // 1. Shape symbol builders
     for (idx, shape) in shapes.iter().enumerate() {
-        let shape_dra = to_skill_path(&work_dir.join(format!("{}.dra", shape.name)));
+        let shape_dra_lit = crate::bridge::to_skill_path_literal(
+            &work_dir.join(format!("{}.dra", shape.name)).to_string_lossy(),
+        );
+        let shape_name_lit = crate::bridge::to_skill_literal(&shape.name);
         let _ = writeln!(il, "procedure( bf_lcsc_build_shape_{idx}()");
         let _ = writeln!(il, "  let((path)");
         let _ = writeln!(il, "    _bfLcscInitEnv()");
@@ -1061,16 +1190,17 @@ fn render_batch_skill(
             let _ = writeln!(il, "    axlDBCreateShape(path t \"ETCH/TOP\")");
             let _ = writeln!(
                 il,
-                "    _bfLcscCompileSymbol(\"{}\" \"shape\")",
-                shape.name
+                "    _bfLcscCompileSymbol({shape_name_lit} \"shape\")"
             );
         }
-        let _ = writeln!(il, "    _bfLcscSaveDesign(\"{shape_dra}\")");
+        let _ = writeln!(il, "    _bfLcscSaveDesign({shape_dra_lit})");
         let _ = writeln!(il, "  )\n)\n");
     }
 
     // 2. Padstack builder
-    let scratch_dra = to_skill_path(&work_dir.join("_bf_pad_scratch.dra"));
+    let scratch_dra_lit = crate::bridge::to_skill_path_literal(
+        &work_dir.join("_bf_pad_scratch.dra").to_string_lossy(),
+    );
     let _ = writeln!(il, "procedure( bf_lcsc_build_all_padstacks()");
     let _ = writeln!(il, "  let((drillData padList)");
     let _ = writeln!(il, "    _bfLcscInitEnv()");
@@ -1083,7 +1213,7 @@ fn render_batch_skill(
         emit_npth_padstack_skill(&mut il, hole);
     }
 
-    let _ = writeln!(il, "    _bfLcscSaveDesign(\"{scratch_dra}\")");
+    let _ = writeln!(il, "    _bfLcscSaveDesign({scratch_dra_lit})");
     let _ = writeln!(il, "  )\n)\n");
 
     // 3. Package symbol builders
@@ -1111,15 +1241,16 @@ fn emit_padstack_skill(il: &mut String, pad: &PadIr, thermal_paste_windowing: bo
 
     let (fig_expr, sm_fig_expr, pm_fig_expr, fig_size_expr, sm_size_expr) =
         if let Some(ssm_name) = &pad.shape_symbol_name {
+            let ssm_lit = crate::bridge::to_skill_literal(ssm_name);
             let sm_fig = pad
                 .sm_shape_symbol_name
                 .as_deref()
-                .map(|n| format!("\"{n}\""))
-                .unwrap_or_else(|| format!("\"{ssm_name}\""));
+                .map(crate::bridge::to_skill_literal)
+                .unwrap_or_else(|| ssm_lit.clone());
             // Irregular polygon pads always use 1:1 copper shape symbol for PASTEMASK
-            let pm_fig = format!("\"{ssm_name}\"");
+            let pm_fig = ssm_lit.clone();
             (
-                format!("\"{ssm_name}\""),
+                ssm_lit,
                 sm_fig,
                 pm_fig,
                 format!("list({:.4} {:.4})", w + 0.1, h + 0.1),
@@ -1208,12 +1339,12 @@ fn emit_padstack_skill(il: &mut String, pad: &PadIr, thermal_paste_windowing: bo
             "      make_axlPadStackPad(?layer \"SOLDERMASK_BOTTOM\" ?type 'REGULAR ?figure {sm_fig_expr} ?figureSize {sm_size_expr})"
         );
         let _ = writeln!(il, "    )");
+        let ps_lit = crate::bridge::to_skill_literal(&pad.padstack_name);
         let _ = writeln!(
             il,
-            "    errset(axlDBCreatePadStack(\"{}\" drillData padList t))",
-            pad.padstack_name
+            "    errset(axlDBCreatePadStack({ps_lit} drillData padList t))"
         );
-        let _ = writeln!(il, "    errset(axlPadstackToDisk(\"{}\"))", pad.padstack_name);
+        let _ = writeln!(il, "    errset(axlPadstackToDisk({ps_lit}))");
     } else {
         let (etch, sm_layer, pm_layer) = match pad.layer {
             PadLayer::Bottom => ("BOTTOM", "SOLDERMASK_BOTTOM", "PASTEMASK_BOTTOM"),
@@ -1242,12 +1373,12 @@ fn emit_padstack_skill(il: &mut String, pad: &PadIr, thermal_paste_windowing: bo
             );
         }
         let _ = writeln!(il, "    )");
+        let ps_lit = crate::bridge::to_skill_literal(&pad.padstack_name);
         let _ = writeln!(
             il,
-            "    errset(axlDBCreatePadStack(\"{}\" nil padList t))",
-            pad.padstack_name
+            "    errset(axlDBCreatePadStack({ps_lit} nil padList t))"
         );
-        let _ = writeln!(il, "    errset(axlPadstackToDisk(\"{}\"))", pad.padstack_name);
+        let _ = writeln!(il, "    errset(axlPadstackToDisk({ps_lit}))");
     }
 }
 
@@ -1265,12 +1396,12 @@ fn emit_npth_padstack_skill(il: &mut String, hole: &HoleIr) {
            make_axlPadStackPad(?layer \"SOLDERMASK_BOTTOM\" ?type 'REGULAR ?figure 'CIRCLE ?figureSize list({sm:.4} {sm:.4}))\n\
          )"
     );
+    let hole_ps_lit = crate::bridge::to_skill_literal(&hole.padstack_name);
     let _ = writeln!(
         il,
-        "    errset(axlDBCreatePadStack(\"{}\" drillData padList t))",
-        hole.padstack_name
+        "    errset(axlDBCreatePadStack({hole_ps_lit} drillData padList t))"
     );
-    let _ = writeln!(il, "    errset(axlPadstackToDisk(\"{}\"))", hole.padstack_name);
+    let _ = writeln!(il, "    errset(axlPadstackToDisk({hole_ps_lit}))");
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1284,7 +1415,12 @@ fn emit_package_skill(
     thermal_paste_windowing: bool,
     pcb_out_dir: &Path,
 ) {
-    let dra_path = to_skill_path(&pcb_out_dir.join(format!("{}.dra", comp.footprint_name)));
+    let dra_path_lit = crate::bridge::to_skill_path_literal(
+        &pcb_out_dir
+            .join(format!("{}.dra", comp.footprint_name))
+            .to_string_lossy(),
+    );
+    let fp_name_lit = crate::bridge::to_skill_literal(&comp.footprint_name);
     let half_w = (comp.footprint.dimensions.total_width_mm + 25.0).max(50.0);
     let half_h = (comp.footprint.dimensions.total_height_mm + 25.0).max(50.0);
 
@@ -1302,15 +1438,16 @@ fn emit_package_skill(
 
     // Electrical pins
     for pad in &comp.footprint.pads {
-        let escaped_num = pad.number.replace('"', "");
+        let pin_num_lit = crate::bridge::to_skill_literal(&pad.number);
+        let ps_lit = crate::bridge::to_skill_literal(&pad.padstack_name);
         let _ = writeln!(
             il,
-            "    pinText = make_axlPinText(?number \"{escaped_num}\" ?offset 0:0 ?text pinTextOrient)"
+            "    pinText = make_axlPinText(?number {pin_num_lit} ?offset 0:0 ?text pinTextOrient)"
         );
         let _ = writeln!(
             il,
-            "    errset(axlDBCreatePin(\"{}\" {:.4}:{:.4} pinText {:.2}))",
-            pad.padstack_name, pad.x_mm, pad.y_mm, pad.rotation_deg
+            "    errset(axlDBCreatePin({ps_lit} {:.4}:{:.4} pinText {:.2}))",
+            pad.x_mm, pad.y_mm, pad.rotation_deg
         );
 
         // Emit IPC-7525 segmented paste mask windows on PACKAGE GEOMETRY/PASTEMASK_*
@@ -1325,10 +1462,11 @@ fn emit_package_skill(
 
     // NPTH mechanical holes
     for hole in &comp.footprint.holes {
+        let hole_ps_lit = crate::bridge::to_skill_literal(&hole.padstack_name);
         let _ = writeln!(
             il,
-            "    errset(axlDBCreatePin(\"{}\" {:.4}:{:.4} nil 0.0))",
-            hole.padstack_name, hole.x_mm, hole.y_mm
+            "    errset(axlDBCreatePin({hole_ps_lit} {:.4}:{:.4} nil 0.0))",
+            hole.x_mm, hole.y_mm
         );
     }
 
@@ -1468,18 +1606,18 @@ fn emit_package_skill(
     let asm_y =
         (comp.footprint.dimensions.bbox_min_y_mm + comp.footprint.dimensions.bbox_max_y_mm) * 0.5;
     let ref_y = comp.footprint.dimensions.bbox_max_y_mm + 1.0;
-    let ref_text = format!("{}*", comp.refdes_prefix);
+    let ref_text_lit = crate::bridge::to_skill_literal(&format!("{}*", comp.refdes_prefix));
     let _ = writeln!(
         il,
         "    refOrient = make_axlTextOrientation(?textBlock \"2\" ?rotation 0.0 ?mirrored nil ?justify \"center\")"
     );
     let _ = writeln!(
         il,
-        "    errset(axlDBCreateText(\"{ref_text}\" {ref_x:.4}:{ref_y:.4} refOrient \"REF DES/SILKSCREEN_TOP\"))"
+        "    errset(axlDBCreateText({ref_text_lit} {ref_x:.4}:{ref_y:.4} refOrient \"REF DES/SILKSCREEN_TOP\"))"
     );
     let _ = writeln!(
         il,
-        "    errset(axlDBCreateText(\"{ref_text}\" {ref_x:.4}:{asm_y:.4} refOrient \"REF DES/ASSEMBLY_TOP\"))"
+        "    errset(axlDBCreateText({ref_text_lit} {ref_x:.4}:{asm_y:.4} refOrient \"REF DES/ASSEMBLY_TOP\"))"
     );
 
     let deferred_legacy_step =
@@ -1489,35 +1627,41 @@ fn emit_package_skill(
         // Save the drawing cleanly before `runner.scr` runs `step pkg map` so Allegro 16.6
         // does not pause on an unsaved-design confirmation dialog; `bf_lcsc_finish_pkg_{idx}`
         // compiles the `.psm` and re-saves `.dra` immediately after `FORM pkgmap3d done`.
-        let _ = writeln!(il, "    _bfLcscSaveDesign(\"{dra_path}\")");
+        let _ = writeln!(il, "    _bfLcscSaveDesign({dra_path_lit})");
         let _ = writeln!(il, "  )\n)\n");
         let _ = writeln!(il, "procedure( bf_lcsc_finish_pkg_{idx}()");
         let _ = writeln!(il, "  let((g)");
+        let step_ok_lit = crate::bridge::to_skill_literal(&format!("STEP:{}=OK", comp.lcsc_code));
+        let step_fail_lit = crate::bridge::to_skill_literal(&format!("STEP:{}=FAIL", comp.lcsc_code));
+        let pkg_done_lit = crate::bridge::to_skill_literal(&format!("PKG:{}=DONE", comp.lcsc_code));
         let _ = writeln!(
             il,
             "    when(isCallable('axlStepGet)\n\
                g = car(errset(axlStepGet(nil 'primary nil)))\n\
-               if(g then _bfLcscLog(\"STEP:{code}=OK\") else _bfLcscLog(\"STEP:{code}=FAIL\"))\n\
-             )",
-            code = comp.lcsc_code,
+               if(g then _bfLcscLog({step_ok_lit}) else _bfLcscLog({step_fail_lit}))\n\
+             )"
         );
         let _ = writeln!(
             il,
-            "    _bfLcscCompileSymbol(\"{}\" \"package\")",
-            comp.footprint_name
+            "    _bfLcscCompileSymbol({fp_name_lit} \"package\")"
         );
-        let _ = writeln!(il, "    _bfLcscSaveDesign(\"{dra_path}\")");
-        let _ = writeln!(il, "    _bfLcscLog(\"PKG:{}=DONE\")", comp.lcsc_code);
+        let _ = writeln!(il, "    _bfLcscSaveDesign({dra_path_lit})");
+        let _ = writeln!(il, "    _bfLcscLog({pkg_done_lit})");
         let _ = writeln!(il, "  )\n)\n");
     } else {
         // Optional native SPB 17.2+ 3D STEP binding via self-calibrating _bfLcscBindStep
         if bind_step_3d {
             if let (Some(step_name), Some(step_meta)) = (step_file, comp.step_model.as_ref()) {
+                let step_name_lit = crate::bridge::to_skill_literal(step_name);
+                let step_ok_lit =
+                    crate::bridge::to_skill_literal(&format!("STEP:{}=OK", comp.lcsc_code));
+                let step_fail_lit =
+                    crate::bridge::to_skill_literal(&format!("STEP:{}=FAIL", comp.lcsc_code));
                 let _ = writeln!(
                     il,
                     "    when(isCallable('axlStepSet)\n\
-                       stepRes = _bfLcscBindStep(\"{step_name}\" {rx:.2} {ry:.2} {rz:.2} {ox:.4} {oy:.4} {oz:.4})\n\
-                       if(stepRes then _bfLcscLog(\"STEP:{code}=OK\") else _bfLcscLog(\"STEP:{code}=FAIL\"))\n\
+                       stepRes = _bfLcscBindStep({step_name_lit} {rx:.2} {ry:.2} {rz:.2} {ox:.4} {oy:.4} {oz:.4})\n\
+                       if(stepRes then _bfLcscLog({step_ok_lit}) else _bfLcscLog({step_fail_lit}))\n\
                      )",
                     rx = step_meta.rotation_x_deg,
                     ry = step_meta.rotation_y_deg,
@@ -1525,19 +1669,18 @@ fn emit_package_skill(
                     ox = step_meta.offset_x_mm,
                     oy = step_meta.offset_y_mm,
                     oz = step_meta.offset_z_mm,
-                    code = comp.lcsc_code,
                 );
             }
         }
 
         // Compile .psm and save .dra
+        let pkg_done_lit = crate::bridge::to_skill_literal(&format!("PKG:{}=DONE", comp.lcsc_code));
         let _ = writeln!(
             il,
-            "    _bfLcscCompileSymbol(\"{}\" \"package\")",
-            comp.footprint_name
+            "    _bfLcscCompileSymbol({fp_name_lit} \"package\")"
         );
-        let _ = writeln!(il, "    _bfLcscSaveDesign(\"{dra_path}\")");
-        let _ = writeln!(il, "    _bfLcscLog(\"PKG:{}=DONE\")", comp.lcsc_code);
+        let _ = writeln!(il, "    _bfLcscSaveDesign({dra_path_lit})");
+        let _ = writeln!(il, "    _bfLcscLog({pkg_done_lit})");
         let _ = writeln!(il, "  )\n)\n");
     }
 }
@@ -4101,5 +4244,54 @@ mod tests {
             il_solid.contains("?layer \"PASTEMASK_TOP\" ?type 'REGULAR ?figure \"ssm_cafe1234\""),
             "Convex thermal pad should use exact 1:1 copper ssm when windowing=false:\n{il_solid}"
         );
+    }
+
+    #[test]
+    fn batch_skill_and_staging_handle_unicode_output_dirs_safely() {
+        assert!(!needs_allegro_ascii_staging(Path::new(r"D:\Cadence\MyLib\pcb")));
+        assert!(needs_allegro_ascii_staging(Path::new(r"D:\封装库\测试工程\pcb")));
+        assert!(needs_allegro_ascii_staging(Path::new(r"D:\Lib\bad%dir\pcb")));
+
+        let step_map = BTreeMap::new();
+        let il = render_batch_skill(
+            Path::new(r"D:\封装库\廫\pcb"),
+            Some(Path::new(r"D:\封装库\3D模型")),
+            Path::new(r"C:\tmp\work"),
+            &[],
+            &[],
+            &[],
+            &[],
+            &step_map,
+            true,
+            false,
+            true,
+            Path::new(r"C:\tmp\work\receipt.txt"),
+        );
+        assert!(
+            il.is_ascii(),
+            "generated build_all.il must remain strictly pure 7-bit ASCII even for Chinese dirs"
+        );
+
+        let root = std::env::temp_dir().join(format!(
+            "bf_lcsc_stage_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let staged = root.join("stage_pcb");
+        let final_dir = root.join("输出封装库").join("pcb");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("R0603.dra"), b"DRA").unwrap();
+        fs::write(staged.join("R0603.psm"), b"PSM").unwrap();
+        fs::write(staged.join("pad1.pad"), b"PAD").unwrap();
+        fs::write(staged.join("shape1.ssm"), b"SSM").unwrap();
+        fs::write(staged.join("ignore.jrl"), b"JRL").unwrap();
+
+        sync_staged_pcb_outputs(&staged, &final_dir).unwrap();
+        assert!(final_dir.join("R0603.dra").is_file());
+        assert!(final_dir.join("R0603.psm").is_file());
+        assert!(final_dir.join("pad1.pad").is_file());
+        assert!(final_dir.join("shape1.ssm").is_file());
+        assert!(!final_dir.join("ignore.jrl").exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
