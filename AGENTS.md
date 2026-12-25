@@ -49,7 +49,7 @@ Never mix different shadcn size tiers or hack arbitrary heights (`h-6`/`h-7`/`h-
 ## 5. Mandatory Automated Enforcement
 After ANY frontend UI edit, ALWAYS run and pass (exit code `0`):
 ```pwsh
-Set-Location e:\Code\BoomFlow\Frontend
+Set-Location Frontend
 npm run check:ui
 npx tsc --noEmit
 npm run build

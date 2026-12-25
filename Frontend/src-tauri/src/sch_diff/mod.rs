@@ -285,7 +285,7 @@ pub async fn sch_diff_clear_cache(state: State<'_, SchDiffState>) -> CommandResu
 }
 
 // =============================================================================
-// Unit & Integration Tests (including real RV1126B .DSN verification)
+// Unit & Integration Tests (including optional external .DSN verification)
 // =============================================================================
 
 #[cfg(test)]
@@ -294,11 +294,14 @@ mod tests {
 
     #[test]
     fn test_real_dsn_parse_and_diff() {
-        let sample = Path::new(r"D:\Code\BoomFlow\btb-pin-update\RV1126B_AI-IPC_REF_SCH_V11_20260130.before.dsn");
+        let Ok(sample_env) = std::env::var("BOOMFLOW_SCH_DIFF_SAMPLE_DSN") else {
+            return;
+        };
+        let sample = Path::new(&sample_env);
         if !sample.exists() {
             return;
         }
-        let doc_a = dsn::parse_dsn_file(sample, None, None).expect("parse real RV1126B DSN");
+        let doc_a = dsn::parse_dsn_file(sample, None, None).expect("parse sample DSN");
         assert!(doc_a.page_count > 0, "expected schematic pages");
         assert!(doc_a.component_count > 50, "expected components, got {}", doc_a.component_count);
         assert!(doc_a.net_count > 50, "expected nets, got {}", doc_a.net_count);

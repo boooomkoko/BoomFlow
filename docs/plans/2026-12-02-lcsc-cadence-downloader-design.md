@@ -1,7 +1,7 @@
 # BoomFlow 立创商城（LCSC）OrCAD / Allegro 封装下载与转换模块设计文档
 
 > 文档日期：2026-12-02  
-> 适用项目：BoomFlow (`BoooomSkill` — Tauri v2 + React + Rust + Allegro SKILL + Capture Tcl)  
+> 适用项目：BoomFlow（Tauri v2 + React + Rust + Allegro SKILL + Capture Tcl）  
 > 集成入口：整合至现有 **Library Creator → 在线搜索** (`SearchFlow`)  
 > 首发验证环境：**Cadence SPB 17.2**（兼容规划覆盖 16.6 / 17.4 / 22.1 / 23.1+）
 
@@ -40,7 +40,7 @@ BoomFlow 现有代码已具备 Library Creator 与 Cadence 双向桥接的大部
 
 ## 2. SPB 17.2 本机工具链验证结论
 
-在进入详细设计前，已对本机 `D:\Cadence\SPB_17.2` 进行只读验证，确认了以下决定架构选型的关键事实：
+在进入详细设计前，已对 Cadence SPB 17.2（`<CDSROOT>`）进行只读验证，确认了以下决定架构选型的关键事实：
 
 1. **SPB 17.2 无独立 `edif2cap.exe`**：`EDI2CAPD.DLL` 仅作为 Capture 内部 DLL 存在，不能作为独立 CLI 静默编译 `.olb`。
 2. **SPB 17.2 支持无头 `tclsh.exe` 直接编译与读写 `.olb`（实测通过）**：
@@ -104,7 +104,7 @@ flowchart TB
 
 ### 4.1 入口整合方式
 
-保持 [library-creator-view.tsx](file:///d:/Code/BoomFlow/BoooomSkill/Frontend/src/features/boomflow/views/library-creator/library-creator-view.tsx) 的三入口卡片不变：
+保持 [library-creator-view.tsx](../../Frontend/src/features/boomflow/views/library-creator/library-creator-view.tsx) 的三入口卡片不变：
 - **在线搜索（推荐 / 默认高亮立创源）** → 进入升级后的 `SearchFlow` 工作台；
 - **AI 识别** → 保持不变；
 - **手动参数建库** → 保持不变；
@@ -358,7 +358,7 @@ pub struct PadIr {
 2. **调用 SPB 17.2 无头 Tcl 引擎**：
    - Rust 注入 `PATH = "<CDSROOT>\tools\bin;<CDSROOT>\tools\libutil\bin;<CDSROOT>\tools\capture;%PATH%"`，以 `CREATE_NO_WINDOW` 启动 `<CDSROOT>\tools\bin\tclsh.exe build_olb.tcl`：
    ```tcl
-   load "D:/Cadence/SPB_17.2/tools/bin/orDb_Dll_Tcl64.dll" DboTclWriteBasic
+   load "<CDSROOT>/tools/bin/orDb_Dll_Tcl64.dll" DboTclWriteBasic
 
    # 模式 1：新建 .olb（直接用官方 XML2OLB）
    set rc [XMATIC_XML2OLB $xmlPath $targetOlb 0 $logPath ""]
@@ -381,7 +381,7 @@ pub struct PadIr {
 
 ### 8.1 核心架构：单次无头 Allegro SKILL 批处理
 
-彻底升级现有 [create_library.il](file:///d:/Code/BoomFlow/BoooomSkill/Cadence/allegro/tools/create_library.il) 逐个调用 `padstack_editor` 的旧模式，改用 **Rust 生成 JSON/SKILL 数据清单 + 单次 `allegro.exe -nographic -s runner.scr` 批量执行**：
+彻底升级现有 [create_library.il](../../Cadence/allegro/tools/create_library.il) 逐个调用 `padstack_editor` 的旧模式，改用 **Rust 生成 JSON/SKILL 数据清单 + 单次 `allegro.exe -nographic -s runner.scr` 批量执行**：
 
 - **优势**：10 个器件、50 种焊盘只需启动 **1 次** Allegro 进程，全程无弹窗，生成耗时从分钟级降至 **5~15 秒**。
 - **批处理入口**：
@@ -393,7 +393,7 @@ pub struct PadIr {
   ```
   执行命令（隐藏窗口 `CREATE_NO_WINDOW`）：
   ```text
-  "D:\Cadence\SPB_17.2\tools\bin\allegro.exe" -nographic -s "C:\...\job_dir\runner.scr"
+  "<CDSROOT>\tools\bin\allegro.exe" -nographic -s "C:\...\job_dir\runner.scr"
   ```
 
 ### 8.2 `build_all.il` 五步生成流水线
@@ -473,7 +473,7 @@ pub struct PadIr {
 
 ### 9.2 新增 Tauri Commands 契约
 
-延续 [boomflow-api.ts](file:///d:/Code/BoomFlow/BoooomSkill/Frontend/src/features/boomflow/api/boomflow-api.ts) 和 [commands.rs](file:///d:/Code/BoomFlow/BoooomSkill/Frontend/src-tauri/src/commands.rs) 的命名与 `{ payload }` 约定：
+延续 [boomflow-api.ts](../../Frontend/src/features/boomflow/api/boomflow-api.ts) 和 [commands.rs](../../Frontend/src-tauri/src/commands.rs) 的命名与 `{ payload }` 约定：
 
 | Tauri Command | 参数 Payload | 返回值 | 说明 |
 | :--- | :--- | :--- | :--- |

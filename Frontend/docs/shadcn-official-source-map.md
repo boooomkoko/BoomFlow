@@ -17,7 +17,7 @@ Because of that, future changes in this project should use this file as the "whe
 
 This document is intended to be read together with:
 
-- [shadcn-radix-sync-plan.md](/E:/Code/BoomSkill/Frontend/docs/shadcn-radix-sync-plan.md)
+- [shadcn-radix-sync-plan.md](./shadcn-radix-sync-plan.md)
 
 ## Upstream Reference Snapshot
 

@@ -109,7 +109,7 @@ mkdir -p /data/boomflow-ota
 在服务器上进入仓库的 `Backend/` 目录后执行：
 
 ```bash
-cd /path/to/BoomSkill/Backend
+cd /path/to/BoomFlow/Backend
 CGO_ENABLED=0 go build -o /opt/boomflow-ota/ota-server ./cmd/ota-server
 ```
 
@@ -251,7 +251,7 @@ OTA 测试一定要有一个“已经安装的旧版本”。
 客户端默认 OTA 地址就是 `https://ota.flow.boooom.cn`，但为了避免以后切环境时搞混，建议构建时显式传入：
 
 ```powershell
-cd e:\Code\BoomSkill\Frontend
+cd <repo-root>\Frontend
 $env:BOOMFLOW_RESOURCE_OTA_BASE_URL='https://ota.flow.boooom.cn'
 npm.cmd install
 npm.cmd run build:desktop:signed
@@ -281,7 +281,7 @@ npm.cmd run build:desktop:signed
 ## 2. 重新构建签名包
 
 ```powershell
-cd e:\Code\BoomSkill\Frontend
+cd <repo-root>\Frontend
 $env:BOOMFLOW_RESOURCE_OTA_BASE_URL='https://ota.flow.boooom.cn'
 npm.cmd run build:desktop:signed
 ```
@@ -291,7 +291,7 @@ npm.cmd run build:desktop:signed
 使用当前仓库自带脚本发布：
 
 ```powershell
-cd e:\Code\BoomSkill\Frontend
+cd <repo-root>\Frontend
 $env:BOOMFLOW_OTA_SERVER_URL='https://ota.flow.boooom.cn'
 $env:BOOMFLOW_OTA_ADMIN_TOKEN='替换成服务器上的 OTA_ADMIN_TOKEN'
 npm.cmd run publish:desktop-ota -- --channel stable --platform windows --arch x86_64 --notes "BoomFlow Desktop 0.1.1"

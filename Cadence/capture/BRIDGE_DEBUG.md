@@ -23,7 +23,7 @@ HMAC_KEY = `boomflow-bridge-hmac-v1-9f3a7c2e8d1b`
 ## 使用方式
 
 ```bash
-cd e:/Code/BoomSkill
+cd <repo-root>
 python Cadence/capture/debug_bridge.py <command> [params_json]
 ```
 

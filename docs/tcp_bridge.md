@@ -61,7 +61,7 @@ Electron
 ### 在 Allegro 中加载
 
 ```skill
-load("E:/Cadence/BoomFlow/Cadence/allegro/boomflow_bridge.il")
+load("<BoomFlow>/Cadence/allegro/boomflow_bridge.il")
 ```
 
 应该看到：
@@ -75,7 +75,7 @@ load("E:/Cadence/BoomFlow/Cadence/allegro/boomflow_bridge.il")
 
 ```bash
 # 查看 bridge.ready 文件
-cat C:\Users\ZK\AppData\Local\Temp\boomflow_bridge\bridge.ready
+cat %TEMP%\boomflow_bridge\bridge.ready
 # 输出: ready tcp 12345
 
 # 查看 TCP 监听端口

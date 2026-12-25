@@ -1119,7 +1119,7 @@ mod tests {
             lcsc_codes: vec!["C891005".to_string()],
             library_name: "   ".to_string(),
             mode: "new".to_string(),
-            output_dir: r"C:\Users\boom\Downloads\MyLib".to_string(),
+            output_dir: r"C:\Users\demo\Downloads\MyLib".to_string(),
             append_paths: None,
             duplicate_policy: "skip".to_string(),
             cadence_root: None,
@@ -1127,13 +1127,13 @@ mod tests {
         };
         let (root, olb, pcb, step, _, _) =
             resolve_output_paths(&base_payload, "JLC-LIB-20261210", false).unwrap();
-        assert_eq!(root, PathBuf::from(r"C:\Users\boom\Downloads\MyLib"));
+        assert_eq!(root, PathBuf::from(r"C:\Users\demo\Downloads\MyLib"));
         assert_eq!(
             olb,
-            PathBuf::from(r"C:\Users\boom\Downloads\MyLib\Cadence\JLC-LIB-20261210.olb")
+            PathBuf::from(r"C:\Users\demo\Downloads\MyLib\Cadence\JLC-LIB-20261210.olb")
         );
-        assert_eq!(pcb, PathBuf::from(r"C:\Users\boom\Downloads\MyLib\Cadence\pcb"));
-        assert_eq!(step, PathBuf::from(r"C:\Users\boom\Downloads\MyLib\3D"));
+        assert_eq!(pcb, PathBuf::from(r"C:\Users\demo\Downloads\MyLib\Cadence\pcb"));
+        assert_eq!(step, PathBuf::from(r"C:\Users\demo\Downloads\MyLib\3D"));
 
         let named_payload = LcscGeneratePayload {
             library_name: "PowerLib".to_string(),
@@ -1143,7 +1143,7 @@ mod tests {
             resolve_output_paths(&named_payload, "PowerLib", false).unwrap();
         assert_eq!(
             named_root,
-            PathBuf::from(r"C:\Users\boom\Downloads\MyLib\PowerLib")
+            PathBuf::from(r"C:\Users\demo\Downloads\MyLib\PowerLib")
         );
     }
 

@@ -811,8 +811,8 @@ mod tests {
             "D:/Cadence/new_lib/test"
         );
         assert_eq!(
-            normalize_lib_path_input("X:/07_HQ_RD/21_HW/62_Technical/33_EE_EDA_Library"),
-            "X:/07_HQ_RD/21_HW/62_Technical/33_EE_EDA_Library"
+            normalize_lib_path_input("X:/EDA_Lib/01_Standard/PCB_Footprints"),
+            "X:/EDA_Lib/01_Standard/PCB_Footprints"
         );
     }
 

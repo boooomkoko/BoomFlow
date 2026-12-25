@@ -85,7 +85,7 @@ docs/
 #### 快速测试
 ```bash
 # 1. 在 Allegro 中加载
-load("E:/Cadence/BoomFlow/Cadence/allegro/boomflow_bridge.il")
+load("<BoomFlow>/Cadence/allegro/boomflow_bridge.il")
 
 # 2. 运行测试脚本
 node Cadence/test_tcp_bridge.js

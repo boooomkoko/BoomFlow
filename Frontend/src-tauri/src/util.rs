@@ -60,7 +60,7 @@ pub fn public_temp_dir() -> PathBuf {
 ///
 /// - When `std::env::temp_dir()` is already pure ASCII, returns it unchanged.
 /// - When `std::env::temp_dir()` contains Chinese or other non-ASCII characters (for example,
-///   a Chinese Windows username like `C:\Users\王哈哈\AppData\Local\Temp`), creates and returns
+///   a Chinese Windows username like `C:\Users\测试用户\AppData\Local\Temp`), creates and returns
 ///   `%PUBLIC%\boomflow_temp` (defaulting to `C:\Users\Public\boomflow_temp`).
 pub fn ascii_temp_dir() -> PathBuf {
     let public_env = env::var("PUBLIC").ok();
@@ -714,7 +714,7 @@ mod tests {
 
     #[test]
     fn ascii_temp_dir_falls_back_to_public_for_chinese_username() {
-        let primary = PathBuf::from(r"C:\Users\王哈哈\AppData\Local\Temp");
+        let primary = PathBuf::from(r"C:\Users\测试用户\AppData\Local\Temp");
         let (chosen, used_fallback) = choose_ascii_temp_dir(primary, Some(r"C:\Users\Public"));
         assert!(used_fallback);
         assert_eq!(chosen, PathBuf::from(r"C:\Users\Public\boomflow_temp"));
@@ -722,7 +722,7 @@ mod tests {
 
     #[test]
     fn ascii_temp_dir_uses_custom_ascii_public_env_and_guards_non_ascii_public() {
-        let primary = PathBuf::from(r"\\?\C:\Users\王哈哈\AppData\Local\Temp");
+        let primary = PathBuf::from(r"\\?\C:\Users\测试用户\AppData\Local\Temp");
         let (custom, used_custom) = choose_ascii_temp_dir(primary.clone(), Some(r"D:\Public"));
         assert!(used_custom);
         assert_eq!(custom, PathBuf::from(r"D:\Public\boomflow_temp"));

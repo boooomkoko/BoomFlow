@@ -8891,7 +8891,7 @@ mod tests {
 
     #[test]
     fn test_dense_20mil_0201_column_and_zero_stranded_overlap() {
-        // 5 horizontal 0201s stacked vertically at 20-mil pitch (exact geometry of RK3588S Cluster #12)
+        // 5 horizontal 0201s stacked vertically at 20-mil pitch (dense 0201 cluster geometry)
         // blocked on the right by an IC wall, with open space on the left!
         let mut syms = Vec::new();
         let mut top_pins = vec![[540.0, 400.0, 620.0, 620.0, 1.0, 0.0, -1.0]]; // IC wall on right
@@ -9036,7 +9036,7 @@ mod tests {
 
     #[test]
     fn test_zero_overlap_for_dense_0201_fallback_and_stranded_old_labels() {
-        // Reproduces the EXACT RK3588S BOTTOM 0201 BGA overlap bug:
+        // Reproduces dense BOTTOM 0201 BGA overlap scenario:
         // 4 tightly-packed boxed-in 0201 caps (20 mil pitch, surrounded by BGA pad walls)
         // whose stale old RefDes texts sit stranded 55 mil away right on top of a free outer cap C_FREE!
         let mut syms = Vec::new();
@@ -9486,11 +9486,11 @@ mod tests {
     }
 
     #[test]
-    fn bench_real_rk3588s_snapshot_if_present() {
-        let env_path = std::env::var("BOOMFLOW_BENCH_SNAPSHOT").ok();
-        let fallback_path = r"C:\Users\boom\AppData\Local\Temp\bf_ar_rk3588_audit.json";
-        let path_str = env_path.as_deref().unwrap_or(fallback_path);
-        let p = std::path::Path::new(path_str);
+    fn bench_snapshot_from_env_if_present() {
+        let Ok(path_str) = std::env::var("BOOMFLOW_BENCH_SNAPSHOT") else {
+            return;
+        };
+        let p = std::path::Path::new(&path_str);
         if !p.is_file() {
             return;
         }

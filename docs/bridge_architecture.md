@@ -79,7 +79,7 @@ RESPONSE:1772381037375-bf2d5415:OK:"17.4"
 
 1. **Allegro 加载 SKILL**
    ```skill
-   load("E:/Code/BoomFlow/Cadence/allegro/boomflow_bridge.il")
+   load("<BoomFlow>/Cadence/allegro/boomflow_bridge.il")
    ```
 
 2. **SKILL 启动 TCP Server**
@@ -180,7 +180,7 @@ RESPONSE:1772381037375-bf2d5415:OK:"17.4"
 ### 快速测试
 ```bash
 # 1. 在 Allegro 中加载
-load("E:/Code/BoomFlow/Cadence/allegro/boomflow_bridge.il")
+load("<BoomFlow>/Cadence/allegro/boomflow_bridge.il")
 
 # 2. 运行测试脚本
 node Cadence/test_tcp_bridge.js

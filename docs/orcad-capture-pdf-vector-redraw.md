@@ -327,9 +327,9 @@ set result {Saved and verified; restoring original Capture Bridge.}
 本次优先读取安装目录中的官方文档及 Tcl 示例：
 
 ```text
-D:/Cadence/SPB_17.2/tools/capture/tclscripts/OrCAD_Capture_TclTk_Extensions.pdf
-D:/Cadence/SPB_17.2/doc/capinfomodel/dboimnew.html
-D:/Cadence/SPB_17.2/tools/capture/tclscripts/
+<CDSROOT>/tools/capture/tclscripts/OrCAD_Capture_TclTk_Extensions.pdf
+<CDSROOT>/doc/capinfomodel/dboimnew.html
+<CDSROOT>/tools/capture/tclscripts/
 ```
 
 不同机器需重新定位安装路径。使用的主要 API 为 `DboSession.GetDesign`、`GetSchematic`、`NewPagesIter`、`NewPage`、`SetPageSizeInfo`、`NewGraphic*Inst`、`DboTclHelper_sMakeCPoint`、`sMakeCRect`、`sMakeCString`、`sMakeLOGFONT`、`OPage`、`SavePage` 和 `DboSession_SaveDesign`。

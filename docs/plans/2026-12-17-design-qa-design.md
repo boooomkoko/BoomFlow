@@ -1,7 +1,7 @@
 # BoomFlow 自研 Design QA 模块架构与实施规划
 
 > **文档日期**：2026-12-17  
-> **目标工程**：`BoooomSkill`（Tauri v2 / React 19 / Rust 2021 / Go Bridge / Cadence SPB 16.6–24.1）+ `boomflow-cadence-mcp`  
+> **目标工程**：`BoomFlow`（Tauri v2 / React 19 / Rust 2021 / Go Bridge / Cadence SPB 16.6–24.1）+ `boomflow-cadence-mcp`  
 > **定位**：面向当前打开 `.brd` 板的深度 DFM / DFA / 电气隐患 / 高速参考层体检工作台（全自研纯净 Allegro SKILL 实现，零第三方闭源依赖）
 
 ---
