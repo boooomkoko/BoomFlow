@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { useTheme } from "next-themes"
 
 import {
   BASE_COLOR_BORDER_HEX,
@@ -278,6 +279,7 @@ function isSameOverride(
 }
 
 export function StyleProvider({ children }: { children: ReactNode }) {
+  const { theme: activeColorTheme } = useTheme()
   const [designSystemState, setDesignSystemState] = useState<DesignSystemState>(getInitialState)
   const [previewOverride, setPreviewOverrideState] = useState<Partial<DesignSystemTokens> | null>(
     null
@@ -628,12 +630,17 @@ export function StyleProvider({ children }: { children: ReactNode }) {
     const effectiveRadius = resolveEffectiveRadius(effectiveTokens.style, effectiveTokens.radius)
     const borderPalette = BASE_COLOR_BORDER_HEX[effectiveTokens.baseColor]
     const borderHex = isDark ? borderPalette.dark : borderPalette.light
+    const colorMode: "system" | "light" | "dark" =
+      activeColorTheme === "light" || activeColorTheme === "dark" || activeColorTheme === "system"
+        ? activeColorTheme
+        : "system"
 
     let cancelled = false
     void boomflowApi
       .setWindowAppearance({
         style: effectiveTokens.style,
         isDark,
+        colorMode,
         radius: effectiveRadius,
         borderHex,
       })
@@ -654,7 +661,7 @@ export function StyleProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [effectiveTokens.style, effectiveTokens.baseColor, effectiveTokens.radius, isDark])
+  }, [effectiveTokens.style, effectiveTokens.baseColor, effectiveTokens.radius, isDark, activeColorTheme])
 
   // Sync WebView zoom / display scale.
   useLayoutEffect(() => {

@@ -10,9 +10,7 @@
     "swap": "互换源/目标",
     "sameBoardBadge": "同板复用模式",
     "singleWindowHint": "当前仅检测到 1 个 Allegro 窗口，可直接用于同板多通道复用；再打开第二个 Allegro 窗口并刷新即可跨板复制。",
-    "noWindowHint": "未检测到在线的 Allegro 桥接窗口，请先打开源 PCB 和目标 PCB 两个 Allegro 实例。",
-    "expand": "宽屏工作台",
-    "collapse": "收起侧栏"
+    "noWindowHint": "未检测到在线的 Allegro 桥接窗口，请先打开源 PCB 和目标 PCB 两个 Allegro 实例。"
   },
   "actions": {
     "extract": "框选并采集",

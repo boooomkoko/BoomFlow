@@ -35,12 +35,6 @@
   "spotlightDimHint": "Dim non-highlighted background with native Allegro Shadow Mode on focus without drawing marker boxes",
   "viewOptionsMenu": "View",
   "viewFocusGroup": "Focus Display",
-  "expandWidth": "Wide",
-  "collapseWidth": "Compact",
-  "expandWidthTitle": "Expand to wide split workbench",
-  "collapseWidthTitle": "Restore 400px compact sidebar width",
-  "expandingWorkbench": "Expanding wide workbench...",
-  "collapsingWorkbench": "Collapsing to compact sidebar...",
   "tabs": {
     "rules": "Rules",
     "issues": "Issues",

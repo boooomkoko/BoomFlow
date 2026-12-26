@@ -6,7 +6,6 @@
   "refreshContext": "Refresh board state",
   "noDesignLoaded": "No open PCB design detected",
   "noDesignLoadedHint": "Open a .brd board in Allegro, then click Refresh to inspect it.",
-  "expandingWorkbench": "Expanding wide workbench...",
   "tabs": {
     "config": "Setup & Pre-flight",
     "output": "Progress & Files"

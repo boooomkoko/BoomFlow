@@ -11,8 +11,6 @@
     "globalOffTitle": "隐藏全部图层，仅保留板框 (Global OFF)",
     "undoTitle": "撤销上一步图层切换 (支持 25 步)",
     "refreshTitle": "重新读取当前 PCB 层叠、配色与光绘",
-    "expandWide": "展开宽屏双栏视图",
-    "collapseWide": "收起为侧边栏紧凑视图",
     "refPlane": "+ 参考层",
     "refPlaneTitle": "切层时自动连同显示相邻参考平面层 (GND / PWR)",
     "shadow": "压暗",

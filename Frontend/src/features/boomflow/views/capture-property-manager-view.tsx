@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { CaptureBomExportDialog } from "@/features/boomflow/components/capture-bom-export-dialog";
-import { COMPACT_WINDOW_WIDTH, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import { useCaptureBridgeEvents } from "@/features/boomflow/hooks/use-capture-bridge-events";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
@@ -26,15 +26,11 @@ import type {
   CapturePropertyManagerItem,
   CapturePropertyManagerScope
 } from "@/features/boomflow/types";
-import { loadWideModePref, saveWideModePref, setWindowExpandedByTool } from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
-
-const WIDE_PREF_TOOL_ID = "capture-property-manager";
 
 const STORAGE_KEY_PREFS = "boomflow.capturePropertyManager.prefs.v2";
 const DEFAULT_COLUMNS = ["Value", "PCB Footprint", "Tolerance", "Voltage"];
 const WIDE_BREAKPOINT_PX = 680;
-const WIDE_WINDOW_WIDTH = 1120;
 const MAX_UNDO_HISTORY = 50;
 const GRID_ROW_HEIGHT_PX = 27;
 const GRID_OVERSCAN_ROWS = 12;
@@ -230,7 +226,7 @@ type SortField = "__refdes__" | "__page__" | string;
 export function CapturePropertyManagerView() {
   const { t } = useTranslation("capture-property-manager");
   const captureBridgeStatus = useAppStore((s) => s.captureBridgeStatus);
-  const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
+  const windowWidthPhase = useAppStore((s) => s.windowWidthPhase);
   const bridgeReady = Boolean(captureBridgeStatus?.bridgeReady);
   const selectedCaptureDesign = captureBridgeStatus?.selectedDesign ?? "";
 
@@ -303,12 +299,9 @@ export function CapturePropertyManagerView() {
   const [newInspectorPropValue, setNewInspectorPropValue] = useState("");
   const [deletingProp, setDeletingProp] = useState(false);
 
-  // Locate & responsive window state
+  // Locate & responsive layout state
   const [locatingKey, setLocatingKey] = useState<string>("");
-  const [isWideWindow, setIsWideWindow] = useState(false);
   const [isWideLayout, setIsWideLayout] = useState(false);
-  const [windowTransition, setWindowTransition] = useState<"expanding" | "collapsing" | null>(null);
-  const [justRevealed, setJustRevealed] = useState(false);
 
   const cardRef = useRef<HTMLDivElement | null>(null);
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
@@ -317,10 +310,6 @@ export function CapturePropertyManagerView() {
   const [tableScrollTop, setTableScrollTop] = useState(0);
   const [tableViewportHeight, setTableViewportHeight] = useState(520);
   const [tableViewportWidth, setTableViewportWidth] = useState(0);
-  const expandedByUserRef = useRef(false);
-  const resizingWindowRef = useRef(false);
-  const windowTransitionSeqRef = useRef(0);
-  const revealTimerRef = useRef<number | null>(null);
   const updateMetricsRef = useRef<() => void>(() => {});
   const locateSeqRef = useRef(0);
   const lastLocatedKeyRef = useRef("");
@@ -335,11 +324,12 @@ export function CapturePropertyManagerView() {
 
   // Observe card width & table scroll viewport size (for responsive layout, exact col widths + virtualization)
   useEffect(() => {
+    if (windowWidthPhase === "gliding") return;
     const el = cardRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let rafId: number | null = null;
     const applyMetrics = () => {
-      if (resizingWindowRef.current) return;
+      if (useAppStore.getState().windowWidthPhase === "gliding") return;
       const w = el.getBoundingClientRect().width;
       if (w > 0) setIsWideLayout(w >= WIDE_BREAKPOINT_PX);
       const scroller = tableScrollRef.current;
@@ -352,7 +342,7 @@ export function CapturePropertyManagerView() {
     };
     updateMetricsRef.current = applyMetrics;
     const scheduleMetrics = () => {
-      if (resizingWindowRef.current) return;
+      if (useAppStore.getState().windowWidthPhase === "gliding") return;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       rafId = window.requestAnimationFrame(() => {
         rafId = null;
@@ -369,7 +359,7 @@ export function CapturePropertyManagerView() {
       observer.disconnect();
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [bridgeReady, data, showInspector]);
+  }, [bridgeReady, data, showInspector, windowWidthPhase]);
 
   const scrollRowIntoView = useCallback((rowIdx: number) => {
     const scroller = tableScrollRef.current;
@@ -497,86 +487,6 @@ export function CapturePropertyManagerView() {
     },
     [reorderVisibleColumn]
   );
-
-  const runWindowWidthTransition = useCallback(
-    async (nextWide: boolean, persistPref: boolean) => {
-      const seq = ++windowTransitionSeqRef.current;
-      const backgroundHex = document.documentElement.classList.contains("dark") ? "#0a0a0a" : "#ffffff";
-
-      if (revealTimerRef.current !== null) {
-        window.clearTimeout(revealTimerRef.current);
-        revealTimerRef.current = null;
-      }
-      setJustRevealed(false);
-
-      if (persistPref) {
-        saveWideModePref(WIDE_PREF_TOOL_ID, nextWide);
-      }
-      expandedByUserRef.current = nextWide;
-      setWindowExpandedByTool(nextWide);
-      resizingWindowRef.current = true;
-      setWindowTransition(nextWide ? "expanding" : "collapsing");
-
-      // Wait two frames so the lightweight skeleton is committed and the heavy table/popovers
-      // are suspended via content-visibility: hidden before Win32 SetWindowPos starts gliding.
-      await new Promise<void>((resolve) =>
-        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-      );
-      if (windowTransitionSeqRef.current !== seq) return;
-
-      try {
-        await boomflowApi.setWindowSize({
-          width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
-          animate: true,
-          durationMs: nextWide ? 185 : 165,
-          backgroundHex
-        });
-      } catch {
-        // Ignore in web preview
-      }
-      if (windowTransitionSeqRef.current !== seq) return;
-
-      resizingWindowRef.current = false;
-      setIsWideWindow(nextWide);
-      setWindowTransition(null);
-      setJustRevealed(true);
-      window.requestAnimationFrame(() => {
-        updateMetricsRef.current();
-      });
-      revealTimerRef.current = window.setTimeout(() => {
-        revealTimerRef.current = null;
-        setJustRevealed(false);
-      }, 180);
-    },
-    []
-  );
-
-  // Auto-expand smoothly on mount if user last used this tool in wide mode.
-  // Returning to Home/Settings compact collapse is orchestrated centrally by AppContent.
-  useEffect(() => {
-    if (bridgeAvailable && loadWideModePref(WIDE_PREF_TOOL_ID) && window.innerWidth < WIDE_BREAKPOINT_PX) {
-      void runWindowWidthTransition(true, false);
-    } else if (window.innerWidth >= WIDE_BREAKPOINT_PX) {
-      setIsWideWindow(true);
-    }
-    return () => {
-      windowTransitionSeqRef.current += 1;
-      if (revealTimerRef.current !== null) {
-        window.clearTimeout(revealTimerRef.current);
-        revealTimerRef.current = null;
-      }
-    };
-  }, [bridgeAvailable, runWindowWidthTransition]);
-
-  const handleToggleWindowWidth = useCallback(async () => {
-    const effectiveWide =
-      windowTransition === "expanding"
-        ? true
-        : windowTransition === "collapsing"
-          ? false
-          : isWideWindow;
-    await runWindowWidthTransition(!effectiveWide, true);
-  }, [isWideWindow, windowTransition, runWindowWidthTransition]);
 
   const readOnlyColumnSet = useMemo(() => {
     return new Set((data?.readOnlyColumns ?? []).map((k) => k.toLowerCase()));
@@ -1813,10 +1723,6 @@ export function CapturePropertyManagerView() {
     return found ? `${shortPageLabel(found)} (${found.partCount})` : pageFilter;
   }, [data, pageFilter, t]);
 
-  const isWindowResizing = windowTransition !== null;
-  const showCollapseLabel =
-    windowTransition === "expanding" || (windowTransition === null && isWideWindow);
-
   return (
     <Card ref={cardRef} className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
       <CardHeader className="flex min-w-0 shrink-0 flex-col items-stretch gap-1">
@@ -1831,149 +1737,48 @@ export function CapturePropertyManagerView() {
           </CardTitle>
 
           <div className="flex shrink-0 items-center gap-1">
-            {!isWindowResizing ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-1 px-2 text-xs"
-                disabled={!data || data.items.length === 0}
-                onClick={() => setBomDialogOpen(true)}
-                title={t("bomExportBtn")}
-              >
-                <IconPlaceholder
-                  lucide="FileSpreadsheet"
-                  hugeicons="Invoice01Icon"
-                  remixicon="RiFileExcel2Line"
-                  className="size-3.5"
-                />
-                <span>{t("bomExportBtn")}</span>
-              </Button>
-            ) : null}
-            {!isWindowResizing ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-1 px-2 text-xs"
-                disabled={!bridgeReady || loading}
-                onClick={() => void handleReadData()}
-              >
-                <IconPlaceholder
-                  lucide="RefreshCw"
-                  hugeicons="RefreshIcon"
-                  remixicon="RiRefreshLine"
-                  className={cn("size-3.5", loading && "animate-spin")}
-                />
-                <span>{loading ? t("refreshing") : t("refresh")}</span>
-              </Button>
-            ) : null}
-            {bridgeAvailable ? (
-              <Button
-                type="button"
-                variant="outline"
-                size={showCollapseLabel ? "sm" : "icon-sm"}
-                className={cn(showCollapseLabel && "gap-1 px-2 text-xs")}
-                onClick={() => void handleToggleWindowWidth()}
-                title={showCollapseLabel ? t("collapseWidth") : t("expandWidth")}
-              >
-                {showCollapseLabel ? (
-                  <IconPlaceholder
-                    lucide="Minimize2"
-                    hugeicons="ArrowShrink01Icon"
-                    remixicon="RiFullscreenExitLine"
-                    className="size-3.5"
-                  />
-                ) : (
-                  <IconPlaceholder
-                    lucide="Maximize2"
-                    hugeicons="ArrowExpand01Icon"
-                    remixicon="RiFullscreenLine"
-                    className="size-3.5"
-                  />
-                )}
-                {showCollapseLabel ? <span>{t("collapseWidth")}</span> : null}
-              </Button>
-            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1 px-2 text-xs"
+              disabled={!data || data.items.length === 0}
+              onClick={() => setBomDialogOpen(true)}
+              title={t("bomExportBtn")}
+            >
+              <IconPlaceholder
+                lucide="FileSpreadsheet"
+                hugeicons="Invoice01Icon"
+                remixicon="RiFileExcel2Line"
+                className="size-3.5"
+              />
+              <span>{t("bomExportBtn")}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1 px-2 text-xs"
+              disabled={!bridgeReady || loading}
+              onClick={() => void handleReadData()}
+            >
+              <IconPlaceholder
+                lucide="RefreshCw"
+                hugeicons="RefreshIcon"
+                remixicon="RiRefreshLine"
+                className={cn("size-3.5", loading && "animate-spin")}
+              />
+              <span>{loading ? t("refreshing") : t("refresh")}</span>
+            </Button>
           </div>
         </div>
-        <CardDescription className={cn("text-xs", isWindowResizing && "truncate")}>
+        <CardDescription className="text-xs">
           {t("description")}
         </CardDescription>
       </CardHeader>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {isWindowResizing ? (
-          <div
-            aria-hidden="true"
-            style={{ contain: "strict" }}
-            className="cn-card-content absolute inset-0 z-20 flex flex-col gap-2.5 bg-card pt-0 pb-4"
-          >
-            <div className="grid h-8 shrink-0 grid-cols-3 gap-1.5">
-              <div className="rounded bg-muted/70" />
-              <div className="rounded bg-muted/45" />
-              <div className="rounded bg-muted/45" />
-            </div>
-            <div className="flex h-8 shrink-0 items-center gap-1.5">
-              <div className="h-full flex-1 rounded bg-muted/60" />
-              <div className="h-full w-16 shrink-0 rounded bg-muted/45" />
-              <div className="h-full w-16 shrink-0 rounded bg-muted/45" />
-            </div>
-            <div className={cn("flex min-h-0 flex-1 overflow-hidden border border-border bg-background", SHADCN_PANEL_RADIUS)}>
-              <div className="flex min-w-0 flex-1 flex-col">
-                <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border/80 bg-muted/40 px-3">
-                  <div className="h-3 w-16 rounded bg-muted/80" />
-                  <div className="h-3 w-24 rounded bg-muted/70" />
-                  <div className="h-3 w-28 rounded bg-muted/60" />
-                  {windowTransition === "expanding" ? (
-                    <div className="h-3 flex-1 rounded bg-muted/50" />
-                  ) : null}
-                </div>
-                <div className="flex flex-1 flex-col gap-2 overflow-hidden p-3">
-                  <div className="h-6 w-full rounded bg-muted/55" />
-                  <div className="h-6 w-full rounded bg-muted/45" />
-                  <div className="h-6 w-full rounded bg-muted/50" />
-                  <div className="h-6 w-full rounded bg-muted/40" />
-                  <div className="h-6 w-full rounded bg-muted/45" />
-                  <div className="h-6 w-full rounded bg-muted/35" />
-                  <div className="mt-auto flex items-center justify-center pb-2">
-                    <div className="flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-3 py-1 text-[11px] text-muted-foreground">
-                      <IconPlaceholder
-                        lucide={windowTransition === "expanding" ? "Maximize2" : "Minimize2"}
-                        hugeicons={windowTransition === "expanding" ? "ArrowExpand01Icon" : "ArrowShrink01Icon"}
-                        remixicon={windowTransition === "expanding" ? "RiFullscreenLine" : "RiFullscreenExitLine"}
-                        className="size-3"
-                      />
-                      <span>{windowTransition === "expanding" ? t("expandWidth") : t("collapseWidth")}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              {windowTransition === "expanding" ? (
-                <div className="flex w-[28%] max-w-72 min-w-28 shrink-0 flex-col gap-2.5 border-l border-border/80 bg-card p-3">
-                  <div className="h-4 w-24 rounded bg-muted/70" />
-                  <div className="h-7 w-full rounded bg-muted/55" />
-                  <div className="space-y-2 pt-1">
-                    <div className="h-3.5 w-full rounded bg-muted/50" />
-                    <div className="h-3.5 w-5/6 rounded bg-muted/45" />
-                    <div className="h-3.5 w-full rounded bg-muted/40" />
-                    <div className="h-3.5 w-3/4 rounded bg-muted/35" />
-                    <div className="h-3.5 w-4/5 rounded bg-muted/30" />
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-
-        <div
-          style={isWindowResizing ? { contentVisibility: "hidden", contain: "strict" } : undefined}
-          className={cn(
-            "flex min-h-0 flex-1 flex-col",
-            isWindowResizing && "pointer-events-none select-none",
-            justRevealed && "animate-in fade-in duration-150"
-          )}
-        >
+        <div className="flex min-h-0 flex-1 flex-col">
           <div className="cn-card-header flex min-w-0 shrink-0 flex-col items-stretch gap-2 pt-0 pb-2.5">
             {/* Scope switcher */}
         <Tabs

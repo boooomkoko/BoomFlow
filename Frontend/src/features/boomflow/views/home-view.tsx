@@ -64,7 +64,7 @@ import { cn } from "@/lib/utils";
 
 type HomeOrganizeMode = "grouped" | "filter";
 type HomeDensityMode = "grid" | "list";
-type AllegroStageFilter = "all" | "qa_output" | "lib" | "route" | "setup";
+type AllegroStageFilter = "all" | "lib" | "setup" | "route" | "qa_output";
 
 interface HomeLayoutPrefs {
   activeTab: SkillToolCategory | null;
@@ -108,19 +108,19 @@ function saveHomePrefs(prefs: HomeLayoutPrefs): void {
 }
 
 const WORKFLOW_GROUP_IDS: readonly AllegroWorkflowGroup[] = [
-  "qa_output",
   "lib",
-  "route",
   "setup",
+  "route",
+  "qa_output",
   "ext"
 ];
 
 const STAGE_FILTER_IDS: readonly AllegroStageFilter[] = [
   "all",
-  "qa_output",
   "lib",
+  "setup",
   "route",
-  "setup"
+  "qa_output"
 ];
 
 const CUSTOM_SKILL_ICON: SkillToolItem["icon"] = {

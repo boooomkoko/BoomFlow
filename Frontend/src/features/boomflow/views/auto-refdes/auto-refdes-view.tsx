@@ -7,7 +7,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -16,25 +15,17 @@ import {
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
-import { COMPACT_WINDOW_WIDTH } from "@/features/boomflow/constants";
 import type { AutoRefDesItemResult, AutoRefDesOptions } from "@/features/boomflow/generated";
+import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { useAppStore } from "@/features/boomflow/store";
 import { useAutoRefDesStore } from "@/features/boomflow/stores/auto-refdes-store";
-import {
-  getLogicalWindowWidth,
-  loadWideModePref,
-  saveWideModePref,
-  setWindowExpandedByTool
-} from "@/features/boomflow/utils";
 import { AutoRefDesControlsPanel } from "@/features/boomflow/views/auto-refdes/auto-refdes-controls-panel";
 import type { AutoRefDesPresetId } from "@/features/boomflow/views/auto-refdes/auto-refdes-presets";
 import { AutoRefDesResultsPanel } from "@/features/boomflow/views/auto-refdes/auto-refdes-results-panel";
 import { AutoRefDesTextBlockDialog } from "@/features/boomflow/views/auto-refdes/auto-refdes-textblock-dialog";
 import { cn } from "@/lib/utils";
 
-const WIDE_WINDOW_WIDTH = 860;
 const SPLIT_BREAKPOINT_PX = 740;
-const WIDE_PREF_TOOL_ID = "auto-refdes";
 
 function extractErrMessage(err: unknown): string {
   if (err && typeof err === "object" && "meta" in err) {
@@ -57,7 +48,6 @@ function targetLayerToDljlSel(targetLayer: string): string {
 
 export function AutoRefDesView() {
   const { t } = useTranslation("auto-refdes");
-  const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const allegroReady = useAppStore((s) => Boolean(s.bridgeStatus?.bridgeReady));
 
   const options = useAutoRefDesStore((s) => s.options);
@@ -85,12 +75,8 @@ export function AutoRefDesView() {
 
   const [compactTab, setCompactTab] = useState<"controls" | "results">("controls");
 
-  // Optional wide split (Parameters left | Results list right; NO inaccurate 2D preview)
-  const [isSplitLayout, setIsSplitLayout] = useState(() =>
-    typeof window !== "undefined" ? getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX : false
-  );
-  const resizingRef = useRef(false);
-  const seqRef = useRef(0);
+  // Responsive split layout (Parameters left | Results list right)
+  const isSplitLayout = useResponsiveWide(SPLIT_BREAKPOINT_PX);
   const viewSyncSeqRef = useRef(0);
   const silentRefreshingRef = useRef(false);
 
@@ -127,58 +113,10 @@ export function AutoRefDesView() {
   );
 
   useEffect(() => {
-    const onResize = () => {
-      if (resizingRef.current) return;
-      setIsSplitLayout(getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  const runWindowWidthTransition = useCallback(
-    async (nextWide: boolean, persistPref: boolean) => {
-      const seq = ++seqRef.current;
-      const backgroundHex = document.documentElement.classList.contains("dark")
-        ? "#0a0a0a"
-        : "#ffffff";
-      if (persistPref) saveWideModePref(WIDE_PREF_TOOL_ID, nextWide);
-      setWindowExpandedByTool(nextWide);
-      resizingRef.current = true;
-      await new Promise<void>((resolve) =>
-        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-      );
-      if (seqRef.current !== seq) return;
-      try {
-        await boomflowApi.setWindowSize({
-          width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
-          animate: true,
-          durationMs: nextWide ? 185 : 165,
-          backgroundHex
-        });
-      } catch {
-        // Browser dev fallback
-      }
-      if (seqRef.current !== seq) return;
-      resizingRef.current = false;
-      setIsSplitLayout(
-        nextWide ? bridgeAvailable || getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX : false
-      );
-    },
-    [bridgeAvailable]
-  );
-
-  useEffect(() => {
-    if (loadWideModePref(WIDE_PREF_TOOL_ID) && getLogicalWindowWidth() < SPLIT_BREAKPOINT_PX) {
-      void runWindowWidthTransition(true, false);
-    } else if (getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX) {
-      setWindowExpandedByTool(true);
-      setIsSplitLayout(true);
-    }
     return () => {
-      seqRef.current += 1;
       void boomflowApi.autoRefdesDljlExit().catch(() => {});
     };
-  }, [runWindowWidthTransition]);
+  }, []);
 
   const handleChangeOptions = useCallback(
     (patch: Partial<AutoRefDesOptions>) => {
@@ -539,22 +477,6 @@ export function AutoRefDesView() {
                 })
               : t("subtitle")}
           </CardDescription>
-          <CardAction>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              title={isSplitLayout ? t("actions.collapseCompact") : t("actions.expandWide")}
-              onClick={() => void runWindowWidthTransition(!isSplitLayout, true)}
-            >
-              <IconPlaceholder
-                lucide={isSplitLayout ? "Minimize2" : "Maximize2"}
-                hugeicons={isSplitLayout ? "ArrowShrink01Icon" : "ArrowExpand01Icon"}
-                remixicon={isSplitLayout ? "RiFullscreenExitLine" : "RiFullscreenLine"}
-                className="size-4"
-              />
-            </Button>
-          </CardAction>
         </CardHeader>
 
         <CardContent className="space-y-2.5">

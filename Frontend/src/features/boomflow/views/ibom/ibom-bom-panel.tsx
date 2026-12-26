@@ -37,13 +37,11 @@ interface IbomBomPanelProps {
   assemblyProgress: { done: number; sourced: number; total: number; pct: number };
   activeRowKey: string | null;
   highlightedRefs: Set<string>;
-  isWide: boolean;
   onToggleRefsPlaced: (refs: string[], next?: boolean) => void;
   onToggleRefsSourced: (refs: string[], next?: boolean) => void;
   onResetChecklist: () => void;
   onSelectRow: (row: DisplayBomRow, singleRef?: string) => void;
   onHoverRefs: (refs: Set<string>) => void;
-  onOpenFullTable?: () => void;
 }
 
 const DEFAULT_VISIBLE_REFS = 12;
@@ -68,13 +66,11 @@ export function IbomBomPanel({
   assemblyProgress,
   activeRowKey,
   highlightedRefs,
-  isWide,
   onToggleRefsPlaced,
   onToggleRefsSourced,
   onResetChecklist,
   onSelectRow,
-  onHoverRefs,
-  onOpenFullTable
+  onHoverRefs
 }: IbomBomPanelProps) {
   const [expandedRowKeys, setExpandedRowKeys] = useState<Set<string>>(() => new Set());
   const rowRefsMap = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -242,24 +238,6 @@ export function IbomBomPanel({
               )}
             </PopoverContent>
           </Popover>
-
-          {!isWide && onOpenFullTable && (
-            <Button
-              type="button"
-              size="icon"
-              variant="outline"
-              className="shrink-0"
-              onClick={onOpenFullTable}
-              title="展开宽屏完整 BOM 表格"
-            >
-              <IconPlaceholder
-                lucide="TableProperties"
-                hugeicons="Table01Icon"
-                remixicon="RiTableView"
-                className="size-3.5"
-              />
-            </Button>
-          )}
         </div>
 
         {/* Active Filter Pills (always visible so filters never silently hide components) */}

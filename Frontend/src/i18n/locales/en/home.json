@@ -19,18 +19,18 @@
   "switchToCompact": "Switch to compact list layout",
   "switchToGrid": "Switch to card grid layout",
   "groups": {
-    "qa_output": "QA & Manufacturing Output",
     "lib": "Library & Footprints",
+    "setup": "Board Setup & Environment",
     "route": "Routing & Silkscreen",
-    "setup": "Environment & Utilities",
+    "qa_output": "QA & Manufacturing Output",
     "ext": "My Custom SKILLs"
   },
   "stages": {
     "all": "All",
-    "qa_output": "Output",
     "lib": "Library",
+    "setup": "Setup",
     "route": "Route",
-    "setup": "Setup"
+    "qa_output": "Output"
   },
   "maintenanceBadge": "Maintenance",
   "maintenanceSection": "Under Maintenance",

@@ -35,12 +35,6 @@
   "spotlightDimHint": "定位时开启 Allegro Shadow Mode 压暗非高亮背景，仅高亮目标对象，不画辅助框",
   "viewOptionsMenu": "视图",
   "viewFocusGroup": "定位显示",
-  "expandWidth": "宽屏",
-  "collapseWidth": "收起",
-  "expandWidthTitle": "展开至宽屏分栏工作台",
-  "collapseWidthTitle": "恢复 400px 侧栏宽度",
-  "expandingWorkbench": "正在展开宽屏工作台...",
-  "collapsingWorkbench": "正在收起为侧栏视图...",
   "tabs": {
     "rules": "检查项",
     "issues": "问题明细",

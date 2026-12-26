@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
-import { COMPACT_WINDOW_WIDTH, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import type {
   AllegroBridgeSession,
   RouteCopyAlignTransform,
@@ -29,13 +29,8 @@ import type {
   RouteCopyViaMappingRule,
   RouteCopyWidthBucketRule
 } from "@/features/boomflow/generated";
+import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { useAppStore } from "@/features/boomflow/store";
-import {
-  getLogicalWindowWidth,
-  loadWideModePref,
-  saveWideModePref,
-  setWindowExpandedByTool
-} from "@/features/boomflow/utils";
 import {
   RouteCopyCanvas,
   type RouteCopyCanvasHandle
@@ -48,9 +43,7 @@ import {
 } from "@/features/boomflow/views/route-copy/route-copy-panels";
 import { cn } from "@/lib/utils";
 
-const WIDE_WINDOW_WIDTH = 1140;
 const SPLIT_BREAKPOINT_PX = 768;
-const WIDE_PREF_TOOL_ID = "route-copy";
 
 const DEFAULT_TRANSFORM: RouteCopyAlignTransform = {
   mode: "free",
@@ -94,14 +87,10 @@ export function RouteCopyView() {
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
 
   const canvasRef = useRef<RouteCopyCanvasHandle | null>(null);
-  const resizingRef = useRef(false);
-  const resizeSeqRef = useRef(0);
   const previewSeqRef = useRef(0);
   const previewTimerRef = useRef<number | null>(null);
 
-  const [isSplitLayout, setIsSplitLayout] = useState(() =>
-    typeof window !== "undefined" ? getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX : false
-  );
+  const isSplitLayout = useResponsiveWide(SPLIT_BREAKPOINT_PX);
 
   // Dual Allegro session state
   const [sessions, setSessions] = useState<AllegroBridgeSession[]>([]);
@@ -158,59 +147,12 @@ export function RouteCopyView() {
   };
 
   useEffect(() => {
-    const onResize = () => {
-      if (resizingRef.current) return;
-      setIsSplitLayout(getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  const runWindowWidthTransition = useCallback(async (nextWide: boolean, persistPref: boolean) => {
-    const seq = ++resizeSeqRef.current;
-    const backgroundHex = document.documentElement.classList.contains("dark")
-      ? "#0a0a0a"
-      : "#ffffff";
-    if (persistPref) saveWideModePref(WIDE_PREF_TOOL_ID, nextWide);
-    setWindowExpandedByTool(nextWide);
-    resizingRef.current = true;
-    await new Promise<void>((resolve) =>
-      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-    );
-    if (resizeSeqRef.current !== seq) return;
-    try {
-      await boomflowApi.setWindowSize({
-        width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
-        animate: true,
-        durationMs: nextWide ? 185 : 165,
-        backgroundHex
-      });
-    } catch {
-      // Browser dev fallback
-    } finally {
-      if (resizeSeqRef.current === seq) {
-        resizingRef.current = false;
-        setIsSplitLayout(
-          nextWide ? bridgeAvailable || getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX : false
-        );
-      }
-    }
-  }, [bridgeAvailable]);
-
-  useEffect(() => {
-    if (loadWideModePref(WIDE_PREF_TOOL_ID) && getLogicalWindowWidth() < SPLIT_BREAKPOINT_PX) {
-      void runWindowWidthTransition(true, false);
-    } else if (getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX) {
-      setWindowExpandedByTool(true);
-      setIsSplitLayout(true);
-    }
     return () => {
-      resizeSeqRef.current += 1;
       if (previewTimerRef.current !== null) {
         window.clearTimeout(previewTimerRef.current);
       }
     };
-  }, [runWindowWidthTransition]);
+  }, []);
 
   const refreshSessions = useCallback(
     async (srcOverride?: number | null, dstOverride?: number | null) => {
@@ -796,19 +738,6 @@ export function RouteCopyView() {
               {isSplitLayout && <span>{t("actions.focusTarget")}</span>}
             </Button>
           )}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            title={isSplitLayout ? t("header.collapse") : t("header.expand")}
-            onClick={() => void runWindowWidthTransition(!isSplitLayout, true)}
-          >
-            <IconPlaceholder
-              lucide={isSplitLayout ? "Minimize2" : "Maximize2"}
-              hugeicons={isSplitLayout ? "ArrowShrink01Icon" : "ArrowExpand01Icon"}
-              remixicon={isSplitLayout ? "RiFullscreenExitLine" : "RiFullscreenLine"}
-              className="size-3.5"
-            />
-          </Button>
         </div>
       </div>
 

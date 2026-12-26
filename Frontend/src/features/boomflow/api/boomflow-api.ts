@@ -11,6 +11,7 @@ import { lcscApi } from "@/features/boomflow/api/lcsc-api";
 import { routeCopyApi } from "@/features/boomflow/api/route-copy-api";
 import { schDiffApi } from "@/features/boomflow/api/sch-diff-api";
 import { silkApi } from "@/features/boomflow/api/silk-api";
+import { stackupApi } from "@/features/boomflow/api/stackup-api";
 
 export {
   isApiUnavailableError,
@@ -29,7 +30,8 @@ export {
   lcscApi,
   routeCopyApi,
   schDiffApi,
-  silkApi
+  silkApi,
+  stackupApi
 };
 
 export const boomflowApi = {
@@ -45,7 +47,8 @@ export const boomflowApi = {
   ...ibomApi,
   ...layerViewApi,
   ...routeCopyApi,
-  ...schDiffApi
+  ...schDiffApi,
+  ...stackupApi
 };
 
 export type BoomFlowApi = typeof boomflowApi;

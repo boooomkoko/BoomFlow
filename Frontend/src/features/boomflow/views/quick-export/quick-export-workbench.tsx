@@ -7,9 +7,10 @@ import { useTheme } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { boomflowApi, isNativeBridgeAvailable } from "@/features/boomflow/api/boomflow-api";
+import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { FadeScrollArea } from "@/features/boomflow/components/tool-action-layout";
 import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { useToolAction } from "@/features/boomflow/hooks/use-tool-action";
 import { buildToolRoutePath } from "@/features/boomflow/router";
 import { useAppStore } from "@/features/boomflow/store";
@@ -25,9 +26,7 @@ import type {
 } from "@/features/boomflow/types";
 import {
   formatResolvedError,
-  getLogicalWindowWidth,
   resolveError,
-  setWindowExpandedByTool,
   toFiniteNumber
 } from "@/features/boomflow/utils";
 import { buildStandaloneIbomHtml } from "@/features/boomflow/views/ibom/ibom-html-exporter";
@@ -54,7 +53,6 @@ import {
   type QuickExportUiConfig
 } from "./quick-export-presets";
 
-const WIDE_WINDOW_WIDTH = 980;
 const WIDE_BREAKPOINT_PX = 780;
 
 const STEP_KEYS: Array<keyof QuickExportSteps> = [
@@ -109,26 +107,11 @@ export function QuickExportWorkbench() {
   const [extraDiagnostics, setExtraDiagnostics] = useState<QuickExportDiagnostic[]>([]);
 
   const [narrowTab, setNarrowTab] = useState<"config" | "output">("config");
-  const [isWide, setIsWide] = useState(() =>
-    typeof window !== "undefined"
-      ? isNativeBridgeAvailable() || getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX
-      : true
-  );
-  const [windowTransition, setWindowTransition] = useState<"expanding" | null>(() =>
-    typeof window !== "undefined" &&
-    isNativeBridgeAvailable() &&
-    getLogicalWindowWidth() < WIDE_BREAKPOINT_PX
-      ? "expanding"
-      : null
-  );
-  const [justRevealed, setJustRevealed] = useState(false);
+  const isWide = useResponsiveWide(WIDE_BREAKPOINT_PX);
 
   const activeRunIdRef = useRef<string | null>(null);
   const runningRef = useRef(false);
   const mountedRef = useRef(true);
-  const resizingRef = useRef(false);
-  const windowTransitionSeqRef = useRef(0);
-  const revealTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     runningRef.current = running;
@@ -147,94 +130,6 @@ export function QuickExportWorkbench() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-    };
-  }, []);
-
-  // Track manual window resizes while idle
-  useEffect(() => {
-    const onResize = () => {
-      if (resizingRef.current) return;
-      setIsWide(getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  // Always force wide workbench on entry with smooth ease-in-out glide & skeleton reveal
-  useEffect(() => {
-    const seq = ++windowTransitionSeqRef.current;
-    setWindowExpandedByTool(true);
-
-    const currentWidth = getLogicalWindowWidth();
-    const needsWideGlide =
-      isNativeBridgeAvailable() && currentWidth < WIDE_WINDOW_WIDTH - 20;
-
-    if (!needsWideGlide) {
-      setWindowTransition(null);
-      setIsWide(isNativeBridgeAvailable() || currentWidth >= WIDE_BREAKPOINT_PX);
-      return () => {
-        windowTransitionSeqRef.current += 1;
-        if (revealTimerRef.current !== null) {
-          window.clearTimeout(revealTimerRef.current);
-          revealTimerRef.current = null;
-        }
-      };
-    }
-
-    const crossesBreakpoint = currentWidth < WIDE_BREAKPOINT_PX;
-    const backgroundHex = document.documentElement.classList.contains("dark")
-      ? "#0a0a0a"
-      : "#ffffff";
-
-    resizingRef.current = true;
-    if (crossesBreakpoint) {
-      setWindowTransition("expanding");
-    }
-
-    void (async () => {
-      if (crossesBreakpoint) {
-        await new Promise<void>((resolve) =>
-          window.requestAnimationFrame(() =>
-            window.requestAnimationFrame(() => resolve())
-          )
-        );
-        if (windowTransitionSeqRef.current !== seq) return;
-      }
-
-      try {
-        await boomflowApi.setWindowSize({
-          width: WIDE_WINDOW_WIDTH,
-          animate: true,
-          durationMs: crossesBreakpoint ? 220 : 185,
-          easing: "easeInOut",
-          backgroundHex
-        });
-      } catch {
-        // Ignore in browser preview
-      }
-
-      if (windowTransitionSeqRef.current !== seq) return;
-      resizingRef.current = false;
-      setIsWide(
-        isNativeBridgeAvailable() || getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX
-      );
-      if (crossesBreakpoint) {
-        setWindowTransition(null);
-        setJustRevealed(true);
-        revealTimerRef.current = window.setTimeout(() => {
-          revealTimerRef.current = null;
-          setJustRevealed(false);
-        }, 220);
-      }
-    })();
-
-    return () => {
-      windowTransitionSeqRef.current += 1;
-      resizingRef.current = false;
-      if (revealTimerRef.current !== null) {
-        window.clearTimeout(revealTimerRef.current);
-        revealTimerRef.current = null;
-      }
     };
   }, []);
 
@@ -825,11 +720,9 @@ export function QuickExportWorkbench() {
     ? t("actions.exporting", { percent: Math.max(2, Math.min(99, progress?.percent ?? 5)) })
     : t("actions.runExport");
 
-  const isWindowResizing = windowTransition !== null;
-
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col gap-2.5">
-      {/* Compact Header Bar (forced wide mode — no compact toggle button) */}
+      {/* Compact Header Bar */}
       <div
         className={cn(
           "flex shrink-0 items-center justify-between gap-2 border border-border/70 bg-card/85 px-3 py-2",
@@ -844,62 +737,9 @@ export function QuickExportWorkbench() {
         </div>
       </div>
 
-      {/* Main Workbench with Lightweight Expanding Skeleton & Ease-In-Out Reveal */}
+      {/* Main Workbench */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {isWindowResizing && (
-          <div
-            aria-hidden="true"
-            style={{ contain: "strict" }}
-            className="animate-in fade-in duration-150 ease-in-out absolute inset-0 z-20 grid grid-cols-12 gap-3 bg-background"
-          >
-            <div
-              className={cn(
-                "col-span-7 flex flex-col gap-2.5 border border-border/70 bg-card p-3",
-                SHADCN_PANEL_RADIUS
-              )}
-            >
-              <div className="h-14 shrink-0 rounded-md bg-muted/55" />
-              <div className="grid shrink-0 grid-cols-2 gap-2">
-                <div className="h-14 rounded-md bg-muted/45" />
-                <div className="h-14 rounded-md bg-muted/45" />
-              </div>
-              <div className="flex flex-1 flex-col gap-2 overflow-hidden">
-                <div className="h-11 rounded-md bg-muted/40" />
-                <div className="h-11 rounded-md bg-muted/35" />
-                <div className="h-11 rounded-md bg-muted/35" />
-                <div className="h-11 rounded-md bg-muted/30" />
-              </div>
-            </div>
-            <div className="col-span-5 flex flex-col gap-2.5">
-              <div
-                className={cn(
-                  "flex flex-1 flex-col items-center justify-center gap-2 border border-border/70 bg-card p-3",
-                  SHADCN_PANEL_RADIUS
-                )}
-              >
-                <div className="h-2.5 w-32 rounded-full bg-muted/60" />
-                <span className="text-xs text-muted-foreground">{t("expandingWorkbench")}</span>
-              </div>
-              <div
-                className={cn(
-                  "h-14 shrink-0 border border-border/70 bg-card p-2",
-                  SHADCN_PANEL_RADIUS
-                )}
-              >
-                <div className="h-full w-full rounded-md bg-muted/55" />
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div
-          style={isWindowResizing ? { contentVisibility: "hidden", contain: "strict" } : undefined}
-          className={cn(
-            "flex min-h-0 flex-1 flex-col",
-            isWindowResizing && "pointer-events-none select-none",
-            justRevealed && "animate-in fade-in duration-200 ease-in-out"
-          )}
-        >
+        <div className="flex min-h-0 flex-1 flex-col">
           {isWide ? (
             <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
           {/* Left Column: Pre-flight & Configuration */}

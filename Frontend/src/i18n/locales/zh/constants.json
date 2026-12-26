@@ -70,6 +70,11 @@
       "keyword": "层叠 · 光绘 · 快捷键",
       "description": "接管并超越原生 Visibility 窗口：实时 RGB 层叠矩阵、全局常驻小键盘/自定义快捷键换层、光绘 1:1 巡检、快速配色与一键设光绘。"
     },
+    "stackupManager": {
+      "title": "叠层与阻抗规则",
+      "keyword": "叠层 · 阻抗 · 规则管理器",
+      "description": "一键导入板厂预设/Excel/CSV/TCF/AI 识图叠层，自动写入 Allegro Cross-Section，2D 电磁场引擎批量求解各层单端/差分阻抗线宽线距并填入规则管理器。"
+    },
     "quickExport": {
       "title": "Gerber一键导出",
       "keyword": "Gerber · 钻孔 · SMT · ZIP",

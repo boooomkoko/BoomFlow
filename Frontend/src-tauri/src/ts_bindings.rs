@@ -22,6 +22,7 @@ use crate::{
     quick_export,
     route_copy,
     sch_diff,
+    stackup,
 };
 
 fn export_type<T: TS + 'static>(out_dir: &Path, exported_files: &mut Vec<String>) {
@@ -228,6 +229,36 @@ fn export_bindings() {
     export_type::<route_copy::RouteCopyUndoPayload>(&out_dir, &mut names);
     export_type::<route_copy::RouteCopyUndoResult>(&out_dir, &mut names);
     export_type::<route_copy::RouteCopyFocusPayload>(&out_dir, &mut names);
+
+    // Stackup & Impedance Constraint Manager Contracts (Tier 1)
+    export_type::<stackup::StackupLayerRole>(&out_dir, &mut names);
+    export_type::<stackup::ImpedanceTargetMode>(&out_dir, &mut names);
+    export_type::<stackup::ImpedanceTopology>(&out_dir, &mut names);
+    export_type::<stackup::StackupLayer>(&out_dir, &mut names);
+    export_type::<stackup::StackupPreset>(&out_dir, &mut names);
+    export_type::<stackup::ImpedanceRuleConfig>(&out_dir, &mut names);
+    export_type::<stackup::SolverOptions>(&out_dir, &mut names);
+    export_type::<stackup::CellManualOverride>(&out_dir, &mut names);
+    export_type::<stackup::ImpedanceSolvedCell>(&out_dir, &mut names);
+    export_type::<stackup::StackupSolveMatrixPayload>(&out_dir, &mut names);
+    export_type::<stackup::StackupSolveMatrixResult>(&out_dir, &mut names);
+    export_type::<stackup::StackupSolveSinglePayload>(&out_dir, &mut names);
+    export_type::<stackup::SpacingConfig>(&out_dir, &mut names);
+    export_type::<stackup::StackupBoardLayerSummary>(&out_dir, &mut names);
+    export_type::<stackup::StackupBoardCsetSummary>(&out_dir, &mut names);
+    export_type::<stackup::StackupBoardContext>(&out_dir, &mut names);
+    export_type::<stackup::StackupImportFilePayload>(&out_dir, &mut names);
+    export_type::<stackup::StackupImportTextPayload>(&out_dir, &mut names);
+    export_type::<stackup::StackupImportAiImageItem>(&out_dir, &mut names);
+    export_type::<stackup::StackupImportAiPayload>(&out_dir, &mut names);
+    export_type::<stackup::StackupImportResult>(&out_dir, &mut names);
+    export_type::<stackup::StackupPresetsBundle>(&out_dir, &mut names);
+    export_type::<stackup::StackupApplyOptions>(&out_dir, &mut names);
+    export_type::<stackup::StackupApplyPayload>(&out_dir, &mut names);
+    export_type::<stackup::StackupApplyResult>(&out_dir, &mut names);
+    export_type::<stackup::StackupUndoResult>(&out_dir, &mut names);
+    export_type::<stackup::StackupProfileExport>(&out_dir, &mut names);
+    export_type::<stackup::StackupExportPayload>(&out_dir, &mut names);
 
     // Collect all generated .ts stems deterministically for barrel export
     let mut stems: Vec<String> = fs::read_dir(&out_dir)

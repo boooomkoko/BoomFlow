@@ -442,63 +442,11 @@ export function buildMonochromeBmpFromText({
   return Array.from(bytes);
 }
 
-const WIDE_PREF_STORAGE_PREFIX = "boomflow.wideModePref.v1.";
-const WINDOW_EXPANDED_SESSION_KEY = "boomflow.windowExpandedByTool.v1";
-let windowExpandedByToolFlag = false;
-
 export function getLogicalWindowWidth(): number {
   if (typeof window === "undefined") return 0;
   const rawScale = Number(document.documentElement?.dataset?.uiScale);
   const uiScale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
   return Math.round(window.innerWidth * uiScale);
-}
-
-export function setWindowExpandedByTool(expanded: boolean): void {
-  windowExpandedByToolFlag = expanded;
-  if (typeof window === "undefined") return;
-  try {
-    if (expanded) {
-      window.sessionStorage.setItem(WINDOW_EXPANDED_SESSION_KEY, "1");
-    } else {
-      window.sessionStorage.removeItem(WINDOW_EXPANDED_SESSION_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function isWindowExpandedByTool(): boolean {
-  if (windowExpandedByToolFlag) return true;
-  if (typeof window === "undefined") return false;
-  try {
-    const stored = window.sessionStorage.getItem(WINDOW_EXPANDED_SESSION_KEY) === "1";
-    if (stored) {
-      windowExpandedByToolFlag = true;
-    }
-    return stored;
-  } catch {
-    return false;
-  }
-}
-
-export function loadWideModePref(toolId: string): boolean {
-  try {
-    return window.localStorage.getItem(`${WIDE_PREF_STORAGE_PREFIX}${toolId}`) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function saveWideModePref(toolId: string, wide: boolean): void {
-  try {
-    if (wide) {
-      window.localStorage.setItem(`${WIDE_PREF_STORAGE_PREFIX}${toolId}`, "1");
-    } else {
-      window.localStorage.removeItem(`${WIDE_PREF_STORAGE_PREFIX}${toolId}`);
-    }
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
 }
 
 /**

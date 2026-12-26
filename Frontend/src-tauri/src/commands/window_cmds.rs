@@ -1,4 +1,4 @@
-//! Desktop window state, zoom, topmost pin, and smooth VSync bounds animation commands.
+//! Desktop window state, zoom, topmost pin, native chrome, and smooth VSync bounds commands.
 
 use std::{
     sync::{
@@ -19,6 +19,10 @@ use crate::{
 };
 
 const COMPACT_WINDOW_WIDTH: f64 = 400.0;
+/// Cap intermediate HWND/WebView2 resize steps to ~80 Hz (`>= 12ms`) while still locking every
+/// step to hardware `DwmFlush()` VSync. Prevents 240Hz/320Hz monitors from firing 50-60
+/// cross-process `ICoreWebView2Controller::SetBounds` swapchain reallocations in 185ms.
+const MIN_RESIZE_STEP_INTERVAL: Duration = Duration::from_millis(12);
 
 #[derive(Debug, Clone, Copy)]
 struct WindowExpandAnchor {
@@ -84,6 +88,8 @@ pub struct WindowAppearancePayload {
     pub style: String,
     pub is_dark: bool,
     #[serde(default)]
+    pub color_mode: Option<String>,
+    #[serde(default)]
     pub radius: Option<String>,
     #[serde(default)]
     pub border_hex: Option<String>,
@@ -133,6 +139,7 @@ fn apply_native_window_chrome(
     window: &WebviewWindow,
     style: &str,
     is_dark: bool,
+    _color_mode: Option<&str>,
     radius: Option<&str>,
     border_hex: Option<&str>,
     extend_shadow_frame: bool,
@@ -214,11 +221,11 @@ fn apply_native_window_chrome(
         .and_then(parse_hex_colorref)
         .unwrap_or_else(|| default_border_colorref(is_dark));
 
-    let _ = window.set_theme(Some(if is_dark {
-        tauri::Theme::Dark
-    } else {
-        tauri::Theme::Light
-    }));
+    // Keep WebView2's PreferredColorScheme in Auto (`None`) so CSS/JS
+    // `matchMedia("(prefers-color-scheme: dark)")` ALWAYS reflects the real Windows OS theme
+    // even while the app is manually set to Light or Dark. Native window frame dark mode is
+    // controlled directly via DWMWA_USE_IMMERSIVE_DARK_MODE below.
+    let _ = window.set_theme(None);
 
     unsafe {
         let mut frame_changed = false;
@@ -294,6 +301,7 @@ fn apply_native_window_chrome(
     _window: &WebviewWindow,
     _style: &str,
     _is_dark: bool,
+    _color_mode: Option<&str>,
     _radius: Option<&str>,
     _border_hex: Option<&str>,
     _extend_shadow_frame: bool,
@@ -310,7 +318,15 @@ fn apply_native_window_chrome(
 /// before it becomes visible on startup (or when recreated after recovery).
 pub fn init_main_window_chrome(window: &WebviewWindow) {
     MAIN_SHADOW_FRAME_APPLIED.store(false, Ordering::Release);
-    let _ = apply_native_window_chrome(window, "nova", false, Some("default"), None, true);
+    let _ = apply_native_window_chrome(
+        window,
+        "nova",
+        false,
+        Some("system"),
+        Some("default"),
+        None,
+        true,
+    );
 }
 
 #[tauri::command]
@@ -323,6 +339,7 @@ pub fn set_window_appearance(
         &window,
         &payload.style,
         payload.is_dark,
+        payload.color_mode.as_deref(),
         payload.radius.as_deref(),
         payload.border_hex.as_deref(),
         extend_shadow_frame,
@@ -383,11 +400,182 @@ fn parse_hex_background_color(hex_str: &str) -> Option<Color> {
 }
 
 #[cfg(windows)]
-fn apply_window_bounds_atomic(window: &WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
+#[repr(C)]
+struct Win32Point {
+    x: i32,
+    y: i32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct Win32Rect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct Win32WindowPlacement {
+    length: u32,
+    flags: u32,
+    show_cmd: u32,
+    pt_min_position: Win32Point,
+    pt_max_position: Win32Point,
+    rc_normal_position: Win32Rect,
+}
+
+#[cfg(windows)]
+fn is_hwnd_maximized(window: &WebviewWindow) -> bool {
+    use std::ffi::c_void;
+
+    const SW_MAXIMIZE: u32 = 3;
+
+    extern "system" {
+        fn IsZoomed(hwnd: *mut c_void) -> i32;
+        fn GetWindowPlacement(hwnd: *mut c_void, lpwndpl: *mut Win32WindowPlacement) -> i32;
+    }
+
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let raw = hwnd.0 as *mut c_void;
+    unsafe {
+        if IsZoomed(raw) != 0 {
+            return true;
+        }
+        let mut placement = Win32WindowPlacement {
+            length: std::mem::size_of::<Win32WindowPlacement>() as u32,
+            flags: 0,
+            show_cmd: 0,
+            pt_min_position: Win32Point { x: 0, y: 0 },
+            pt_max_position: Win32Point { x: 0, y: 0 },
+            rc_normal_position: Win32Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+        };
+        if GetWindowPlacement(raw, &mut placement) != 0 {
+            return placement.show_cmd == SW_MAXIMIZE;
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn is_hwnd_maximized(_window: &WebviewWindow) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn restore_hwnd_if_maximized(window: &WebviewWindow) -> bool {
+    use std::ffi::c_void;
+
+    const SW_RESTORE: i32 = 9;
+
+    extern "system" {
+        fn ShowWindow(hwnd: *mut c_void, n_cmd_show: i32) -> i32;
+    }
+
+    if !is_hwnd_maximized(window) {
+        return false;
+    }
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            let _ = ShowWindow(hwnd.0 as *mut c_void, SW_RESTORE);
+        }
+        return true;
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn restore_hwnd_if_maximized(_window: &WebviewWindow) -> bool {
+    false
+}
+
+fn run_on_main_sync<T: Send + 'static>(
+    window: &WebviewWindow,
+    f: impl FnOnce(&WebviewWindow) -> T + Send + 'static,
+) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<T>(1);
+    let win = window.clone();
+    if window
+        .run_on_main_thread(move || {
+            let out = f(&win);
+            let _ = tx.send(out);
+        })
+        .is_ok()
+    {
+        rx.recv_timeout(Duration::from_millis(500)).ok()
+    } else {
+        None
+    }
+}
+
+/// Exits fullscreen and/or maximized state synchronously on the UI thread before applying manual
+/// window bounds. On Windows, calling raw `SetWindowPos` while `WS_MAXIMIZE` / `SW_MAXIMIZE` is
+/// still active causes `tao`'s borderless `WM_NCCALCSIZE` handler to keep returning the full
+/// monitor work area for the client rect while the outer HWND shrinks, clipping WebView2 content.
+fn restore_window_from_maximized_or_fullscreen(window: &WebviewWindow) -> bool {
+    let first_pass = run_on_main_sync(window, |win| {
+        let was_fullscreen = win.is_fullscreen().unwrap_or(false);
+        if was_fullscreen {
+            let _ = win.set_fullscreen(false);
+        }
+        let was_maximized = win.is_maximized().unwrap_or(false) || is_hwnd_maximized(win);
+        if was_maximized {
+            let _ = win.unmaximize();
+            let _ = restore_hwnd_if_maximized(win);
+        }
+        was_fullscreen || was_maximized
+    })
+    .unwrap_or(false);
+
+    if !first_pass {
+        return false;
+    }
+
+    // Drain any queued main-thread messages from set_fullscreen / unmaximize, and handle the case
+    // where leaving fullscreen returned the window to a maximized state.
+    let second_pass_restored = run_on_main_sync(window, |win| {
+        let still_maximized = win.is_maximized().unwrap_or(false) || is_hwnd_maximized(win);
+        if still_maximized {
+            let _ = win.unmaximize();
+            let _ = restore_hwnd_if_maximized(win);
+            true
+        } else {
+            false
+        }
+    })
+    .unwrap_or(false);
+
+    if second_pass_restored {
+        let _ = run_on_main_sync(window, |win| {
+            let _ = restore_hwnd_if_maximized(win);
+        });
+    }
+
+    true
+}
+
+#[cfg(windows)]
+fn apply_window_bounds_atomic(
+    window: &WebviewWindow,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    frame_changed: bool,
+) {
     use std::ffi::c_void;
 
     const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
     const SWP_NOOWNERZORDER: u32 = 0x0200;
 
     extern "system" {
@@ -402,6 +590,11 @@ fn apply_window_bounds_atomic(window: &WebviewWindow, x: i32, y: i32, w: i32, h:
         ) -> i32;
     }
 
+    let mut flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    if frame_changed {
+        flags |= SWP_FRAMECHANGED;
+    }
+
     if let Ok(hwnd) = window.hwnd() {
         let ok = unsafe {
             SetWindowPos(
@@ -411,7 +604,7 @@ fn apply_window_bounds_atomic(window: &WebviewWindow, x: i32, y: i32, w: i32, h:
                 y,
                 w.max(1),
                 h.max(1),
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                flags,
             )
         };
         if ok != 0 {
@@ -426,7 +619,14 @@ fn apply_window_bounds_atomic(window: &WebviewWindow, x: i32, y: i32, w: i32, h:
 }
 
 #[cfg(not(windows))]
-fn apply_window_bounds_atomic(window: &WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
+fn apply_window_bounds_atomic(
+    window: &WebviewWindow,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    _frame_changed: bool,
+) {
     let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
     let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
         w.max(1) as u32,
@@ -435,34 +635,64 @@ fn apply_window_bounds_atomic(window: &WebviewWindow, x: i32, y: i32, w: i32, h:
 }
 
 #[cfg(windows)]
-fn wait_next_vsync() {
+fn wait_next_vsync_paced(step_started: Instant, min_step_interval: Duration) {
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmFlush() -> i32;
     }
-    let before = Instant::now();
-    let hr = unsafe { DwmFlush() };
-    if hr != 0 || before.elapsed() < Duration::from_millis(2) {
-        std::thread::sleep(Duration::from_millis(8));
+    loop {
+        let before = Instant::now();
+        let hr = unsafe { DwmFlush() };
+        if hr != 0 || before.elapsed() < Duration::from_millis(1) {
+            let remaining = min_step_interval.saturating_sub(step_started.elapsed());
+            std::thread::sleep(remaining.max(Duration::from_millis(8)));
+            return;
+        }
+        if step_started.elapsed() >= min_step_interval {
+            return;
+        }
     }
 }
 
 #[cfg(not(windows))]
-fn wait_next_vsync() {
-    std::thread::sleep(Duration::from_millis(12));
+fn wait_next_vsync_paced(step_started: Instant, min_step_interval: Duration) {
+    let remaining = min_step_interval.saturating_sub(step_started.elapsed());
+    std::thread::sleep(remaining.max(Duration::from_millis(12)));
 }
 
-fn apply_window_bounds_on_main_sync(window: &WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
-    let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
-    let win = window.clone();
-    if window
-        .run_on_main_thread(move || {
-            apply_window_bounds_atomic(&win, x, y, w, h);
-            let _ = tx.send(());
-        })
-        .is_ok()
-    {
-        let _ = rx.recv_timeout(Duration::from_millis(250));
+#[cfg(windows)]
+fn flush_final_dwm_frame() {
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmFlush() -> i32;
+    }
+    unsafe {
+        let _ = DwmFlush();
+    }
+}
+
+#[cfg(not(windows))]
+fn flush_final_dwm_frame() {}
+
+fn apply_window_bounds_on_main_sync(
+    window: &WebviewWindow,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    frame_changed: bool,
+) {
+    let _ = run_on_main_sync(window, move |win| {
+        apply_window_bounds_atomic(win, x, y, w, h, frame_changed);
+    });
+}
+
+fn resolve_target_y(start_y: i32, wy: i32, wh: i32, target_h: i32, clamp_to_work_area: bool) -> i32 {
+    if clamp_to_work_area || start_y < wy {
+        let max_y = (wy + wh - target_h).max(wy);
+        start_y.clamp(wy, max_y)
+    } else {
+        start_y
     }
 }
 
@@ -487,7 +717,7 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
     let width_logical = number_field(&payload, "width", COMPACT_WINDOW_WIDTH)
         .clamp(COMPACT_WINDOW_WIDTH, 1600.0);
     let animate = bool_field(&payload, "animate", true);
-    let duration_ms = (number_field(&payload, "durationMs", 200.0).clamp(0.0, 450.0)) as u64;
+    let duration_ms = (number_field(&payload, "durationMs", 190.0).clamp(0.0, 450.0)) as u64;
     let easing = payload
         .get("easing")
         .and_then(Value::as_str)
@@ -507,6 +737,14 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
             let _ = window.run_on_main_thread(move || {
                 let _ = win.set_background_color(Some(color));
             });
+        }
+
+        // Restore maximized / fullscreen state BEFORE sampling geometry or calling SetWindowPos,
+        // otherwise Windows keeps WS_MAXIMIZE/SW_MAXIMIZE and tao's WM_NCCALCSIZE locks the client
+        // rect (and WebView2) to the monitor work area while the outer window shrinks.
+        let was_restored = restore_window_from_maximized_or_fullscreen(&window);
+        if WINDOW_RESIZE_SEQ.load(Ordering::SeqCst) != my_seq {
+            return Ok(());
         }
 
         let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
@@ -550,7 +788,7 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
                 )
             });
 
-        let target_x = if let Some((wx, _wy, ww, wh)) = work_rect {
+        let (target_x, target_y) = if let Some((wx, wy, ww, wh)) = work_rect {
             let work_right = wx + ww;
             target_w = target_w.min(ww.max(1));
             target_h = target_h.min(wh.max(1));
@@ -560,8 +798,8 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
             let delta_threshold = (40.0 * scale) as i32;
             let anchor_tol = (48.0 * scale) as i32;
 
-            if target_w > start_w + delta_threshold {
-                let desired_x = if center_in_right_half {
+            let desired_x = if target_w > start_w + delta_threshold {
+                let next_x = if center_in_right_half {
                     (start_x + start_w - target_w).clamp(wx, max_x)
                 } else {
                     start_x.clamp(wx, max_x)
@@ -569,10 +807,10 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
                 if let Ok(mut anchor) = WINDOW_EXPAND_ANCHOR.lock() {
                     *anchor = Some(WindowExpandAnchor {
                         narrow_x: start_x,
-                        expanded_x: desired_x,
+                        expanded_x: next_x,
                     });
                 }
-                desired_x
+                next_x
             } else if target_w + delta_threshold < start_w {
                 let restored = WINDOW_EXPAND_ANCHOR.lock().ok().and_then(|mut guard| {
                     let a = guard.take()?;
@@ -591,36 +829,66 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
                 })
             } else {
                 start_x.clamp(wx, max_x)
-            }
+            };
+
+            let desired_y = resolve_target_y(start_y, wy, wh, target_h, was_restored);
+            (desired_x, desired_y)
         } else {
-            start_x
+            (start_x, start_y)
         };
 
-        if start_x == target_x && start_w == target_w && start_h == target_h {
+        if start_x == target_x
+            && start_y == target_y
+            && start_w == target_w
+            && start_h == target_h
+        {
+            if was_restored && WINDOW_RESIZE_SEQ.load(Ordering::SeqCst) == my_seq {
+                apply_window_bounds_on_main_sync(
+                    &window,
+                    target_x,
+                    target_y,
+                    target_w,
+                    target_h,
+                    true,
+                );
+            }
             return Ok(());
         }
 
         if !animate || duration_ms == 0 {
             if WINDOW_RESIZE_SEQ.load(Ordering::SeqCst) == my_seq {
-                apply_window_bounds_on_main_sync(&window, target_x, start_y, target_w, target_h);
+                apply_window_bounds_on_main_sync(
+                    &window,
+                    target_x,
+                    target_y,
+                    target_w,
+                    target_h,
+                    was_restored,
+                );
             }
             return Ok(());
         }
 
         let total = Duration::from_millis(duration_ms);
         let started = Instant::now();
-        let mut last_applied = (start_x, start_w, start_h);
+        let mut last_applied = (start_x, start_y, start_w, start_h);
 
         loop {
             if WINDOW_RESIZE_SEQ.load(Ordering::SeqCst) != my_seq {
                 return Ok(());
             }
+            let step_started = Instant::now();
             let t = (started.elapsed().as_secs_f64() / total.as_secs_f64()).min(1.0);
             let eased = apply_window_resize_easing(t, &easing);
             let cur_x = if t >= 1.0 {
                 target_x
             } else {
                 start_x + (((target_x - start_x) as f64) * eased).round() as i32
+            };
+            let cur_y = if t >= 1.0 {
+                target_y
+            } else {
+                start_y + (((target_y - start_y) as f64) * eased).round() as i32
             };
             let cur_w = if t >= 1.0 {
                 target_w
@@ -633,14 +901,22 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
                 start_h + (((target_h - start_h) as f64) * eased).round() as i32
             };
 
-            if (cur_x, cur_w, cur_h) != last_applied || t >= 1.0 {
-                apply_window_bounds_on_main_sync(&window, cur_x, start_y, cur_w, cur_h);
-                last_applied = (cur_x, cur_w, cur_h);
+            if (cur_x, cur_y, cur_w, cur_h) != last_applied || t >= 1.0 {
+                apply_window_bounds_on_main_sync(
+                    &window,
+                    cur_x,
+                    cur_y,
+                    cur_w,
+                    cur_h,
+                    was_restored && t >= 1.0,
+                );
+                last_applied = (cur_x, cur_y, cur_w, cur_h);
             }
             if t >= 1.0 {
+                flush_final_dwm_frame();
                 break;
             }
-            wait_next_vsync();
+            wait_next_vsync_paced(step_started, MIN_RESIZE_STEP_INTERVAL);
         }
         Ok(())
     })
@@ -649,20 +925,36 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
 
 #[cfg(test)]
 mod tests {
-    use super::apply_window_resize_easing;
+    use super::{apply_window_resize_easing, resolve_target_y};
 
     #[test]
     fn ease_in_out_cubic_is_symmetric_and_monotonic() {
         assert!((apply_window_resize_easing(0.0, "easeInOut") - 0.0).abs() < 1e-9);
         assert!((apply_window_resize_easing(0.5, "easeInOut") - 0.5).abs() < 1e-9);
         assert!((apply_window_resize_easing(1.0, "easeInOut") - 1.0).abs() < 1e-9);
-        // Symmetric S-curve: f(0.25) + f(0.75) == 1.0 and slower at start than linear
         let q1 = apply_window_resize_easing(0.25, "easeInOut");
         let q3 = apply_window_resize_easing(0.75, "easeInOut");
         assert!(q1 < 0.25);
         assert!(q3 > 0.75);
         assert!((q1 + q3 - 1.0).abs() < 1e-9);
-        // Backwards-compatible explicit easeOut remains faster at start
         assert!(apply_window_resize_easing(0.25, "easeOut") > 0.25);
+    }
+
+    #[test]
+    fn resolve_target_y_clamps_restored_and_above_work_area_windows() {
+        // Maximized overhang y=-8 clamps into work area top wy=0
+        assert_eq!(resolve_target_y(-8, 0, 1040, 1000, true), 0);
+        // Restored window whose bottom overflows work area clamps up to max_y=40
+        assert_eq!(resolve_target_y(120, 0, 1040, 1000, true), 40);
+        // Normal in-bounds horizontal resize preserves manual vertical offset
+        assert_eq!(resolve_target_y(120, 0, 1040, 1000, false), 120);
+        // Even without restore, titlebar above work area clamps back to wy
+        assert_eq!(resolve_target_y(-10, 0, 1040, 1000, false), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn win32_window_placement_matches_abi_size() {
+        assert_eq!(std::mem::size_of::<super::Win32WindowPlacement>(), 44);
     }
 }

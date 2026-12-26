@@ -1033,6 +1033,7 @@ export interface SetWindowSizePayload {
 export interface SetWindowAppearancePayload {
   style: string;
   isDark: boolean;
+  colorMode?: "system" | "light" | "dark";
   radius?: string;
   borderHex?: string;
 }

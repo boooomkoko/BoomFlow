@@ -20,11 +20,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import {
-  COMPACT_WINDOW_WIDTH,
   SHADCN_CONTROL_RADIUS,
   SHADCN_ITEM_RADIUS,
   SHADCN_PANEL_RADIUS
 } from "@/features/boomflow/constants";
+import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
+import { useAppStore } from "@/features/boomflow/store";
 import type {
   BatchFileReceipt,
   FootprintAuditSummary,
@@ -39,7 +40,6 @@ import type {
   SavePadResult,
   TextEditOp
 } from "@/features/boomflow/types";
-import { loadWideModePref, saveWideModePref, setWindowExpandedByTool } from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 
 import { AuditPanel } from "./audit-panel";
@@ -74,7 +74,6 @@ import {
 import { ThumbnailCard } from "./thumbnail-card";
 
 const STORAGE_KEY_CONFIG = "boomflow.footprintHub.config.v1";
-const WIDE_WINDOW_WIDTH = 1240;
 const WIDE_BREAKPOINT_PX = 860;
 const GRID_ROW_HEIGHT = 158;
 const LIST_ROW_HEIGHT = 48;
@@ -120,7 +119,6 @@ type RightTab = "layers" | "edit";
 type NarrowPane = "list" | "canvas" | "inspector";
 
 // Defer shutdown briefly on unmount so React StrictMode double-mount does not kill a just-spawned worker.
-const WIDE_PREF_TOOL_ID = "footprint-hub";
 let pendingWorkerShutdownTimer: number | null = null;
 
 function loadStoredConfig(): FootprintHubConfig | null {
@@ -178,10 +176,6 @@ export function FootprintHubView() {
   const catalogScrollRafRef = useRef<number | null>(null);
   const catalogScrollTopRef = useRef(0);
   const overlayFileInputRef = useRef<HTMLInputElement | null>(null);
-  const expandedByUserRef = useRef(false);
-  const resizingWindowRef = useRef(false);
-  const windowTransitionSeqRef = useRef(0);
-  const revealTimerRef = useRef<number | null>(null);
   const isWideRef = useRef(false);
   const mainTabRef = useRef<MainTab>("inspect");
   const loadDetailRef = useRef<(id: string, target: "primary" | "compare", force?: boolean) => Promise<void>>(
@@ -192,11 +186,8 @@ export function FootprintHubView() {
   const engineModeRef = useRef<FootprintEngineStatus["mode"] | null>(null);
   const overlayUrlRef = useRef<string | null>(null);
 
-  const [isWide, setIsWide] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= WIDE_BREAKPOINT_PX : false
-  );
-  const [windowTransition, setWindowTransition] = useState<"expanding" | "collapsing" | null>(null);
-  const [justRevealed, setJustRevealed] = useState(false);
+  const isWide = useResponsiveWide(WIDE_BREAKPOINT_PX);
+  const windowWidthPhase = useAppStore((s) => s.windowWidthPhase);
   const [narrowPane, setNarrowPane] = useState<NarrowPane>("list");
   const [mainTab, setMainTab] = useState<MainTab>("inspect");
   const [rightTab, setRightTab] = useState<RightTab>("layers");
@@ -449,76 +440,7 @@ export function FootprintHubView() {
   }, [mainTab]);
 
   useEffect(() => {
-    const onResize = () => {
-      if (resizingWindowRef.current) return;
-      setIsWide(window.innerWidth >= WIDE_BREAKPOINT_PX);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  const runWindowWidthTransition = useCallback(async (nextWide: boolean, persistPref: boolean) => {
-    const seq = ++windowTransitionSeqRef.current;
-    const backgroundHex = document.documentElement.classList.contains("dark") ? "#0a0a0a" : "#ffffff";
-
-    if (revealTimerRef.current !== null) {
-      window.clearTimeout(revealTimerRef.current);
-      revealTimerRef.current = null;
-    }
-    setJustRevealed(false);
-
-    if (persistPref) {
-      saveWideModePref(WIDE_PREF_TOOL_ID, nextWide);
-    }
-    expandedByUserRef.current = nextWide;
-    setWindowExpandedByTool(nextWide);
-    resizingWindowRef.current = true;
-
-    // Step 1: immediately swap visible area to the ultra-lightweight skeleton while suspending
-    // layout/paint on the heavy workbench via content-visibility: hidden (preserving all state).
-    setWindowTransition(nextWide ? "expanding" : "collapsing");
-
-    // Step 2: wait two animation frames so the lightweight skeleton is committed to the compositor
-    // before the native Win32 SetWindowPos glide begins.
-    await new Promise<void>((resolve) =>
-      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-    );
-    if (windowTransitionSeqRef.current !== seq) return;
-
-    // Step 3: smoothly glide window bounds while Chromium only paints ~15 flat skeleton divs.
-    try {
-      await boomflowApi.setWindowSize({
-        width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
-        animate: true,
-        durationMs: nextWide ? 185 : 165,
-        backgroundHex
-      });
-    } catch {
-      // ignore in browser preview
-    }
-    if (windowTransitionSeqRef.current !== seq) return;
-
-    // Step 4: settle at the exact final width and fade the real workbench back in cleanly.
-    resizingWindowRef.current = false;
-    setIsWide(nextWide ? window.innerWidth >= WIDE_BREAKPOINT_PX : false);
-    setWindowTransition(null);
-    setJustRevealed(true);
-    revealTimerRef.current = window.setTimeout(() => {
-      revealTimerRef.current = null;
-      setJustRevealed(false);
-    }, 180);
-  }, []);
-
-  useEffect(() => {
-    if (loadWideModePref(WIDE_PREF_TOOL_ID) && window.innerWidth < WIDE_BREAKPOINT_PX) {
-      void runWindowWidthTransition(true, false);
-    }
     return () => {
-      windowTransitionSeqRef.current += 1;
-      if (revealTimerRef.current !== null) {
-        window.clearTimeout(revealTimerRef.current);
-        revealTimerRef.current = null;
-      }
       if (catalogScrollRafRef.current !== null) {
         window.cancelAnimationFrame(catalogScrollRafRef.current);
         catalogScrollRafRef.current = null;
@@ -527,7 +449,7 @@ export function FootprintHubView() {
         URL.revokeObjectURL(overlayUrlRef.current);
       }
     };
-  }, [runWindowWidthTransition]);
+  }, []);
 
   useEffect(() => {
     configRef.current = config;
@@ -598,16 +520,6 @@ export function FootprintHubView() {
       }
     });
   }, []);
-
-  const handleToggleWide = useCallback(async () => {
-    const effectiveWide =
-      windowTransition === "expanding"
-        ? true
-        : windowTransition === "collapsing"
-          ? false
-          : isWide;
-    await runWindowWidthTransition(!effectiveWide, true);
-  }, [isWide, windowTransition, runWindowWidthTransition]);
 
   const runScan = useCallback(async (cfg: FootprintHubConfig) => {
     setScanning(true);
@@ -1241,9 +1153,8 @@ export function FootprintHubView() {
 
   // Restore previous scroll offset synchronously whenever the virtual catalog remounts or column count changes
   // (e.g., returning from narrow Canvas pane, Audit tab, or dragging the window wider) so scrollTop and paddingTop never desync.
-  // Skip completely while `windowTransition` is active so we never break `content-visibility: hidden` with a forced reflow.
   useLayoutEffect(() => {
-    if (windowTransition !== null) return;
+    if (windowWidthPhase === "gliding") return;
     const vp = catalogViewportRef.current;
     if (!vp) return;
     const saved = catalogScrollTopRef.current;
@@ -1253,22 +1164,22 @@ export function FootprintHubView() {
       vp.scrollTop = target;
     }
     setCatalogScrollTop((prev) => (prev === target ? prev : target));
-  }, [isWide, narrowPane, mainTab, windowTransition, catalogCols]);
+  }, [isWide, narrowPane, mainTab, catalogCols, windowWidthPhase]);
 
   // Keep virtual catalog viewport dimensions in sync with the scroll container.
   useEffect(() => {
-    if (windowTransition !== null) return;
+    if (windowWidthPhase === "gliding") return;
     const vp = catalogViewportRef.current;
     if (!vp || typeof ResizeObserver === "undefined") return;
     let rafId: number | null = null;
     const applySize = (w: number, h: number) => {
-      if (resizingWindowRef.current) return;
+      if (useAppStore.getState().windowWidthPhase === "gliding") return;
       if (h > 40) setCatalogViewportHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
       if (w > 80) setCatalogViewportWidth((prev) => (Math.abs(prev - w) > 2 ? w : prev));
     };
     applySize(vp.clientWidth, vp.clientHeight);
     const obs = new ResizeObserver((entries) => {
-      if (resizingWindowRef.current) return;
+      if (useAppStore.getState().windowWidthPhase === "gliding") return;
       const cr = entries[0]?.contentRect;
       const w = cr ? cr.width : vp.clientWidth;
       const h = cr ? cr.height : vp.clientHeight;
@@ -1283,7 +1194,7 @@ export function FootprintHubView() {
       obs.disconnect();
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [isWide, narrowPane, mainTab, windowTransition]);
+  }, [isWide, narrowPane, mainTab, windowWidthPhase]);
 
   useEffect(() => {
     const vp = catalogViewportRef.current;
@@ -2204,55 +2115,41 @@ export function FootprintHubView() {
     </ScrollArea>
   );
 
-  const isWindowResizing = windowTransition !== null;
-  const showCollapseLabel =
-    windowTransition === "expanding" || (windowTransition === null && isWide);
-
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       {/* Top Workbench Header */}
       <div
         className={cn(
-          "flex shrink-0 items-center justify-between gap-2 border border-border bg-card px-2.5 py-2",
-          isWindowResizing ? "h-[46px] flex-nowrap overflow-hidden" : "flex-wrap",
+          "flex shrink-0 flex-wrap items-center justify-between gap-2 border border-border bg-card px-2.5 py-2",
           SHADCN_PANEL_RADIUS
         )}
       >
-        {isWindowResizing ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <div className="h-6 w-20 shrink-0 rounded bg-muted/70" />
-            <span className="truncate text-xs text-muted-foreground">
-              {windowTransition === "expanding" ? "正在展开宽屏工作台..." : "正在收起为侧栏视图..."}
-            </span>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={mainTab}
-              onValueChange={(v) => {
-                if (v) setMainTab(v as MainTab);
-              }}
-            >
-              <ToggleGroupItem value="inspect" className="text-xs">预览</ToggleGroupItem>
-              <ToggleGroupItem value="overlay" className="text-xs">叠图核对</ToggleGroupItem>
-              <ToggleGroupItem value="diff" className="text-xs">对比 Diff</ToggleGroupItem>
-              <ToggleGroupItem value="audit" className="text-xs">
-                体检
-                {summary.itemsWithErrors + summary.itemsWithWarnings > 0 && (
-                  <Badge variant="secondary" className="ml-1 h-4 px-1 font-mono text-[10px]">
-                    {summary.itemsWithErrors + summary.itemsWithWarnings}
-                  </Badge>
-                )}
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={mainTab}
+            onValueChange={(v) => {
+              if (v) setMainTab(v as MainTab);
+            }}
+          >
+            <ToggleGroupItem value="inspect" className="text-xs">预览</ToggleGroupItem>
+            <ToggleGroupItem value="overlay" className="text-xs">叠图核对</ToggleGroupItem>
+            <ToggleGroupItem value="diff" className="text-xs">对比 Diff</ToggleGroupItem>
+            <ToggleGroupItem value="audit" className="text-xs">
+              体检
+              {summary.itemsWithErrors + summary.itemsWithWarnings > 0 && (
+                <Badge variant="secondary" className="ml-1 h-4 px-1 font-mono text-[10px]">
+                  {summary.itemsWithErrors + summary.itemsWithWarnings}
+                </Badge>
+              )}
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
 
-        <div className={cn("flex shrink-0 items-center gap-1", !isWindowResizing && "flex-wrap")}>
-          {!isWindowResizing && mainTab !== "audit" && unindexedCount > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1">
+          {mainTab !== "audit" && unindexedCount > 0 && (
             <Button
               type="button"
               size="sm"
@@ -2266,25 +2163,23 @@ export function FootprintHubView() {
               索引 ({unindexedCount})
             </Button>
           )}
-          {!isWindowResizing && (
-            <>
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="outline"
-                disabled={scanning || busy}
-                onClick={() => void runScan(config)}
-                title="重新扫描目录"
-              >
-                <IconPlaceholder lucide="RefreshCw" hugeicons="RefreshIcon" remixicon="RiRefreshLine" className={cn("size-3.5", scanning && "animate-spin")} />
-              </Button>
-              <Popover
-                open={padHubPopoverOpen}
-                onOpenChange={(next) => {
-                  setPadHubPopoverOpen(next);
-                  if (!next) setPadHubSearch("");
-                }}
-              >
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="outline"
+            disabled={scanning || busy}
+            onClick={() => void runScan(config)}
+            title="重新扫描目录"
+          >
+            <IconPlaceholder lucide="RefreshCw" hugeicons="RefreshIcon" remixicon="RiRefreshLine" className={cn("size-3.5", scanning && "animate-spin")} />
+          </Button>
+          <Popover
+            open={padHubPopoverOpen}
+            onOpenChange={(next) => {
+              setPadHubPopoverOpen(next);
+              if (!next) setPadHubSearch("");
+            }}
+          >
                 <PopoverTrigger asChild>
                   <Button
                     type="button"
@@ -2421,29 +2316,11 @@ export function FootprintHubView() {
                 <IconPlaceholder lucide="FolderCog" hugeicons="FolderManagementIcon" remixicon="RiFolderSettingsLine" className="mr-1 size-3.5" />
                 目录
               </Button>
-            </>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="px-2 text-xs"
-            onClick={() => void handleToggleWide()}
-            title={showCollapseLabel ? "恢复 400px 侧栏宽度" : "展开至 1240px 宽屏工作台"}
-          >
-            <IconPlaceholder
-              lucide={showCollapseLabel ? "Minimize2" : "Maximize2"}
-              hugeicons={showCollapseLabel ? "ArrowShrink02Icon" : "ArrowExpand02Icon"}
-              remixicon={showCollapseLabel ? "RiContractLeftRightLine" : "RiExpandLeftRightLine"}
-              className="mr-1 size-3.5"
-            />
-            {showCollapseLabel ? "收起" : "宽屏"}
-          </Button>
         </div>
       </div>
 
       {/* Live Batch Progress Strip */}
-      {progress && !isWindowResizing && (
+      {progress && (
         <div className={cn("flex shrink-0 items-center gap-3 border border-primary/40 bg-card px-3 py-1.5 text-xs", SHADCN_ITEM_RADIUS)}>
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
@@ -2470,109 +2347,9 @@ export function FootprintHubView() {
         </div>
       )}
 
-      {/* Main Content Area + Ultra-lightweight Transition Skeleton */}
+      {/* Main Content Area */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {isWindowResizing && (
-          <div
-            aria-hidden="true"
-            style={{ contain: "strict" }}
-            className={cn(
-              "absolute inset-0 z-20 flex overflow-hidden border border-border bg-card",
-              SHADCN_PANEL_RADIUS
-            )}
-          >
-            {windowTransition === "expanding" ? (
-              <>
-                {/* Left catalog skeleton */}
-                <div className="flex w-[26%] max-w-68 min-w-28 shrink-0 flex-col gap-2 border-r border-border/80 bg-background/60 p-2.5">
-                  <div className="h-7 w-full rounded bg-muted/70" />
-                  <div className="grid grid-cols-2 gap-1.5 pt-1">
-                    <div className="h-20 rounded bg-muted/55" />
-                    <div className="h-20 rounded bg-muted/45" />
-                    <div className="h-20 rounded bg-muted/45" />
-                    <div className="h-20 rounded bg-muted/35" />
-                    <div className="h-20 rounded bg-muted/35" />
-                    <div className="h-20 rounded bg-muted/25" />
-                  </div>
-                </div>
-                {/* Center canvas skeleton */}
-                <div className="flex min-w-0 flex-1 flex-col bg-background">
-                  <div className="flex h-8 shrink-0 items-center justify-between border-b border-border/80 bg-card/70 px-3">
-                    <div className="h-3.5 w-28 rounded bg-muted/70" />
-                    <div className="flex gap-1.5">
-                      <div className="h-4 w-9 rounded bg-muted/55" />
-                      <div className="h-4 w-9 rounded bg-muted/55" />
-                      <div className="h-4 w-9 rounded bg-muted/55" />
-                    </div>
-                  </div>
-                  <div className="flex flex-1 items-center justify-center p-6">
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="h-24 w-32 rounded-md border border-dashed border-border bg-muted/30" />
-                      <div className="flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-3 py-1 text-[11px] text-muted-foreground">
-                        <IconPlaceholder
-                          lucide="Maximize2"
-                          hugeicons="ArrowExpand02Icon"
-                          remixicon="RiExpandLeftRightLine"
-                          className="size-3"
-                        />
-                        <span>宽屏工作台</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                {/* Right inspector skeleton */}
-                <div className="flex w-[26%] max-w-72 min-w-28 shrink-0 flex-col gap-2.5 border-l border-border/80 bg-card p-3">
-                  <div className="h-7 w-full rounded bg-muted/65" />
-                  <div className="space-y-2 pt-1">
-                    <div className="h-3.5 w-3/4 rounded bg-muted/55" />
-                    <div className="h-3.5 w-full rounded bg-muted/45" />
-                    <div className="h-3.5 w-5/6 rounded bg-muted/45" />
-                    <div className="h-20 w-full rounded bg-muted/35" />
-                    <div className="h-24 w-full rounded bg-muted/30" />
-                  </div>
-                </div>
-              </>
-            ) : (
-              /* Collapsing single-column sidebar skeleton */
-              <div className="flex h-full w-full flex-col gap-2.5 bg-background p-3">
-                <div className="grid shrink-0 grid-cols-3 gap-1.5">
-                  <div className="h-7 rounded bg-muted/70" />
-                  <div className="h-7 rounded bg-muted/45" />
-                  <div className="h-7 rounded bg-muted/45" />
-                </div>
-                <div className="flex flex-1 flex-col gap-2 overflow-hidden pt-1">
-                  <div className="h-7 w-full rounded bg-muted/60" />
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="h-24 rounded bg-muted/50" />
-                    <div className="h-24 rounded bg-muted/40" />
-                    <div className="h-24 rounded bg-muted/40" />
-                    <div className="h-24 rounded bg-muted/30" />
-                  </div>
-                  <div className="mt-auto flex items-center justify-center pb-2">
-                    <div className="flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-3 py-1 text-[11px] text-muted-foreground">
-                      <IconPlaceholder
-                        lucide="Minimize2"
-                        hugeicons="ArrowShrink02Icon"
-                        remixicon="RiContractLeftRightLine"
-                        className="size-3"
-                      />
-                      <span>侧栏视图</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div
-          style={isWindowResizing ? { contentVisibility: "hidden", contain: "strict" } : undefined}
-          className={cn(
-            "flex min-h-0 flex-1 flex-col gap-2",
-            isWindowResizing && "pointer-events-none select-none",
-            justRevealed && "animate-in fade-in duration-150"
-          )}
-        >
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
           {mainTab === "audit" ? (
             <div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden border border-border bg-background", SHADCN_PANEL_RADIUS)}>
               <AuditPanel

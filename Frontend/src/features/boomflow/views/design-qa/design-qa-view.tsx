@@ -37,7 +37,6 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
-import { COMPACT_WINDOW_WIDTH, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import type {
   DesignQaContext,
   DesignQaIssueItem,
@@ -46,13 +45,8 @@ import type {
   DesignQaThresholds,
   DesignQaWaiverEntry
 } from "@/features/boomflow/generated";
+import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { useAppStore } from "@/features/boomflow/store";
-import {
-  getLogicalWindowWidth,
-  loadWideModePref,
-  saveWideModePref,
-  setWindowExpandedByTool
-} from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 
 import { QaConfigDrawer } from "./qa-config-drawer";
@@ -71,9 +65,7 @@ import {
 } from "./qa-presets";
 import { QaRuleTree } from "./qa-rule-tree";
 
-const WIDE_WINDOW_WIDTH = 1040;
 const SPLIT_BREAKPOINT_PX = 768;
-const WIDE_PREF_TOOL_ID = "design-qa";
 
 function applyWaiversClientSide(
   resultsByRule: Record<string, DesignQaRuleResult>,
@@ -136,20 +128,13 @@ export function DesignQaView() {
   const [actionBusy, setActionBusy] = useState(false);
 
   // Responsive layout mode: >= 768px side-by-side split; < 768px full-height native Tabs
-  const [isSplitLayout, setIsSplitLayout] = useState(() =>
-    typeof window !== "undefined" ? getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX : true
-  );
-  const [windowTransition, setWindowTransition] = useState<"expanding" | "collapsing" | null>(null);
-  const [justRevealed, setJustRevealed] = useState(false);
+  const isSplitLayout = useResponsiveWide(SPLIT_BREAKPOINT_PX);
   const [narrowTab, setNarrowTab] = useState<"rules" | "issues">("rules");
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
 
   const activeRunIdRef = useRef<string | null>(null);
   const focusInFlightRef = useRef(false);
   const pendingFocusRef = useRef<DesignQaIssueItem | null>(null);
-  const resizingWindowRef = useRef(false);
-  const windowTransitionSeqRef = useRef(0);
-  const revealTimerRef = useRef<number | null>(null);
   const ruleTreeScrollTopRef = useRef(0);
 
   const getRuleTreeScrollTop = useCallback(() => ruleTreeScrollTopRef.current, []);
@@ -162,95 +147,6 @@ export function DesignQaView() {
   const handleRuleSummaryCollapsedChange = useCallback((collapsed: boolean) => {
     setPrefs((p) => ({ ...p, ruleSummaryCollapsed: collapsed }));
   }, []);
-
-  useEffect(() => {
-    const onResize = () => {
-      if (resizingWindowRef.current) return;
-      setIsSplitLayout(getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  const runWindowWidthTransition = useCallback(
-    async (nextWide: boolean, persistPref: boolean) => {
-      const seq = ++windowTransitionSeqRef.current;
-      const backgroundHex = document.documentElement.classList.contains("dark")
-        ? "#0a0a0a"
-        : "#ffffff";
-      if (revealTimerRef.current !== null) {
-        window.clearTimeout(revealTimerRef.current);
-        revealTimerRef.current = null;
-      }
-      setJustRevealed(false);
-      if (persistPref) saveWideModePref(WIDE_PREF_TOOL_ID, nextWide);
-      setWindowExpandedByTool(nextWide);
-      resizingWindowRef.current = true;
-      setWindowTransition(nextWide ? "expanding" : "collapsing");
-
-      await new Promise<void>((resolve) =>
-        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-      );
-      if (windowTransitionSeqRef.current !== seq) return;
-
-      try {
-        await boomflowApi.setWindowSize({
-          width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
-          animate: true,
-          durationMs: nextWide ? 185 : 165,
-          backgroundHex
-        });
-      } catch {
-        // Ignore in browser preview
-      }
-      if (windowTransitionSeqRef.current !== seq) return;
-      resizingWindowRef.current = false;
-      setIsSplitLayout(
-        nextWide ? bridgeAvailable || getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX : false
-      );
-      setWindowTransition(null);
-      setJustRevealed(true);
-      revealTimerRef.current = window.setTimeout(() => {
-        revealTimerRef.current = null;
-        setJustRevealed(false);
-      }, 180);
-    },
-    [bridgeAvailable]
-  );
-
-  useEffect(() => {
-    if (loadWideModePref(WIDE_PREF_TOOL_ID) && getLogicalWindowWidth() < SPLIT_BREAKPOINT_PX) {
-      void runWindowWidthTransition(true, false);
-    } else if (getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX) {
-      setWindowExpandedByTool(true);
-      setIsSplitLayout(true);
-    }
-    return () => {
-      windowTransitionSeqRef.current += 1;
-      if (revealTimerRef.current !== null) {
-        window.clearTimeout(revealTimerRef.current);
-        revealTimerRef.current = null;
-      }
-    };
-  }, [runWindowWidthTransition]);
-
-  const handleToggleWide = useCallback(async () => {
-    const effectiveWide =
-      windowTransition === "expanding"
-        ? true
-        : windowTransition === "collapsing"
-          ? false
-          : isSplitLayout;
-    await runWindowWidthTransition(!effectiveWide, true);
-  }, [isSplitLayout, runWindowWidthTransition, windowTransition]);
-
-  const isWindowResizing = windowTransition !== null;
-  const showCollapseLabel =
-    windowTransition === "expanding"
-      ? true
-      : windowTransition === "collapsing"
-        ? false
-        : isSplitLayout;
 
   useEffect(() => {
     saveDesignQaPrefs(prefs);
@@ -792,23 +688,6 @@ export function DesignQaView() {
               {isSplitLayout && t("settings")}
             </Button>
 
-            {bridgeAvailable && (
-              <Button
-                type="button"
-                size={isSplitLayout ? "sm" : "icon-sm"}
-                variant="outline"
-                title={showCollapseLabel ? t("collapseWidthTitle") : t("expandWidthTitle")}
-                onClick={() => void handleToggleWide()}
-              >
-                <IconPlaceholder
-                  lucide={showCollapseLabel ? "Minimize2" : "Maximize2"}
-                  hugeicons={showCollapseLabel ? "ArrowShrink02Icon" : "ArrowExpand02Icon"}
-                  remixicon={showCollapseLabel ? "RiContractLeftRightLine" : "RiExpandLeftRightLine"}
-                />
-                {isSplitLayout && (showCollapseLabel ? t("collapseWidth") : t("expandWidth"))}
-              </Button>
-            )}
-
             <Button
               size="icon-sm"
               variant="ghost"
@@ -1130,80 +1009,17 @@ export function DesignQaView() {
         )}
       </Card>
 
-      {/* Main Workbench: >= 768px side-by-side split | < 768px full-height native shadcn Tabs */}
+      {/* Main Workbench: >= 768px side-by-side split | < 768px full-height native shadcn Tabs.
+          Keep QaRuleTree + QaIssueTable mounted in a single persistent tree so toggling Wide/Compact
+          never destroys and recreates ~1,200 DOM nodes. */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {isWindowResizing && (
-          <div
-            aria-hidden="true"
-            style={{ contain: "strict" }}
-            className={cn(
-              "absolute inset-0 z-20 flex gap-3 border border-border bg-card p-3",
-              SHADCN_PANEL_RADIUS
-            )}
+        <div className="flex min-h-0 flex-1 flex-col">
+          <Tabs
+            value={narrowTab}
+            onValueChange={(v) => setNarrowTab(v === "issues" ? "issues" : "rules")}
+            className="flex min-h-0 flex-1 flex-col gap-3"
           >
-            {windowTransition === "expanding" ? (
-              <>
-                <div className={cn("w-60 shrink-0 animate-pulse bg-muted/60", SHADCN_PANEL_RADIUS)} />
-                <div className={cn("flex min-w-0 flex-1 items-center justify-center bg-muted/35", SHADCN_PANEL_RADIUS)}>
-                  <span className="text-xs text-muted-foreground">{t("expandingWorkbench")}</span>
-                </div>
-              </>
-            ) : (
-              <div className={cn("flex flex-1 items-center justify-center bg-muted/40", SHADCN_PANEL_RADIUS)}>
-                <span className="text-xs text-muted-foreground">{t("collapsingWorkbench")}</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div
-          style={isWindowResizing ? { contentVisibility: "hidden", contain: "strict" } : undefined}
-          className={cn(
-            "flex min-h-0 flex-1 flex-col",
-            isWindowResizing && "pointer-events-none select-none",
-            justRevealed && "animate-in fade-in duration-150"
-          )}
-        >
-          {isSplitLayout ? (
-            <div className="grid min-h-0 flex-1 grid-cols-[248px_minmax(0,1fr)] gap-3 xl:grid-cols-[276px_minmax(0,1fr)]">
-              <QaRuleTree
-                enabledRuleIds={enabledRuleSet}
-                selectedRuleId={selectedRuleId}
-                runningRuleId={runningRuleId}
-                running={running}
-                resultsByRule={resultsByRule}
-                active={!isWindowResizing}
-                collapsedCategories={collapsedCategories}
-                onToggleCategoryCollapsed={handleToggleCategoryCollapsed}
-                getSavedScrollTop={getRuleTreeScrollTop}
-                onSaveScrollTop={saveRuleTreeScrollTop}
-                onSelectRule={handleSelectRule}
-                onToggleRule={handleToggleRule}
-                onToggleCategory={handleToggleCategory}
-                onToggleAll={handleToggleAllRules}
-                onRunSingleRule={(ruleId) => void runScan([ruleId])}
-              />
-              <QaIssueTable
-                selectedRuleId={selectedRuleId}
-                activeResult={activeResult}
-                allItems={allItems}
-                focusedItemId={focusedItemId}
-                busy={running || actionBusy}
-                active={!isWindowResizing}
-                ruleSummaryCollapsed={prefs.ruleSummaryCollapsed}
-                onRuleSummaryCollapsedChange={handleRuleSummaryCollapsedChange}
-                onFocusItem={(item) => void handleFocusItem(item)}
-                onWaiveItem={handleWaiveItem}
-                onUnwaiveItem={handleUnwaiveItem}
-                onFixDangling={(ids) => void handleFixDangling(ids)}
-              />
-            </div>
-          ) : (
-            <Tabs
-              value={narrowTab}
-              onValueChange={(v) => setNarrowTab(v === "issues" ? "issues" : "rules")}
-              className="flex min-h-0 flex-1 flex-col gap-3"
-            >
+            {!isSplitLayout ? (
               <TabsList className="grid w-full shrink-0 grid-cols-2">
                 <TabsTrigger value="rules">
                   <span>{t("tabs.rules")}</span>
@@ -1221,13 +1037,23 @@ export function DesignQaView() {
                   </Badge>
                 </TabsTrigger>
               </TabsList>
+            ) : null}
 
+            <div
+              className={cn(
+                "min-h-0 flex-1",
+                isSplitLayout
+                  ? "grid grid-cols-[248px_minmax(0,1fr)] gap-3 xl:grid-cols-[276px_minmax(0,1fr)]"
+                  : "flex flex-col"
+              )}
+            >
               <TabsContent
                 value="rules"
                 forceMount
+                hidden={!isSplitLayout && narrowTab !== "rules"}
                 className={cn(
                   "min-h-0 flex-1",
-                  narrowTab === "rules" ? "flex flex-col" : "hidden"
+                  isSplitLayout || narrowTab === "rules" ? "flex flex-col" : "hidden"
                 )}
               >
                 <QaRuleTree
@@ -1236,7 +1062,7 @@ export function DesignQaView() {
                   runningRuleId={runningRuleId}
                   running={running}
                   resultsByRule={resultsByRule}
-                  active={!isWindowResizing && narrowTab === "rules"}
+                  active={isSplitLayout || narrowTab === "rules"}
                   collapsedCategories={collapsedCategories}
                   onToggleCategoryCollapsed={handleToggleCategoryCollapsed}
                   getSavedScrollTop={getRuleTreeScrollTop}
@@ -1252,9 +1078,10 @@ export function DesignQaView() {
               <TabsContent
                 value="issues"
                 forceMount
+                hidden={!isSplitLayout && narrowTab !== "issues"}
                 className={cn(
                   "min-h-0 flex-1",
-                  narrowTab === "issues" ? "flex flex-col" : "hidden"
+                  isSplitLayout || narrowTab === "issues" ? "flex flex-col" : "hidden"
                 )}
               >
                 <QaIssueTable
@@ -1263,18 +1090,18 @@ export function DesignQaView() {
                   allItems={allItems}
                   focusedItemId={focusedItemId}
                   busy={running || actionBusy}
-                  active={!isWindowResizing && narrowTab === "issues"}
+                  active={isSplitLayout || narrowTab === "issues"}
                   ruleSummaryCollapsed={prefs.ruleSummaryCollapsed}
                   onRuleSummaryCollapsedChange={handleRuleSummaryCollapsedChange}
-                  onBackToRules={() => setNarrowTab("rules")}
+                  onBackToRules={isSplitLayout ? undefined : () => setNarrowTab("rules")}
                   onFocusItem={(item) => void handleFocusItem(item)}
                   onWaiveItem={handleWaiveItem}
                   onUnwaiveItem={handleUnwaiveItem}
                   onFixDangling={(ids) => void handleFixDangling(ids)}
                 />
               </TabsContent>
-            </Tabs>
-          )}
+            </div>
+          </Tabs>
         </div>
       </div>
 

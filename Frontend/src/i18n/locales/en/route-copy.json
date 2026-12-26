@@ -10,9 +10,7 @@
     "swap": "Swap A/B",
     "sameBoardBadge": "Same-Board Reuse",
     "singleWindowHint": "Only 1 Allegro session detected (same-board multi-channel reuse works now). Open a second Allegro window and refresh for cross-board copy.",
-    "noWindowHint": "No live Allegro bridge sessions detected. Open both source and target boards in Allegro first.",
-    "expand": "Wide Workbench",
-    "collapse": "Compact"
+    "noWindowHint": "No live Allegro bridge sessions detected. Open both source and target boards in Allegro first."
   },
   "actions": {
     "extract": "Box-Pick & Extract",

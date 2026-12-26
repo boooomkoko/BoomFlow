@@ -6,8 +6,6 @@
   "scopeSelection": "当前选中",
   "refresh": "读取",
   "refreshing": "读取中...",
-  "expandWidth": "宽屏",
-  "collapseWidth": "窄屏",
   "toggleInspector": "详情",
   "collapseInspector": "收起属性详情",
   "expandInspector": "展开属性详情",

@@ -19,6 +19,7 @@ import enLibPath from "./locales/en/lib-path.json";
 import enEnvShortcut from "./locales/en/env-shortcut.json";
 import enQuickGrids from "./locales/en/quick-grids.json";
 import enLayerView from "./locales/en/layer-view.json";
+import enStackupManager from "./locales/en/stackup-manager.json";
 import enQuickExport from "./locales/en/quick-export.json";
 import enDesignQa from "./locales/en/design-qa.json";
 import enAddDynShape from "./locales/en/add-dyn-shape.json";
@@ -51,6 +52,7 @@ import zhLibPath from "./locales/zh/lib-path.json";
 import zhEnvShortcut from "./locales/zh/env-shortcut.json";
 import zhQuickGrids from "./locales/zh/quick-grids.json";
 import zhLayerView from "./locales/zh/layer-view.json";
+import zhStackupManager from "./locales/zh/stackup-manager.json";
 import zhQuickExport from "./locales/zh/quick-export.json";
 import zhDesignQa from "./locales/zh/design-qa.json";
 import zhAddDynShape from "./locales/zh/add-dyn-shape.json";
@@ -108,6 +110,7 @@ i18n.use(initReactI18next).init({
       "env-shortcut": enEnvShortcut,
       "quick-grids": enQuickGrids,
       "layer-view": enLayerView,
+      "stackup-manager": enStackupManager,
       "quick-export": enQuickExport,
       "design-qa": enDesignQa,
       "add-dyn-shape": enAddDynShape,
@@ -141,6 +144,7 @@ i18n.use(initReactI18next).init({
       "env-shortcut": zhEnvShortcut,
       "quick-grids": zhQuickGrids,
       "layer-view": zhLayerView,
+      "stackup-manager": zhStackupManager,
       "quick-export": zhQuickExport,
       "design-qa": zhDesignQa,
       "add-dyn-shape": zhAddDynShape,

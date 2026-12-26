@@ -11,6 +11,7 @@ import {
   DialogTitle
 } from "@/components/ui/dialog";
 import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { useAppStore } from "@/features/boomflow/store";
 import type {
   SilkCurvePath,
   SilkParsedPreview,
@@ -245,7 +246,10 @@ function VectorCanvas({
     draw();
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ro = new ResizeObserver(() => draw());
+    const ro = new ResizeObserver(() => {
+      if (useAppStore.getState().windowWidthPhase === "gliding") return;
+      draw();
+    });
     ro.observe(canvas);
     const mo = new MutationObserver(() => draw());
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });

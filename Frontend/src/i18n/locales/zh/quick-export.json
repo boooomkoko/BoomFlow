@@ -6,7 +6,6 @@
   "refreshContext": "刷新板卡状态",
   "noDesignLoaded": "尚未读取到打开的 PCB 设计",
   "noDesignLoadedHint": "请在 Allegro 中打开 .brd 设计文件，然后点击刷新按钮重新读取。",
-  "expandingWorkbench": "正在展开宽屏工作台...",
   "tabs": {
     "config": "配置与预检",
     "output": "进度与产物"

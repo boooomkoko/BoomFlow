@@ -1,10 +1,10 @@
-import type { CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder"
 import { Button } from "@/components/ui/button";
-import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler"
+import { COMPACT_WINDOW_WIDTH } from "@/features/boomflow/constants";
 import { useAppStore } from "@/features/boomflow/store";
 import { Separator } from "@/components/ui/separator"
 import {
@@ -13,10 +13,12 @@ import {
   resolveAppRouteState
 } from "@/features/boomflow/router";
 import { getToolById } from "@/features/boomflow/tools";
+import { getLogicalWindowWidth } from "@/features/boomflow/utils";
 import boomFlowLogo from "@/assets/boomflow.svg";
 
 const DRAG_STYLE = { WebkitAppRegion: "drag" } as CSSProperties;
 const NO_DRAG_STYLE = { WebkitAppRegion: "no-drag" } as CSSProperties;
+const WIDE_STATE_THRESHOLD_PX = COMPACT_WINDOW_WIDTH + 80;
 
 export function AppHeader() {
   const { t } = useTranslation(["header-footer", "constants"]);
@@ -27,7 +29,37 @@ export function AppHeader() {
   const closeAction = useAppStore((s) => s.form.closeAction);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const busy = useAppStore((s) => s.busy);
-  const { toggleAlwaysOnTop, minimizeWindow, closeWindow } = useAppStore.getState();
+  const windowWidthPhase = useAppStore((s) => s.windowWidthPhase);
+  const windowWidthDirection = useAppStore((s) => s.windowWidthDirection);
+  const { toggleAlwaysOnTop, toggleWindowWidth, minimizeWindow, closeWindow } =
+    useAppStore.getState();
+
+  const [isWideWindow, setIsWideWindow] = useState(
+    () => typeof window !== "undefined" && getLogicalWindowWidth() > WIDE_STATE_THRESHOLD_PX
+  );
+
+  useEffect(() => {
+    const syncWidth = () => {
+      if (useAppStore.getState().windowWidthPhase === "gliding") return;
+      setIsWideWindow(getLogicalWindowWidth() > WIDE_STATE_THRESHOLD_PX);
+    };
+    syncWidth();
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (windowWidthPhase === "settling" || windowWidthPhase === null) {
+      setIsWideWindow(getLogicalWindowWidth() > WIDE_STATE_THRESHOLD_PX);
+    }
+  }, [windowWidthPhase]);
+
+  const showCollapseWindow =
+    windowWidthDirection === "expanding"
+      ? true
+      : windowWidthDirection === "collapsing"
+        ? false
+        : isWideWindow;
 
   const { currentView, selectedToolId } = resolveAppRouteState(location.pathname);
   const showWindowControls = bridgeAvailable;
@@ -121,7 +153,6 @@ export function AppHeader() {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2" style={controlsStyle}>
-
           <Button
             type="button"
             variant="outline"
@@ -137,13 +168,8 @@ export function AppHeader() {
             />
           </Button>
 
-          <Button asChild type="button" variant="outline" size="icon" title={t("toggleTheme")}>
-            <AnimatedThemeToggler />
-          </Button>
-
           {showWindowControls ? (
             <>
-              <Separator orientation="vertical" className="mx-0.5 data-vertical:h-4 data-vertical:self-center" />
               <Button
                 type="button"
                 variant="outline"
@@ -153,6 +179,20 @@ export function AppHeader() {
                 aria-pressed={alwaysOnTop}
               >
                 {alwaysOnTop ? <IconPlaceholder lucide="PinOff" hugeicons="PinOffIcon" remixicon="RiUnpinLine" /> : <IconPlaceholder lucide="Pin" hugeicons="PinIcon" remixicon="RiPushpinLine" />}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={() => void toggleWindowWidth()}
+                title={showCollapseWindow ? t("collapseCompactWindow") : t("expandWideWindow")}
+                aria-pressed={showCollapseWindow}
+              >
+                <IconPlaceholder
+                  lucide={showCollapseWindow ? "PanelLeftClose" : "PanelLeftOpen"}
+                  hugeicons={showCollapseWindow ? "PanelLeftOpenIcon" : "PanelLeftCloseIcon"}
+                  remixicon={showCollapseWindow ? "RiSidebarFoldLine" : "RiSidebarUnfoldLine"}
+                />
               </Button>
               <Button
                 type="button"

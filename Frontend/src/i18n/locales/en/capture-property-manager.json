@@ -6,8 +6,6 @@
   "scopeSelection": "Selection",
   "refresh": "Read",
   "refreshing": "Reading...",
-  "expandWidth": "Wide",
-  "collapseWidth": "Compact",
   "toggleInspector": "Inspector",
   "collapseInspector": "Collapse properties",
   "expandInspector": "Expand properties",

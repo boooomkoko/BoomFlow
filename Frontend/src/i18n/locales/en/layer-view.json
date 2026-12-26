@@ -11,8 +11,6 @@
     "globalOffTitle": "Hide all layers except board outline (Global OFF)",
     "undoTitle": "Undo last visibility change (up to 25 steps)",
     "refreshTitle": "Refresh stackup, RGB colors & artwork films",
-    "expandWide": "Expand to wide dual-pane view",
-    "collapseWide": "Collapse to compact sidebar view",
     "refPlane": "+ Ref Plane",
     "refPlaneTitle": "Automatically include adjacent reference plane (GND / PWR) when soloing a layer",
     "shadow": "Dim",

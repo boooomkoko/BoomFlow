@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useAppStore } from "@/features/boomflow/store";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_FOOTER_HEIGHT_PX = 56;
@@ -54,6 +55,7 @@ export function FadeScrollArea({
   const [hasMoreBelow, setHasMoreBelow] = useState(false);
 
   const updateScrollState = useCallback(() => {
+    if (useAppStore.getState().windowWidthPhase === "gliding") return;
     const viewport = viewportRef.current;
     if (!viewport) return;
     const remaining =
@@ -140,6 +142,7 @@ export function ToolActionLayout({
   const [hasMoreBelow, setHasMoreBelow] = useState(false);
 
   const updateScrollState = useCallback(() => {
+    if (useAppStore.getState().windowWidthPhase === "gliding") return;
     const viewport = viewportRef.current;
     if (!viewport) return;
     const remaining =
@@ -156,6 +159,7 @@ export function ToolActionLayout({
     if (!el) return;
 
     const measure = () => {
+      if (useAppStore.getState().windowWidthPhase === "gliding") return;
       const next = Math.ceil(el.getBoundingClientRect().height);
       if (next > 0) {
         setFooterHeight((prev) => (prev === next ? prev : next));

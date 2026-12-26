@@ -30,6 +30,7 @@ mod sch_diff;
 mod session_scope;
 mod settings;
 mod silk;
+mod stackup;
 mod system;
 mod telemetry;
 #[cfg(all(test, feature = "ts-export"))]
@@ -91,6 +92,7 @@ pub fn run() {
         .manage(design_qa::DesignQaState::new())
         .manage(auto_refdes::AutoRefDesState::new())
         .manage(route_copy::RouteCopyState::new())
+        .manage(stackup::StackupState::new())
         .manage(capture_hotkey::CaptureHotkeyState::new())
         .manage(capture_tooltip::CaptureTooltipState::new())
         .manage(layer_view::LayerHotkeyState::new())
@@ -369,7 +371,17 @@ pub fn run() {
             commands::route_copy_preview,
             commands::route_copy_commit,
             commands::route_copy_undo,
-            commands::route_copy_focus_bbox
+            commands::route_copy_focus_bbox,
+            commands::stackup_get_presets,
+            commands::stackup_get_board_context,
+            commands::stackup_import_file,
+            commands::stackup_import_text,
+            commands::stackup_import_ai_image,
+            commands::stackup_solve_matrix,
+            commands::stackup_solve_single,
+            commands::stackup_apply_to_allegro,
+            commands::stackup_undo_last,
+            commands::stackup_export_profile
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

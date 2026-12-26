@@ -28,7 +28,7 @@ createRoot(rootElement).render(
   <React.StrictMode>
     <ThemeProvider
       attribute="class"
-      defaultTheme="light"
+      defaultTheme="system"
       enableSystem
       disableTransitionOnChange
       storageKey="theme"

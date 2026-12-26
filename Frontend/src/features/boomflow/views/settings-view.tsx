@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { useTheme } from "next-themes";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -21,6 +23,7 @@ import {
   useStyle
 } from "@/components/style-context";
 import { Separator } from "@/components/ui/separator";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ThemeCustomizer } from "@/features/boomflow/components/theme-customizer";
 import {
   Accordion,
@@ -148,6 +151,98 @@ export function SettingsView() {
     uiScale,
     setUiScale,
   } = useStyle();
+  const { theme: colorMode, resolvedTheme, setTheme: setColorMode } = useTheme();
+  const activeColorMode: "system" | "light" | "dark" =
+    colorMode === "light" || colorMode === "dark" || colorMode === "system"
+      ? colorMode
+      : "system";
+  const colorModeGroupRef = useRef<HTMLDivElement | null>(null);
+  const activeTransitionRef = useRef<ViewTransition | null>(null);
+  const transitionSeqRef = useRef(0);
+
+  const handleSelectColorMode = useCallback(
+    async (nextMode: "system" | "light" | "dark") => {
+      if (nextMode === activeColorMode) return;
+
+      const seq = ++transitionSeqRef.current;
+      if (activeTransitionRef.current) {
+        try {
+          activeTransitionRef.current.skipTransition();
+        } catch {
+          // Ignore already-finished transition
+        }
+        activeTransitionRef.current = null;
+      }
+
+      const nextIsDark =
+        nextMode === "dark"
+          ? true
+          : nextMode === "light"
+            ? false
+            : typeof window !== "undefined" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const currentIsDark = document.documentElement.classList.contains("dark");
+
+      const apply = () => {
+        flushSync(() => {
+          document.documentElement.classList.remove("light", "dark");
+          document.documentElement.classList.add(nextIsDark ? "dark" : "light");
+          document.documentElement.style.colorScheme = nextIsDark ? "dark" : "light";
+          setColorMode(nextMode);
+        });
+      };
+
+      if (nextIsDark === currentIsDark || typeof document.startViewTransition !== "function") {
+        setColorMode(nextMode);
+        return;
+      }
+
+      try {
+        const originEl =
+          colorModeGroupRef.current?.querySelector<HTMLElement>(
+            `[data-color-mode="${nextMode}"]`
+          ) ?? colorModeGroupRef.current;
+
+        const transition = document.startViewTransition(apply);
+        activeTransitionRef.current = transition;
+        await transition.ready;
+        if (transitionSeqRef.current !== seq) return;
+
+        if (originEl) {
+          const { top, left, width, height } = originEl.getBoundingClientRect();
+          const x = left + width / 2;
+          const y = top + height / 2;
+          const maxRadius = Math.hypot(
+            Math.max(x, window.innerWidth - x),
+            Math.max(y, window.innerHeight - y)
+          );
+
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${x}px ${y}px)`,
+                `circle(${maxRadius}px at ${x}px ${y}px)`
+              ]
+            },
+            {
+              duration: 400,
+              easing: "ease-in-out",
+              pseudoElement: "::view-transition-new(root)"
+            }
+          );
+        }
+        await transition.finished.catch(() => {});
+      } catch {
+        apply();
+      } finally {
+        if (transitionSeqRef.current === seq) {
+          activeTransitionRef.current = null;
+        }
+      }
+    },
+    [activeColorMode, setColorMode]
+  );
+
   const uiScaleIndex = UI_SCALE_OPTIONS.findIndex((option) => option.value === uiScale);
 
   useEffect(() => {
@@ -457,6 +552,71 @@ export function SettingsView() {
           <AccordionTrigger className="font-semibold hover:no-underline style-vega:px-4 style-nova:px-2.5 style-lyra:px-2">{t("theme")}</AccordionTrigger>
           <AccordionContent className="style-vega:px-4 style-nova:px-2.5 style-lyra:px-2">
             <FieldGroup>
+              <Field>
+                <FieldLabel>{t("colorMode")}</FieldLabel>
+                <div ref={colorModeGroupRef}>
+                  <ToggleGroup
+                    type="single"
+                    variant="outline"
+                    spacing={0}
+                    value={activeColorMode}
+                    onValueChange={(value) => {
+                      if (value === "system" || value === "light" || value === "dark") {
+                        void handleSelectColorMode(value);
+                      }
+                    }}
+                    className="grid w-full grid-cols-3"
+                  >
+                    <ToggleGroupItem
+                      value="system"
+                      data-color-mode="system"
+                      className="gap-1.5 text-xs"
+                    >
+                      <IconPlaceholder
+                        lucide="Monitor"
+                        hugeicons="ComputerIcon"
+                        remixicon="RiComputerLine"
+                      />
+                      <span>{t("colorModeSystem")}</span>
+                    </ToggleGroupItem>
+                    <ToggleGroupItem
+                      value="light"
+                      data-color-mode="light"
+                      className="gap-1.5 text-xs"
+                    >
+                      <IconPlaceholder
+                        lucide="Sun"
+                        hugeicons="Sun03Icon"
+                        remixicon="RiSunLine"
+                      />
+                      <span>{t("colorModeLight")}</span>
+                    </ToggleGroupItem>
+                    <ToggleGroupItem
+                      value="dark"
+                      data-color-mode="dark"
+                      className="gap-1.5 text-xs"
+                    >
+                      <IconPlaceholder
+                        lucide="Moon"
+                        hugeicons="Moon02Icon"
+                        remixicon="RiMoonLine"
+                      />
+                      <span>{t("colorModeDark")}</span>
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                </div>
+                {activeColorMode === "system" ? (
+                  <FieldDescription className="text-xs">
+                    {t("colorModeSystemDetected", {
+                      mode:
+                        resolvedTheme === "dark"
+                          ? t("colorModeDark")
+                          : t("colorModeLight")
+                    })}
+                  </FieldDescription>
+                ) : null}
+              </Field>
+              <Separator />
               <ThemeCustomizer />
               <Separator />
               <Field>

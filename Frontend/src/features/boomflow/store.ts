@@ -4,6 +4,7 @@ import {
   boomflowApi,
   isNativeBridgeAvailable
 } from "@/features/boomflow/api/boomflow-api";
+import { COMPACT_WINDOW_WIDTH } from "@/features/boomflow/constants";
 import type {
   AppFormState,
   AutoDetectAllegroResult,
@@ -17,6 +18,7 @@ import type {
   ResolvedError
 } from "@/features/boomflow/types";
 import {
+  getLogicalWindowWidth,
   resolveError
 } from "@/features/boomflow/utils";
 import i18n from "@/i18n";
@@ -24,6 +26,8 @@ import i18n from "@/i18n";
 // ── 默认值 ──
 
 const MAX_LOG_ENTRIES = 500;
+const WIDE_WINDOW_WIDTH = 1120;
+const WIDE_STATE_THRESHOLD_PX = COMPACT_WINDOW_WIDTH + 80;
 
 // ── Store 类型 ──
 
@@ -43,6 +47,8 @@ interface AppState {
   // 窗口状态
   alwaysOnTop: boolean;
   closeConfirmOpen: boolean;
+  windowWidthPhase: "gliding" | "settling" | "revealing" | null;
+  windowWidthDirection: "expanding" | "collapsing" | null;
 
   // 日志
   logs: LogEntry[];
@@ -72,6 +78,7 @@ interface AppState {
   quitApp: () => Promise<void>;
   minimizeWindow: () => Promise<void>;
   toggleAlwaysOnTop: () => Promise<void>;
+  toggleWindowWidth: () => Promise<void>;
 
   // 自动检测
   autoDetectAllegro: (opts?: { silent?: boolean; persist?: boolean; preferredPath?: string }) => Promise<AutoDetectAllegroResult | null>;
@@ -152,6 +159,8 @@ function createAppStore() {
   let captureStatusGeneration = 0;
 
   let setupBridgeInFlight: Promise<InstallResult | null> | null = null;
+  let windowWidthSeq = 0;
+  let windowRevealTimer: number | null = null;
 
   function logError(resolved: ResolvedError): void {
     const { appendLog } = get();
@@ -239,6 +248,8 @@ function createAppStore() {
     bridgeSetupBusy: false,
     alwaysOnTop: false,
     closeConfirmOpen: false,
+    windowWidthPhase: null,
+    windowWidthDirection: null,
     logs: [],
     bridgeStatus: null,
     captureBridgeStatus: null,
@@ -415,6 +426,181 @@ function createAppStore() {
       } catch (error) {
         logError(resolveError(error, "WINDOW_TOPMOST_ERROR"));
       }
+    },
+    toggleWindowWidth: async () => {
+      if (!get().bridgeAvailable) return;
+      const currentDirection = get().windowWidthDirection;
+      const effectiveWide =
+        currentDirection === "expanding"
+          ? true
+          : currentDirection === "collapsing"
+            ? false
+            : getLogicalWindowWidth() > WIDE_STATE_THRESHOLD_PX;
+      const nextWide = !effectiveWide;
+      const targetWidth = nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH;
+      const seq = ++windowWidthSeq;
+
+      if (windowRevealTimer !== null) {
+        window.clearTimeout(windowRevealTimer);
+        windowRevealTimer = null;
+      }
+
+      const waitCompositorCommit = (minFrames: number, minMs: number) =>
+        new Promise<void>((resolve) => {
+          const startedAt = performance.now();
+          let frames = 0;
+          const step = () => {
+            frames += 1;
+            if (frames >= minFrames && performance.now() - startedAt >= minMs) {
+              resolve();
+              return;
+            }
+            window.requestAnimationFrame(step);
+          };
+          window.requestAnimationFrame(step);
+        });
+
+      const waitForViewportWidthSettle = (expectedWidth: number, startWidth: number) =>
+        new Promise<number>((resolve) => {
+          const startedAt = performance.now();
+          let lastWidth = getLogicalWindowWidth();
+          let stableSince = startedAt;
+          let stableFrames = 0;
+
+          const check = () => {
+            const now = performance.now();
+            const cur = getLogicalWindowWidth();
+            if (Math.abs(cur - lastWidth) <= 1) {
+              stableFrames += 1;
+            } else {
+              lastWidth = cur;
+              stableSince = now;
+              stableFrames = 0;
+            }
+            const stableMs = now - stableSince;
+            const elapsed = now - startedAt;
+            // Require both frame count and wall-clock stability so high-refresh monitors
+            // (144Hz/240Hz/320Hz where 4 rAFs = 12ms) never resolve mid-resize.
+            const reachedAndStable =
+              Math.abs(cur - expectedWidth) <= 6 && stableFrames >= 2 && stableMs >= 16;
+            const clampedAndStable =
+              Math.abs(cur - startWidth) > 24 && stableFrames >= 4 && stableMs >= 85;
+            if (reachedAndStable || clampedAndStable || elapsed >= 450) {
+              resolve(cur);
+              return;
+            }
+            window.requestAnimationFrame(check);
+          };
+          window.requestAnimationFrame(check);
+        });
+
+      // Wait until the single post-resize layout + heavy paint (and any follow-up effects /
+      // ResizeObserver passes) finish and the main thread produces two consecutive clean frames
+      // (<= 24ms each) so the opacity reveal runs at full refresh rate with zero jank.
+      const waitForSettledPaint = () =>
+        new Promise<void>((resolve) => {
+          let firstPostCommitAt: number | null = null;
+          let prevTime = performance.now();
+          let frames = 0;
+          let cleanFrames = 0;
+          const step = () => {
+            const now = performance.now();
+            const dt = now - prevTime;
+            prevTime = now;
+            frames += 1;
+            if (frames === 1) {
+              // Anchor timeout AFTER the first heavy commit/paint frame finishes so a slow
+              // 1000+ node workbench never trips the ceiling before post-paint clean frames.
+              firstPostCommitAt = now;
+              window.requestAnimationFrame(step);
+              return;
+            }
+            if (dt <= 24) {
+              cleanFrames += 1;
+            } else {
+              cleanFrames = 0;
+            }
+            const sinceFirstCommit = now - (firstPostCommitAt ?? now);
+            if ((cleanFrames >= 2 && sinceFirstCommit >= 24) || sinceFirstCommit >= 450) {
+              resolve();
+              return;
+            }
+            window.requestAnimationFrame(step);
+          };
+          window.requestAnimationFrame(step);
+        });
+
+      const resolveDocumentBackgroundHex = () => {
+        const fallback = document.documentElement.classList.contains("dark")
+          ? "#0a0a0a"
+          : "#ffffff";
+        try {
+          const computed = window.getComputedStyle(document.body).backgroundColor;
+          const canvas = document.createElement("canvas");
+          canvas.width = 1;
+          canvas.height = 1;
+          const ctx = canvas.getContext("2d");
+          if (!ctx || !computed) return fallback;
+          ctx.fillStyle = fallback;
+          ctx.fillRect(0, 0, 1, 1);
+          ctx.fillStyle = computed;
+          ctx.fillRect(0, 0, 1, 1);
+          const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+          return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+        } catch {
+          return fallback;
+        }
+      };
+
+      const initialWidth = getLogicalWindowWidth();
+
+      // Phase 1 ("gliding"): opaque lightweight cover + content-visibility: hidden + frozen resize hooks.
+      set({
+        windowWidthPhase: "gliding",
+        windowWidthDirection: nextWide ? "expanding" : "collapsing"
+      });
+
+      // Wait for at least 2 frames AND 16ms so WebView2's GPU compositor commits the opaque cover
+      // to DirectComposition before the Win32 VSync glide begins.
+      await waitCompositorCommit(2, 16);
+      if (windowWidthSeq !== seq) return;
+
+      const backgroundHex = resolveDocumentBackgroundHex();
+      try {
+        await boomflowApi.setWindowSize({
+          width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
+          animate: true,
+          durationMs: nextWide ? 185 : 170,
+          easing: "easeInOut",
+          backgroundHex
+        });
+      } catch {
+        // Ignore outside desktop host
+      }
+      if (windowWidthSeq !== seq) return;
+
+      // Wait until WebView2 / Blink has actually delivered the final viewport width to JS
+      // (wry uses SWP_ASYNCWINDOWPOS, so IPC return can lead Blink innerWidth by 1-3 frames).
+      await waitForViewportWidthSettle(targetWidth, initialWidth);
+      if (windowWidthSeq !== seq) return;
+
+      // Phase 2 ("settling"): keep the opaque cover on top while releasing content-visibility and
+      // flipping responsive hooks via useLayoutEffect so heavy views lay out & paint ONCE hidden.
+      set({ windowWidthPhase: "settling" });
+      await waitForSettledPaint();
+      if (windowWidthSeq !== seq) return;
+
+      // Phase 3 ("revealing"): smoothly cross-fade the cover away over the already-painted final page.
+      // Anchor the unmount timer after 1 rAF so the GPU compositor actually starts the 150ms fade.
+      set({ windowWidthPhase: "revealing" });
+      await waitCompositorCommit(1, 0);
+      if (windowWidthSeq !== seq) return;
+      windowRevealTimer = window.setTimeout(() => {
+        windowRevealTimer = null;
+        if (windowWidthSeq === seq) {
+          set({ windowWidthPhase: null, windowWidthDirection: null });
+        }
+      }, 170);
     },
 
     // ── 自动检测 ──

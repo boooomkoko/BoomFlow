@@ -1,7 +1,7 @@
 import { defineTool, type ToolDescriptor } from "@/features/boomflow/tools/types";
 
 export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
-  // 1. Library & Preparation
+  // 1. Library & Footprints (建库与封装)
   defineTool({
     id: "library-creator",
     title: "1-Click Library (LCSC)",
@@ -45,6 +45,29 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
         default: m.FootprintHubView
       }))
   }),
+
+  // 2. Board Setup & Environment (建板与环境)
+  defineTool({
+    id: "stackup-manager",
+    title: "Stackup & Impedance",
+    titleKey: "constants:tools.stackupManager.title",
+    keyword: "Stackup · Impedance · CM Rules",
+    keywordKey: "constants:tools.stackupManager.keyword",
+    description:
+      "One-click import stackups (Fab presets, Excel/CSV, Allegro TCF/XML, AI vision, or live board), auto-apply Allegro Cross-Section, 2D EM solve per-layer SE/Diff impedances, and populate Constraint Manager.",
+    descriptionKey: "constants:tools.stackupManager.description",
+    tags: ["management", "automation", "import"],
+    category: "allegro",
+    workflowGroup: "setup",
+    searchAliases: "stackup impedance cset cm xsection cd zk gz jlc hq 叠层 层叠 阻抗 单端 差分 规则管理器 嘉立创 华秋",
+    icon: { lucide: "Layers", hugeicons: "Layers01Icon", remixicon: "RiStackLine" },
+    requiresBridge: "none",
+    layout: { flexFill: true, fullWidth: true },
+    loader: () =>
+      import("@/features/boomflow/views/stackup-manager/stackup-manager-view").then((m) => ({
+        default: m.StackupManagerView
+      }))
+  }),
   defineTool({
     id: "lib-path",
     title: "Library Paths",
@@ -66,29 +89,6 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
         default: m.LibPathView
       }))
   }),
-  defineTool({
-    id: "env-shortcut",
-    title: "ENV Shortcuts",
-    titleKey: "constants:tools.envShortcut.title",
-    keyword: "funckey · alias · env",
-    keywordKey: "constants:tools.envShortcut.keyword",
-    description:
-      "Read your active Allegro pcbenv/env shortcuts (funckey & alias), record keys, detect conflicts, and apply changes live without restarting Allegro.",
-    descriptionKey: "constants:tools.envShortcut.description",
-    tags: ["management", "utility"],
-    category: "allegro",
-    workflowGroup: "setup",
-    searchAliases: "env shortcut kj kjj funckey alias pcbenv 快捷键 热键",
-    icon: { lucide: "Keyboard", hugeicons: "KeyboardIcon", remixicon: "RiKeyboardBoxLine" },
-    requiresBridge: "allegro",
-    layout: { flexFill: true },
-    loader: () =>
-      import("@/features/boomflow/views/env-shortcut-view").then((m) => ({
-        default: m.EnvShortcutView
-      }))
-  }),
-
-  // 2. Board Setup & Calculation
   defineTool({
     id: "color-preset",
     title: "PCB Color Tool",
@@ -130,6 +130,27 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
       }))
   }),
   defineTool({
+    id: "env-shortcut",
+    title: "ENV Shortcuts",
+    titleKey: "constants:tools.envShortcut.title",
+    keyword: "funckey · alias · env",
+    keywordKey: "constants:tools.envShortcut.keyword",
+    description:
+      "Read your active Allegro pcbenv/env shortcuts (funckey & alias), record keys, detect conflicts, and apply changes live without restarting Allegro.",
+    descriptionKey: "constants:tools.envShortcut.description",
+    tags: ["management", "utility"],
+    category: "allegro",
+    workflowGroup: "setup",
+    searchAliases: "env shortcut kj kjj funckey alias pcbenv 快捷键 热键",
+    icon: { lucide: "Keyboard", hugeicons: "KeyboardIcon", remixicon: "RiKeyboardBoxLine" },
+    requiresBridge: "allegro",
+    layout: { flexFill: true },
+    loader: () =>
+      import("@/features/boomflow/views/env-shortcut-view").then((m) => ({
+        default: m.EnvShortcutView
+      }))
+  }),
+  defineTool({
     id: "calculator",
     title: "Calculator",
     titleKey: "constants:tools.calculator.title",
@@ -149,7 +170,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
       }))
   }),
 
-  // 3. Routing, Vias & Copper
+  // 3. Routing & Silkscreen (布线与丝印)
   defineTool({
     id: "layer-view",
     title: "Quick Layer View",
@@ -169,6 +190,31 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     loader: () =>
       import("@/features/boomflow/views/layer-view/layer-view").then((m) => ({
         default: m.LayerView
+      }))
+  }),
+  defineTool({
+    id: "route-copy",
+    title: "Cross-Board Route Copy",
+    titleKey: "constants:tools.routeCopy.title",
+    keyword: "DDR · Stackup · Dual PCB",
+    keywordKey: "constants:tools.routeCopy.keyword",
+    description:
+      "Live dual-Allegro route transfer for DDR & high-speed buses: 2D overlay drag alignment, heterogeneous stackup & impedance width remapping, 5-level net inference, and 1-click Undo.",
+    descriptionKey: "constants:tools.routeCopy.description",
+    tags: ["automation", "graphics", "management"],
+    category: "allegro",
+    workflowGroup: "route",
+    searchAliases: "route copy cross board ddr fz zx 跨板 复制走线 复用 高速 差分 叠层",
+    icon: {
+      lucide: "ArrowLeftRight",
+      hugeicons: "ArrowLeftRightIcon",
+      remixicon: "RiArrowLeftRightLine"
+    },
+    requiresBridge: "allegro",
+    layout: { flexFill: true, fullWidth: true },
+    loader: () =>
+      import("@/features/boomflow/views/route-copy/route-copy-view").then((m) => ({
+        default: m.RouteCopyView
       }))
   }),
   defineTool({
@@ -213,33 +259,6 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
         default: m.PadCornerVoidView
       }))
   }),
-
-  // 4. Silkscreen & Finishing
-  defineTool({
-    id: "route-copy",
-    title: "Cross-Board Route Copy",
-    titleKey: "constants:tools.routeCopy.title",
-    keyword: "DDR · Stackup · Dual PCB",
-    keywordKey: "constants:tools.routeCopy.keyword",
-    description:
-      "Live dual-Allegro route transfer for DDR & high-speed buses: 2D overlay drag alignment, heterogeneous stackup & impedance width remapping, 5-level net inference, and 1-click Undo.",
-    descriptionKey: "constants:tools.routeCopy.description",
-    tags: ["automation", "graphics", "management"],
-    category: "allegro",
-    workflowGroup: "route",
-    searchAliases: "route copy cross board ddr fz zx 跨板 复制走线 复用 高速 差分 叠层",
-    icon: {
-      lucide: "ArrowLeftRight",
-      hugeicons: "ArrowLeftRightIcon",
-      remixicon: "RiArrowLeftRightLine"
-    },
-    requiresBridge: "allegro",
-    layout: { flexFill: true, fullWidth: true },
-    loader: () =>
-      import("@/features/boomflow/views/route-copy/route-copy-view").then((m) => ({
-        default: m.RouteCopyView
-      }))
-  }),
   defineTool({
     id: "auto-refdes",
     title: "Auto RefDes Placement",
@@ -282,47 +301,26 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
       }))
   }),
 
-  // 5. Manufacturing Output
+  // 4. QA Verification & Manufacturing Output (检查与发板交付)
   defineTool({
-    id: "quick-export",
-    title: "1-Click Gerber Export",
-    titleKey: "constants:tools.quickExport.title",
-    keyword: "Gerber · Drill · SMT · ZIP",
-    keywordKey: "constants:tools.quickExport.keyword",
+    id: "design-qa",
+    title: "PCB Design QA",
+    titleKey: "constants:tools.designQa.title",
+    keyword: "General · Package · Design · Elec · Process · SI · DFA",
+    keywordKey: "constants:tools.designQa.keyword",
     description:
-      "Pre-flight DFM check, smart Gerber/NC drill/dual-side PDF/DXF/IPC/SMT/iBOM batch export, JLCPCB/HQPCB/Protel auto-renaming & ZIP packaging, with live pipeline progress and verification.",
-    descriptionKey: "constants:tools.quickExport.description",
-    tags: ["export", "manufacturing"],
+      "Full 40-rule PCB QA engine (General, Package, Design, Electrical, Process, Signal Integrity, Assembly DFA) with process profiles, exact layer focus, RefDes misplacement links, Undo-safe dangling cleanup, and HTML/MD reports.",
+    descriptionKey: "constants:tools.designQa.description",
+    tags: ["manufacturing", "automation", "management"],
     category: "allegro",
     workflowGroup: "qa_output",
-    searchAliases: "gerber cam gh drl drill smt zip 光绘 钻孔 出图 发板 工艺图",
-    icon: { lucide: "FileDown", hugeicons: "FileExportIcon", remixicon: "RiFileDownloadLine" },
-    requiresBridge: "allegro",
-    layout: { flexFill: true, fullWidth: true, forceWide: true },
-    loader: () =>
-      import("@/features/boomflow/views/quick-export-view").then((m) => ({
-        default: m.QuickExportView
-      }))
-  }),
-  defineTool({
-    id: "ibom",
-    title: "Interactive BOM (iBOM)",
-    titleKey: "constants:tools.ibom.title",
-    keyword: "PCB · BOM · HTML",
-    keywordKey: "constants:tools.ibom.keyword",
-    description:
-      "Export and render Interactive HTML BOM directly from the bridged Allegro board or local .brd directories, with front/back views, net highlighting, assembly checklist, and standalone HTML export.",
-    descriptionKey: "constants:tools.ibom.description",
-    tags: ["export", "manufacturing", "graphics"],
-    category: "allegro",
-    workflowGroup: "qa_output",
-    searchAliases: "ibom wh bom html 位号图 焊接 交互",
-    icon: { lucide: "Map", hugeicons: "MapsIcon", remixicon: "RiMap2Line" },
+    searchAliases: "qa dfm dfa si drc check 体检 规则 跨分割 孔环 检查",
+    icon: { lucide: "FileSearch", hugeicons: "FileSearchIcon", remixicon: "RiFileSearchLine" },
     requiresBridge: "allegro",
     layout: { flexFill: true, fullWidth: true },
     loader: () =>
-      import("@/features/boomflow/views/ibom/ibom-view").then((m) => ({
-        default: m.IbomView
+      import("@/features/boomflow/views/design-qa/design-qa-view").then((m) => ({
+        default: m.DesignQaView
       }))
   }),
   defineTool({
@@ -347,24 +345,45 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
       }))
   }),
   defineTool({
-    id: "design-qa",
-    title: "PCB Design QA",
-    titleKey: "constants:tools.designQa.title",
-    keyword: "General · Package · Design · Elec · Process · SI · DFA",
-    keywordKey: "constants:tools.designQa.keyword",
+    id: "quick-export",
+    title: "1-Click Gerber Export",
+    titleKey: "constants:tools.quickExport.title",
+    keyword: "Gerber · Drill · SMT · ZIP",
+    keywordKey: "constants:tools.quickExport.keyword",
     description:
-      "Full 40-rule PCB QA engine (General, Package, Design, Electrical, Process, Signal Integrity, Assembly DFA) with process profiles, exact layer focus, RefDes misplacement links, Undo-safe dangling cleanup, and HTML/MD reports.",
-    descriptionKey: "constants:tools.designQa.description",
-    tags: ["manufacturing", "automation", "management"],
+      "Pre-flight DFM check, smart Gerber/NC drill/dual-side PDF/DXF/IPC/SMT/iBOM batch export, JLCPCB/HQPCB/Protel auto-renaming & ZIP packaging, with live pipeline progress and verification.",
+    descriptionKey: "constants:tools.quickExport.description",
+    tags: ["export", "manufacturing"],
     category: "allegro",
     workflowGroup: "qa_output",
-    searchAliases: "qa dfm dfa si drc check 体检 规则 跨分割 孔环 检查",
-    icon: { lucide: "FileSearch", hugeicons: "FileSearchIcon", remixicon: "RiFileSearchLine" },
+    searchAliases: "gerber cam gh drl drill smt zip 光绘 钻孔 出图 发板 工艺图",
+    icon: { lucide: "FileDown", hugeicons: "FileExportIcon", remixicon: "RiFileDownloadLine" },
     requiresBridge: "allegro",
     layout: { flexFill: true, fullWidth: true },
     loader: () =>
-      import("@/features/boomflow/views/design-qa/design-qa-view").then((m) => ({
-        default: m.DesignQaView
+      import("@/features/boomflow/views/quick-export-view").then((m) => ({
+        default: m.QuickExportView
+      }))
+  }),
+  defineTool({
+    id: "ibom",
+    title: "Interactive BOM (iBOM)",
+    titleKey: "constants:tools.ibom.title",
+    keyword: "PCB · BOM · HTML",
+    keywordKey: "constants:tools.ibom.keyword",
+    description:
+      "Export and render Interactive HTML BOM directly from the bridged Allegro board or local .brd directories, with front/back views, net highlighting, assembly checklist, and standalone HTML export.",
+    descriptionKey: "constants:tools.ibom.description",
+    tags: ["export", "manufacturing", "graphics"],
+    category: "allegro",
+    workflowGroup: "qa_output",
+    searchAliases: "ibom wh bom html 位号图 焊接 交互",
+    icon: { lucide: "Map", hugeicons: "MapsIcon", remixicon: "RiMap2Line" },
+    requiresBridge: "allegro",
+    layout: { flexFill: true, fullWidth: true },
+    loader: () =>
+      import("@/features/boomflow/views/ibom/ibom-view").then((m) => ({
+        default: m.IbomView
       }))
   }),
 
@@ -455,26 +474,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
       }))
   }),
 
-  // 7. OrCAD Capture Tools
-  defineTool({
-    id: "capture-reannotate",
-    title: "RefDes Reannotate",
-    titleKey: "constants:tools.captureReannotate.title",
-    keyword: "By Schematic Page",
-    keywordKey: "constants:tools.captureReannotate.keyword",
-    description: "Re-annotate reference designators by schematic page.",
-    descriptionKey: "constants:tools.captureReannotate.description",
-    tags: ["schematic", "automation"],
-    category: "capture",
-    searchAliases: "reannotate wh 位号 重标 编号 原理图",
-    icon: { lucide: "SquarePen", hugeicons: "Edit02Icon", remixicon: "RiEditBoxLine" },
-    requiresBridge: "capture",
-    layout: { dockedFooter: true },
-    loader: () =>
-      import("@/features/boomflow/views/capture-reannotate-view").then((m) => ({
-        default: m.CaptureReannotateView
-      }))
-  }),
+  // 7. OrCAD Capture Tools (ordered by schematic workflow: Draw → Annotate → BOM → Diff)
   defineTool({
     id: "capture-offpage",
     title: "Off-Page",
@@ -494,6 +494,25 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
       }))
   }),
   defineTool({
+    id: "capture-hover-tooltip",
+    title: "Hover Property Tooltip",
+    titleKey: "constants:tools.captureHoverTooltip.title",
+    keyword: "Native Tooltip · Props",
+    keywordKey: "constants:tools.captureHoverTooltip.keyword",
+    description:
+      "Show PCB Footprint, Value, Description, and custom properties directly on OrCAD Capture hover.",
+    descriptionKey: "constants:tools.captureHoverTooltip.description",
+    tags: ["schematic", "utility"],
+    category: "capture",
+    searchAliases: "hover tooltip tip xf xuanfu shuxing 悬浮 提示 属性 气泡 鼠标",
+    icon: { lucide: "MessageSquareText", hugeicons: "Comment01Icon", remixicon: "RiChatQuoteLine" },
+    requiresBridge: "capture",
+    loader: () =>
+      import("@/features/boomflow/views/capture-hover-tooltip-view").then((m) => ({
+        default: m.CaptureHoverTooltipView
+      }))
+  }),
+  defineTool({
     id: "capture-part-annotation",
     title: "NC Marker",
     titleKey: "constants:tools.capturePartAnnotation.title",
@@ -509,6 +528,25 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     loader: () =>
       import("@/features/boomflow/views/capture-part-annotation-view").then((m) => ({
         default: m.CapturePartAnnotationView
+      }))
+  }),
+  defineTool({
+    id: "capture-reannotate",
+    title: "RefDes Reannotate",
+    titleKey: "constants:tools.captureReannotate.title",
+    keyword: "By Schematic Page",
+    keywordKey: "constants:tools.captureReannotate.keyword",
+    description: "Re-annotate reference designators by schematic page.",
+    descriptionKey: "constants:tools.captureReannotate.description",
+    tags: ["schematic", "automation"],
+    category: "capture",
+    searchAliases: "reannotate wh 位号 重标 编号 原理图",
+    icon: { lucide: "SquarePen", hugeicons: "Edit02Icon", remixicon: "RiEditBoxLine" },
+    requiresBridge: "capture",
+    layout: { dockedFooter: true },
+    loader: () =>
+      import("@/features/boomflow/views/capture-reannotate-view").then((m) => ({
+        default: m.CaptureReannotateView
       }))
   }),
   defineTool({
@@ -549,25 +587,6 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     loader: () =>
       import("@/features/boomflow/views/sch-diff/sch-diff-view").then((m) => ({
         default: m.SchDiffView
-      }))
-  }),
-  defineTool({
-    id: "capture-hover-tooltip",
-    title: "Hover Property Tooltip",
-    titleKey: "constants:tools.captureHoverTooltip.title",
-    keyword: "Native Tooltip · Props",
-    keywordKey: "constants:tools.captureHoverTooltip.keyword",
-    description:
-      "Show PCB Footprint, Value, Description, and custom properties directly on OrCAD Capture hover.",
-    descriptionKey: "constants:tools.captureHoverTooltip.description",
-    tags: ["schematic", "utility"],
-    category: "capture",
-    searchAliases: "hover tooltip tip xf xuanfu shuxing 悬浮 提示 属性 气泡 鼠标",
-    icon: { lucide: "MessageSquareText", hugeicons: "Comment01Icon", remixicon: "RiChatQuoteLine" },
-    requiresBridge: "capture",
-    loader: () =>
-      import("@/features/boomflow/views/capture-hover-tooltip-view").then((m) => ({
-        default: m.CaptureHoverTooltipView
       }))
   })
 ];

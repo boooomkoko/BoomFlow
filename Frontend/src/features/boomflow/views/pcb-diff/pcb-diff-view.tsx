@@ -12,13 +12,13 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { boomflowApi, isNativeBridgeAvailable } from "@/features/boomflow/api/boomflow-api";
+import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import {
-  COMPACT_WINDOW_WIDTH,
   SHADCN_CONTROL_RADIUS,
   SHADCN_ITEM_RADIUS,
   SHADCN_PANEL_RADIUS
 } from "@/features/boomflow/constants";
+import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
   IbomConfig,
@@ -27,13 +27,7 @@ import type {
   IbomExportResult,
   IbomPcbFileItem
 } from "@/features/boomflow/types";
-import {
-  formatMiddleEllipsisPath,
-  getLogicalWindowWidth,
-  loadWideModePref,
-  saveWideModePref,
-  setWindowExpandedByTool
-} from "@/features/boomflow/utils";
+import { formatMiddleEllipsisPath } from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 
 import { IbomConfigDialog } from "../ibom/ibom-config-dialog";
@@ -54,9 +48,7 @@ import {
 import { buildStandalonePcbDiffHtml } from "./pcb-diff-html-exporter";
 
 const SHARED_IBOM_CONFIG_KEY = "boomflow.ibom.config.v1";
-const WIDE_WINDOW_WIDTH = 1280;
 const WIDE_BREAKPOINT_PX = 860;
-const WIDE_PREF_TOOL_ID = "pcb-diff";
 
 type SlotId = "A" | "B";
 type LeftTab = "comps" | "nets" | "layers";
@@ -140,15 +132,8 @@ export function PcbDiffView() {
   const globalBridgeStatus = useAppStore((s) => s.bridgeStatus);
 
   const canvasRef = useRef<PcbDiffCanvasHandle | null>(null);
-  const resizingWindowRef = useRef(false);
-  const windowTransitionSeqRef = useRef(0);
-  const revealTimerRef = useRef<number | null>(null);
 
-  const [isWide, setIsWide] = useState(() =>
-    typeof window !== "undefined" ? getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX : false
-  );
-  const [windowTransition, setWindowTransition] = useState<"expanding" | "collapsing" | null>(null);
-  const [justRevealed, setJustRevealed] = useState(false);
+  const isWide = useResponsiveWide(WIDE_BREAKPOINT_PX);
   const [narrowPane, setNarrowPane] = useState<NarrowPane>("canvas");
 
   const [config, setConfig] = useState<IbomConfig>(() => loadStoredConfig());
@@ -188,83 +173,6 @@ export function PcbDiffView() {
   const [includeUnchangedList, setIncludeUnchangedList] = useState(false);
   const [selectedRef, setSelectedRef] = useState<string | null>(null);
   const [selectedNet, setSelectedNet] = useState<string | null>(null);
-
-  // Window width transition (exact FootprintHub / iBOM pattern)
-  useEffect(() => {
-    const onResize = () => {
-      if (resizingWindowRef.current) return;
-      setIsWide(getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  const runWindowWidthTransition = useCallback(async (nextWide: boolean, persistPref: boolean) => {
-    const seq = ++windowTransitionSeqRef.current;
-    const backgroundHex = document.documentElement.classList.contains("dark") ? "#0a0a0a" : "#ffffff";
-    if (revealTimerRef.current !== null) {
-      window.clearTimeout(revealTimerRef.current);
-      revealTimerRef.current = null;
-    }
-    setJustRevealed(false);
-    if (persistPref) saveWideModePref(WIDE_PREF_TOOL_ID, nextWide);
-    setWindowExpandedByTool(nextWide);
-    resizingWindowRef.current = true;
-    setWindowTransition(nextWide ? "expanding" : "collapsing");
-
-    await new Promise<void>((resolve) =>
-      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-    );
-    if (windowTransitionSeqRef.current !== seq) return;
-
-    try {
-      await boomflowApi.setWindowSize({
-        width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
-        animate: true,
-        durationMs: nextWide ? 185 : 165,
-        backgroundHex
-      });
-    } catch {
-      // ignore in browser preview
-    }
-    if (windowTransitionSeqRef.current !== seq) return;
-    resizingWindowRef.current = false;
-    setIsWide(
-      nextWide ? isNativeBridgeAvailable() || getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX : false
-    );
-    setWindowTransition(null);
-    setJustRevealed(true);
-    revealTimerRef.current = window.setTimeout(() => {
-      revealTimerRef.current = null;
-      setJustRevealed(false);
-    }, 180);
-  }, []);
-
-  useEffect(() => {
-    if (loadWideModePref(WIDE_PREF_TOOL_ID) && getLogicalWindowWidth() < WIDE_BREAKPOINT_PX) {
-      void runWindowWidthTransition(true, false);
-    } else if (getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX) {
-      setWindowExpandedByTool(true);
-      setIsWide(true);
-    }
-    return () => {
-      windowTransitionSeqRef.current += 1;
-      if (revealTimerRef.current !== null) {
-        window.clearTimeout(revealTimerRef.current);
-        revealTimerRef.current = null;
-      }
-    };
-  }, [runWindowWidthTransition]);
-
-  const handleToggleWide = useCallback(async () => {
-    const effectiveWide =
-      windowTransition === "expanding"
-        ? true
-        : windowTransition === "collapsing"
-          ? false
-          : isWide;
-    await runWindowWidthTransition(!effectiveWide, true);
-  }, [isWide, windowTransition, runWindowWidthTransition]);
 
   // Context & directory scanning
   const buildDiffExportOptions = useCallback(
@@ -1600,143 +1508,85 @@ export function PcbDiffView() {
     </ScrollArea>
   );
 
-  const isWindowResizing = windowTransition !== null;
-  const showCollapseLabel =
-    windowTransition === "expanding" || (windowTransition === null && isWide);
-
   return (
     <div
       className={cn(
-        "flex h-full min-h-0 flex-1 flex-col overflow-hidden border border-border bg-background transition-opacity duration-150",
-        SHADCN_PANEL_RADIUS,
-        justRevealed && "animate-in fade-in-0"
+        "flex h-full min-h-0 flex-1 flex-col overflow-hidden border border-border bg-background",
+        SHADCN_PANEL_RADIUS
       )}
     >
       {/* Top Action Header */}
-      <div
-        className={cn(
-          "flex shrink-0 items-center justify-between gap-1.5 border-b border-border bg-card px-2.5 py-2",
-          isWindowResizing ? "h-[45px] flex-nowrap overflow-hidden" : "flex-wrap"
-        )}
-      >
-        {isWindowResizing ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <div className="h-6 w-28 shrink-0 rounded bg-muted/70" />
-            <span className="truncate text-xs text-muted-foreground">
-              {windowTransition === "expanding" ? "正在展开宽屏对比工作台..." : "正在收起为侧栏视图..."}
-            </span>
-          </div>
-        ) : (
-          <div
-            className={cn(
-              "flex min-w-0 flex-nowrap items-center gap-1",
-              isWide ? "max-w-[460px] flex-1" : "w-full"
-            )}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border bg-card px-2.5 py-2">
+        <div
+          className={cn(
+            "flex min-w-0 flex-nowrap items-center gap-1",
+            isWide ? "max-w-[460px] flex-1" : "w-full"
+          )}
+        >
+          {renderSlotPicker("A", slotA)}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="shrink-0"
+            title="互换 A / B 基准与新版"
+            disabled={!slotA && !slotB}
+            onClick={handleSwapSlots}
           >
-            {renderSlotPicker("A", slotA)}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="shrink-0"
-              title="互换 A / B 基准与新版"
-              disabled={!slotA && !slotB}
-              onClick={handleSwapSlots}
-            >
-              <IconPlaceholder
-                lucide="ArrowLeftRight"
-                hugeicons="ArrowLeftRightIcon"
-                remixicon="RiArrowLeftRightLine"
-                className="size-3.5"
-              />
-            </Button>
-            {renderSlotPicker("B", slotB)}
-          </div>
-        )}
+            <IconPlaceholder
+              lucide="ArrowLeftRight"
+              hugeicons="ArrowLeftRightIcon"
+              remixicon="RiArrowLeftRightLine"
+              className="size-3.5"
+            />
+          </Button>
+          {renderSlotPicker("B", slotB)}
+        </div>
 
         <div
           className={cn(
             "flex shrink-0 items-center gap-1.5",
-            !isWide && !isWindowResizing && "w-full justify-between"
+            !isWide && "w-full justify-between"
           )}
         >
-          {!isWindowResizing && (
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-1.5 px-2.5 text-xs"
-                disabled={!diff}
-                onClick={() => void handleExportHtmlReport()}
-              >
-                <IconPlaceholder
-                  lucide="FileDown"
-                  hugeicons="FileExportIcon"
-                  remixicon="RiFileDownloadLine"
-                  className="size-3.5"
-                />
-                <span>导出 HTML 报告</span>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                title="配置 PCB 扫描目录与导出选项"
-                onClick={() => setConfigOpen(true)}
-              >
-                <IconPlaceholder
-                  lucide="FolderCog"
-                  hugeicons="FolderManagementIcon"
-                  remixicon="RiFolderSettingsLine"
-                  className="size-3.5"
-                />
-              </Button>
-            </div>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="gap-1 px-2 text-xs"
-            onClick={() => void handleToggleWide()}
-            title={showCollapseLabel ? "恢复 400px 侧栏宽度" : "展开至 1280px 宽屏工作台"}
-          >
-            <IconPlaceholder
-              lucide={showCollapseLabel ? "Minimize2" : "Maximize2"}
-              hugeicons={showCollapseLabel ? "ArrowShrink02Icon" : "ArrowExpand02Icon"}
-              remixicon={showCollapseLabel ? "RiContractLeftRightLine" : "RiExpandLeftRightLine"}
-              className="size-3.5"
-            />
-            <span>{showCollapseLabel ? "收起" : "宽屏"}</span>
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5 px-2.5 text-xs"
+              disabled={!diff}
+              onClick={() => void handleExportHtmlReport()}
+            >
+              <IconPlaceholder
+                lucide="FileDown"
+                hugeicons="FileExportIcon"
+                remixicon="RiFileDownloadLine"
+                className="size-3.5"
+              />
+              <span>导出 HTML 报告</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              title="配置 PCB 扫描目录与导出选项"
+              onClick={() => setConfigOpen(true)}
+            >
+              <IconPlaceholder
+                lucide="FolderCog"
+                hugeicons="FolderManagementIcon"
+                remixicon="RiFolderSettingsLine"
+                className="size-3.5"
+              />
+            </Button>
+          </div>
         </div>
       </div>
 
-      {/* Main Content Area + Ultra-lightweight Transition Skeleton */}
+      {/* Main Content Area */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {isWindowResizing && (
-          <div
-            aria-hidden="true"
-            style={{ contain: "strict" }}
-            className="absolute inset-0 z-20 flex gap-3 bg-background p-3"
-          >
-            {windowTransition === "expanding" ? (
-              <>
-                <div className={cn("w-64 shrink-0 animate-pulse bg-muted/60", SHADCN_PANEL_RADIUS)} />
-                <div className={cn("min-w-0 flex-1 animate-pulse bg-muted/40", SHADCN_PANEL_RADIUS)} />
-                <div className={cn("w-56 shrink-0 animate-pulse bg-muted/60", SHADCN_PANEL_RADIUS)} />
-              </>
-            ) : (
-              <div className={cn("flex-1 animate-pulse bg-muted/45", SHADCN_PANEL_RADIUS)} />
-            )}
-          </div>
-        )}
-
-        <div
-          style={isWindowResizing ? { contentVisibility: "hidden", contain: "strict" } : undefined}
-          className="flex min-h-0 flex-1 flex-col overflow-hidden"
-        >
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Main Content Area: Wide 3-Pane vs Narrow 3-Tab */}
           {isWide ? (
             <div className="flex min-h-0 flex-1 overflow-hidden">

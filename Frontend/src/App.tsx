@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import i18n from "@/i18n";
 import { ErrorBoundary } from "@/components/error-boundary";
+import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { CloseConfirmDialog } from "@/features/boomflow/components/close-confirm-dialog";
 import { OtaUpdateDialog } from "@/features/boomflow/components/ota-update-dialog";
@@ -18,6 +20,56 @@ import { useAppStore } from "@/features/boomflow/store";
 import { useResourceUpdateStore } from "@/features/boomflow/stores/resource-update-store";
 import { resolveError } from "@/features/boomflow/utils";
 import { AppContent } from "@/features/boomflow/views/app-content";
+import { cn } from "@/lib/utils";
+
+const MemoAppContent = memo(AppContent);
+
+function WindowWidthTransitionOverlay() {
+  const { t } = useTranslation("header-footer");
+  const windowWidthPhase = useAppStore((s) => s.windowWidthPhase);
+  const windowWidthDirection = useAppStore((s) => s.windowWidthDirection);
+
+  if (windowWidthPhase === null) return null;
+
+  return (
+    <div
+      aria-hidden="true"
+      style={{ contain: "strict", willChange: "opacity" }}
+      className={cn(
+        "absolute inset-0 z-30 flex items-center justify-center bg-background transition-opacity duration-150 ease-out",
+        windowWidthPhase === "revealing"
+          ? "pointer-events-none opacity-0"
+          : "opacity-100"
+      )}
+    >
+      <div className="flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs text-muted-foreground shadow-xs">
+        <IconPlaceholder
+          lucide={windowWidthDirection === "expanding" ? "PanelLeftOpen" : "PanelLeftClose"}
+          hugeicons={windowWidthDirection === "expanding" ? "PanelLeftCloseIcon" : "PanelLeftOpenIcon"}
+          remixicon={windowWidthDirection === "expanding" ? "RiSidebarUnfoldLine" : "RiSidebarFoldLine"}
+          className="size-3.5 shrink-0"
+        />
+        <span>
+          {windowWidthDirection === "expanding"
+            ? t("expandingWindow")
+            : t("collapsingWindow")}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function WindowWidthContentShell({ children }: { children: ReactNode }) {
+  const isGliding = useAppStore((s) => s.windowWidthPhase === "gliding");
+  return (
+    <div
+      style={isGliding ? { contentVisibility: "hidden", contain: "strict" } : undefined}
+      className="h-full"
+    >
+      {children}
+    </div>
+  );
+}
 
 export default function App() {
   const location = useLocation();
@@ -155,13 +207,17 @@ export default function App() {
 
       <AppHeader />
 
-      <div className="flex-1 overflow-hidden">
-        <ErrorBoundary resetKey={location.pathname}>
-          <AppContent
-            currentView={currentView}
-            selectedToolId={selectedToolId}
-          />
-        </ErrorBoundary>
+      <div className="relative flex-1 overflow-hidden">
+        <WindowWidthTransitionOverlay />
+
+        <WindowWidthContentShell>
+          <ErrorBoundary resetKey={location.pathname}>
+            <MemoAppContent
+              currentView={currentView}
+              selectedToolId={selectedToolId}
+            />
+          </ErrorBoundary>
+        </WindowWidthContentShell>
       </div>
 
       <AppFooter />

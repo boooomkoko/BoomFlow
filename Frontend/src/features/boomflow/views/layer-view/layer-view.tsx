@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -26,19 +26,14 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
-import { COMPACT_WINDOW_WIDTH, SHADCN_CONTROL_RADIUS, SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
+import { SHADCN_CONTROL_RADIUS, SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
+import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { buildToolRoutePath } from "@/features/boomflow/router";
 import { useAppStore } from "@/features/boomflow/store";
 import {
   useLayerViewStore,
   type SavedLayerSnapshot
 } from "@/features/boomflow/stores/layer-view-store";
-import {
-  getLogicalWindowWidth,
-  loadWideModePref,
-  saveWideModePref,
-  setWindowExpandedByTool
-} from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 
 import { LayerFilmsPanel } from "./layer-films-panel";
@@ -46,9 +41,7 @@ import { LayerHotkeysPanel } from "./layer-hotkeys-panel";
 import { LayerStackupPanel } from "./layer-stackup-panel";
 import { QUICK_COLOR_PRESETS, type QuickColorPresetItem } from "./layer-view-helpers";
 
-const WIDE_WINDOW_WIDTH = 920;
 const SPLIT_BREAKPOINT_PX = 768;
-const WIDE_PREF_TOOL_ID = "layer-view";
 
 function extractErrMessage(err: unknown): string {
   if (err && typeof err === "object" && "meta" in err) {
@@ -89,87 +82,13 @@ export function LayerView() {
   const [wideRightTab, setWideRightTab] = useState<"films" | "hotkeys">("films");
 
   // Responsive layout mode: >= 768px side-by-side split; < 768px full-height native Tabs
-  const [isSplitLayout, setIsSplitLayout] = useState(() =>
-    typeof window !== "undefined" ? getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX : false
-  );
-  const [windowTransition, setWindowTransition] = useState<"expanding" | "collapsing" | null>(null);
-  const resizingWindowRef = useRef(false);
-  const windowTransitionSeqRef = useRef(0);
+  const isSplitLayout = useResponsiveWide(SPLIT_BREAKPOINT_PX);
 
   useEffect(() => {
-    const onResize = () => {
-      if (resizingWindowRef.current) return;
-      setIsSplitLayout(getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  const runWindowWidthTransition = useCallback(
-    async (nextWide: boolean, persistPref: boolean) => {
-      const seq = ++windowTransitionSeqRef.current;
-      const backgroundHex = document.documentElement.classList.contains("dark")
-        ? "#0a0a0a"
-        : "#ffffff";
-      if (persistPref) saveWideModePref(WIDE_PREF_TOOL_ID, nextWide);
-      setWindowExpandedByTool(nextWide);
-      resizingWindowRef.current = true;
-      setWindowTransition(nextWide ? "expanding" : "collapsing");
-
-      await new Promise<void>((resolve) =>
-        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-      );
-      if (windowTransitionSeqRef.current !== seq) return;
-
-      try {
-        await boomflowApi.setWindowSize({
-          width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
-          animate: true,
-          durationMs: nextWide ? 185 : 165,
-          backgroundHex
-        });
-      } catch {
-        // Ignore in browser preview
-      }
-      if (windowTransitionSeqRef.current !== seq) return;
-      resizingWindowRef.current = false;
-      setIsSplitLayout(
-        nextWide ? bridgeAvailable || getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX : false
-      );
-      setWindowTransition(null);
-    },
-    [bridgeAvailable]
-  );
-
-  useEffect(() => {
-    if (loadWideModePref(WIDE_PREF_TOOL_ID) && getLogicalWindowWidth() < SPLIT_BREAKPOINT_PX) {
-      void runWindowWidthTransition(true, false);
-    } else if (getLogicalWindowWidth() >= SPLIT_BREAKPOINT_PX) {
-      setWindowExpandedByTool(true);
-      setIsSplitLayout(true);
-    }
     return () => {
-      windowTransitionSeqRef.current += 1;
       setRecordingAction(null);
     };
-  }, [runWindowWidthTransition, setRecordingAction]);
-
-  const handleToggleWide = useCallback(async () => {
-    const effectiveWide =
-      windowTransition === "expanding"
-        ? true
-        : windowTransition === "collapsing"
-          ? false
-          : isSplitLayout;
-    await runWindowWidthTransition(!effectiveWide, true);
-  }, [isSplitLayout, runWindowWidthTransition, windowTransition]);
-
-  const showCollapseWide =
-    windowTransition === "expanding"
-      ? true
-      : windowTransition === "collapsing"
-        ? false
-        : isSplitLayout;
+  }, [setRecordingAction]);
 
   // Load current PCB stackup, RGB colors, films & overlays from Allegro
   const loadBoardContext = useCallback(
@@ -509,21 +428,6 @@ export function LayerView() {
                   hugeicons="RefreshIcon"
                   remixicon="RiRefreshLine"
                   className={cn("size-3", loadingContext && "animate-spin")}
-                />
-              </Button>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="outline"
-                disabled={windowTransition !== null}
-                onClick={() => void handleToggleWide()}
-                title={showCollapseWide ? t("header.collapseWide") : t("header.expandWide")}
-              >
-                <IconPlaceholder
-                  lucide={showCollapseWide ? "Minimize2" : "MoveHorizontal"}
-                  hugeicons={showCollapseWide ? "ArrowShrink02Icon" : "ArrowExpand02Icon"}
-                  remixicon={showCollapseWide ? "RiContractLeftRightLine" : "RiExpandLeftRightLine"}
-                  className="size-3"
                 />
               </Button>
             </div>

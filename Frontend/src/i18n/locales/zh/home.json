@@ -19,18 +19,18 @@
   "switchToCompact": "切换为紧凑列表布局",
   "switchToGrid": "切换为卡片网格布局",
   "groups": {
-    "qa_output": "检查与发板交付",
     "lib": "建库与封装",
+    "setup": "建板与环境",
     "route": "布线与丝印",
-    "setup": "环境与辅助",
+    "qa_output": "检查与发板交付",
     "ext": "我的 SKILL 扩展"
   },
   "stages": {
     "all": "全部",
-    "qa_output": "交付",
     "lib": "建库",
+    "setup": "建板",
     "route": "布线",
-    "setup": "环境"
+    "qa_output": "交付"
   },
   "maintenanceBadge": "维护中",
   "maintenanceSection": "维护中工具",

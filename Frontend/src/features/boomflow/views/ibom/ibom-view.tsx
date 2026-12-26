@@ -14,18 +14,13 @@ import {
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { boomflowApi, isNativeBridgeAvailable } from "@/features/boomflow/api/boomflow-api";
-import { COMPACT_WINDOW_WIDTH, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { useAppStore } from "@/features/boomflow/store";
 import { useIbomStore } from "@/features/boomflow/stores/ibom-store";
 import type { IbomConfig, IbomContextResult, IbomExportResult } from "@/features/boomflow/types";
-import {
-  formatMiddleEllipsisPath,
-  getLogicalWindowWidth,
-  loadWideModePref,
-  saveWideModePref,
-  setWindowExpandedByTool
-} from "@/features/boomflow/utils";
+import { formatMiddleEllipsisPath } from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 
 import { IbomBomPanel } from "./ibom-bom-panel";
@@ -54,9 +49,7 @@ import {
   type IbomSideFilter
 } from "./ibom-types";
 
-const WIDE_WINDOW_WIDTH = 1240;
 const WIDE_BREAKPOINT_PX = 860;
-const WIDE_PREF_TOOL_ID = "ibom";
 
 export function IbomView() {
   const { resolvedTheme } = useTheme();
@@ -93,16 +86,9 @@ export function IbomView() {
   const setLayerVis = useIbomStore((s) => s.setLayerVis);
 
   const canvasRef = useRef<IbomCanvasHandle | null>(null);
-  const resizingWindowRef = useRef(false);
-  const windowTransitionSeqRef = useRef(0);
-  const revealTimerRef = useRef<number | null>(null);
   const isWideRef = useRef(false);
 
-  const [isWide, setIsWide] = useState(() =>
-    typeof window !== "undefined" ? getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX : false
-  );
-  const [windowTransition, setWindowTransition] = useState<"expanding" | "collapsing" | null>(null);
-  const [justRevealed, setJustRevealed] = useState(false);
+  const isWide = useResponsiveWide(WIDE_BREAKPOINT_PX);
 
   const [rightTab, setRightTab] = useState<IbomRightTab>("layers");
   const [narrowPane, setNarrowPane] = useState<IbomNarrowPane>("canvas");
@@ -145,98 +131,11 @@ export function IbomView() {
   }, [isWide]);
 
   useEffect(() => {
-    const onResize = () => {
-      if (resizingWindowRef.current) return;
-      setIsWide(getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  const runWindowWidthTransition = useCallback(async (nextWide: boolean, persistPref: boolean) => {
-    const seq = ++windowTransitionSeqRef.current;
-    const backgroundHex = document.documentElement.classList.contains("dark")
-      ? "#0a0a0a"
-      : "#ffffff";
-
-    if (revealTimerRef.current !== null) {
-      window.clearTimeout(revealTimerRef.current);
-      revealTimerRef.current = null;
-    }
-    setJustRevealed(false);
-
-    if (persistPref) {
-      saveWideModePref(WIDE_PREF_TOOL_ID, nextWide);
-    }
-    setWindowExpandedByTool(nextWide);
-    resizingWindowRef.current = true;
-    setWindowTransition(nextWide ? "expanding" : "collapsing");
-
-    await new Promise<void>((resolve) =>
-      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-    );
-    if (windowTransitionSeqRef.current !== seq) return;
-
-    try {
-      await boomflowApi.setWindowSize({
-        width: nextWide ? WIDE_WINDOW_WIDTH : COMPACT_WINDOW_WIDTH,
-        animate: true,
-        durationMs: nextWide ? 185 : 165,
-        backgroundHex
-      });
-    } catch {
-      // Ignore in web preview
-    }
-    if (windowTransitionSeqRef.current !== seq) return;
-
-    resizingWindowRef.current = false;
-    setIsWide(
-      nextWide ? isNativeBridgeAvailable() || getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX : false
-    );
-    setWindowTransition(null);
-    setJustRevealed(true);
-    revealTimerRef.current = window.setTimeout(() => {
-      revealTimerRef.current = null;
-      setJustRevealed(false);
-    }, 180);
-  }, []);
-
-  useEffect(() => {
-    if (loadWideModePref(WIDE_PREF_TOOL_ID) && getLogicalWindowWidth() < WIDE_BREAKPOINT_PX) {
-      void runWindowWidthTransition(true, false);
-    } else if (getLogicalWindowWidth() >= WIDE_BREAKPOINT_PX) {
-      setWindowExpandedByTool(true);
-      setIsWide(true);
-    }
-    return () => {
-      windowTransitionSeqRef.current += 1;
-      if (revealTimerRef.current !== null) {
-        window.clearTimeout(revealTimerRef.current);
-        revealTimerRef.current = null;
-      }
-    };
-  }, [runWindowWidthTransition]);
-
-  const handleToggleWide = useCallback(async () => {
-    const effectiveWide =
-      windowTransition === "expanding"
-        ? true
-        : windowTransition === "collapsing"
-          ? false
-          : isWide;
-    const nextWide = !effectiveWide;
-    // When collapsing from wide Full BOM table to 400px sidebar, switch gracefully to BOM tab
-    if (!nextWide && mainTab === "bom") {
+    if (!isWide && mainTab === "bom") {
       setMainTab("interactive");
       setNarrowPane("list");
     }
-    await runWindowWidthTransition(nextWide, true);
-  }, [isWide, windowTransition, mainTab, setMainTab, runWindowWidthTransition]);
-
-  const handleOpenFullTableFromNarrow = useCallback(() => {
-    setMainTab("bom");
-    void runWindowWidthTransition(true, true);
-  }, [setMainTab, runWindowWidthTransition]);
+  }, [isWide, mainTab, setMainTab]);
 
   const refreshContext = useCallback(async () => {
     try {
@@ -815,9 +714,6 @@ export function IbomView() {
   }, [exportMeta]);
 
   const hasSelection = highlightedRefs.size > 0 || Boolean(activeNet);
-  const isWindowResizing = windowTransition !== null;
-  const showCollapseLabel =
-    windowTransition === "expanding" || (windowTransition === null && isWide);
 
   const handleSaveConfig = useCallback(
     (next: IbomConfig) => {
@@ -853,16 +749,7 @@ export function IbomView() {
           SHADCN_PANEL_RADIUS
         )}
       >
-        {isWindowResizing ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2 py-0.5">
-            <div className="h-5 w-24 shrink-0 rounded bg-muted/70" />
-            <span className="truncate text-xs text-muted-foreground">
-              {windowTransition === "expanding"
-                ? "正在展开宽屏位号图工作台..."
-                : "正在收起为侧栏视图..."}
-            </span>
-          </div>
-        ) : !board ? (
+        {!board ? (
           /* Minimal Header before any PCB is loaded */
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <IconPlaceholder
@@ -962,7 +849,7 @@ export function IbomView() {
         )}
 
         {/* Center View Switcher (Wide Mode Only when board is loaded) */}
-        {!isWindowResizing && board && isWide && (
+        {board && isWide && (
           <ToggleGroup
             type="single"
             variant="outline"
@@ -985,9 +872,9 @@ export function IbomView() {
           </ToggleGroup>
         )}
 
-        {/* Right Action Group: Primary Export + Settings + Wide Toggle */}
+        {/* Right Action Group: Primary Export + Settings */}
         <div className="flex shrink-0 items-center gap-1">
-          {!isWindowResizing && board && (
+          {board && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -1065,109 +952,26 @@ export function IbomView() {
             </DropdownMenu>
           )}
 
-          {!isWindowResizing && (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              onClick={() => setConfigOpen(true)}
-              title="目录、导出选项与缓存设置"
-            >
-              <IconPlaceholder
-                lucide="SettingsIcon"
-                hugeicons="SettingsIcon"
-                remixicon="RiSettingsLine"
-                className="size-3.5"
-              />
-            </Button>
-          )}
-
-          {isWide || showCollapseLabel ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void handleToggleWide()}
-              title="恢复 400px 侧栏宽度"
-            >
-              <IconPlaceholder
-                lucide="Minimize2"
-                hugeicons="ArrowShrink02Icon"
-                remixicon="RiContractLeftRightLine"
-                className="size-3.5 shrink-0"
-              />
-              <span>收起</span>
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              onClick={() => void handleToggleWide()}
-              title="展开至 1240px 宽屏工作台"
-            >
-              <IconPlaceholder
-                lucide="Maximize2"
-                hugeicons="ArrowExpand02Icon"
-                remixicon="RiExpandLeftRightLine"
-                className="size-3.5"
-              />
-            </Button>
-          )}
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="outline"
+            onClick={() => setConfigOpen(true)}
+            title="目录、导出选项与缓存设置"
+          >
+            <IconPlaceholder
+              lucide="SettingsIcon"
+              hugeicons="SettingsIcon"
+              remixicon="RiSettingsLine"
+              className="size-3.5"
+            />
+          </Button>
         </div>
       </div>
 
-      {/* Main Content Area + Ultra-lightweight Transition Skeleton */}
+      {/* Main Content Area */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {isWindowResizing && (
-          <div
-            aria-hidden="true"
-            style={{ contain: "strict" }}
-            className={cn(
-              "absolute inset-0 z-20 flex overflow-hidden border border-border bg-card",
-              SHADCN_PANEL_RADIUS
-            )}
-          >
-            {windowTransition === "expanding" ? (
-              <>
-                <div className="flex w-[26%] max-w-76 min-w-28 shrink-0 flex-col gap-2 border-r border-border/80 bg-background/60 p-2.5">
-                  <div className="h-7 w-full rounded bg-muted/70" />
-                  <div className="space-y-1.5 pt-1">
-                    <div className="h-12 rounded bg-muted/45" />
-                    <div className="h-12 rounded bg-muted/40" />
-                    <div className="h-12 rounded bg-muted/35" />
-                  </div>
-                </div>
-                <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-background p-6">
-                  <div className="h-28 w-44 rounded-md border border-dashed border-border bg-muted/30" />
-                </div>
-                <div className="flex w-[24%] max-w-68 min-w-28 shrink-0 flex-col gap-2.5 border-l border-border/80 bg-card p-3">
-                  <div className="h-7 w-full rounded bg-muted/65" />
-                  <div className="h-20 w-full rounded bg-muted/35" />
-                </div>
-              </>
-            ) : (
-              <div className="flex h-full w-full flex-col gap-2.5 bg-background p-3">
-                <div className="grid shrink-0 grid-cols-3 gap-1.5">
-                  <div className="h-7 rounded bg-muted/70" />
-                  <div className="h-7 rounded bg-muted/45" />
-                  <div className="h-7 rounded bg-muted/45" />
-                </div>
-                <div className="h-14 w-full rounded bg-muted/45" />
-                <div className="h-14 w-full rounded bg-muted/35" />
-              </div>
-            )}
-          </div>
-        )}
-
-        <div
-          style={isWindowResizing ? { contentVisibility: "hidden", contain: "strict" } : undefined}
-          className={cn(
-            "flex min-h-0 flex-1 flex-col gap-2",
-            isWindowResizing && "pointer-events-none select-none",
-            justRevealed && "animate-in fade-in duration-150"
-          )}
-        >
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
           {!board ? (
             /* State 1: Focused Launchpad when no PCB is loaded */
             <IbomLaunchpad
@@ -1267,13 +1071,11 @@ export function IbomView() {
                       assemblyProgress={assemblyProgress}
                       activeRowKey={activeRowKey}
                       highlightedRefs={highlightedRefs}
-                      isWide={isWide}
                       onToggleRefsPlaced={toggleRefsPlaced}
                       onToggleRefsSourced={toggleRefsSourced}
                       onResetChecklist={handleResetChecklist}
                       onSelectRow={selectBomRow}
                       onHoverRefs={setHoveredRefs}
-                      onOpenFullTable={handleOpenFullTableFromNarrow}
                     />
                   </div>
                 )}

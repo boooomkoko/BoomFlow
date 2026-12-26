@@ -9,17 +9,15 @@ import type {
 
 export type ToolStatusBadge = "beta" | "maintenance";
 export type ToolBridgeRequirement = "allegro" | "capture" | "both" | "none";
-export type AllegroWorkflowGroup = "qa_output" | "lib" | "route" | "setup" | "ext";
+export type AllegroWorkflowGroup = "lib" | "setup" | "route" | "qa_output" | "ext";
 
 export interface ToolLayoutSpec {
   /** Occupy full available vertical height inside AppContent (formerly FLEX_FILL_TOOL_IDS). */
   flexFill?: boolean;
   /** Render with a full-height container so the tool manages its own ScrollArea + docked bottom action bar via ToolActionLayout. */
   dockedFooter?: boolean;
-  /** Remove max-w-5xl container constraint and allow wide mode (formerly FULL_WIDTH_TOOL_IDS). */
+  /** Remove max-w-5xl container constraint so the workbench fills the current window width. */
   fullWidth?: boolean;
-  /** Always expand to wide mode automatically on entry without a compact toggle. */
-  forceWide?: boolean;
   /** Reserved for P2 pop-out floating window support. */
   popoutable?: boolean;
 }
@@ -37,7 +35,7 @@ export interface ToolDefinitionSpec {
   tags: SkillToolTag[];
   category: SkillToolCategory;
   categories?: SkillToolCategory[];
-  /** Allegro workflow section grouping in HomeView (QA/Output, Library, Route/Silk, Setup, Ext). */
+  /** Allegro workflow section grouping in HomeView (Library, Board Setup, Route/Silk, QA/Output, Ext). */
   workflowGroup?: AllegroWorkflowGroup;
   /** Extra abbreviations, acronyms, and pinyin initials for HomeView global quick search. */
   searchAliases?: string;
