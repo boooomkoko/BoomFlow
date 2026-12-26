@@ -9,7 +9,6 @@ import {
   CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -45,6 +44,7 @@ import {
   SHADCN_PANEL_RADIUS,
 } from "@/features/boomflow/constants";
 import { CadencePathWarningBanner } from "@/features/boomflow/components/cadence-path-warning-banner";
+import { ToolActionLayout } from "@/features/boomflow/components/tool-action-layout";
 import { useAppStore } from "@/features/boomflow/store";
 import {
   CADENCE_PATH_RULE_HINT_ZH,
@@ -593,8 +593,72 @@ export function SearchFlow() {
     ? activePreviewIr.symbol.units.reduce((acc, u) => acc + u.pins.length, 0)
     : 0;
 
+  const footerActions = (
+    <div className="space-y-2">
+      {quickPlacing && quickPlaceProgress && (
+        <LcscProgressPanel
+          progress={quickPlaceProgress}
+          stages={QUICK_PLACE_STAGES}
+          className="bg-muted/35"
+        />
+      )}
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          className="flex-1"
+          disabled={!quickPlaceCode || !captureBridgeReady || quickPlacing}
+          title={
+            !quickPlaceCode
+              ? "请先选择器件"
+              : captureBridgeReady
+                ? `仅生成 ${quickPlaceCode} 原理图符号 (.olb) 并直接放入当前 OrCAD 原理图（不编译 PCB 封装与 3D）`
+                : "请先启动 OrCAD Capture 并打开原理图页面"
+          }
+          onClick={() => void handleQuickGenerateAndPlace()}
+        >
+          {quickPlacing ? (
+            <IconPlaceholder
+              lucide="Loader2"
+              hugeicons="Loading01Icon"
+              remixicon="RiLoader4Line"
+              className="animate-spin"
+            />
+          ) : (
+            <IconPlaceholder
+              lucide="Component"
+              hugeicons="Chip01Icon"
+              remixicon="RiCpuLine"
+            />
+          )}
+          <span>{quickPlacing ? "处理中..." : "放入 Capture"}</span>
+        </Button>
+        <Button
+          type="button"
+          className="flex-1"
+          disabled={targetGenerateCodes.length === 0 || quickPlacing}
+          onClick={() => {
+            setGenerateDialogOpen(true);
+          }}
+        >
+          <IconPlaceholder
+            lucide="Download"
+            hugeicons="Download01Icon"
+            remixicon="RiDownloadLine"
+          />
+          <span>
+            生成封装库
+            {targetGenerateCodes.length > 1
+              ? ` (${targetGenerateCodes.length})`
+              : ""}
+          </span>
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="space-y-4">
+    <ToolActionLayout contentClassName="space-y-4" actions={footerActions}>
       {/* Search Bar (matches BoomFlow HomeView InputGroup + Button height) */}
       <div className="flex items-center gap-2">
         <InputGroup className="flex-1">
@@ -918,80 +982,6 @@ export function SearchFlow() {
                 )}
               </TabsContent>
             </CardContent>
-
-            {/* Unified Primary Action Footer */}
-            <CardFooter className="flex-col items-stretch gap-2 border-t bg-muted/30">
-              {quickPlacing && quickPlaceProgress && (
-                <LcscProgressPanel
-                  progress={quickPlaceProgress}
-                  stages={QUICK_PLACE_STAGES}
-                  className="bg-background/85"
-                />
-              )}
-              <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <span className="min-w-0 truncate text-xs text-muted-foreground">
-                  {checkedCodes.length > 0
-                    ? `已选队列 ${checkedCodes.length} 个`
-                    : activePreviewCode
-                      ? activePreviewCode
-                      : "选择器件后一键生成"}
-                </span>
-                <div className="flex w-full shrink-0 items-center justify-end gap-1.5 sm:w-auto">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="flex-1 sm:flex-none"
-                    disabled={!quickPlaceCode || !captureBridgeReady || quickPlacing}
-                    title={
-                      !quickPlaceCode
-                        ? "请先选择器件"
-                        : captureBridgeReady
-                          ? `仅生成 ${quickPlaceCode} 原理图符号 (.olb) 并直接放入当前 OrCAD 原理图（不编译 PCB 封装与 3D）`
-                          : "请先启动 OrCAD Capture 并打开原理图页面"
-                    }
-                    onClick={() => void handleQuickGenerateAndPlace()}
-                  >
-                    {quickPlacing ? (
-                      <IconPlaceholder
-                        lucide="Loader2"
-                        hugeicons="Loading01Icon"
-                        remixicon="RiLoader4Line"
-                        className="animate-spin"
-                      />
-                    ) : (
-                      <IconPlaceholder
-                        lucide="Component"
-                        hugeicons="Chip01Icon"
-                        remixicon="RiCpuLine"
-                      />
-                    )}
-                    <span>{quickPlacing ? "处理中..." : "放入 Capture"}</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="flex-1 sm:flex-none"
-                    disabled={targetGenerateCodes.length === 0 || quickPlacing}
-                    onClick={() => {
-                      setGenerateDialogOpen(true);
-                    }}
-                  >
-                    <IconPlaceholder
-                      lucide="Download"
-                      hugeicons="Download01Icon"
-                      remixicon="RiDownloadLine"
-                    />
-                    <span>
-                      生成封装库
-                      {targetGenerateCodes.length > 1
-                        ? ` (${targetGenerateCodes.length})`
-                        : ""}
-                    </span>
-                  </Button>
-                </div>
-              </div>
-            </CardFooter>
           </Tabs>
         </Card>
 
@@ -1510,7 +1500,7 @@ export function SearchFlow() {
         lcscCodes={targetGenerateCodes}
         cadenceEnv={cadenceEnv}
       />
-    </div>
+    </ToolActionLayout>
   );
 }
 

@@ -5,9 +5,9 @@ import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { toast } from "sonner";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { FadeScrollArea } from "@/features/boomflow/components/tool-action-layout";
 import {
   SHADCN_CONTROL_RADIUS,
   SHADCN_ITEM_RADIUS,
@@ -165,8 +165,8 @@ export function ExportSymbolView() {
             </div>
           )}
 
-          <div className={cn("flex min-h-[240px] flex-1 flex-col overflow-hidden border", SHADCN_PANEL_RADIUS)}>
-            <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+          <div className={cn("flex min-h-[120px] flex-1 flex-col overflow-hidden border", SHADCN_PANEL_RADIUS)}>
+            <FadeScrollArea fadeTone="card">
               {loading ? (
                 <div className="flex h-full items-center justify-center p-8 text-muted-foreground">
                   <p>{t("loadingSymbols")}</p>
@@ -217,7 +217,7 @@ export function ExportSymbolView() {
                   ))}
                 </div>
               )}
-            </ScrollArea>
+            </FadeScrollArea>
           </div>
 
           <div className={cn("flex items-center justify-between bg-muted p-3", SHADCN_ITEM_RADIUS)}>

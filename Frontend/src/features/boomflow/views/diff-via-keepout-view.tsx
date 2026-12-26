@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { ToolActionLayout } from "@/features/boomflow/components/tool-action-layout";
 import {
   SHADCN_CONTROL_RADIUS,
   SHADCN_ITEM_RADIUS,
@@ -482,8 +483,39 @@ export function DiffViaKeepoutView() {
     ? expandValue
     : "0";
 
+  const footerActions =
+    mode === "pick" ? (
+      <Button
+        type="button"
+        className="w-full"
+        onClick={() => void handleStartPick()}
+        disabled={isInteractionLocked || selectedLayers.length === 0}
+      >
+        <IconPlaceholder
+          lucide="MousePointerClick"
+          hugeicons="Cursor01Icon"
+          remixicon="RiCursorLine"
+        />
+        {t("startPickButton")}
+      </Button>
+    ) : (
+      <Button
+        type="button"
+        className="w-full"
+        onClick={() => void handleRunBatch()}
+        disabled={isInteractionLocked || selectedLayers.length === 0}
+      >
+        <IconPlaceholder
+          lucide="Zap"
+          hugeicons="ZapIcon"
+          remixicon="RiFlashlightLine"
+        />
+        {t("runBatchButton")}
+      </Button>
+    );
+
   return (
-    <div className="w-full min-w-0 space-y-4">
+    <ToolActionLayout contentClassName="space-y-4" actions={footerActions}>
       <Card className="w-full min-w-0 overflow-hidden">
         <CardHeader className="space-y-3">
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
@@ -777,20 +809,6 @@ export function DiffViaKeepoutView() {
 
             {/* Pick Mode Tab Content */}
             <TabsContent value="pick" className="mt-4 space-y-3">
-              <Button
-                type="button"
-                className="w-full"
-                onClick={() => void handleStartPick()}
-                disabled={isInteractionLocked || selectedLayers.length === 0}
-              >
-                <IconPlaceholder
-                  lucide="MousePointerClick"
-                  hugeicons="Cursor01Icon"
-                  remixicon="RiCursorLine"
-                />
-                {t("startPickButton")}
-              </Button>
-
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {t("pickTipCompact", {
                   defaultValue:
@@ -979,20 +997,6 @@ export function DiffViaKeepoutView() {
                   )}
               </div>
 
-              <Button
-                type="button"
-                className="w-full"
-                onClick={() => void handleRunBatch()}
-                disabled={isInteractionLocked || selectedLayers.length === 0}
-              >
-                <IconPlaceholder
-                  lucide="Zap"
-                  hugeicons="ZapIcon"
-                  remixicon="RiFlashlightLine"
-                />
-                {t("runBatchButton")}
-              </Button>
-
               {lastBatchResult && (
                 <div
                   className={cn(
@@ -1058,6 +1062,6 @@ export function DiffViaKeepoutView() {
           </Tabs>
         </CardContent>
       </Card>
-    </div>
+    </ToolActionLayout>
   );
 }

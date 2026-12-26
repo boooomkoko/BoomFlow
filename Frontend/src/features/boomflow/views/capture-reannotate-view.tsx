@@ -19,6 +19,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { ToolActionLayout } from "@/features/boomflow/components/tool-action-layout";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import { useCaptureBridgeEvents } from "@/features/boomflow/hooks/use-capture-bridge-events";
 import {
@@ -565,8 +566,63 @@ export function CaptureReannotateView() {
   const conflictPreview = computation.conflictRefdes.slice(0, 6).join(", ");
   const extraConflictCount = Math.max(0, computation.conflictRefdes.length - 6);
 
+  const footerActions = !isLoaded ? (
+    <Button
+      type="button"
+      className="w-full"
+      onClick={() => void handleLoad()}
+      disabled={isInteractionLocked || !bridgeReady}
+    >
+      <IconPlaceholder
+        lucide="RefreshCw"
+        hugeicons="Refresh01Icon"
+        remixicon="RiRefreshLine"
+        className={cn("size-4", loading && "animate-spin")}
+      />
+      <span>{loading ? t("loading") : t("loadSchematicData")}</span>
+    </Button>
+  ) : (
+    <div className="flex items-center gap-2">
+      <Button
+        type="button"
+        variant="outline"
+        className="shrink-0 gap-1.5"
+        onClick={() => void handleLoad({ preserveState: true })}
+        disabled={isInteractionLocked || !bridgeReady}
+      >
+        <IconPlaceholder
+          lucide="RefreshCw"
+          hugeicons="Refresh01Icon"
+          remixicon="RiRefreshLine"
+          className={cn("size-4", loading && "animate-spin")}
+        />
+        <span>{loading ? t("loading") : t("reloadData")}</span>
+      </Button>
+      <Button
+        type="button"
+        className="flex-1"
+        onClick={() => void handleApply()}
+        disabled={isInteractionLocked || !bridgeReady || applyCount === 0 || hasConflicts}
+      >
+        <IconPlaceholder
+          lucide="Check"
+          hugeicons="Tick01Icon"
+          remixicon="RiCheckLine"
+          className="size-4"
+        />
+        <span className="tabular-nums">
+          {applying && applyProgress
+            ? t("applyingProgress", { done: applyProgress.done, total: applyProgress.total })
+            : applyCount > 0
+              ? t("applyReannotationCount", { count: applyCount })
+              : t("applyReannotation")}
+        </span>
+      </Button>
+    </div>
+  );
+
   return (
-    <div className="space-y-4">
+    <ToolActionLayout contentClassName="space-y-4" actions={footerActions}>
       <Card>
         <CardHeader className="space-y-1">
           <div className="flex items-center justify-between gap-2">
@@ -736,62 +792,6 @@ export function CaptureReannotateView() {
               />
             </div>
           </div>
-
-          {/* Primary & Secondary Actions */}
-          {!isLoaded ? (
-            <Button
-              type="button"
-              className="w-full"
-              onClick={() => void handleLoad()}
-              disabled={isInteractionLocked || !bridgeReady}
-            >
-              <IconPlaceholder
-                lucide="RefreshCw"
-                hugeicons="Refresh01Icon"
-                remixicon="RiRefreshLine"
-                className={cn("size-4", loading && "animate-spin")}
-              />
-              <span>{loading ? t("loading") : t("loadSchematicData")}</span>
-            </Button>
-          ) : (
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                className="shrink-0 gap-1.5"
-                onClick={() => void handleLoad({ preserveState: true })}
-                disabled={isInteractionLocked || !bridgeReady}
-              >
-                <IconPlaceholder
-                  lucide="RefreshCw"
-                  hugeicons="Refresh01Icon"
-                  remixicon="RiRefreshLine"
-                  className={cn("size-4", loading && "animate-spin")}
-                />
-                <span>{loading ? t("loading") : t("reloadData")}</span>
-              </Button>
-              <Button
-                type="button"
-                className="flex-1"
-                onClick={() => void handleApply()}
-                disabled={isInteractionLocked || !bridgeReady || applyCount === 0 || hasConflicts}
-              >
-                <IconPlaceholder
-                  lucide="Check"
-                  hugeicons="Tick01Icon"
-                  remixicon="RiCheckLine"
-                  className="size-4"
-                />
-                <span className="tabular-nums">
-                  {applying && applyProgress
-                    ? t("applyingProgress", { done: applyProgress.done, total: applyProgress.total })
-                    : applyCount > 0
-                      ? t("applyReannotationCount", { count: applyCount })
-                      : t("applyReannotation")}
-                </span>
-              </Button>
-            </div>
-          )}
 
           {/* Conflict Warnings */}
           {computation.duplicatePageNumbers.length > 0 ? (
@@ -1178,6 +1178,6 @@ export function CaptureReannotateView() {
           ) : null}
         </CardContent>
       </Card>
-    </div>
+    </ToolActionLayout>
   );
 }

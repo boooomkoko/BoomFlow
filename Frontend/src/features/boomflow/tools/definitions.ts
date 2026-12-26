@@ -18,6 +18,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     icon: { lucide: "CircuitBoard", hugeicons: "ChipIcon", remixicon: "RiCpuLine" },
     isHero: true,
     requiresBridge: "both",
+    layout: { dockedFooter: true },
     loader: () =>
       import("@/features/boomflow/views/library-creator/library-creator-view").then((m) => ({
         default: m.LibraryCreatorView
@@ -103,6 +104,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     searchAliases: "color preset ps ys kicad ad pads 配色 颜色 主题",
     icon: { lucide: "Palette", hugeicons: "PaintBoardIcon", remixicon: "RiPaletteLine" },
     requiresBridge: "allegro",
+    layout: { dockedFooter: true },
     loader: () =>
       import("@/features/boomflow/views/color-preset-view").then((m) => ({
         default: m.ColorPresetView
@@ -184,6 +186,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     searchAliases: "diff via keepout cf wk antipad 差分 过孔 挖空 反焊盘",
     icon: { lucide: "Layers", hugeicons: "Layers01Icon", remixicon: "RiStackLine" },
     requiresBridge: "allegro",
+    layout: { dockedFooter: true },
     loader: () =>
       import("@/features/boomflow/views/diff-via-keepout-view").then((m) => ({
         default: m.DiffViaKeepoutView
@@ -204,6 +207,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     searchAliases: "pad corner void sj wk 焊盘 四角 挖空 避铜",
     icon: { lucide: "Crop", hugeicons: "CropIcon", remixicon: "RiCropLine" },
     requiresBridge: "allegro",
+    layout: { dockedFooter: true },
     loader: () =>
       import("@/features/boomflow/views/pad-corner-void-view").then((m) => ({
         default: m.PadCornerVoidView
@@ -271,6 +275,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     searchAliases: "silk sy bmp svg logo 丝印 文字 导入",
     icon: { lucide: "Stamp", hugeicons: "StampIcon", remixicon: "RiInkBottleLine" },
     requiresBridge: "allegro",
+    layout: { dockedFooter: true },
     loader: () =>
       import("@/features/boomflow/views/silk-tool-view").then((m) => ({
         default: m.SilkToolView
@@ -379,6 +384,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     icon: { lucide: "Route", hugeicons: "Route02Icon", remixicon: "RiRouteLine" },
     badge: "maintenance",
     requiresBridge: "allegro",
+    layout: { dockedFooter: true },
     loader: () =>
       import("@/features/boomflow/views/auto-via-view").then((m) => ({
         default: m.AutoViaView
@@ -397,6 +403,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     workflowGroup: "lib",
     searchAliases: "export symbol dc dra pad 导出 封装 提取",
     icon: { lucide: "FileOutput", hugeicons: "FileUploadIcon", remixicon: "RiFileTransferLine" },
+    badge: "maintenance",
     requiresBridge: "allegro",
     layout: { flexFill: true },
     loader: () =>
@@ -419,6 +426,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     icon: { lucide: "Shapes", hugeicons: "ShapesIcon", remixicon: "RiShapesLine" },
     badge: "maintenance",
     requiresBridge: "allegro",
+    layout: { dockedFooter: true },
     loader: () =>
       import("@/features/boomflow/views/add-dyn-shape-view").then((m) => ({
         default: m.AddDynShapeView
@@ -461,6 +469,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     searchAliases: "reannotate wh 位号 重标 编号 原理图",
     icon: { lucide: "SquarePen", hugeicons: "Edit02Icon", remixicon: "RiEditBoxLine" },
     requiresBridge: "capture",
+    layout: { dockedFooter: true },
     loader: () =>
       import("@/features/boomflow/views/capture-reannotate-view").then((m) => ({
         default: m.CaptureReannotateView

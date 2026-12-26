@@ -14,6 +14,8 @@ export type AllegroWorkflowGroup = "qa_output" | "lib" | "route" | "setup" | "ex
 export interface ToolLayoutSpec {
   /** Occupy full available vertical height inside AppContent (formerly FLEX_FILL_TOOL_IDS). */
   flexFill?: boolean;
+  /** Render with a full-height container so the tool manages its own ScrollArea + docked bottom action bar via ToolActionLayout. */
+  dockedFooter?: boolean;
   /** Remove max-w-5xl container constraint and allow wide mode (formerly FULL_WIDTH_TOOL_IDS). */
   fullWidth?: boolean;
   /** Always expand to wide mode automatically on entry without a compact toggle. */

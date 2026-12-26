@@ -39,9 +39,9 @@ import {
   ItemTitle
 } from "@/components/ui/item";
 import { Kbd } from "@/components/ui/kbd";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ToolActionLayout } from "@/features/boomflow/components/tool-action-layout";
 import { buildToolRoutePath } from "@/features/boomflow/router";
 import { useAppStore } from "@/features/boomflow/store";
 import { useCustomSkillStore } from "@/features/boomflow/stores/custom-skill-store";
@@ -758,11 +758,61 @@ export const HomeView = memo(function HomeView() {
       ? "grid grid-cols-1 gap-1.5 sm:grid-cols-2"
       : "grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4";
 
+  const inspectorBarContent = hoveredTool ? (
+    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+      <span className="mt-0.5 inline-flex shrink-0 text-muted-foreground">
+        <IconPlaceholder {...hoveredTool.icon} className="size-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-medium text-foreground">
+            {hoveredTool.title}
+          </span>
+          {hoveredTool.badge ? (
+            hoveredTool.badge.dot ? (
+              <span
+                className="size-1.5 shrink-0 rounded-full bg-primary"
+                title={hoveredTool.badge.label}
+                aria-label={hoveredTool.badge.label}
+              />
+            ) : (
+              <Badge
+                variant={hoveredTool.badge.variant}
+                className={cn(
+                  "h-4 shrink-0 px-1.5 text-[10px]",
+                  hoveredTool.badge.mono && "font-mono font-normal"
+                )}
+              >
+                {hoveredTool.badge.label}
+              </Badge>
+            )
+          ) : null}
+        </div>
+        <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+          {hoveredTool.description}
+        </p>
+      </div>
+    </div>
+  ) : (
+    <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      <IconPlaceholder
+        lucide="Info"
+        hugeicons="InformationCircleIcon"
+        remixicon="RiInformationLine"
+        className="size-3.5 shrink-0 opacity-70"
+        aria-hidden="true"
+      />
+      <span className="truncate">{t("hoverHint")}</span>
+    </div>
+  );
+
   return (
-    <div className="flex h-full w-full min-w-0 flex-col bg-background">
-      <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-        <div className="mx-auto w-full max-w-5xl space-y-3 p-3">
-          {/* 1. Global Cross-Tab Search Bar (native default tier InputGroup) */}
+    <ToolActionLayout
+      footerClassName="flex h-[64px] items-center py-0"
+      actionsClassName="flex h-full items-center"
+      actions={inspectorBarContent}
+    >
+      {/* 1. Global Cross-Tab Search Bar (native default tier InputGroup) */}
           <InputGroup>
             <InputGroupAddon align="inline-start">
               <IconPlaceholder
@@ -1204,62 +1254,7 @@ export const HomeView = memo(function HomeView() {
               </Tabs>
             </>
           )}
-        </div>
-      </ScrollArea>
-
-      {/* Docked bottom live inspector bar — flush above app footer, fixed height (no layout shift) */}
-      <div className="h-[64px] shrink-0 border-t border-border bg-muted/25 px-3">
-        <div className="mx-auto flex h-full w-full max-w-5xl items-center">
-          {hoveredTool ? (
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
-              <span className="mt-0.5 inline-flex shrink-0 text-muted-foreground">
-                <IconPlaceholder {...hoveredTool.icon} className="size-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate text-xs font-medium text-foreground">
-                    {hoveredTool.title}
-                  </span>
-                  {hoveredTool.badge ? (
-                    hoveredTool.badge.dot ? (
-                      <span
-                        className="size-1.5 shrink-0 rounded-full bg-primary"
-                        title={hoveredTool.badge.label}
-                        aria-label={hoveredTool.badge.label}
-                      />
-                    ) : (
-                      <Badge
-                        variant={hoveredTool.badge.variant}
-                        className={cn(
-                          "h-4 shrink-0 px-1.5 text-[10px]",
-                          hoveredTool.badge.mono && "font-mono font-normal"
-                        )}
-                      >
-                        {hoveredTool.badge.label}
-                      </Badge>
-                    )
-                  ) : null}
-                </div>
-                <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-                  {hoveredTool.description}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-              <IconPlaceholder
-                lucide="Info"
-                hugeicons="InformationCircleIcon"
-                remixicon="RiInformationLine"
-                className="size-3.5 shrink-0 opacity-70"
-                aria-hidden="true"
-              />
-              <span className="truncate">{t("hoverHint")}</span>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+    </ToolActionLayout>
   );
 });
 

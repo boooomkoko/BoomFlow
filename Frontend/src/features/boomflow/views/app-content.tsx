@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { ToolActionLayout } from "@/features/boomflow/components/tool-action-layout";
 import { COMPACT_WINDOW_WIDTH } from "@/features/boomflow/constants";
 import { useToolUsageStore } from "@/features/boomflow/stores/tool-usage-store";
 import { getToolById } from "@/features/boomflow/tools";
@@ -23,12 +24,15 @@ const SettingsView = lazy(() =>
   }))
 );
 
-function ToolLoadingFallback() {
+function ToolLoadingFallback({ padded = false }: { padded?: boolean }) {
   return (
     <div
       aria-busy="true"
       aria-label="Loading tool"
-      className="flex flex-1 flex-col gap-3 py-1"
+      className={cn(
+        "flex flex-1 flex-col gap-3 py-1",
+        padded && "mx-auto w-full max-w-5xl p-3"
+      )}
     >
       <div className="h-9 w-2/3 animate-pulse rounded-md bg-muted/60" />
       <div className="h-28 w-full animate-pulse rounded-lg bg-muted/45" />
@@ -50,6 +54,7 @@ export function AppContent({
 
   const shouldRenderHome = currentView === "home";
   const isFlexFill = currentView === "tool" && Boolean(selectedTool?.layout.flexFill);
+  const isDockedFooter = currentView === "tool" && Boolean(selectedTool?.layout.dockedFooter);
   const isFullWidth = currentView === "tool" && Boolean(selectedTool?.layout.fullWidth);
   const isForceWide = currentView === "tool" && Boolean(selectedTool?.layout.forceWide);
   const willAutoExpand = isFullWidth && (isForceWide || loadWideModePref(selectedToolId));
@@ -198,7 +203,7 @@ export function AppContent({
       if (selectedTool) {
         const ToolComponent = selectedTool.component;
         return (
-          <Suspense fallback={<ToolLoadingFallback />}>
+          <Suspense fallback={<ToolLoadingFallback padded={isDockedFooter} />}>
             <ToolComponent />
           </Suspense>
         );
@@ -279,24 +284,26 @@ export function AppContent({
               homeJustRevealed && !shouldRenderHome && "animate-in fade-in duration-200 ease-in-out"
             )}
           >
-            <ScrollArea
-              className={cn(
-                "h-full",
-                isFlexFill
-                  ? "[&_[data-slot=scroll-area-viewport]>div]:!flex [&_[data-slot=scroll-area-viewport]>div]:h-full [&_[data-slot=scroll-area-viewport]>div]:flex-col"
-                  : "[&_[data-slot=scroll-area-viewport]>div]:!block"
-              )}
-            >
-              <div
-                className={cn(
-                  "mx-auto w-full p-3",
-                  isFullWidth ? "max-w-none" : "max-w-5xl",
-                  isFlexFill ? "flex min-h-0 flex-1 flex-col gap-3" : "space-y-3"
-                )}
-              >
+            {isDockedFooter ? (
+              <div className="flex h-full min-h-0 flex-col">
                 {renderToolBody()}
               </div>
-            </ScrollArea>
+            ) : isFlexFill ? (
+              <ScrollArea className="h-full [&_[data-slot=scroll-area-viewport]>div]:!flex [&_[data-slot=scroll-area-viewport]>div]:h-full [&_[data-slot=scroll-area-viewport]>div]:flex-col">
+                <div
+                  className={cn(
+                    "mx-auto flex min-h-0 w-full flex-1 flex-col gap-3 p-3",
+                    isFullWidth ? "max-w-none" : "max-w-5xl"
+                  )}
+                >
+                  {renderToolBody()}
+                </div>
+              </ScrollArea>
+            ) : (
+              <ToolActionLayout contentClassName={isFullWidth ? "max-w-none" : undefined}>
+                {renderToolBody()}
+              </ToolActionLayout>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

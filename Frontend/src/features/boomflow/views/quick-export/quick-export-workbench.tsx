@@ -6,9 +6,9 @@ import { toast } from "sonner";
 import { useTheme } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi, isNativeBridgeAvailable } from "@/features/boomflow/api/boomflow-api";
+import { FadeScrollArea } from "@/features/boomflow/components/tool-action-layout";
 import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import { useToolAction } from "@/features/boomflow/hooks/use-tool-action";
 import { buildToolRoutePath } from "@/features/boomflow/router";
@@ -903,7 +903,7 @@ export function QuickExportWorkbench() {
           {isWide ? (
             <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
           {/* Left Column: Pre-flight & Configuration */}
-          <ScrollArea className="col-span-7 min-h-0 [&_[data-slot=scroll-area-viewport]>div]:!block">
+          <FadeScrollArea className="col-span-7">
             <div className="space-y-3 p-0.5 pr-2 pb-1">
               <PreflightCard
                 context={context}
@@ -935,11 +935,11 @@ export function QuickExportWorkbench() {
                 onClearFabDrawing={() => void handleClearFabDrawing()}
               />
             </div>
-          </ScrollArea>
+          </FadeScrollArea>
 
           {/* Right Column: Live Pipeline, Verification Manifest & Pinned Bottom CTA */}
           <div className="col-span-5 flex min-h-0 flex-col gap-2.5">
-            <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+            <FadeScrollArea>
               <div className="p-0.5 pr-2 pb-1">
                 <ExportProgressResults
                   running={running}
@@ -951,7 +951,7 @@ export function QuickExportWorkbench() {
                   onRevealPath={(p) => void handleRevealPath(p)}
                 />
               </div>
-            </ScrollArea>
+            </FadeScrollArea>
 
             <div
               className={cn(
@@ -996,7 +996,7 @@ export function QuickExportWorkbench() {
               value="config"
               className="mt-2.5 min-h-0 flex-1 data-[state=active]:flex data-[state=active]:flex-col data-[state=inactive]:hidden"
             >
-              <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+              <FadeScrollArea>
                 <div className="space-y-3 p-0.5 pr-2 pb-1">
                   <PreflightCard
                     context={context}
@@ -1028,14 +1028,14 @@ export function QuickExportWorkbench() {
                     onClearFabDrawing={() => void handleClearFabDrawing()}
                   />
                 </div>
-              </ScrollArea>
+              </FadeScrollArea>
             </TabsContent>
 
             <TabsContent
               value="output"
               className="mt-2.5 min-h-0 flex-1 data-[state=active]:flex data-[state=active]:flex-col data-[state=inactive]:hidden"
             >
-              <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+              <FadeScrollArea>
                 <div className="p-0.5 pr-2 pb-1">
                   <ExportProgressResults
                     running={running}
@@ -1047,7 +1047,7 @@ export function QuickExportWorkbench() {
                     onRevealPath={(p) => void handleRevealPath(p)}
                   />
                 </div>
-              </ScrollArea>
+              </FadeScrollArea>
             </TabsContent>
           </Tabs>
 

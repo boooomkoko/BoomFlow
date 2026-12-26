@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { ToolActionLayout } from "@/features/boomflow/components/tool-action-layout";
 import {
   SHADCN_CONTROL_RADIUS,
   SHADCN_ITEM_RADIUS,
@@ -738,8 +739,39 @@ export function PadCornerVoidView() {
 
   const manualLayersEmpty = layerMode === "manual" && activeSelectedLayers.length === 0;
 
+  const footerActions =
+    tab === "pick" ? (
+      <Button
+        type="button"
+        className="w-full"
+        onClick={() => void handleStartPick()}
+        disabled={isInteractionLocked || manualLayersEmpty}
+      >
+        <IconPlaceholder
+          lucide="MousePointerClick"
+          hugeicons="Cursor01Icon"
+          remixicon="RiCursorLine"
+        />
+        {t("startPickButton")}
+      </Button>
+    ) : (
+      <Button
+        type="button"
+        className="w-full"
+        onClick={() => void handleApplySelected()}
+        disabled={isInteractionLocked || manualLayersEmpty}
+      >
+        <IconPlaceholder
+          lucide="Zap"
+          hugeicons="ZapIcon"
+          remixicon="RiFlashlightLine"
+        />
+        {t("applySelectedButton")}
+      </Button>
+    );
+
   return (
-    <div className="w-full min-w-0 space-y-4">
+    <ToolActionLayout contentClassName="space-y-4" actions={footerActions}>
       <Card className="w-full min-w-0 overflow-hidden">
         <CardHeader className="space-y-3">
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
@@ -1429,19 +1461,6 @@ export function PadCornerVoidView() {
 
             {/* Interactive Pick / Box-Select Tab */}
             <TabsContent value="pick" className="mt-4 space-y-3">
-              <Button
-                type="button"
-                className="w-full"
-                onClick={() => void handleStartPick()}
-                disabled={isInteractionLocked || manualLayersEmpty}
-              >
-                <IconPlaceholder
-                  lucide="MousePointerClick"
-                  hugeicons="Cursor01Icon"
-                  remixicon="RiCursorLine"
-                />
-                {t("startPickButton")}
-              </Button>
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {t("pickTipCompact")}
               </p>
@@ -1483,20 +1502,6 @@ export function PadCornerVoidView() {
                   </Button>
                 </div>
               </div>
-
-              <Button
-                type="button"
-                className="w-full"
-                onClick={() => void handleApplySelected()}
-                disabled={isInteractionLocked || manualLayersEmpty}
-              >
-                <IconPlaceholder
-                  lucide="Zap"
-                  hugeicons="ZapIcon"
-                  remixicon="RiFlashlightLine"
-                />
-                {t("applySelectedButton")}
-              </Button>
 
               {lastResult && (
                 <div
@@ -1579,6 +1584,6 @@ export function PadCornerVoidView() {
           </Tabs>
         </CardContent>
       </Card>
-    </div>
+    </ToolActionLayout>
   );
 }

@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { ToolActionLayout } from "@/features/boomflow/components/tool-action-layout";
 import {
   SHADCN_CONTROL_RADIUS,
   SHADCN_ITEM_RADIUS,
@@ -340,8 +341,59 @@ export function ColorPresetView() {
     [customPresets, t]
   );
 
+  const footerActions =
+    activeTab === "builtin" ? (
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          className="flex-1"
+          onClick={() => void handleApplyPreset()}
+          disabled={isInteractionLocked}
+        >
+          <IconPlaceholder
+            lucide="Palette"
+            hugeicons="PaintBoardIcon"
+            remixicon="RiPaletteLine"
+          />
+          {t("applyButton")}
+        </Button>
+        {hasBackup ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void handleRestoreBackup()}
+            disabled={isInteractionLocked}
+          >
+            <IconPlaceholder
+              lucide="Undo2"
+              hugeicons="UndoIcon"
+              remixicon="RiArrowGoBackLine"
+              className="size-4"
+            />
+            {t("restoreButton")}
+          </Button>
+        ) : null}
+      </div>
+    ) : hasBackup ? (
+      <Button
+        type="button"
+        variant="outline"
+        className="w-full"
+        onClick={() => void handleRestoreBackup()}
+        disabled={isInteractionLocked}
+      >
+        <IconPlaceholder
+          lucide="Undo2"
+          hugeicons="UndoIcon"
+          remixicon="RiArrowGoBackLine"
+          className="size-4"
+        />
+        {t("restoreButton")}
+      </Button>
+    ) : null;
+
   return (
-    <div className="w-full min-w-0 space-y-4">
+    <ToolActionLayout contentClassName="space-y-4" actions={footerActions}>
       <Card className="w-full min-w-0 overflow-hidden">
         <CardHeader className="space-y-3">
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
@@ -527,42 +579,9 @@ export function ColorPresetView() {
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    className="flex-1"
-                    onClick={() => void handleApplyPreset()}
-                    disabled={isInteractionLocked}
-                  >
-                    <IconPlaceholder
-                      lucide="Palette"
-                      hugeicons="PaintBoardIcon"
-                      remixicon="RiPaletteLine"
-                    />
-                    {t("applyButton")}
-                  </Button>
-                  {hasBackup ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void handleRestoreBackup()}
-                      disabled={isInteractionLocked}
-                    >
-                      <IconPlaceholder
-                        lucide="Undo2"
-                        hugeicons="UndoIcon"
-                        remixicon="RiArrowGoBackLine"
-                        className="size-4"
-                      />
-                      {t("restoreButton")}
-                    </Button>
-                  ) : null}
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {t("lastBackupNote")}
-                </p>
-              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {t("lastBackupNote")}
+              </p>
             </TabsContent>
 
             <TabsContent value="custom" className="mt-4 space-y-4">
@@ -654,27 +673,10 @@ export function ColorPresetView() {
                   ))}
                 </div>
               )}
-              {hasBackup ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full"
-                  onClick={() => void handleRestoreBackup()}
-                  disabled={isInteractionLocked}
-                >
-                  <IconPlaceholder
-                    lucide="Undo2"
-                    hugeicons="UndoIcon"
-                    remixicon="RiArrowGoBackLine"
-                    className="size-4"
-                  />
-                  {t("restoreButton")}
-                </Button>
-              ) : null}
             </TabsContent>
           </Tabs>
         </CardContent>
       </Card>
-    </div>
+    </ToolActionLayout>
   );
 }

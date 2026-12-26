@@ -36,6 +36,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { FadeScrollArea } from "@/features/boomflow/components/tool-action-layout";
 import {
   SHADCN_CONTROL_RADIUS,
   SHADCN_ITEM_RADIUS,
@@ -1078,7 +1079,7 @@ export function EnvShortcutView() {
                     {snapshot?.telenvFile ? t("emptyList") : t("emptyTelenv")}
                   </div>
                 ) : (
-                  <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+                  <FadeScrollArea fadeTone="card">
                     <div className="divide-y divide-border">
                       {filteredTelenvEntries.map((item) => {
                         const keyInfo = describeAllegroKey(item.key);
@@ -1145,7 +1146,7 @@ export function EnvShortcutView() {
                         );
                       })}
                     </div>
-                  </ScrollArea>
+                  </FadeScrollArea>
                 )
               ) : filteredEntries.length === 0 ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground">
@@ -1169,7 +1170,7 @@ export function EnvShortcutView() {
                   ) : null}
                 </div>
               ) : (
-                <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+                <FadeScrollArea fadeTone="card">
                   <div className="divide-y divide-border">
                     {filteredEntries.map((entry) => {
                       const keyInfo = describeAllegroKey(entry.key);
@@ -1331,7 +1332,7 @@ export function EnvShortcutView() {
                       );
                     })}
                   </div>
-                </ScrollArea>
+                </FadeScrollArea>
               )}
             </div>
 

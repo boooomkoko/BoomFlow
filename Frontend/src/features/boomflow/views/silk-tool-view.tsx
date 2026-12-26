@@ -38,6 +38,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_ITEM_RADIUS, SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import { SilkVectorPreview } from "@/features/boomflow/components/silk-vector-preview";
+import { ToolActionLayout } from "@/features/boomflow/components/tool-action-layout";
 import { useAppStore } from "@/features/boomflow/store";
 import {
   buildSilkImageOptions,
@@ -635,9 +636,37 @@ export function SilkToolView() {
     </div>
   );
 
+  const footerActions = (
+    <div className="flex items-center gap-2">
+      <Button
+        type="button"
+        disabled={!canPlace}
+        onClick={() => void handlePlace()}
+        className="flex-1"
+      >
+        {placing ? t("placingActive") : t("placeSilk")}
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={!bridgeAvailable || placing || !canUndo}
+        onClick={() => void handleUndo()}
+      >
+        <IconPlaceholder
+          lucide="Undo2"
+          hugeicons="UndoIcon"
+          remixicon="RiArrowGoBackLine"
+        />
+        {t("undoLast")}
+      </Button>
+    </div>
+  );
+
   return (
-    <div
-      className={`w-full min-w-0 max-w-full space-y-4 ${dragOver ? "ring-2 ring-primary/50" : ""}`}
+    <ToolActionLayout
+      className={dragOver ? "ring-2 ring-inset ring-primary/50" : undefined}
+      contentClassName="space-y-4"
+      actions={footerActions}
       onDragOver={(e) => {
         e.preventDefault();
         setDragOver(true);
@@ -1517,34 +1546,9 @@ export function SilkToolView() {
                 </Field>
               </div>
             ) : null}
-
-            {/* Primary Actions */}
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                disabled={!canPlace}
-                onClick={() => void handlePlace()}
-                className="flex-1"
-              >
-                {placing ? t("placingActive") : t("placeSilk")}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!bridgeAvailable || placing || !canUndo}
-                onClick={() => void handleUndo()}
-              >
-                <IconPlaceholder
-                  lucide="Undo2"
-                  hugeicons="UndoIcon"
-                  remixicon="RiArrowGoBackLine"
-                />
-                {t("undoLast")}
-              </Button>
-            </div>
           </FieldGroup>
         </CardContent>
       </Card>
-    </div>
+    </ToolActionLayout>
   );
 }

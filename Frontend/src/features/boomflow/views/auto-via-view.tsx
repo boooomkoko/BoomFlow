@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import { ToolActionLayout } from "@/features/boomflow/components/tool-action-layout";
 import { useToolAction } from "@/features/boomflow/hooks/use-tool-action";
 import { useAppStore } from "@/features/boomflow/store";
 import type { ResolvedError } from "@/features/boomflow/types";
@@ -93,7 +94,26 @@ export function AutoViaView() {
   }, [bridgeAvailable, netName, viaType, spacingMils, gridMils, layers, runToolAction, t]);
 
   return (
-    <div className="space-y-4">
+    <ToolActionLayout
+      contentClassName="space-y-4"
+      actions={
+        <div className="space-y-1.5">
+          <Button
+            onClick={handleRun}
+            disabled={isInteractionLocked}
+            className="w-full"
+          >
+            <IconPlaceholder lucide="Zap" hugeicons="ZapIcon" remixicon="RiFlashlightLine" />
+            {t("runAutoVia")}
+          </Button>
+          {!bridgeAvailable && (
+            <p className="text-center text-xs text-muted-foreground">
+              {t("bridgeNotAvailable")}
+            </p>
+          )}
+        </div>
+      }
+    >
       <Card>
         <CardHeader>
           <CardTitle>{t("autoViaConfiguration")}</CardTitle>
@@ -184,21 +204,6 @@ export function AutoViaView() {
               {t("layerRangeHint")}
             </p>
           </div>
-
-          <Button
-            onClick={handleRun}
-            disabled={isInteractionLocked}
-            className="w-full"
-          >
-            <IconPlaceholder lucide="Zap" hugeicons="ZapIcon" remixicon="RiFlashlightLine" />
-            {t("runAutoVia")}
-          </Button>
-
-          {!bridgeAvailable && (
-            <p className="text-center text-sm text-muted-foreground">
-              {t("bridgeNotAvailable")}
-            </p>
-          )}
         </CardContent>
       </Card>
 
@@ -216,6 +221,6 @@ export function AutoViaView() {
           </ul>
         </CardContent>
       </Card>
-    </div>
+    </ToolActionLayout>
   );
 }

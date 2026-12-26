@@ -13,10 +13,10 @@ import {
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { CadencePathWarningBanner } from "@/features/boomflow/components/cadence-path-warning-banner";
+import { FadeScrollArea } from "@/features/boomflow/components/tool-action-layout";
 import {
   SHADCN_CONTROL_RADIUS,
   SHADCN_ITEM_RADIUS,
@@ -516,7 +516,7 @@ export function LibPathView() {
                       {t("emptyList")}
                     </div>
                   ) : (
-                    <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+                    <FadeScrollArea fadeTone="card">
                       <div className="divide-y divide-border">
                         {currentEntries.map((entry, idx) => {
                           const isMissing = !entry.exists && !entry.isRelative;
@@ -614,7 +614,7 @@ export function LibPathView() {
                           );
                         })}
                       </div>
-                    </ScrollArea>
+                    </FadeScrollArea>
                   )}
                 </div>
 

@@ -1262,7 +1262,7 @@ export const EditBatchPanel = memo(function EditBatchPanel({
                 </label>
               </div>
 
-              <div className="sticky bottom-0 z-10 -mx-3 -mb-3 space-y-1.5 border-t border-border bg-card/95 px-3 pt-2.5 pb-3 backdrop-blur-xs">
+              <div className="sticky bottom-0 z-10 -mx-3 -mb-3 space-y-1.5 border-t border-border/70 bg-card/92 px-3 pt-2.5 pb-3 shadow-[0_-10px_24px_-14px_rgba(0,0,0,0.18)] supports-backdrop-filter:bg-card/80 supports-backdrop-filter:backdrop-blur-md dark:shadow-[0_-10px_28px_-12px_rgba(0,0,0,0.55)]">
                 <Button type="button" className="w-full text-xs" disabled={busy || pendingCount === 0} onClick={() => void handleSaveSingle()}>
                   <IconPlaceholder lucide="Save" hugeicons="FloppyDiskIcon" remixicon="RiSaveLine" className="mr-1.5 size-3.5" />
                   {busy ? "Allegro 写入中..." : `写入保存 .dra (${pendingCount})`}
