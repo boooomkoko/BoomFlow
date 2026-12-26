@@ -3,6 +3,7 @@
   "boomflowWebPreview": "BoomFlow 网页预览",
   "backToHome": "返回首页",
   "backToPrevious": "返回上一页",
+  "settings": "设置",
   "openSettings": "打开设置",
   "toggleTheme": "切换主题",
   "disableAlwaysOnTop": "取消置顶",
@@ -32,5 +33,17 @@
   "selectAllegroSession": "选择 Allegro 会话",
   "failedSelectAllegroSession": "选择 Allegro 会话失败。",
   "failedSelectCaptureDesign": "选择 Capture 设计失败。",
-  "checkBridgeStateAndRetry": "请检查桥接状态后重试。"
+  "checkBridgeStateAndRetry": "请检查桥接状态后重试。",
+  "captureTitle": "OrCAD Capture",
+  "allegroTitle": "Allegro PCB",
+  "captureNotRunningDesc": "未检测到运行中的 OrCAD Capture 实例，启动后将自动建立连接。",
+  "allegroNotRunningDesc": "未检测到运行中的 Allegro 实例，启动后将自动建立连接。",
+  "captureBridgeOfflineDesc": "检测到 OrCAD Capture 正在运行，但桥接未就绪。可刷新重试或前往设置修复桥接。",
+  "allegroBridgeOfflineDesc": "检测到 Allegro 正在运行，但 SKILL 桥接未就绪。可刷新重试或前往设置修复桥接。",
+  "webPreviewDesc": "当前为浏览器预览模式，桌面桥接仅在客户端内可用。",
+  "activeDesign": "当前活跃设计",
+  "activeSession": "当前活跃会话",
+  "refreshStatus": "刷新",
+  "repairBridge": "修复桥接",
+  "autoMonitoring": "自动监测中"
 }

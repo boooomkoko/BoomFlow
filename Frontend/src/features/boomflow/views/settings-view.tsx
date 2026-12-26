@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import {
@@ -121,7 +122,11 @@ export function SettingsView() {
   const downloadResourceUpdate = useResourceUpdateStore((s) => s.downloadResourceUpdate);
   const applyResourceUpdate = useResourceUpdateStore((s) => s.applyResourceUpdate);
   const [bridgeChecks, setBridgeChecks] = useState<DiagnoseCheck[]>([]);
-  const [openSections, setOpenSections] = useState<string[]>([]);
+  const [searchParams] = useSearchParams();
+  const requestedSection = searchParams.get("section");
+  const [openSections, setOpenSections] = useState<string[]>(() =>
+    requestedSection ? [requestedSection] : []
+  );
   const [supportDialogOpen, setSupportDialogOpen] = useState(false);
   const [communityDialogOpen, setCommunityDialogOpen] = useState(false);
   const [diagExporting, setDiagExporting] = useState(false);
@@ -159,6 +164,18 @@ export function SettingsView() {
       setBridgeChecks(Array.isArray(result.checks) ? result.checks : []);
     }).catch(() => { });
   };
+
+  useEffect(() => {
+    if (!requestedSection) return;
+    setOpenSections((prev) =>
+      prev.includes(requestedSection) ? prev : [...prev, requestedSection]
+    );
+    if (requestedSection === "runtime") {
+      refreshBridgeChecks();
+      void refreshCadenceEnv({ silent: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedSection]);
   const handleSwitchCadenceVersion = async (root: string) => {
     if (!root || root === cadenceEnv?.root) return;
     try {

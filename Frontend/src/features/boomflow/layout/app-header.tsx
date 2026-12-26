@@ -12,13 +12,14 @@ import {
   SETTINGS_ROUTE_PATH,
   resolveAppRouteState
 } from "@/features/boomflow/router";
+import { getToolById } from "@/features/boomflow/tools";
 import boomFlowLogo from "@/assets/boomflow.svg";
 
 const DRAG_STYLE = { WebkitAppRegion: "drag" } as CSSProperties;
 const NO_DRAG_STYLE = { WebkitAppRegion: "no-drag" } as CSSProperties;
 
 export function AppHeader() {
-  const { t } = useTranslation("header-footer");
+  const { t } = useTranslation(["header-footer", "constants"]);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -28,8 +29,19 @@ export function AppHeader() {
   const busy = useAppStore((s) => s.busy);
   const { toggleAlwaysOnTop, minimizeWindow, closeWindow } = useAppStore.getState();
 
-  const { currentView } = resolveAppRouteState(location.pathname);
+  const { currentView, selectedToolId } = resolveAppRouteState(location.pathname);
   const showWindowControls = bridgeAvailable;
+  const selectedTool = currentView === "tool" ? getToolById(selectedToolId) : null;
+  const pageTitle =
+    currentView === "settings"
+      ? t("settings")
+      : currentView === "tool"
+        ? selectedTool
+          ? selectedTool.titleKey
+            ? t(selectedTool.titleKey)
+            : selectedTool.title
+          : selectedToolId
+        : null;
 
   function handleGoBack(): void {
     const historyIdx =
@@ -60,7 +72,7 @@ export function AppHeader() {
     <header
       style={headerStyle}
     >
-      <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3">
+      <div className="flex h-14 w-full items-center justify-between gap-2 px-3">
         <div className="flex min-w-0 items-center gap-2">
           <AnimatePresence mode="popLayout" initial={false}>
             {currentView === "home" ? (
@@ -68,7 +80,7 @@ export function AppHeader() {
                 key="logo"
                 src={boomFlowLogo}
                 alt="BoomFlow Logo"
-                className="h-6 w-8 select-none dark:invert"
+                className="h-6 w-8 shrink-0 select-none dark:invert"
                 draggable={false}
                 initial={{ scale: 0.6, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
@@ -98,7 +110,15 @@ export function AppHeader() {
               </motion.div>
             )}
           </AnimatePresence>
-          <p className="min-w-0 truncate select-none font-semibold">{appTitle}</p>
+          <div className="flex min-w-0 items-center gap-1.5 select-none">
+            <p className="truncate font-semibold sm:shrink-0">{appTitle}</p>
+            {pageTitle ? (
+              <span className="hidden min-w-0 items-center gap-1.5 text-sm text-muted-foreground sm:inline-flex">
+                <span aria-hidden="true" className="shrink-0 opacity-45">/</span>
+                <span className="truncate">{pageTitle}</span>
+              </span>
+            ) : null}
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-2" style={controlsStyle}>
 
@@ -123,6 +143,7 @@ export function AppHeader() {
 
           {showWindowControls ? (
             <>
+              <Separator orientation="vertical" className="mx-0.5 data-vertical:h-4 data-vertical:self-center" />
               <Button
                 type="button"
                 variant="outline"

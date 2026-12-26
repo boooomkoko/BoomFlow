@@ -3,6 +3,7 @@
   "boomflowWebPreview": "BoomFlow Web Preview",
   "backToHome": "Back to home",
   "backToPrevious": "Back",
+  "settings": "Settings",
   "openSettings": "Open settings",
   "toggleTheme": "Toggle theme",
   "disableAlwaysOnTop": "Disable always on top",
@@ -32,5 +33,17 @@
   "selectAllegroSession": "Select Allegro session",
   "failedSelectAllegroSession": "Failed to select Allegro session.",
   "failedSelectCaptureDesign": "Failed to select Capture design.",
-  "checkBridgeStateAndRetry": "Check bridge state and retry."
+  "checkBridgeStateAndRetry": "Check bridge state and retry.",
+  "captureTitle": "OrCAD Capture",
+  "allegroTitle": "Allegro PCB",
+  "captureNotRunningDesc": "No running OrCAD Capture instance detected. It will connect automatically once started.",
+  "allegroNotRunningDesc": "No running Allegro instance detected. It will connect automatically once started.",
+  "captureBridgeOfflineDesc": "OrCAD Capture is running, but the bridge is offline. Refresh to retry or open Settings to repair the bridge.",
+  "allegroBridgeOfflineDesc": "Allegro is running, but the SKILL bridge is offline. Refresh to retry or open Settings to repair the bridge.",
+  "webPreviewDesc": "Running in browser preview mode. Desktop bridges are only available in the desktop app.",
+  "activeDesign": "Active design",
+  "activeSession": "Active session",
+  "refreshStatus": "Refresh",
+  "repairBridge": "Fix Bridge",
+  "autoMonitoring": "Auto monitoring"
 }
