@@ -2,11 +2,23 @@ procedure( boomflow_ensure_runtime_loaded()
 	unless(boundp('boomflow_global)
 		defvar(boomflow_global ncons(nil))
 	)
+	unless(boundp('boomflow_internal_save_op_id)
+		defvar(boomflow_internal_save_op_id nil)
+	)
 	unless(boomflow_global->InstallPath && boomflow_global->InstallPath != ""
 		boomflow_global->InstallPath = axlOSSlash(getWorkingDir())
 	)
 	unless(boomflow_global->RuntimeLoaded
 		boomflow_global->RuntimeLoaded = t
+	)
+	unless(fixp(boomflow_global->DocumentEpoch) && boomflow_global->DocumentEpoch > 0
+		boomflow_global->DocumentEpoch = 1
+	)
+	unless(fixp(boomflow_global->DesignRevision) && boomflow_global->DesignRevision > 0
+		boomflow_global->DesignRevision = 1
+	)
+	when(!boomflow_global->PluginTxCmdRegistered && boomflow_bridge_function_defined('boomflow_bridge_register_plugin_tx_cmd)
+		boomflow_bridge_register_plugin_tx_cmd()
 	)
 	t
 )
@@ -72,8 +84,8 @@ let((ok name)
 )
 )
 
-; 静默过滤 SKILL load() 重载时刷屏的 "function xxx redefined" 提示，
-; 同时保留其他正常输出与 errport 错误信息（不吞异常，保留调用方 errset.errset）。
+; Quietly filter noisy "function xxx redefined" messages during SKILL load(),
+; while preserving normal stdout and errport diagnostics (never swallows errset.errset).
 procedure( boomflow_load_skill_quiet(filePath)
 let((ret sink captured origPoport lines)
 	ret = nil
@@ -260,11 +272,11 @@ prog((menuId menuList)
 	unless(boomflow_bridge_function_defined('axlUIMenuFind) && boomflow_bridge_function_defined('axlUIMenuInsert)
 		return(nil)
 	)
-	; 内存中按命令串去重，避免 axlUIMenuDump/Load 临时文件 I/O 与整栏重载冲突
+	; Deduplicate in memory by command string to avoid axlUIMenuDump/Load temp I/O conflicts
 	when(car(errset(axlUIMenuFind(nil "skill boomflow_about_show") nil))
 		return(t)
 	)
-	; 统一使用 Cadence 官方 -1 锚点（插入到 Help 菜单前），SPB 16.6 - 24.1 通用
+	; Use official Cadence -1 anchor (insert before Help menu), works across SPB 16.6 - 25.1
 	menuId = car(errset(axlUIMenuFind(nil -1) nil))
 	when(menuId == nil
 		return(nil)
@@ -280,7 +292,7 @@ prog((menuId menuList)
 )
 )
 
-; Cadence axlTriggerSet('menu ...) 回调要求严格接收单个参数 t_menufile
+; Cadence axlTriggerSet('menu ...) callback must accept exactly one argument t_menufile
 procedure( boomflow_menu_trigger(t_menufile)
 	errset(boomflow_menu_insert() nil)
 	t
@@ -291,7 +303,7 @@ prog(()
 	unless(boundp('boomflow_global)
 		defvar(boomflow_global ncons(nil))
 	)
-	; 兼容热重载旧版本：清理可能残留的菜单复检定时器
+	; Hot-reload cleanup: remove any legacy menu re-check timer left by older versions
 	when(boomflow_global->MenuTimerId && boomflow_bridge_function_defined('axlUIWTimerRemove)
 		errset(axlUIWTimerRemove(boomflow_global->MenuTimerId) nil)
 		boomflow_global->MenuTimerId = nil
@@ -320,8 +332,8 @@ prog((designActive menuReady)
 	when(boomflow_menu_disabled_p()
 		return(nil)
 	)
-	; 启动期（allegro.ilinit）仅注册官方 'menu 触发器，等 Allegro 菜单构建完成后自动挂载；
-	; 已打开会话中手动热重载或执行 BoomFlow 命令时，立即补插一次。
+	; During startup (allegro.ilinit), only register official 'menu trigger so Allegro inserts
+	; the menu after menu bar construction; on manual hot-reload in an active session, insert now.
 	designActive = and(
 		boomflow_bridge_function_defined('axlCurrentDesign)
 		stringp(car(errset(axlCurrentDesign() nil)))
@@ -494,14 +506,12 @@ let((msg)
 	msg
 )
 )
-; 复位"命令处理中"状态。仅在传输层（node 子进程）退出或桥接服务器重启时调用。
-; 背景：process_pending 用 BridgeProcessing 做重入保护，并用 errset 在普通错误时复位它。
-; 但同步批处理程序（axlRunBatchDBProgram）的进度对话框若被强制关闭，会触发非局部跳出、
-; 绕过 errset 之后的复位语句，使 BridgeProcessing 永久停留在 t —— 此后所有命令只入队、永不
-; 排空，桥接被永久锁死，且重启 node 也无法清除（标志位于 allegro 进程内的 boomflow_global）。
-; 在传输层生命周期事件（node 退出 / 服务器重启）上清理在途状态是安全的：此时在途命令的
-; 结果已无法回传，保留它毫无意义。加上本复位后，任何锁死都可通过"杀掉 node 进程（自动重启）"
-; 恢复，无需重启 Allegro。
+; Reset in-flight command processing state. Only called on transport exit or bridge restart.
+; Background: process_pending uses BridgeProcessing for re-entrancy protection and resets it
+; via errset on normal errors. If a synchronous batch program dialog (axlRunBatchDBProgram) is
+; forcibly closed, a non-local exit can skip the post-errset reset and leave BridgeProcessing t.
+; Clearing in-flight state on transport lifecycle events allows automatic recovery on restart
+; without restarting Allegro.
 unless(boundp('boomflow_bridge_max_queue)
 	boomflow_bridge_max_queue = 64
 )
@@ -515,9 +525,9 @@ unless(boundp('boomflow_bridge_ready_timeout_ms)
 	boomflow_bridge_ready_timeout_ms = 12000
 )
 
-; Allegro 16.6 的 _ipcComSendData 单次发送硬限制 4KB，统一按 <=2KB 分片写入 stdin，
-; 接收端按换行符组装完整行（兼容 Go 原生桥接与 Node 兜底脚本，无需更改协议）。
-; 返回值：t=全部发送成功；'partial=已发出部分分片后失败；nil=首片即失败（未写入任何字节）。
+; Allegro 16.6 _ipcComSendData has a 4KB per-write hard limit; send <=2KB chunks to stdin so
+; the bridge server reassembles full lines by newline (works for both Go and Node bridges).
+; Returns: t=all sent; 'partial=failed after writing >=1 chunk; nil=failed on first chunk.
 procedure( boomflow_bridge_write_ipc(cid data)
 prog((len maxChunk pos rem step chunk ret)
 	unless(cid && stringp(data)
@@ -613,11 +623,12 @@ procedure( boomflow_bridge_reset_processing_state()
 	)
 )
 
-procedure( boomflow_bridge_enqueue(reqId cmdExpr)
-prog((q len cid)
+procedure( boomflow_bridge_enqueue(reqId payload @optional channel)
+prog((q len cid chan)
 	unless(boundp('boomflow_global)
 		return(nil)
 	)
+	chan = if(stringp(channel) && channel != "" then channel else "BUILTIN")
 	q = boomflow_global->BridgeQueue
 	len = if(q && car(q) then length(car(q)) else 0)
 	when(len >= boomflow_bridge_max_queue
@@ -628,7 +639,7 @@ prog((q len cid)
 		boomflow_log_critical(">>BoomFlow TCP bridge: queue full (%d), rejected request %s\n" len reqId)
 		return(nil)
 	)
-	boomflow_global->BridgeQueue = tconc(q list(reqId cmdExpr))
+	boomflow_global->BridgeQueue = tconc(q list(chan reqId payload))
 	boomflow_global->BridgePending = t
 	return(t)
 )
@@ -682,7 +693,7 @@ procedure( boomflow_bridge_schedule_drain()
 	)
 )
 procedure( boomflow_bridge_is_command_allowed(cmdExpr)
-	; 允许 boomflow_ 前缀、progn() 包裹、load() 加载
+	; Allow boomflow_ prefix, progn() wrapper, and load() loader calls
 	cond(
 		(rexMatchp("^boomflow_" cmdExpr) t)
 		(rexMatchp("^progn(" cmdExpr) t)
@@ -690,10 +701,109 @@ procedure( boomflow_bridge_is_command_allowed(cmdExpr)
 		(t nil)
 	)
 )
-; 将任意 SKILL 字符串编码为纯 7-bit 可打印 ASCII 的 SKILL 字符串字面量（"..."）：
-; - 纯 ASCII 字符串走 sprintf("%L") C 层快路径，零额外开销；
-; - 含非 ASCII 字节（Windows CP936/GBK 等）或控制字符时，逐字节编码为标准 \ooo 三位八进制转义，
-;   确保经 ipcWriteProcess -> Go bridge -> JSON -> Rust 全链路保持严格 ASCII 协议契约。
+procedure( boomflow_bridge_is_valid_plugin_handle(handle)
+prog((i ch codeRes c)
+	unless(stringp(handle) && strlen(handle) == 36
+		return(nil)
+	)
+	unless(equal(substring(handle 1 4) "req_")
+		return(nil)
+	)
+	for(i 5 36
+		ch = getchar(handle i)
+		codeRes = errset(charToInt(ch) nil)
+		c = if(codeRes && fixp(car(codeRes)) then car(codeRes) else -1)
+		unless((c >= 48 && c <= 57) || (c >= 97 && c <= 102)
+			return(nil)
+		)
+	)
+	return(t)
+)
+)
+procedure( boomflow_bridge_norm_path_ci(rawPath)
+let((p simp)
+	if(stringp(rawPath) && rawPath != "" then
+		p = axlOSSlash(rawPath)
+		when(boomflow_bridge_function_defined('simplifyFilename)
+			simp = errset(simplifyFilename(p) nil)
+			when(simp && stringp(car(simp)) && car(simp) != ""
+				p = axlOSSlash(car(simp))
+			)
+		)
+		lowerCase(p)
+	else
+		""
+	)
+)
+)
+unless(boomflow_bridge_function_defined('boomflow_plugin_tx_runner)
+	procedure( boomflow_plugin_tx_runner()
+		let((sdkPath)
+			when(boundp('boomflow_global) && stringp(boomflow_global->InstallPath)
+				sdkPath = strcat(boomflow_global->InstallPath "/Cadence/allegro/tools/bf_sdk.il")
+				when(boomflow_ensure_tool_loaded(sdkPath 'boomflow_plugin_tx_runner_impl)
+					boomflow_plugin_tx_runner_impl()
+				)
+			)
+		)
+	)
+)
+procedure( boomflow_plugin_bootstrap_dropbox(dirPath)
+prog((sdkPath)
+	unless(boundp('boomflow_global) && stringp(boomflow_global->InstallPath)
+		return("{\"ok\":false,\"code\":\"RUNTIME_NOT_READY\"}")
+	)
+	sdkPath = strcat(boomflow_global->InstallPath "/Cadence/allegro/tools/bf_sdk.il")
+	unless(boomflow_ensure_tool_loaded(sdkPath 'boomflow_plugin_set_dropbox_dir) && boomflow_bridge_function_defined('boomflow_plugin_set_dropbox_dir)
+		return("{\"ok\":false,\"code\":\"PLUGIN_SDK_LOAD_FAILED\"}")
+	)
+	return(boomflow_plugin_set_dropbox_dir(dirPath))
+)
+)
+procedure( boomflow_plugin_bootstrap_register(pluginId version pluginDir scriptRelPath fnName)
+prog((sdkPath scriptPath loadRet)
+	unless(boundp('boomflow_global) && stringp(boomflow_global->InstallPath)
+		return("{\"ok\":false,\"code\":\"RUNTIME_NOT_READY\"}")
+	)
+	sdkPath = strcat(boomflow_global->InstallPath "/Cadence/allegro/tools/bf_sdk.il")
+	unless(boomflow_ensure_tool_loaded(sdkPath 'boomflow_plugin_register) && boomflow_bridge_function_defined('boomflow_plugin_register)
+		return("{\"ok\":false,\"code\":\"PLUGIN_SDK_LOAD_FAILED\"}")
+	)
+	when(stringp(pluginDir) && stringp(scriptRelPath) && scriptRelPath != ""
+		scriptPath = strcat(pluginDir "/" scriptRelPath)
+		when(isFile(scriptPath)
+			loadRet = errset(load(scriptPath) t)
+			unless(loadRet
+				return("{\"ok\":false,\"code\":\"PLUGIN_SCRIPT_LOAD_FAILED\"}")
+			)
+		)
+	)
+	return(boomflow_plugin_register(pluginId version pluginDir list(fnName)))
+)
+)
+procedure( boomflow_bridge_register_plugin_tx_cmd()
+prog((regRet)
+	unless(boundp('boomflow_global)
+		defvar(boomflow_global ncons(nil))
+	)
+	unless(boomflow_bridge_function_defined('axlCmdRegister)
+		boomflow_global->PluginTxCmdRegistered = nil
+		return(nil)
+	)
+	regRet = errset(axlCmdRegister("bf_plugin_tx_exec" 'boomflow_plugin_tx_runner ?cmdType "interactive" ?undo t) nil)
+	if(regRet then
+		boomflow_global->PluginTxCmdRegistered = t
+		return(t)
+	else
+		boomflow_global->PluginTxCmdRegistered = nil
+		return(nil)
+	)
+)
+)
+; Encode any SKILL string into a pure 7-bit printable ASCII SKILL string literal ("..."):
+; - Pure ASCII strings take the fast C sprintf("%L") path with zero extra overhead;
+; - Strings with non-ASCII bytes (e.g. Windows CP936/GBK) or control chars are encoded byte by
+;   byte as standard \ooo 3-digit octal escapes to preserve the strict ASCII IPC wire contract.
 procedure( boomflow_bridge_encode_ascii_string(str)
 prog((formatted hasNonAscii len i ch codeRes c buf runStart parts out)
 	unless(stringp(str)
@@ -826,7 +936,7 @@ procedure( boomflow_bridge_format_result(val)
 )
 
 procedure( boomflow_bridge_process_once()
-prog((item reqId cmdExpr ret status cid response)
+prog((item channel reqId payload cmdExpr ret status cid response sdkPath)
 	unless(boundp('boomflow_global)
 		return(nil)
 	)
@@ -838,56 +948,104 @@ prog((item reqId cmdExpr ret status cid response)
 	unless(item
 		return(nil)
 	)
-	reqId = car(item)
-	cmdExpr = cadr(item)
-	unless(reqId && cmdExpr
+	if(length(item) >= 3 && (car(item) == "PLUGIN" || car(item) == "BUILTIN") then
+		channel = car(item)
+		reqId = cadr(item)
+		payload = caddr(item)
+	else
+		channel = "BUILTIN"
+		reqId = car(item)
+		payload = cadr(item)
+	)
+	unless(reqId && payload
 		return(nil)
 	)
 	boomflow_global->BridgeCurrentRequestId = reqId
-	boomflow_global->BridgeCurrentCommand = cmdExpr
+	boomflow_global->BridgeCurrentCommand = if(channel == "PLUGIN" then strcat("PLUGIN:" payload) else payload)
 	status = "OK"
 	boomflow_ensure_runtime_loaded()
 	errset(boomflow_bridge_push_design_name() nil)
-	; 验证命令是否在允许的白名单内（errset 保护，防止异常锁死桥接）
-	ret = errset(boomflow_bridge_is_command_allowed(cmdExpr) t)
-	unless(ret && car(ret)
-		when(ret
-			; 白名单检查正常执行但返回 nil：命令被拒绝
-			status = "ERROR:COMMAND_NOT_ALLOWED"
-			boomflow_log_critical(">>BoomFlow TCP bridge: command rejected (not in allowed list): %s\n" cmdExpr)
-		)
-		unless(ret
-			; 白名单检查本身出错：记录错误但放行命令以避免桥接锁死
-			boomflow_log_critical(">>BoomFlow TCP bridge: whitelist check error, allowing command: %s\n" cmdExpr)
-		)
-		when(ret
+	if(channel == "PLUGIN" then
+		; PLUGIN channel: strict handle validation and fixed dispatcher; NEVER evalstring raw plugin input
+		unless(boomflow_bridge_is_valid_plugin_handle(payload)
+			status = "ERROR:INVALID_PLUGIN_HANDLE"
+			boomflow_log_critical(">>BoomFlow TCP bridge: rejected invalid plugin handle for request %s\n" reqId)
 			response = strcat("RESPONSE:" reqId ":" status "\n")
 			boomflow_bridge_write_ipc(cid response)
 			boomflow_global->BridgeCurrentRequestId = nil
 			boomflow_global->BridgeCurrentCommand = nil
 			return(t)
 		)
-	)
-	ret = errset(evalstring(cmdExpr) t)
-	unless(ret
-		let((errInfo errSummary)
-			errInfo = errset.errset
-			if(errInfo then
-				errSummary = boomflow_bridge_sanitize_inline_ascii(or(car(errset(sprintf(nil "%L" errInfo) nil)) ""))
-				when(strlen(errSummary) > 512
-					errSummary = strcat(substring(errSummary 1 512) "...")
+		sdkPath = strcat(boomflow_global->InstallPath "/Cadence/allegro/tools/bf_sdk.il")
+		unless(boomflow_ensure_tool_loaded(sdkPath 'boomflow_plugin_dispatch) && boomflow_bridge_function_defined('boomflow_plugin_dispatch)
+			status = "ERROR:PLUGIN_SDK_LOAD_FAILED"
+			boomflow_log_critical(">>BoomFlow TCP bridge: failed to load plugin SDK: %s\n" sdkPath)
+			response = strcat("RESPONSE:" reqId ":" status "\n")
+			boomflow_bridge_write_ipc(cid response)
+			boomflow_global->BridgeCurrentRequestId = nil
+			boomflow_global->BridgeCurrentCommand = nil
+			return(t)
+		)
+		let((applierPath)
+			applierPath = strcat(boomflow_global->InstallPath "/Cadence/allegro/tools/bf_ir_applier.il")
+			when(isFile(applierPath)
+				errset(boomflow_ensure_tool_loaded(applierPath 'bf_host_export_board_ir_v1) nil)
+			)
+		)
+		ret = errset(boomflow_plugin_dispatch(payload) t)
+		unless(ret
+			let((errInfo errSummary)
+				errInfo = errset.errset
+				if(errInfo then
+					errSummary = boomflow_bridge_sanitize_inline_ascii(or(car(errset(sprintf(nil "%L" errInfo) nil)) ""))
+					when(strlen(errSummary) > 512
+						errSummary = strcat(substring(errSummary 1 512) "...")
+					)
+					status = if(errSummary != "" then strcat("ERROR:PLUGIN_DISPATCH_FAILED:" errSummary) else "ERROR:PLUGIN_DISPATCH_FAILED")
+				else
+					status = "ERROR:PLUGIN_DISPATCH_FAILED"
 				)
-				status = if(errSummary != "" then strcat("ERROR:EVAL_FAILED:" errSummary) else "ERROR:EVAL_FAILED")
+			)
+		)
+	else
+		cmdExpr = payload
+		; Validate command against whitelist (fail closed on both rejection and check error)
+		ret = errset(boomflow_bridge_is_command_allowed(cmdExpr) t)
+		unless(ret && car(ret)
+			if(ret then
+				status = "ERROR:COMMAND_NOT_ALLOWED"
+				boomflow_log_critical(">>BoomFlow TCP bridge: command rejected (not in allowed list): %s\n" cmdExpr)
 			else
-				status = "ERROR:EVAL_FAILED"
+				status = "ERROR:WHITELIST_CHECK_FAILED"
+				boomflow_log_critical(">>BoomFlow TCP bridge: whitelist check failed (fail-closed): %s\n" cmdExpr)
+			)
+			response = strcat("RESPONSE:" reqId ":" status "\n")
+			boomflow_bridge_write_ipc(cid response)
+			boomflow_global->BridgeCurrentRequestId = nil
+			boomflow_global->BridgeCurrentCommand = nil
+			return(t)
+		)
+		ret = errset(evalstring(cmdExpr) t)
+		unless(ret
+			let((errInfo errSummary)
+				errInfo = errset.errset
+				if(errInfo then
+					errSummary = boomflow_bridge_sanitize_inline_ascii(or(car(errset(sprintf(nil "%L" errInfo) nil)) ""))
+					when(strlen(errSummary) > 512
+						errSummary = strcat(substring(errSummary 1 512) "...")
+					)
+					status = if(errSummary != "" then strcat("ERROR:EVAL_FAILED:" errSummary) else "ERROR:EVAL_FAILED")
+				else
+					status = "ERROR:EVAL_FAILED"
+				)
 			)
 		)
 	)
 	when(equal(status "OK")
 		status = strcat("OK:" boomflow_bridge_format_result(car(ret)))
 	)
-	; 通过 stdin 发送响应给 TCP Server（自动分片以兼容 Allegro 16.6 4KB IPC 限制）
-	; 格式: RESPONSE:requestId:status:result
+	; Send response to bridge server over stdin (auto-chunked for Allegro 16.6 4KB IPC limit)
+	; Format: RESPONSE:requestId:status:result
 	response = strcat("RESPONSE:" reqId ":" status "\n")
 	ret = boomflow_bridge_write_ipc(cid response)
 	if(ret == t then
@@ -915,7 +1073,7 @@ prog((processed ret)
 	boomflow_global->BridgeProcessing = t
 	processed = nil
 	boomflow_global->BridgePending = nil
-	; errset 保护：确保 BridgeProcessing 在异常时也能复位
+	; errset protection: ensure BridgeProcessing resets even if process_once throws
 	ret = errset(
 		while(boomflow_bridge_process_once()
 			processed = t
@@ -955,22 +1113,69 @@ procedure( boomflow_bridge_design_save_check_cb(@optional window timerId elapsed
 		boomflow_bridge_push_design_name()
 	)
 )
-; Cadence axlTriggerSet 回调要求严格接收单个参数并返回非 nil
+; Cadence axlTriggerSet callbacks must accept exactly one argument and return non-nil
 procedure( boomflow_bridge_open_trigger(t_open)
+	when(boundp('boomflow_global)
+		boomflow_global->DesignSaveGeneration = or(boomflow_global->DesignSaveGeneration 0) + 1
+		boomflow_global->DocumentEpoch = or(boomflow_global->DocumentEpoch 0) + 1
+		boomflow_global->DesignRevision = or(boomflow_global->DesignRevision 0) + 1
+		boomflow_global->HandlesInvalidated = t
+		boomflow_global->PluginHandleCache = nil
+		when(boomflow_bridge_function_defined('bf_ir_cancel_active_pick)
+			errset(bf_ir_cancel_active_pick("DESIGN_CHANGED") nil)
+		)
+	)
 	errset(boomflow_bridge_push_design_name() nil)
 	t
 )
 procedure( boomflow_bridge_save_trigger(t_save)
-let((oldName newName)
+let((oldName newName snapPath normNew normSnap isInternalSnap hasOpGuard opId)
+	; Always invalidate cached DBID handles on any save trigger (including internal snapshot)
+	when(boundp('boomflow_global)
+		boomflow_global->DesignSaveGeneration = or(boomflow_global->DesignSaveGeneration 0) + 1
+		boomflow_global->DesignRevision = or(boomflow_global->DesignRevision 0) + 1
+		boomflow_global->HandlesInvalidated = t
+		boomflow_global->PluginHandleCache = nil
+	)
+	hasOpGuard = and(boundp('boomflow_internal_save_op_id) stringp(boomflow_internal_save_op_id) boomflow_internal_save_op_id != "")
+	opId = if(hasOpGuard then boomflow_internal_save_op_id else nil)
 	when(listp(t_save)
 		oldName = car(t_save)
 		newName = cadr(t_save)
-		when(stringp(newName) && newName != "" && !equal(oldName newName)
-			when(boundp('boomflow_global) && boomflow_bridge_function_defined('axlUIWTimerAdd)
-				when(boomflow_global->BridgeDesignTimerId && boomflow_bridge_function_defined('axlUIWTimerRemove)
-					errset(axlUIWTimerRemove(boomflow_global->BridgeDesignTimerId) nil)
+		when(boundp('boomflow_global)
+			boomflow_global->LastSaveTriggerName = newName
+			snapPath = boomflow_global->InternalSnapshotPath
+		)
+		isInternalSnap = nil
+		when(stringp(newName) && newName != "" && stringp(snapPath) && snapPath != ""
+			normNew = boomflow_bridge_norm_path_ci(newName)
+			normSnap = boomflow_bridge_norm_path_ci(snapPath)
+			when(normNew != "" && (equal(normNew normSnap) ||
+				equal(strcat(normNew ".brd") normSnap) ||
+				equal(normNew strcat(normSnap ".brd")))
+				isInternalSnap = t
+			)
+		)
+		when(!isInternalSnap && hasOpGuard && stringp(snapPath) && snapPath != ""
+			isInternalSnap = t
+		)
+		if(isInternalSnap then
+			; Suppress duplicate UI design-name notification for internal snapshot backup
+			; while keeping handle/cache invalidation above intact (v6 section 5.3.1).
+			when(boundp('boomflow_global)
+				boomflow_global->InternalSnapshotTriggered = t
+				when(opId
+					boomflow_global->InternalSnapshotTriggeredOpId = opId
 				)
-				boomflow_global->BridgeDesignTimerId = car(errset(axlUIWTimerAdd(nil 200 t 'boomflow_bridge_design_save_check_cb) nil))
+			)
+		else
+			when(stringp(newName) && newName != "" && !equal(oldName newName)
+				when(boundp('boomflow_global) && boomflow_bridge_function_defined('axlUIWTimerAdd)
+					when(boomflow_global->BridgeDesignTimerId && boomflow_bridge_function_defined('axlUIWTimerRemove)
+						errset(axlUIWTimerRemove(boomflow_global->BridgeDesignTimerId) nil)
+					)
+					boomflow_global->BridgeDesignTimerId = car(errset(axlUIWTimerAdd(nil 200 t 'boomflow_bridge_design_save_check_cb) nil))
+				)
 			)
 		)
 	)
@@ -981,7 +1186,7 @@ procedure( boomflow_bridge_register_design_triggers()
 	unless(boundp('boomflow_global)
 		defvar(boomflow_global ncons(nil))
 	)
-	; 清理热重载旧版本可能残留的 3 秒重复轮询定时器，避免顶层回调清空交互式表单 DBID
+	; Clean up legacy 3s polling timer on hot-reload to avoid clearing interactive form DBIDs
 	when(boomflow_global->BridgeDesignTimerId && boomflow_bridge_function_defined('axlUIWTimerRemove)
 		errset(axlUIWTimerRemove(boomflow_global->BridgeDesignTimerId) nil)
 		boomflow_global->BridgeDesignTimerId = nil
@@ -1011,7 +1216,7 @@ let((cand1 cand2)
 procedure( boomflow_bridge_handle_stdout_line(line)
 let((port tokens requestId command prevFailures)
 	when(line && line != ""
-		; TCP Server 启动完成，格式: READY:port
+		; Bridge server ready notification, format: READY:port
 		when(rexMatchp("^READY:" line)
 			tokens = parseString(line ":")
 			when(length(tokens) >= 2
@@ -1038,8 +1243,8 @@ let((port tokens requestId command prevFailures)
 				)
 			)
 		)
-		; TCP Server 收到请求，格式: REQUEST:requestId:command
-		; 使用 nindex 精确按前两个冒号拆分，避免 parseString 吞掉命令中的 "::" 或末尾 ":"
+		; Built-in request frame, format: REQUEST:requestId:command
+		; Split on exact colon offsets via nindex so parseString never collapses "::" or trailing ":"
 		when(rexMatchp("^REQUEST:" line)
 			let((rest sepIdx)
 				rest = if(strlen(line) > 8 then substring(line 9 (strlen(line) - 8)) else "")
@@ -1047,8 +1252,24 @@ let((port tokens requestId command prevFailures)
 				when(sepIdx && sepIdx > 1 && sepIdx < strlen(rest)
 					requestId = substring(rest 1 (sepIdx - 1))
 					command = substring(rest (sepIdx + 1) (strlen(rest) - sepIdx))
-					when(boomflow_bridge_enqueue(requestId command)
+					when(boomflow_bridge_enqueue(requestId command "BUILTIN")
 						boomflow_log_info(">>BoomFlow TCP bridge: received request %s\n" requestId)
+						boomflow_bridge_schedule_drain()
+					)
+				)
+			)
+		)
+		; Plugin drop-box frame, format: PLUGIN:requestId:dropboxHandle
+		; Split on exact colon offsets via nindex (never parseString)
+		when(rexMatchp("^PLUGIN:" line)
+			let((rest sepIdx dropboxHandle)
+				rest = if(strlen(line) > 7 then substring(line 8 (strlen(line) - 7)) else "")
+				sepIdx = nindex(rest ":")
+				when(sepIdx && sepIdx > 1 && sepIdx < strlen(rest)
+					requestId = substring(rest 1 (sepIdx - 1))
+					dropboxHandle = substring(rest (sepIdx + 1) (strlen(rest) - sepIdx))
+					when(boomflow_bridge_enqueue(requestId dropboxHandle "PLUGIN")
+						boomflow_log_info(">>BoomFlow TCP bridge: received plugin request %s\n" requestId)
 						boomflow_bridge_schedule_drain()
 					)
 				)
@@ -1115,7 +1336,7 @@ prog((line)
 		when(boomflow_log_verbose || boomflow_bridge_is_critical_stderr(line) || (boundp('boomflow_global) && !boomflow_global->BridgeTcpPort)
 			boomflow_log_critical(">>BoomFlow bridge stderr: %s\n" line)
 		)
-		; cdsServIpc 握手阶段超时/失败时不会触发 on_exit，需在此主动清理并重试
+		; cdsServIpc handshake timeouts do not fire on_exit; clean up and retry proactively
 		when(boundp('boomflow_global) && !boomflow_global->BridgeTcpPort && !boomflow_global->BridgeStopping && boomflow_bridge_is_ipc_connect_timeout(line)
 			boomflow_bridge_handle_startup_failure(line)
 		)
@@ -1267,7 +1488,7 @@ prog((wasReady stopping lastErr)
 		boomflow_global->BridgeTcpPort = nil
 		boomflow_global->BridgeMode = nil
 		boomflow_global->BridgeStdoutBuf = ""
-		; 传输层已断开：清理在途命令状态与定时器，避免被强制中断的同步命令把桥接永久锁死
+		; Transport disconnected: clear in-flight state and timers so interrupted sync commands never lock the bridge
 		boomflow_bridge_clear_timers()
 		boomflow_bridge_reset_processing_state()
 		unless(stopping
@@ -1301,7 +1522,7 @@ prog((cmdLine ret cid oldCid binPath scriptPath designName)
 	when(oldCid && boomflow_bridge_function_defined('ipcKillProcess)
 		errset(ipcKillProcess(oldCid))
 	)
-	; 即将启动全新的桥接服务器：清理可能残留的在途命令状态
+	; Starting a fresh bridge server: clear any stale in-flight command state
 	boomflow_bridge_reset_processing_state()
 	unless(boomflow_bridge_ipc_available()
 		boomflow_log_critical(">>BoomFlow TCP bridge unavailable (ipcBeginProcess/ipcIsAliveProcess missing). Verify cdsServIpc is installed and in PATH.\n")
@@ -1503,7 +1724,7 @@ prog((trimmed lower rest semi q1 q2 cand candLower)
 	)
 		return(nil)
 	)
-	; 按双引号边界提取路径，保留目录中的空格与括号（如 D:/Program Files/BoomFlow）
+	; Extract path within double quotes to preserve spaces/parentheses (e.g. D:/Program Files/BoomFlow)
 	rest = line
 	while(rest && rest != ""
 		q1 = nindex(rest "\"")
@@ -1537,14 +1758,14 @@ prog((trimmed lower rest semi q1 q2 cand candLower)
 )
 procedure( boomflow_resolve_install_path(@optional loadedScriptPath)
 prog((installPath tt file port line cand resolved)
-	; 1) 优先从 load 时的当前脚本路径（get_filename(piport)）直接推导，不受空格/括号/多份 ilinit 影响
+	; 1) Prefer deriving from active load script path (get_filename(piport)), immune to spaces/multiple ilinit files
 	when(stringp(loadedScriptPath) && loadedScriptPath != ""
 		installPath = boomflow_install_path_from_script(loadedScriptPath)
 		when(installPath
 			return(installPath)
 		)
 	)
-	; 2) 兜底遍历 getSkillPath() 中所有 allegro.ilinit（避免第三方插件多 ilinit 时只读首份）
+	; 2) Fallback: scan every allegro.ilinit in getSkillPath() (handles third-party multi-ilinit setups)
 	tt = setof(x0 getSkillPath() (isFile(strcat(x0 "/allegro.ilinit")) == t))
 	foreach(dir tt
 		unless(installPath
@@ -1584,9 +1805,10 @@ prog((InstallPath)
 	)
 	boomflow_global->InstallPath = InstallPath
 	boomflow_global->RuntimeLoaded = t
-	; 延迟至 Allegro 完成设计加载并进入 UI 事件循环后再拉起 cdsServIpc，
-	; 避免打开大板子阻塞主线程导致 cdsServIpc 握手超时。
+	; Defer cdsServIpc startup until Allegro finishes loading design and enters UI event loop
+	; so large board opens do not block the main thread and trigger handshake timeout.
 	boomflow_bridge_register_design_triggers()
+	boomflow_bridge_register_plugin_tx_cmd()
 	boomflow_bridge_schedule_init()
 	axlCmdRegister("BoomFlow" 'boomflow_cmd_entry ?cmdType "general")
 	boomflow_menu_load()

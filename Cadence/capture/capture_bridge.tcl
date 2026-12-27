@@ -382,6 +382,10 @@ namespace eval ::BoomFlowCapture {
     if {![info exists lastActivePageKey]} { set lastActivePageKey "" }
     variable lastSelectionKey
     if {![info exists lastSelectionKey]} { set lastSelectionKey "" }
+    variable documentEpoch
+    if {![info exists documentEpoch]} { set documentEpoch 1 }
+    variable designRevision
+    if {![info exists designRevision]} { set designRevision 1 }
     variable hmacKey "boomflow-bridge-hmac-v1-9f3a7c2e8d1b"
     variable clientAuth
     if {![info exists clientAuth]} { set clientAuth [dict create] }
@@ -406,6 +410,8 @@ namespace eval ::BoomFlowCapture {
         debug_selection  {dbo_common offpage_common}
         property_manager {dbo_common}
         hover_tooltip    {dbo_common}
+        bf_sdk           {dbo_common}
+        bf_ir_applier    {dbo_common bf_sdk}
     }
     variable commandModules
     catch {array unset commandModules}
@@ -437,7 +443,37 @@ namespace eval ::BoomFlowCapture {
         setHoverPopupHostState        {hover_tooltip}
         updateHoverPartProperty       {hover_tooltip}
         getSelectedHoverPart          {hover_tooltip}
+        pluginSetDropboxDir           {bf_sdk}
+        pluginRegister                {bf_sdk}
+        pluginUnregister              {bf_sdk}
+        pluginDispatch                {bf_sdk bf_ir_applier}
+        pluginList                    {bf_sdk}
     }
+}
+
+proc ::BoomFlowCapture::getDocumentEpoch {} {
+    variable documentEpoch
+    if {![info exists documentEpoch] || ![string is integer -strict $documentEpoch] || $documentEpoch < 1} {
+        set documentEpoch 1
+    }
+    return $documentEpoch
+}
+
+proc ::BoomFlowCapture::getDesignRevision {} {
+    variable designRevision
+    if {![info exists designRevision] || ![string is integer -strict $designRevision] || $designRevision < 1} {
+        set designRevision 1
+    }
+    return $designRevision
+}
+
+proc ::BoomFlowCapture::bumpDesignRevision {} {
+    variable designRevision
+    if {![info exists designRevision] || ![string is integer -strict $designRevision] || $designRevision < 1} {
+        set designRevision 1
+    }
+    incr designRevision
+    return $designRevision
 }
 
 proc ::BoomFlowCapture::log {message} {
@@ -520,9 +556,6 @@ proc ::BoomFlowCapture::getRouterScriptPath {} {
 }
 
 proc ::BoomFlowCapture::nowMillis {} {
-    if {[catch {clock milliseconds} ms] == 0} {
-        return $ms
-    }
     if {[catch {clock clicks -milliseconds} clicks] == 0} {
         set mask32 [expr {(wide(65536) * 65536) - 1}]
         return [expr {wide($clicks) & $mask32}]
@@ -667,8 +700,15 @@ proc ::BoomFlowCapture::parseRequest {line} {
 
 proc ::BoomFlowCapture::parseRouterRequestLine {line} {
     set text [string trim $line]
-    set prefix "REQUEST:"
-    if {![string match "${prefix}*" $text]} {
+    set channel "builtin"
+    set prefix ""
+    if {[string match "REQUEST:*" $text]} {
+        set prefix "REQUEST:"
+        set channel "builtin"
+    } elseif {[string match "PLUGIN:*" $text]} {
+        set prefix "PLUGIN:"
+        set channel "plugin"
+    } else {
         return ""
     }
 
@@ -679,16 +719,35 @@ proc ::BoomFlowCapture::parseRouterRequestLine {line} {
     }
 
     set requestId [string range $rest 0 [expr {$splitAt - 1}]]
-    set payloadJson [string range $rest [expr {$splitAt + 1}] end]
-    if {$requestId eq "" || $payloadJson eq ""} {
+    set payload [string range $rest [expr {$splitAt + 1}] end]
+    if {$requestId eq "" || $payload eq ""} {
         return ""
     }
 
-    set parsed [::BoomFlowCapture::parseRequest $payloadJson]
+    if {$channel eq "plugin"} {
+        if {[regexp {\Areq_[0-9a-f]{32}\Z} $payload]} {
+            set paramsJson [format "{\"handle\":\"%s\"}" $payload]
+            return [dict create id $requestId command "pluginDispatch" paramsJson $paramsJson routerRequestId $requestId channel "plugin"]
+        }
+        set parsed [::BoomFlowCapture::parseRequest $payload]
+        if {[dict get $parsed id] eq ""} {
+            dict set parsed id $requestId
+        }
+        # PLUGIN channel strictly allows only pluginDispatch (fail closed on any other command)
+        if {[dict get $parsed command] ne "pluginDispatch"} {
+            dict set parsed command "__invalid_plugin_channel_command__"
+        }
+        dict set parsed routerRequestId $requestId
+        dict set parsed channel "plugin"
+        return $parsed
+    }
+
+    set parsed [::BoomFlowCapture::parseRequest $payload]
     if {[dict get $parsed id] eq ""} {
         dict set parsed id $requestId
     }
     dict set parsed routerRequestId $requestId
+    dict set parsed channel "builtin"
     return $parsed
 }
 
@@ -1077,6 +1136,36 @@ proc ::BoomFlowCapture::dispatchCommand {id command paramsJson} {
             }
             return [::BoomFlowCapture::buildOkResponse $id $resultJson]
         }
+        "pluginSetDropboxDir" {
+            if {[catch {set resultJson [::BoomFlowCapture::pluginSetDropboxDirJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "PLUGIN_DROPBOX_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
+        "pluginRegister" {
+            if {[catch {set resultJson [::BoomFlowCapture::pluginRegisterJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "PLUGIN_REGISTER_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
+        "pluginUnregister" {
+            if {[catch {set resultJson [::BoomFlowCapture::pluginUnregisterJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "PLUGIN_UNREGISTER_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
+        "pluginDispatch" {
+            if {[catch {set resultJson [::BoomFlowCapture::pluginDispatchJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "PLUGIN_DISPATCH_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
+        "pluginList" {
+            if {[catch {set resultJson [::BoomFlowCapture::pluginListJson $paramsJson]} err]} {
+                return [::BoomFlowCapture::buildErrorResponse $id "PLUGIN_LIST_ERROR" $err]
+            }
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+        }
         default {
             return [::BoomFlowCapture::buildErrorResponse $id "UNKNOWN_COMMAND" "Unknown command: $command"]
         }
@@ -1350,7 +1439,9 @@ proc ::BoomFlowCapture::captureCurrentContextSnapshot {} {
         catch {
             set iterObj ""
             foreach createArgs [list [list $status] [list]] {
-                lassign [::BoomFlowCapture::invokeMethod $sessionObj NewDesignsIter $createArgs] rc cand
+                set _invRes [::BoomFlowCapture::invokeMethod $sessionObj NewDesignsIter $createArgs]
+                set rc [lindex $_invRes 0]
+                set cand [lindex $_invRes 1]
                 if {$rc == 0 && ![::BoomFlowCapture::isNullLike $cand]} {
                     set iterObj $cand
                     break
@@ -1361,7 +1452,9 @@ proc ::BoomFlowCapture::captureCurrentContextSnapshot {} {
                 while {1} {
                     set dObj ""
                     foreach nextArgs [list [list $status] [list]] {
-                        lassign [::BoomFlowCapture::invokeMethod $iterObj NextDesign $nextArgs] nRc nCand
+                        set _nextRes [::BoomFlowCapture::invokeMethod $iterObj NextDesign $nextArgs]
+                        set nRc [lindex $_nextRes 0]
+                        set nCand [lindex $_nextRes 1]
                         if {$nRc == 0 && ![::BoomFlowCapture::isNullLike $nCand]} {
                             set dObj $nCand
                             break
@@ -1562,8 +1655,12 @@ proc ::BoomFlowCapture::flushNativeContextSync {} {
         set selectionChanged 0
 
         if {$designKey ne $lastActiveDesignKey} {
+            variable documentEpoch
+            variable designRevision
             set lastActiveDesignKey $designKey
             set lastActiveDesignPath $designPath
+            incr documentEpoch
+            incr designRevision
             set designChanged 1
             set payload [::BoomFlowCapture::jsonObject [list \
                 "name" [::BoomFlowCapture::jsonString $designName] \
@@ -1609,6 +1706,7 @@ proc ::BoomFlowCapture::flushNativeContextSync {} {
         }
 
         if {$pendingModified} {
+            ::BoomFlowCapture::bumpDesignRevision
             set payload [::BoomFlowCapture::jsonObject [list \
                 "reason" [::BoomFlowCapture::jsonString $reason] \
                 "designPath" [::BoomFlowCapture::jsonString $designPath] \

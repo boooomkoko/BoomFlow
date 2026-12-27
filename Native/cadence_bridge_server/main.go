@@ -1,12 +1,14 @@
-// BoomFlow native Cadence TCP bridge server.
+// BoomFlow native Cadence bridge server (TCP + Windows Named Pipe v2).
 //
 // Zero-dependency replacement for:
-//   - Cadence/allegro/tcp_bridge_server.js   (--mode allegro)
+//   - Cadence/allegro/tcp_bridge_server.js     (--mode allegro)
 //   - Cadence/capture/capture_router_server.js (--mode capture)
 //
 // Communicates with Allegro SKILL (ipcBeginProcess) or OrCAD Capture Tcl
-// (bidirectional pipe) over stdin/stdout, while exposing an authenticated
-// localhost TCP JSON-lines endpoint for BoomFlow Desktop.
+// (bidirectional pipe) over stdin/stdout, while exposing:
+//   - Windows Named Pipe v2 with Protected SID DACL and full-duplex multiplexing
+//   - Backward-compatible localhost TCP JSON-lines endpoint with HMAC auth
+//   - Dedicated PLUGIN: drop-box channel and timeout Unknown-state reconciliation
 package main
 
 import (
@@ -41,29 +43,62 @@ const (
 	defaultCapturePort      = 8330
 	defaultTimeoutMs        = 45000
 	minTimeoutMs            = 200
+	timeoutTickInterval     = 100 * time.Millisecond
 )
 
 type config struct {
-	mode       string
-	instanceID string
-	designName string
-	port       int
-	portStart  int
-	portEnd    int
-	verbose    bool
+	mode                     string
+	instanceID               string
+	designName               string
+	port                     int
+	portStart                int
+	portEnd                  int
+	verbose                  bool
+	pipeName                 string
+	disablePipe              bool
+	discoveryDir             string
+	disableDiscovery         bool
+	installID                string
+	hmacKeyFile              string
+	allowLegacyPluginChannel bool
 }
 
 type incomingRequest struct {
-	ID      string          `json:"id"`
-	Command string          `json:"command"`
-	Params  json.RawMessage `json:"params"`
-	Timeout *float64        `json:"timeout"`
-	HMAC    string          `json:"hmac"`
+	ID            string          `json:"id"`
+	Command       string          `json:"command"`
+	Channel       string          `json:"channel,omitempty"`
+	DropboxHandle string          `json:"dropboxHandle,omitempty"`
+	OperationID   string          `json:"operationId,omitempty"`
+	Params        json.RawMessage `json:"params"`
+	Timeout       *float64        `json:"timeout"`
+	HMAC          string          `json:"hmac"`
+}
+
+type reconcileParams struct {
+	OperationID string `json:"operationId"`
+	RequestID   string `json:"requestId"`
+	Reason      string `json:"reason"`
+	DropQueued  bool   `json:"dropQueued"`
+}
+
+func parseReconcileParams(raw json.RawMessage) reconcileParams {
+	var p reconcileParams
+	if len(raw) == 0 {
+		return p
+	}
+	_ = json.Unmarshal(raw, &p)
+	p.OperationID = strings.TrimSpace(p.OperationID)
+	p.RequestID = strings.TrimSpace(p.RequestID)
+	p.Reason = strings.TrimSpace(p.Reason)
+	return p
 }
 
 type clientConn struct {
-	conn net.Conn
-	wmu  sync.Mutex
+	conn         net.Conn
+	wmu          sync.Mutex
+	authMode     string
+	v2Authorized bool
+	isNamedPipe  bool
 }
 
 func (c *clientConn) writeJSON(v any) error {
@@ -100,18 +135,26 @@ func generateChallenge() (string, error) {
 	return hex.EncodeToString(buf[:]), nil
 }
 
-func computeHMAC(challenge string) string {
-	mac := hmac.New(sha256.New, []byte(bridgeHMACKey))
+func computeHMACWithKey(key, challenge string) string {
+	mac := hmac.New(sha256.New, []byte(key))
 	_, _ = mac.Write([]byte(challenge))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func verifyHMAC(challenge, candidate string) bool {
+func verifyHMACWithKey(key, challenge, candidate string) bool {
 	if candidate == "" {
 		return false
 	}
-	expected := computeHMAC(challenge)
+	expected := computeHMACWithKey(key, challenge)
 	return hmac.Equal([]byte(strings.ToLower(candidate)), []byte(expected))
+}
+
+func computeHMAC(challenge string) string {
+	return computeHMACWithKey(bridgeHMACKey, challenge)
+}
+
+func verifyHMAC(challenge, candidate string) bool {
+	return verifyHMACWithKey(bridgeHMACKey, challenge, candidate)
 }
 
 func resolveTimeout(raw *float64) time.Duration {
@@ -149,6 +192,12 @@ func parseFlags(args []string) (config, error) {
 	fs.IntVar(&cfg.portStart, "port-start", 0, "TCP port pool start (allegro mode)")
 	fs.IntVar(&cfg.portEnd, "port-end", 0, "TCP port pool end (allegro mode)")
 	fs.BoolVar(&cfg.verbose, "verbose", false, "enable verbose stderr logs")
+	fs.StringVar(&cfg.pipeName, "pipe-name", "", "override Windows Named Pipe name")
+	fs.BoolVar(&cfg.disablePipe, "disable-pipe", false, "disable Windows Named Pipe v2 server")
+	fs.StringVar(&cfg.discoveryDir, "discovery-dir", "", "directory for atomic session discovery JSON")
+	fs.BoolVar(&cfg.disableDiscovery, "disable-discovery", false, "disable session discovery JSON output")
+	fs.StringVar(&cfg.installID, "install-id", "", "installation identifier for session discovery")
+	fs.StringVar(&cfg.hmacKeyFile, "hmac-key-file", "", "path to HMAC key file (auto-created if missing)")
 
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
@@ -163,6 +212,30 @@ func parseFlags(args []string) (config, error) {
 	}
 	cfg.instanceID = strings.TrimSpace(cfg.instanceID)
 	cfg.designName = decodeOSANSI(strings.TrimSpace(cfg.designName))
+	cfg.pipeName = strings.TrimSpace(cfg.pipeName)
+	cfg.discoveryDir = strings.TrimSpace(cfg.discoveryDir)
+	cfg.installID = strings.TrimSpace(cfg.installID)
+	cfg.hmacKeyFile = strings.TrimSpace(cfg.hmacKeyFile)
+
+	if cfg.installID == "" {
+		cfg.installID = defaultInstallID()
+	}
+
+	if cfg.disablePipe {
+		cfg.pipeName = ""
+	} else if cfg.pipeName == "" {
+		if envPipe := strings.TrimSpace(os.Getenv("BOOMFLOW_PIPE_NAME")); envPipe != "" {
+			cfg.pipeName = envPipe
+		} else if pipeSupported() {
+			cfg.pipeName = defaultPipeName(cfg.mode)
+		}
+	}
+
+	if cfg.disableDiscovery {
+		cfg.discoveryDir = ""
+	} else if cfg.discoveryDir == "" {
+		cfg.discoveryDir = defaultDiscoveryDir()
+	}
 
 	if cfg.mode == "allegro" {
 		if cfg.instanceID == "" {
@@ -191,6 +264,39 @@ func parseFlags(args []string) (config, error) {
 	return cfg, nil
 }
 
+func buildServerCapabilities(activePipeName string, hmacKeyFromFile bool) []string {
+	if activePipeName != "" {
+		caps := make([]string, 0, len(defaultPipeCapabilities)+1)
+		caps = append(caps, defaultPipeCapabilities...)
+		if hmacKeyFromFile {
+			caps = append(caps, "hmac-keyfile-v2")
+		}
+		return caps
+	}
+	if hmacKeyFromFile {
+		return []string{"hmac-keyfile-v2", "dropbox-v1", "plugin-channel-v1"}
+	}
+	return []string{"tcp-hmac-v1"}
+}
+
+func primaryAuthMode(activePipeName string, hmacKeyFromFile bool) string {
+	if activePipeName != "" {
+		return authModeNamedPipeSID
+	}
+	if hmacKeyFromFile {
+		return authModeHMACKeyFile
+	}
+	return authModeHMACLegacyV1
+}
+
+func marshalEventPayload(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}
+
 type eventSubscriber struct {
 	client *clientConn
 	topics []string
@@ -206,12 +312,13 @@ func (sub *eventSubscriber) close() {
 }
 
 type eventHub struct {
-	mu     sync.Mutex
-	bridge string
-	port   int
-	instID string
-	subs   map[*eventSubscriber]struct{}
-	closed bool
+	mu       sync.Mutex
+	bridge   string
+	port     int
+	pipeName string
+	instID   string
+	subs     map[*eventSubscriber]struct{}
+	closed   bool
 }
 
 func newEventHub(bridge, instID string) *eventHub {
@@ -225,6 +332,12 @@ func newEventHub(bridge, instID string) *eventHub {
 func (h *eventHub) setPort(port int) {
 	h.mu.Lock()
 	h.port = port
+	h.mu.Unlock()
+}
+
+func (h *eventHub) setPipeName(pipeName string) {
+	h.mu.Lock()
+	h.pipeName = pipeName
 	h.mu.Unlock()
 }
 
@@ -367,14 +480,18 @@ func (h *eventHub) publish(topic string, payloadRaw string) {
 		h.mu.Unlock()
 		return
 	}
-	frame, err := json.Marshal(map[string]any{
+	msg := map[string]any{
 		"event":      topic,
 		"ts":         time.Now().UnixMilli(),
 		"bridge":     h.bridge,
 		"port":       h.port,
 		"instanceId": h.instID,
 		"payload":    payloadVal,
-	})
+	}
+	if h.pipeName != "" {
+		msg["pipeName"] = h.pipeName
+	}
+	frame, err := json.Marshal(msg)
 	if err != nil {
 		h.mu.Unlock()
 		return
@@ -417,32 +534,50 @@ func (h *eventHub) closeAll() {
 // =============================================================================
 
 type allegroPending struct {
-	client    *clientConn
-	requestID string
-	command   string
-	deadline  time.Time
-	active    bool
+	client        *clientConn
+	requestID     string
+	command       string
+	channel       string
+	dropboxHandle string
+	operationID   string
+	deadline      time.Time
+	active        bool
+}
+
+func (p *allegroPending) isTrackedOperation() bool {
+	return p.channel == channelPlugin || p.operationID != ""
 }
 
 type allegroServer struct {
-	cfg        config
-	stdin      io.Reader
-	stdout     io.Writer
-	stderr     io.Writer
-	stdoutMu   sync.Mutex
-	listener   net.Listener
-	activePort int
-	events     *eventHub
+	cfg             config
+	stdin           io.Reader
+	stdout          io.Writer
+	stderr          io.Writer
+	stdoutMu        sync.Mutex
+	listener        net.Listener
+	pipeListener    net.Listener
+	activePort      int
+	activePipeName  string
+	hmacKey         string
+	hmacKeyFromFile bool
+	createdAtMs     int64
+	events          *eventHub
 
-	mu                 sync.Mutex
-	resolvedDesignName string
-	activeRequestID    string
-	activeCommand      string
-	pending            map[string]*allegroPending
-	queue              []string
-	shuttingDown       bool
-	stopCh             chan struct{}
-	stopOnce           sync.Once
+	mu                    sync.Mutex
+	discoveryPath         string
+	resolvedDesignName    string
+	activeRequestID       string
+	activeCommand         string
+	sessionBlockedUnknown bool
+	unknownRequestID      string
+	unknownOperationID    string
+	unknownSinceMs        int64
+	clients               map[*clientConn]struct{}
+	pending               map[string]*allegroPending
+	queue                 []string
+	shuttingDown          bool
+	stopCh                chan struct{}
+	stopOnce              sync.Once
 }
 
 func newAllegroServer(cfg config, stdin io.Reader, stdout, stderr io.Writer) *allegroServer {
@@ -451,7 +586,9 @@ func newAllegroServer(cfg config, stdin io.Reader, stdout, stderr io.Writer) *al
 		stdin:   stdin,
 		stdout:  stdout,
 		stderr:  stderr,
+		hmacKey: bridgeHMACKey,
 		events:  newEventHub(allegroBridgeSignature, cfg.instanceID),
+		clients: make(map[*clientConn]struct{}),
 		pending: make(map[string]*allegroPending),
 		stopCh:  make(chan struct{}),
 	}
@@ -486,43 +623,150 @@ func (s *allegroServer) displayDesignName() string {
 	return "unnamed.brd"
 }
 
+func (s *allegroServer) capabilities() []string {
+	return buildServerCapabilities(s.activePipeName, s.hmacKeyFromFile)
+}
+
+func (s *allegroServer) buildDiscoveryRecord() discoveryRecord {
+	installID := strings.TrimSpace(s.cfg.installID)
+	if installID == "" {
+		installID = defaultInstallID()
+	}
+	return discoveryRecord{
+		ProtocolVersion: 2,
+		AuthMode:        primaryAuthMode(s.activePipeName, s.hmacKeyFromFile),
+		PipeName:        s.activePipeName,
+		TCPPort:         s.activePort,
+		Bridge:          allegroBridgeSignature,
+		InstanceID:      s.cfg.instanceID,
+		PID:             os.Getpid(),
+		InstallID:       installID,
+		DesignName:      s.displayDesignName(),
+		Capabilities:    s.capabilities(),
+		CreatedAtMs:     s.createdAtMs,
+	}
+}
+
+func (s *allegroServer) writeDiscoveryIfEnabled() error {
+	if s.cfg.disableDiscovery || strings.TrimSpace(s.cfg.discoveryDir) == "" {
+		return nil
+	}
+	path, err := writeDiscoveryRecord(s.cfg.discoveryDir, "allegro", s.buildDiscoveryRecord())
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if !s.shuttingDown {
+		s.discoveryPath = path
+	} else {
+		removeDiscoveryRecord(path)
+	}
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *allegroServer) bind() error {
+	if strings.TrimSpace(s.cfg.hmacKeyFile) != "" {
+		key, err := loadOrCreateHMACKey(s.cfg.hmacKeyFile)
+		if err != nil {
+			s.logError("hmac key file error: %v", err)
+			return err
+		}
+		s.hmacKey = key
+		s.hmacKeyFromFile = true
+	} else {
+		s.hmacKey = bridgeHMACKey
+		s.hmacKeyFromFile = false
+	}
+
+	var tcpLn net.Listener
 	for port := s.cfg.portStart; port <= s.cfg.portEnd; port++ {
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err != nil {
 			continue
 		}
-		s.listener = ln
-		s.activePort = ln.Addr().(*net.TCPAddr).Port
-		s.events.setPort(s.activePort)
-		return nil
+		tcpLn = ln
+		break
 	}
-	s.logError("no available port in pool (%d-%d)", s.cfg.portStart, s.cfg.portEnd)
-	return errors.New("no available port in pool")
+	if tcpLn == nil {
+		s.logError("no available port in pool (%d-%d)", s.cfg.portStart, s.cfg.portEnd)
+		return errors.New("no available port in pool")
+	}
+
+	s.listener = tcpLn
+	s.activePort = tcpLn.Addr().(*net.TCPAddr).Port
+	s.events.setPort(s.activePort)
+
+	if !s.cfg.disablePipe && strings.TrimSpace(s.cfg.pipeName) != "" {
+		pl, err := listenNamedPipe(s.cfg.pipeName)
+		if err != nil {
+			_ = s.listener.Close()
+			s.listener = nil
+			s.logError("named pipe listen error (%s): %v", s.cfg.pipeName, err)
+			return err
+		}
+		s.pipeListener = pl
+		s.activePipeName = s.cfg.pipeName
+		s.events.setPipeName(s.activePipeName)
+	}
+
+	s.createdAtMs = time.Now().UnixMilli()
+	if err := s.writeDiscoveryIfEnabled(); err != nil {
+		if s.pipeListener != nil {
+			_ = s.pipeListener.Close()
+			s.pipeListener = nil
+		}
+		if s.listener != nil {
+			_ = s.listener.Close()
+			s.listener = nil
+		}
+		s.logError("discovery record write error: %v", err)
+		return err
+	}
+	return nil
 }
 
 func (s *allegroServer) shutdown() {
 	s.stopOnce.Do(func() {
 		s.mu.Lock()
 		s.shuttingDown = true
-		conns := make([]*clientConn, 0, len(s.pending))
+		conns := make([]*clientConn, 0, len(s.clients)+len(s.pending))
+		seen := make(map[*clientConn]struct{}, len(s.clients)+len(s.pending))
+		for c := range s.clients {
+			seen[c] = struct{}{}
+			conns = append(conns, c)
+			delete(s.clients, c)
+		}
 		for id, p := range s.pending {
-			conns = append(conns, p.client)
+			if _, ok := seen[p.client]; !ok {
+				seen[p.client] = struct{}{}
+				conns = append(conns, p.client)
+			}
 			delete(s.pending, id)
 		}
 		s.queue = nil
 		s.activeRequestID = ""
 		s.activeCommand = ""
+		s.sessionBlockedUnknown = false
+		s.unknownRequestID = ""
+		s.unknownOperationID = ""
+		s.unknownSinceMs = 0
+		discPath := s.discoveryPath
+		s.discoveryPath = ""
 		s.mu.Unlock()
 
 		s.events.closeAll()
 		close(s.stopCh)
+		if s.pipeListener != nil {
+			_ = s.pipeListener.Close()
+		}
 		if s.listener != nil {
 			_ = s.listener.Close()
 		}
 		for _, c := range conns {
 			c.close()
 		}
+		removeDiscoveryRecord(discPath)
 	})
 }
 
@@ -530,12 +774,16 @@ func (s *allegroServer) run() error {
 	if err := s.bind(); err != nil {
 		return err
 	}
+	defer s.shutdown()
 
 	s.writeStdout(fmt.Sprintf("READY:%d\n", s.activePort))
-	s.logVerbose("listening %d", s.activePort)
+	s.logVerbose("listening tcp=%d pipe=%s", s.activePort, s.activePipeName)
 
 	go s.timeoutLoop()
 	go s.stdinLoop()
+	if s.pipeListener != nil {
+		go s.acceptPipeLoop()
+	}
 
 	for {
 		conn, err := s.listener.Accept()
@@ -552,8 +800,97 @@ func (s *allegroServer) run() error {
 	}
 }
 
+func (s *allegroServer) acceptPipeLoop() {
+	for {
+		conn, err := s.pipeListener.Accept()
+		if err != nil {
+			select {
+			case <-s.stopCh:
+				return
+			default:
+				if errors.Is(err, net.ErrClosed) {
+					return
+				}
+				s.logError("named pipe accept error: %v", err)
+				return
+			}
+		}
+		go s.handlePipeConn(conn)
+	}
+}
+
+func (s *allegroServer) registerClient(client *clientConn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shuttingDown {
+		return false
+	}
+	s.clients[client] = struct{}{}
+	return true
+}
+
+func (s *allegroServer) handlePipeConn(rawConn net.Conn) {
+	client := &clientConn{
+		conn:         rawConn,
+		authMode:     authModeNamedPipeSID,
+		v2Authorized: true,
+		isNamedPipe:  true,
+	}
+	if !s.registerClient(client) {
+		client.close()
+		return
+	}
+	defer func() {
+		client.close()
+		s.cleanupConn(client)
+	}()
+
+	if err := client.writeJSON(map[string]any{
+		"type":            "hello",
+		"protocolVersion": 2,
+		"authMode":        authModeNamedPipeSID,
+		"bridge":          allegroBridgeSignature,
+		"instanceId":      s.cfg.instanceID,
+		"pid":             os.Getpid(),
+		"pipeName":        s.activePipeName,
+		"tcpPort":         s.activePort,
+		"designName":      s.displayDesignName(),
+		"capabilities":    s.capabilities(),
+	}); err != nil {
+		return
+	}
+
+	authenticated := true
+	reader := bufio.NewReaderSize(rawConn, 64*1024)
+	for {
+		line, err := reader.ReadString('\n')
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			if keepOpen := s.handleClientLine(client, "", &authenticated, trimmed); !keepOpen {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
 func (s *allegroServer) handleConn(rawConn net.Conn) {
-	client := &clientConn{conn: rawConn}
+	mode := authModeHMACLegacyV1
+	if s.hmacKeyFromFile {
+		mode = authModeHMACKeyFile
+	}
+	client := &clientConn{
+		conn:         rawConn,
+		authMode:     mode,
+		v2Authorized: false,
+		isNamedPipe:  false,
+	}
+	if !s.registerClient(client) {
+		client.close()
+		return
+	}
 	defer func() {
 		client.close()
 		s.cleanupConn(client)
@@ -563,7 +900,14 @@ func (s *allegroServer) handleConn(rawConn net.Conn) {
 	if err != nil {
 		return
 	}
-	if err := client.writeJSON(map[string]string{"challenge": challenge}); err != nil {
+	chFrame := map[string]any{
+		"challenge":       challenge,
+		"protocolVersion": 2,
+	}
+	if s.activePipeName != "" {
+		chFrame["pipeName"] = s.activePipeName
+	}
+	if err := client.writeJSON(chFrame); err != nil {
 		return
 	}
 
@@ -583,6 +927,106 @@ func (s *allegroServer) handleConn(rawConn net.Conn) {
 	}
 }
 
+func (s *allegroServer) handleReconcile(client *clientConn, reqID string, rawParams json.RawMessage) bool {
+	params := parseReconcileParams(rawParams)
+
+	var (
+		wasBlocked   bool
+		prevReqID    string
+		prevOpID     string
+		dispatchLine string
+		dropped      []*allegroPending
+	)
+
+	s.mu.Lock()
+	if s.shuttingDown {
+		s.mu.Unlock()
+		return false
+	}
+	if s.sessionBlockedUnknown {
+		if params.OperationID != "" && s.unknownOperationID != "" && params.OperationID != s.unknownOperationID {
+			expectedOp := s.unknownOperationID
+			s.mu.Unlock()
+			_ = client.writeJSON(map[string]any{
+				"id":      reqID,
+				"error":   "RECONCILE_MISMATCH",
+				"message": fmt.Sprintf("Blocked operationId is %q, not %q", expectedOp, params.OperationID),
+			})
+			return true
+		}
+		if params.RequestID != "" && params.RequestID != s.unknownRequestID {
+			expectedReq := s.unknownRequestID
+			s.mu.Unlock()
+			_ = client.writeJSON(map[string]any{
+				"id":      reqID,
+				"error":   "RECONCILE_MISMATCH",
+				"message": fmt.Sprintf("Blocked requestId is %q, not %q", expectedReq, params.RequestID),
+			})
+			return true
+		}
+		wasBlocked = true
+		prevReqID = s.unknownRequestID
+		prevOpID = s.unknownOperationID
+		s.sessionBlockedUnknown = false
+		s.unknownRequestID = ""
+		s.unknownOperationID = ""
+		s.unknownSinceMs = 0
+
+		if params.DropQueued {
+			for _, qid := range s.queue {
+				if p, ok := s.pending[qid]; ok && !p.active {
+					dropped = append(dropped, p)
+					delete(s.pending, qid)
+				}
+			}
+			s.queue = nil
+		} else {
+			dispatchLine = s.popNextLocked()
+		}
+	}
+	s.mu.Unlock()
+
+	if wasBlocked {
+		s.events.publish("bridge.session_reconciled", marshalEventPayload(map[string]any{
+			"reason":       "explicit_reconcile",
+			"requestId":    prevReqID,
+			"operationId":  prevOpID,
+			"clientReason": params.Reason,
+		}))
+	}
+
+	for _, item := range dropped {
+		_ = item.client.writeJSON(map[string]any{
+			"id":          item.requestID,
+			"error":       "SESSION_RECONCILED_DROPPED",
+			"operationId": item.operationID,
+			"message":     "Queued request dropped during explicit session reconciliation",
+		})
+	}
+
+	res := map[string]any{
+		"reconciled":     wasBlocked,
+		"wasBlocked":     wasBlocked,
+		"sessionBlocked": false,
+	}
+	if wasBlocked {
+		res["previousRequestId"] = prevReqID
+		if prevOpID != "" {
+			res["previousOperationId"] = prevOpID
+		}
+	}
+	_ = client.writeJSON(map[string]any{
+		"id":     reqID,
+		"status": "OK",
+		"result": res,
+	})
+
+	if dispatchLine != "" {
+		s.writeStdout(dispatchLine)
+	}
+	return true
+}
+
 func (s *allegroServer) handleClientLine(client *clientConn, challenge string, authenticated *bool, line string) bool {
 	var req incomingRequest
 	if err := json.Unmarshal([]byte(line), &req); err != nil {
@@ -596,7 +1040,12 @@ func (s *allegroServer) handleClientLine(client *clientConn, challenge string, a
 
 	reqID := strings.TrimSpace(req.ID)
 	command := strings.TrimSpace(req.Command)
-	if reqID == "" || command == "" {
+	channel := strings.ToLower(strings.TrimSpace(req.Channel))
+	if channel == "" {
+		channel = channelBuiltin
+	}
+
+	if reqID == "" || (channel == channelBuiltin && command == "") {
 		idOut := reqID
 		if idOut == "" {
 			idOut = "unknown"
@@ -610,7 +1059,7 @@ func (s *allegroServer) handleClientLine(client *clientConn, challenge string, a
 	}
 
 	if !*authenticated {
-		if !verifyHMAC(challenge, req.HMAC) {
+		if !verifyHMACWithKey(s.hmacKey, challenge, req.HMAC) {
 			_ = client.writeJSON(map[string]any{
 				"id":      reqID,
 				"error":   "AUTH_FAILED",
@@ -619,51 +1068,107 @@ func (s *allegroServer) handleClientLine(client *clientConn, challenge string, a
 			return false
 		}
 		*authenticated = true
-		s.logVerbose("client authenticated")
+		if s.hmacKeyFromFile {
+			client.v2Authorized = true
+		}
+		s.logVerbose("client authenticated (%s)", client.authMode)
 	}
 
-	if strings.EqualFold(command, "ping") || strings.EqualFold(command, "status") {
-		s.mu.Lock()
-		busy := s.activeRequestID != "" || len(s.pending) > 0
-		activeCmd := s.activeCommand
-		pendingCount := len(s.pending)
-		s.mu.Unlock()
+	if channel != channelBuiltin && channel != channelPlugin {
 		_ = client.writeJSON(map[string]any{
-			"id":     reqID,
-			"status": "OK",
-			"result": map[string]any{
-				"pong":          true,
-				"protocol":      2,
-				"bridge":        allegroBridgeSignature,
-				"port":          s.activePort,
-				"instanceId":    s.cfg.instanceID,
-				"nodePid":       os.Getpid(),
-				"designName":    s.displayDesignName(),
-				"busy":          busy,
-				"activeCommand": activeCmd,
-				"pendingCount":  pendingCount,
-			},
+			"id":      reqID,
+			"error":   "INVALID_CHANNEL",
+			"message": fmt.Sprintf("Unsupported channel %q", req.Channel),
 		})
 		return true
 	}
 
-	if strings.EqualFold(command, "subscribe") {
-		topics := parseSubscribeTopics(req.Params)
-		s.events.subscribe(client, topics)
-		_ = client.writeJSON(map[string]any{
-			"id":     reqID,
-			"status": "OK",
-			"result": map[string]any{
-				"subscribed": true,
-				"protocol":   2,
-				"topics":     topics,
-			},
-		})
-		s.logVerbose("event subscriber registered (%v)", topics)
-		return true
+	if channel == channelBuiltin {
+		if strings.EqualFold(command, "ping") || strings.EqualFold(command, "status") {
+			s.mu.Lock()
+			busy := s.activeRequestID != "" || len(s.pending) > 0 || s.sessionBlockedUnknown
+			activeCmd := s.activeCommand
+			pendingCount := len(s.pending)
+			blocked := s.sessionBlockedUnknown
+			unknownReqID := s.unknownRequestID
+			unknownOpID := s.unknownOperationID
+			s.mu.Unlock()
+			res := map[string]any{
+				"pong":            true,
+				"protocol":        2,
+				"protocolVersion": 2,
+				"bridge":          allegroBridgeSignature,
+				"port":            s.activePort,
+				"instanceId":      s.cfg.instanceID,
+				"nodePid":         os.Getpid(),
+				"designName":      s.displayDesignName(),
+				"busy":            busy,
+				"activeCommand":   activeCmd,
+				"pendingCount":    pendingCount,
+				"authMode":        client.authMode,
+				"capabilities":    s.capabilities(),
+				"sessionBlocked":  blocked,
+			}
+			if s.activePipeName != "" {
+				res["pipeName"] = s.activePipeName
+			}
+			if blocked {
+				res["unknownRequestId"] = unknownReqID
+				if unknownOpID != "" {
+					res["unknownOperationId"] = unknownOpID
+				}
+			}
+			_ = client.writeJSON(map[string]any{
+				"id":     reqID,
+				"status": "OK",
+				"result": res,
+			})
+			return true
+		}
+
+		if strings.EqualFold(command, "subscribe") {
+			topics := parseSubscribeTopics(req.Params)
+			s.events.subscribe(client, topics)
+			_ = client.writeJSON(map[string]any{
+				"id":     reqID,
+				"status": "OK",
+				"result": map[string]any{
+					"subscribed": true,
+					"protocol":   2,
+					"topics":     topics,
+				},
+			})
+			s.logVerbose("event subscriber registered (%v)", topics)
+			return true
+		}
+
+		if command == commandReconcile {
+			return s.handleReconcile(client, reqID, req.Params)
+		}
+	}
+
+	var dropboxHandle string
+	if channel == channelPlugin {
+		handle, err := validatePluginRequest(req, client.v2Authorized || s.cfg.allowLegacyPluginChannel)
+		if err != nil {
+			code := "INVALID_PLUGIN_REQUEST"
+			var pErr *pluginValidationError
+			if errors.As(err, &pErr) {
+				code = pErr.Code
+			}
+			_ = client.writeJSON(map[string]any{
+				"id":      reqID,
+				"error":   code,
+				"message": err.Error(),
+			})
+			return true
+		}
+		dropboxHandle = handle
+		command = "pluginDispatch"
 	}
 
 	timeout := resolveTimeout(req.Timeout)
+	operationID := strings.TrimSpace(req.OperationID)
 	var dispatchLine string
 	s.mu.Lock()
 	if s.shuttingDown {
@@ -680,17 +1185,20 @@ func (s *allegroServer) handleClientLine(client *clientConn, challenge string, a
 		return true
 	}
 	s.pending[reqID] = &allegroPending{
-		client:    client,
-		requestID: reqID,
-		command:   command,
-		deadline:  time.Now().Add(timeout),
-		active:    false,
+		client:        client,
+		requestID:     reqID,
+		command:       command,
+		channel:       channel,
+		dropboxHandle: dropboxHandle,
+		operationID:   operationID,
+		deadline:      time.Now().Add(timeout),
+		active:        false,
 	}
 	s.queue = append(s.queue, reqID)
 	dispatchLine = s.popNextLocked()
 	s.mu.Unlock()
 
-	s.logVerbose("queued %s", reqID)
+	s.logVerbose("queued %s (channel=%s)", reqID, channel)
 	if dispatchLine != "" {
 		s.writeStdout(dispatchLine)
 	}
@@ -698,7 +1206,7 @@ func (s *allegroServer) handleClientLine(client *clientConn, challenge string, a
 }
 
 func (s *allegroServer) popNextLocked() string {
-	if s.shuttingDown || s.activeRequestID != "" {
+	if s.shuttingDown || s.activeRequestID != "" || s.sessionBlockedUnknown {
 		return ""
 	}
 	for len(s.queue) > 0 {
@@ -707,6 +1215,18 @@ func (s *allegroServer) popNextLocked() string {
 		p, ok := s.pending[nextID]
 		if !ok {
 			continue
+		}
+		if p.channel == channelPlugin {
+			frame, err := formatAllegroPluginFrame(nextID, p.dropboxHandle)
+			if err != nil {
+				delete(s.pending, nextID)
+				continue
+			}
+			p.active = true
+			s.activeRequestID = nextID
+			s.activeCommand = "plugin:" + p.dropboxHandle
+			s.logVerbose("plugin request %s -> %s", nextID, p.dropboxHandle)
+			return frame
 		}
 		p.active = true
 		s.activeRequestID = nextID
@@ -722,6 +1242,7 @@ func (s *allegroServer) cleanupConn(client *clientConn) {
 	s.events.unsubscribeClient(client)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.clients, client)
 	for id, p := range s.pending {
 		if p.client == client && !p.active {
 			delete(s.pending, id)
@@ -759,6 +1280,7 @@ func (s *allegroServer) handleStdinLine(line string) {
 			s.mu.Unlock()
 			s.logVerbose("design name updated: %s", name)
 			if changed {
+				_ = s.writeDiscoveryIfEnabled()
 				payloadBytes, _ := json.Marshal(map[string]string{"designName": name})
 				s.events.publish("design.changed", string(payloadBytes))
 			}
@@ -784,7 +1306,23 @@ func (s *allegroServer) handleStdinLine(line string) {
 	status := parts[2]
 	result := preserveNonUTF8SkillResult(parts[3])
 
+	var (
+		autoReconciled   bool
+		reconciledReqID  string
+		reconciledOpID   string
+		dispatchLine     string
+	)
+
 	s.mu.Lock()
+	if s.sessionBlockedUnknown && reqID == s.unknownRequestID {
+		autoReconciled = true
+		reconciledReqID = s.unknownRequestID
+		reconciledOpID = s.unknownOperationID
+		s.sessionBlockedUnknown = false
+		s.unknownRequestID = ""
+		s.unknownOperationID = ""
+		s.unknownSinceMs = 0
+	}
 	if s.activeRequestID == reqID {
 		s.activeRequestID = ""
 		s.activeCommand = ""
@@ -793,8 +1331,19 @@ func (s *allegroServer) handleStdinLine(line string) {
 	if ok {
 		delete(s.pending, reqID)
 	}
-	dispatchLine := s.popNextLocked()
+	dispatchLine = s.popNextLocked()
 	s.mu.Unlock()
+
+	if autoReconciled {
+		s.events.publish("bridge.session_reconciled", marshalEventPayload(map[string]any{
+			"reason":      "late_response",
+			"requestId":   reconciledReqID,
+			"operationId": reconciledOpID,
+			"lateStatus":  status,
+			"lateResult":  result,
+		}))
+		s.logVerbose("auto-reconciled unknown session via late response %s", reconciledReqID)
+	}
 
 	if ok {
 		_ = p.client.writeJSON(map[string]any{
@@ -802,7 +1351,7 @@ func (s *allegroServer) handleStdinLine(line string) {
 			"status": status,
 			"result": result,
 		})
-	} else {
+	} else if !autoReconciled {
 		s.logVerbose("no pending request %s", reqID)
 	}
 	s.logVerbose("response %s %s", reqID, strings.TrimSpace(status))
@@ -832,35 +1381,79 @@ func preserveNonUTF8SkillResult(raw string) string {
 }
 
 func (s *allegroServer) timeoutLoop() {
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(timeoutTickInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-s.stopCh:
 			return
 		case now := <-ticker.C:
-			var expired []*allegroPending
-			var dispatchLine string
+			var (
+				expiredNormal []*allegroPending
+				expiredUnknown *allegroPending
+				blockedSinceMs int64
+				dispatchLine  string
+				shouldPop     bool
+			)
 			s.mu.Lock()
 			for id, p := range s.pending {
 				if now.After(p.deadline) {
-					expired = append(expired, p)
 					delete(s.pending, id)
 					if s.activeRequestID == id {
 						s.activeRequestID = ""
 						s.activeCommand = ""
-						dispatchLine = s.popNextLocked()
+						if p.isTrackedOperation() {
+							s.sessionBlockedUnknown = true
+							s.unknownRequestID = p.requestID
+							s.unknownOperationID = p.operationID
+							s.unknownSinceMs = now.UnixMilli()
+							blockedSinceMs = s.unknownSinceMs
+							expiredUnknown = p
+						} else {
+							expiredNormal = append(expiredNormal, p)
+							shouldPop = true
+						}
+					} else {
+						expiredNormal = append(expiredNormal, p)
 					}
 				}
 			}
+			if shouldPop && !s.sessionBlockedUnknown {
+				dispatchLine = s.popNextLocked()
+			}
 			s.mu.Unlock()
 
-			for _, item := range expired {
-				_ = item.client.writeJSON(map[string]any{
+			if expiredUnknown != nil {
+				s.events.publish("bridge.session_blocked", marshalEventPayload(map[string]any{
+					"reason":      "timeout_unknown",
+					"requestId":   expiredUnknown.requestID,
+					"operationId": expiredUnknown.operationID,
+					"channel":     expiredUnknown.channel,
+					"sinceMs":     blockedSinceMs,
+				}))
+				resp := map[string]any{
+					"id":             expiredUnknown.requestID,
+					"error":          "TIMEOUT_UNKNOWN",
+					"message":        "Active request timed out while Allegro execution state is unknown; session blocked until reconciled",
+					"sessionBlocked": true,
+				}
+				if expiredUnknown.operationID != "" {
+					resp["operationId"] = expiredUnknown.operationID
+				}
+				_ = expiredUnknown.client.writeJSON(resp)
+				s.logVerbose("timeout unknown %s (session blocked)", expiredUnknown.requestID)
+			}
+
+			for _, item := range expiredNormal {
+				resp := map[string]any{
 					"id":      item.requestID,
 					"error":   "TIMEOUT",
 					"message": "Request timed out",
-				})
+				}
+				if item.operationID != "" {
+					resp["operationId"] = item.operationID
+				}
+				_ = item.client.writeJSON(resp)
 				s.logVerbose("timeout %s", item.requestID)
 			}
 			if dispatchLine != "" {
@@ -875,32 +1468,50 @@ func (s *allegroServer) timeoutLoop() {
 // =============================================================================
 
 type capturePending struct {
-	client    *clientConn
-	requestID string
-	command   string
-	payload   string
-	deadline  time.Time
-	active    bool
+	client        *clientConn
+	requestID     string
+	command       string
+	channel       string
+	dropboxHandle string
+	operationID   string
+	payload       string
+	deadline      time.Time
+	active        bool
+}
+
+func (p *capturePending) isTrackedOperation() bool {
+	return p.channel == channelPlugin || p.operationID != ""
 }
 
 type captureRouter struct {
-	cfg        config
-	stdin      io.Reader
-	stdout     io.Writer
-	stderr     io.Writer
-	stdoutMu   sync.Mutex
-	listener   net.Listener
-	activePort int
-	events     *eventHub
+	cfg             config
+	stdin           io.Reader
+	stdout          io.Writer
+	stderr          io.Writer
+	stdoutMu        sync.Mutex
+	listener        net.Listener
+	pipeListener    net.Listener
+	activePort      int
+	activePipeName  string
+	hmacKey         string
+	hmacKeyFromFile bool
+	createdAtMs     int64
+	events          *eventHub
 
-	mu              sync.Mutex
-	activeRequestID string
-	activeCommand   string
-	pending         map[string]*capturePending
-	queue           []string
-	shuttingDown    bool
-	stopCh          chan struct{}
-	stopOnce        sync.Once
+	mu                    sync.Mutex
+	discoveryPath         string
+	activeRequestID       string
+	activeCommand         string
+	sessionBlockedUnknown bool
+	unknownRequestID      string
+	unknownOperationID    string
+	unknownSinceMs        int64
+	clients               map[*clientConn]struct{}
+	pending               map[string]*capturePending
+	queue                 []string
+	shuttingDown          bool
+	stopCh                chan struct{}
+	stopOnce              sync.Once
 }
 
 func newCaptureRouter(cfg config, stdin io.Reader, stdout, stderr io.Writer) *captureRouter {
@@ -909,7 +1520,9 @@ func newCaptureRouter(cfg config, stdin io.Reader, stdout, stderr io.Writer) *ca
 		stdin:   stdin,
 		stdout:  stdout,
 		stderr:  stderr,
+		hmacKey: bridgeHMACKey,
 		events:  newEventHub(captureBridgeSignature, cfg.instanceID),
+		clients: make(map[*clientConn]struct{}),
 		pending: make(map[string]*capturePending),
 		stopCh:  make(chan struct{}),
 	}
@@ -931,7 +1544,44 @@ func (r *captureRouter) writeStdout(line string) {
 	_, _ = io.WriteString(r.stdout, line)
 }
 
+func (r *captureRouter) capabilities() []string {
+	return buildServerCapabilities(r.activePipeName, r.hmacKeyFromFile)
+}
+
+func (r *captureRouter) buildDiscoveryRecord() discoveryRecord {
+	installID := strings.TrimSpace(r.cfg.installID)
+	if installID == "" {
+		installID = defaultInstallID()
+	}
+	return discoveryRecord{
+		ProtocolVersion: 2,
+		AuthMode:        primaryAuthMode(r.activePipeName, r.hmacKeyFromFile),
+		PipeName:        r.activePipeName,
+		TCPPort:         r.activePort,
+		Bridge:          captureBridgeSignature,
+		InstanceID:      r.cfg.instanceID,
+		PID:             os.Getpid(),
+		InstallID:       installID,
+		DesignName:      "",
+		Capabilities:    r.capabilities(),
+		CreatedAtMs:     r.createdAtMs,
+	}
+}
+
 func (r *captureRouter) bind() error {
+	if strings.TrimSpace(r.cfg.hmacKeyFile) != "" {
+		key, err := loadOrCreateHMACKey(r.cfg.hmacKeyFile)
+		if err != nil {
+			r.logError("hmac key file error: %v", err)
+			return err
+		}
+		r.hmacKey = key
+		r.hmacKeyFromFile = true
+	} else {
+		r.hmacKey = bridgeHMACKey
+		r.hmacKeyFromFile = false
+	}
+
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", r.cfg.port))
 	if err != nil {
 		r.logError("server error %v", err)
@@ -940,6 +1590,39 @@ func (r *captureRouter) bind() error {
 	r.listener = ln
 	r.activePort = ln.Addr().(*net.TCPAddr).Port
 	r.events.setPort(r.activePort)
+
+	if !r.cfg.disablePipe && strings.TrimSpace(r.cfg.pipeName) != "" {
+		pl, err := listenNamedPipe(r.cfg.pipeName)
+		if err != nil {
+			_ = r.listener.Close()
+			r.listener = nil
+			r.logError("named pipe listen error (%s): %v", r.cfg.pipeName, err)
+			return err
+		}
+		r.pipeListener = pl
+		r.activePipeName = r.cfg.pipeName
+		r.events.setPipeName(r.activePipeName)
+	}
+
+	r.createdAtMs = time.Now().UnixMilli()
+	if !r.cfg.disableDiscovery && strings.TrimSpace(r.cfg.discoveryDir) != "" {
+		path, err := writeDiscoveryRecord(r.cfg.discoveryDir, "capture", r.buildDiscoveryRecord())
+		if err != nil {
+			if r.pipeListener != nil {
+				_ = r.pipeListener.Close()
+				r.pipeListener = nil
+			}
+			if r.listener != nil {
+				_ = r.listener.Close()
+				r.listener = nil
+			}
+			r.logError("discovery record write error: %v", err)
+			return err
+		}
+		r.mu.Lock()
+		r.discoveryPath = path
+		r.mu.Unlock()
+	}
 	return nil
 }
 
@@ -947,24 +1630,43 @@ func (r *captureRouter) shutdown() {
 	r.stopOnce.Do(func() {
 		r.mu.Lock()
 		r.shuttingDown = true
-		conns := make([]*clientConn, 0, len(r.pending))
+		conns := make([]*clientConn, 0, len(r.clients)+len(r.pending))
+		seen := make(map[*clientConn]struct{}, len(r.clients)+len(r.pending))
+		for c := range r.clients {
+			seen[c] = struct{}{}
+			conns = append(conns, c)
+			delete(r.clients, c)
+		}
 		for id, p := range r.pending {
-			conns = append(conns, p.client)
+			if _, ok := seen[p.client]; !ok {
+				seen[p.client] = struct{}{}
+				conns = append(conns, p.client)
+			}
 			delete(r.pending, id)
 		}
 		r.queue = nil
 		r.activeRequestID = ""
 		r.activeCommand = ""
+		r.sessionBlockedUnknown = false
+		r.unknownRequestID = ""
+		r.unknownOperationID = ""
+		r.unknownSinceMs = 0
+		discPath := r.discoveryPath
+		r.discoveryPath = ""
 		r.mu.Unlock()
 
 		r.events.closeAll()
 		close(r.stopCh)
+		if r.pipeListener != nil {
+			_ = r.pipeListener.Close()
+		}
 		if r.listener != nil {
 			_ = r.listener.Close()
 		}
 		for _, c := range conns {
 			c.close()
 		}
+		removeDiscoveryRecord(discPath)
 	})
 }
 
@@ -972,12 +1674,16 @@ func (r *captureRouter) run() error {
 	if err := r.bind(); err != nil {
 		return err
 	}
+	defer r.shutdown()
 
 	r.writeStdout(fmt.Sprintf("READY:%d\n", r.activePort))
-	r.logVerbose("listening %d", r.activePort)
+	r.logVerbose("listening tcp=%d pipe=%s", r.activePort, r.activePipeName)
 
 	go r.timeoutLoop()
 	go r.stdinLoop()
+	if r.pipeListener != nil {
+		go r.acceptPipeLoop()
+	}
 
 	for {
 		conn, err := r.listener.Accept()
@@ -994,10 +1700,39 @@ func (r *captureRouter) run() error {
 	}
 }
 
-func (r *captureRouter) statusResult() map[string]any {
+func (r *captureRouter) acceptPipeLoop() {
+	for {
+		conn, err := r.pipeListener.Accept()
+		if err != nil {
+			select {
+			case <-r.stopCh:
+				return
+			default:
+				if errors.Is(err, net.ErrClosed) {
+					return
+				}
+				r.logError("named pipe accept error: %v", err)
+				return
+			}
+		}
+		go r.handlePipeConn(conn)
+	}
+}
+
+func (r *captureRouter) registerClient(client *clientConn) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	busy := r.activeRequestID != ""
+	if r.shuttingDown {
+		return false
+	}
+	r.clients[client] = struct{}{}
+	return true
+}
+
+func (r *captureRouter) statusResult(client *clientConn) map[string]any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	busy := r.activeRequestID != "" || r.sessionBlockedUnknown
 	if !busy {
 		for _, id := range r.queue {
 			if _, ok := r.pending[id]; ok {
@@ -1006,22 +1741,96 @@ func (r *captureRouter) statusResult() map[string]any {
 			}
 		}
 	}
-	return map[string]any{
-		"pong":          true,
-		"protocol":      2,
-		"bridge":        captureBridgeSignature,
-		"mode":          "router",
-		"port":          r.activePort,
-		"instanceId":    r.cfg.instanceID,
-		"nodePid":       os.Getpid(),
-		"busy":          busy,
-		"activeCommand": r.activeCommand,
-		"pendingCount":  len(r.pending),
+	res := map[string]any{
+		"pong":            true,
+		"protocol":        2,
+		"protocolVersion": 2,
+		"bridge":          captureBridgeSignature,
+		"mode":            "router",
+		"port":            r.activePort,
+		"instanceId":      r.cfg.instanceID,
+		"nodePid":         os.Getpid(),
+		"busy":            busy,
+		"activeCommand":   r.activeCommand,
+		"pendingCount":    len(r.pending),
+		"authMode":        client.authMode,
+		"capabilities":    r.capabilities(),
+		"sessionBlocked":  r.sessionBlockedUnknown,
+	}
+	if r.activePipeName != "" {
+		res["pipeName"] = r.activePipeName
+	}
+	if r.sessionBlockedUnknown {
+		res["unknownRequestId"] = r.unknownRequestID
+		if r.unknownOperationID != "" {
+			res["unknownOperationId"] = r.unknownOperationID
+		}
+	}
+	return res
+}
+
+func (r *captureRouter) handlePipeConn(rawConn net.Conn) {
+	client := &clientConn{
+		conn:         rawConn,
+		authMode:     authModeNamedPipeSID,
+		v2Authorized: true,
+		isNamedPipe:  true,
+	}
+	if !r.registerClient(client) {
+		client.close()
+		return
+	}
+	defer func() {
+		client.close()
+		r.cleanupConn(client)
+	}()
+
+	if err := client.writeJSON(map[string]any{
+		"type":            "hello",
+		"protocolVersion": 2,
+		"authMode":        authModeNamedPipeSID,
+		"bridge":          captureBridgeSignature,
+		"instanceId":      r.cfg.instanceID,
+		"pid":             os.Getpid(),
+		"pipeName":        r.activePipeName,
+		"tcpPort":         r.activePort,
+		"designName":      "",
+		"capabilities":    r.capabilities(),
+	}); err != nil {
+		return
+	}
+
+	authenticated := true
+	reader := bufio.NewReaderSize(rawConn, 64*1024)
+	for {
+		line, err := reader.ReadString('\n')
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			if keepOpen := r.handleClientLine(client, "", &authenticated, trimmed); !keepOpen {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
 	}
 }
 
 func (r *captureRouter) handleConn(rawConn net.Conn) {
-	client := &clientConn{conn: rawConn}
+	mode := authModeHMACLegacyV1
+	if r.hmacKeyFromFile {
+		mode = authModeHMACKeyFile
+	}
+	client := &clientConn{
+		conn:         rawConn,
+		authMode:     mode,
+		v2Authorized: false,
+		isNamedPipe:  false,
+	}
+	if !r.registerClient(client) {
+		client.close()
+		return
+	}
 	defer func() {
 		client.close()
 		r.cleanupConn(client)
@@ -1031,7 +1840,14 @@ func (r *captureRouter) handleConn(rawConn net.Conn) {
 	if err != nil {
 		return
 	}
-	if err := client.writeJSON(map[string]string{"challenge": challenge}); err != nil {
+	chFrame := map[string]any{
+		"challenge":       challenge,
+		"protocolVersion": 2,
+	}
+	if r.activePipeName != "" {
+		chFrame["pipeName"] = r.activePipeName
+	}
+	if err := client.writeJSON(chFrame); err != nil {
 		return
 	}
 
@@ -1059,6 +1875,106 @@ func normalizeCaptureParams(raw json.RawMessage) json.RawMessage {
 	return json.RawMessage(trimmed)
 }
 
+func (r *captureRouter) handleReconcile(client *clientConn, reqID string, rawParams json.RawMessage) bool {
+	params := parseReconcileParams(rawParams)
+
+	var (
+		wasBlocked   bool
+		prevReqID    string
+		prevOpID     string
+		dispatchLine string
+		dropped      []*capturePending
+	)
+
+	r.mu.Lock()
+	if r.shuttingDown {
+		r.mu.Unlock()
+		return false
+	}
+	if r.sessionBlockedUnknown {
+		if params.OperationID != "" && r.unknownOperationID != "" && params.OperationID != r.unknownOperationID {
+			expectedOp := r.unknownOperationID
+			r.mu.Unlock()
+			_ = client.writeJSON(map[string]any{
+				"id":      reqID,
+				"error":   "RECONCILE_MISMATCH",
+				"message": fmt.Sprintf("Blocked operationId is %q, not %q", expectedOp, params.OperationID),
+			})
+			return true
+		}
+		if params.RequestID != "" && params.RequestID != r.unknownRequestID {
+			expectedReq := r.unknownRequestID
+			r.mu.Unlock()
+			_ = client.writeJSON(map[string]any{
+				"id":      reqID,
+				"error":   "RECONCILE_MISMATCH",
+				"message": fmt.Sprintf("Blocked requestId is %q, not %q", expectedReq, params.RequestID),
+			})
+			return true
+		}
+		wasBlocked = true
+		prevReqID = r.unknownRequestID
+		prevOpID = r.unknownOperationID
+		r.sessionBlockedUnknown = false
+		r.unknownRequestID = ""
+		r.unknownOperationID = ""
+		r.unknownSinceMs = 0
+
+		if params.DropQueued {
+			for _, qid := range r.queue {
+				if p, ok := r.pending[qid]; ok && !p.active {
+					dropped = append(dropped, p)
+					delete(r.pending, qid)
+				}
+			}
+			r.queue = nil
+		} else {
+			dispatchLine = r.popNextLocked()
+		}
+	}
+	r.mu.Unlock()
+
+	if wasBlocked {
+		r.events.publish("bridge.session_reconciled", marshalEventPayload(map[string]any{
+			"reason":       "explicit_reconcile",
+			"requestId":    prevReqID,
+			"operationId":  prevOpID,
+			"clientReason": params.Reason,
+		}))
+	}
+
+	for _, item := range dropped {
+		_ = item.client.writeJSON(map[string]any{
+			"id":          item.requestID,
+			"error":       "SESSION_RECONCILED_DROPPED",
+			"operationId": item.operationID,
+			"message":     "Queued request dropped during explicit session reconciliation.",
+		})
+	}
+
+	res := map[string]any{
+		"reconciled":     wasBlocked,
+		"wasBlocked":     wasBlocked,
+		"sessionBlocked": false,
+	}
+	if wasBlocked {
+		res["previousRequestId"] = prevReqID
+		if prevOpID != "" {
+			res["previousOperationId"] = prevOpID
+		}
+	}
+	_ = client.writeJSON(map[string]any{
+		"id":     reqID,
+		"status": "OK",
+		"result": res,
+	})
+
+	if dispatchLine != "" {
+		r.writeStdout(dispatchLine)
+	}
+	return true
+}
+
 func (r *captureRouter) handleClientLine(client *clientConn, challenge string, authenticated *bool, line string) bool {
 	var req incomingRequest
 	if err := json.Unmarshal([]byte(line), &req); err != nil {
@@ -1072,7 +1988,12 @@ func (r *captureRouter) handleClientLine(client *clientConn, challenge string, a
 
 	reqID := strings.TrimSpace(req.ID)
 	command := strings.TrimSpace(req.Command)
-	if reqID == "" || command == "" {
+	channel := strings.ToLower(strings.TrimSpace(req.Channel))
+	if channel == "" {
+		channel = channelBuiltin
+	}
+
+	if reqID == "" || (channel == channelBuiltin && command == "") {
 		idOut := reqID
 		if idOut == "" {
 			idOut = "unknown"
@@ -1086,7 +2007,7 @@ func (r *captureRouter) handleClientLine(client *clientConn, challenge string, a
 	}
 
 	if !*authenticated {
-		if !verifyHMAC(challenge, req.HMAC) {
+		if !verifyHMACWithKey(r.hmacKey, challenge, req.HMAC) {
 			_ = client.writeJSON(map[string]any{
 				"id":      reqID,
 				"error":   "AUTH_FAILED",
@@ -1095,52 +2016,95 @@ func (r *captureRouter) handleClientLine(client *clientConn, challenge string, a
 			return false
 		}
 		*authenticated = true
+		if r.hmacKeyFromFile {
+			client.v2Authorized = true
+		}
 	}
 
-	if strings.EqualFold(command, "ping") || strings.EqualFold(command, "status") {
-		_ = client.writeJSON(map[string]any{
-			"id":     reqID,
-			"status": "OK",
-			"result": r.statusResult(),
-		})
-		return true
-	}
-
-	if strings.EqualFold(command, "subscribe") {
-		topics := parseSubscribeTopics(req.Params)
-		r.events.subscribe(client, topics)
-		_ = client.writeJSON(map[string]any{
-			"id":     reqID,
-			"status": "OK",
-			"result": map[string]any{
-				"subscribed": true,
-				"protocol":   2,
-				"topics":     topics,
-			},
-		})
-		r.logVerbose("event subscriber registered (%v)", topics)
-		return true
-	}
-
-	payloadBytes, err := json.Marshal(struct {
-		ID      string          `json:"id"`
-		Command string          `json:"command"`
-		Params  json.RawMessage `json:"params"`
-	}{
-		ID:      reqID,
-		Command: command,
-		Params:  normalizeCaptureParams(req.Params),
-	})
-	if err != nil {
+	if channel != channelBuiltin && channel != channelPlugin {
 		_ = client.writeJSON(map[string]any{
 			"id":      reqID,
-			"error":   "SERIALIZE_ERROR",
-			"message": err.Error(),
+			"error":   "INVALID_CHANNEL",
+			"message": fmt.Sprintf("Unsupported channel %q.", req.Channel),
 		})
 		return true
+	}
+
+	if channel == channelBuiltin {
+		if strings.EqualFold(command, "ping") || strings.EqualFold(command, "status") {
+			_ = client.writeJSON(map[string]any{
+				"id":     reqID,
+				"status": "OK",
+				"result": r.statusResult(client),
+			})
+			return true
+		}
+
+		if strings.EqualFold(command, "subscribe") {
+			topics := parseSubscribeTopics(req.Params)
+			r.events.subscribe(client, topics)
+			_ = client.writeJSON(map[string]any{
+				"id":     reqID,
+				"status": "OK",
+				"result": map[string]any{
+					"subscribed": true,
+					"protocol":   2,
+					"topics":     topics,
+				},
+			})
+			r.logVerbose("event subscriber registered (%v)", topics)
+			return true
+		}
+
+		if command == commandReconcile {
+			return r.handleReconcile(client, reqID, req.Params)
+		}
+	}
+
+	var (
+		dropboxHandle string
+		payloadStr    string
+	)
+	if channel == channelPlugin {
+		handle, err := validatePluginRequest(req, client.v2Authorized || r.cfg.allowLegacyPluginChannel)
+		if err != nil {
+			code := "INVALID_PLUGIN_REQUEST"
+			var pErr *pluginValidationError
+			if errors.As(err, &pErr) {
+				code = pErr.Code
+			}
+			_ = client.writeJSON(map[string]any{
+				"id":      reqID,
+				"error":   code,
+				"message": err.Error(),
+			})
+			return true
+		}
+		dropboxHandle = handle
+		command = "pluginDispatch"
+	} else {
+		payloadBytes, err := json.Marshal(struct {
+			ID      string          `json:"id"`
+			Command string          `json:"command"`
+			Params  json.RawMessage `json:"params"`
+		}{
+			ID:      reqID,
+			Command: command,
+			Params:  normalizeCaptureParams(req.Params),
+		})
+		if err != nil {
+			_ = client.writeJSON(map[string]any{
+				"id":      reqID,
+				"error":   "SERIALIZE_ERROR",
+				"message": err.Error(),
+			})
+			return true
+		}
+		payloadStr = string(payloadBytes)
 	}
 
 	timeout := resolveTimeout(req.Timeout)
+	operationID := strings.TrimSpace(req.OperationID)
 	var dispatchLine string
 
 	r.mu.Lock()
@@ -1158,18 +2122,21 @@ func (r *captureRouter) handleClientLine(client *clientConn, challenge string, a
 		return true
 	}
 	r.pending[reqID] = &capturePending{
-		client:    client,
-		requestID: reqID,
-		command:   command,
-		payload:   string(payloadBytes),
-		deadline:  time.Now().Add(timeout),
-		active:    false,
+		client:        client,
+		requestID:     reqID,
+		command:       command,
+		channel:       channel,
+		dropboxHandle: dropboxHandle,
+		operationID:   operationID,
+		payload:       payloadStr,
+		deadline:      time.Now().Add(timeout),
+		active:        false,
 	}
 	r.queue = append(r.queue, reqID)
 	dispatchLine = r.popNextLocked()
 	r.mu.Unlock()
 
-	r.logVerbose("queued %s %s", reqID, command)
+	r.logVerbose("queued %s %s (channel=%s)", reqID, command, channel)
 	if dispatchLine != "" {
 		r.writeStdout(dispatchLine)
 	}
@@ -1177,7 +2144,7 @@ func (r *captureRouter) handleClientLine(client *clientConn, challenge string, a
 }
 
 func (r *captureRouter) popNextLocked() string {
-	if r.shuttingDown || r.activeRequestID != "" {
+	if r.shuttingDown || r.activeRequestID != "" || r.sessionBlockedUnknown {
 		return ""
 	}
 	for len(r.queue) > 0 {
@@ -1186,6 +2153,18 @@ func (r *captureRouter) popNextLocked() string {
 		p, ok := r.pending[nextID]
 		if !ok {
 			continue
+		}
+		if p.channel == channelPlugin {
+			frame, err := formatCapturePluginFrame(nextID, p.dropboxHandle)
+			if err != nil {
+				delete(r.pending, nextID)
+				continue
+			}
+			p.active = true
+			r.activeRequestID = nextID
+			r.activeCommand = "plugin:" + p.dropboxHandle
+			r.logVerbose("forwarded plugin %s -> %s", nextID, p.dropboxHandle)
+			return frame
 		}
 		p.active = true
 		r.activeRequestID = nextID
@@ -1201,6 +2180,7 @@ func (r *captureRouter) cleanupConn(client *clientConn) {
 	r.events.unsubscribeClient(client)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	delete(r.clients, client)
 	for id, p := range r.pending {
 		if p.client == client && !p.active {
 			delete(r.pending, id)
@@ -1245,7 +2225,23 @@ func (r *captureRouter) handleStdinLine(line string) {
 	reqID := parts[1]
 	responseJSON := parts[2]
 
+	var (
+		autoReconciled  bool
+		reconciledReqID string
+		reconciledOpID  string
+		dispatchLine    string
+	)
+
 	r.mu.Lock()
+	if r.sessionBlockedUnknown && reqID == r.unknownRequestID {
+		autoReconciled = true
+		reconciledReqID = r.unknownRequestID
+		reconciledOpID = r.unknownOperationID
+		r.sessionBlockedUnknown = false
+		r.unknownRequestID = ""
+		r.unknownOperationID = ""
+		r.unknownSinceMs = 0
+	}
 	if r.activeRequestID == reqID {
 		r.activeRequestID = ""
 		r.activeCommand = ""
@@ -1254,8 +2250,22 @@ func (r *captureRouter) handleStdinLine(line string) {
 	if ok {
 		delete(r.pending, reqID)
 	}
-	dispatchLine := r.popNextLocked()
+	dispatchLine = r.popNextLocked()
 	r.mu.Unlock()
+
+	if autoReconciled {
+		var lateVal any = responseJSON
+		if json.Valid([]byte(responseJSON)) {
+			lateVal = json.RawMessage(responseJSON)
+		}
+		r.events.publish("bridge.session_reconciled", marshalEventPayload(map[string]any{
+			"reason":       "late_response",
+			"requestId":    reconciledReqID,
+			"operationId":  reconciledOpID,
+			"lateResponse": lateVal,
+		}))
+		r.logVerbose("auto-reconciled unknown capture session via late response %s", reconciledReqID)
+	}
 
 	if ok {
 		_ = p.client.writeRawLine([]byte(responseJSON + "\n"))
@@ -1267,35 +2277,79 @@ func (r *captureRouter) handleStdinLine(line string) {
 }
 
 func (r *captureRouter) timeoutLoop() {
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(timeoutTickInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-r.stopCh:
 			return
 		case now := <-ticker.C:
-			var expired []*capturePending
-			var dispatchLine string
+			var (
+				expiredNormal  []*capturePending
+				expiredUnknown *capturePending
+				blockedSinceMs int64
+				dispatchLine   string
+				shouldPop      bool
+			)
 			r.mu.Lock()
 			for id, p := range r.pending {
 				if now.After(p.deadline) {
-					expired = append(expired, p)
 					delete(r.pending, id)
 					if r.activeRequestID == id {
 						r.activeRequestID = ""
 						r.activeCommand = ""
-						dispatchLine = r.popNextLocked()
+						if p.isTrackedOperation() {
+							r.sessionBlockedUnknown = true
+							r.unknownRequestID = p.requestID
+							r.unknownOperationID = p.operationID
+							r.unknownSinceMs = now.UnixMilli()
+							blockedSinceMs = r.unknownSinceMs
+							expiredUnknown = p
+						} else {
+							expiredNormal = append(expiredNormal, p)
+							shouldPop = true
+						}
+					} else {
+						expiredNormal = append(expiredNormal, p)
 					}
 				}
 			}
+			if shouldPop && !r.sessionBlockedUnknown {
+				dispatchLine = r.popNextLocked()
+			}
 			r.mu.Unlock()
 
-			for _, p := range expired {
-				_ = p.client.writeJSON(map[string]any{
+			if expiredUnknown != nil {
+				r.events.publish("bridge.session_blocked", marshalEventPayload(map[string]any{
+					"reason":      "timeout_unknown",
+					"requestId":   expiredUnknown.requestID,
+					"operationId": expiredUnknown.operationID,
+					"channel":     expiredUnknown.channel,
+					"sinceMs":     blockedSinceMs,
+				}))
+				resp := map[string]any{
+					"id":             expiredUnknown.requestID,
+					"error":          "TIMEOUT_UNKNOWN",
+					"message":        "Active capture request timed out while execution state is unknown; session blocked until reconciled.",
+					"sessionBlocked": true,
+				}
+				if expiredUnknown.operationID != "" {
+					resp["operationId"] = expiredUnknown.operationID
+				}
+				_ = expiredUnknown.client.writeJSON(resp)
+				r.logVerbose("timeout unknown %s (session blocked)", expiredUnknown.requestID)
+			}
+
+			for _, p := range expiredNormal {
+				resp := map[string]any{
 					"id":      p.requestID,
 					"error":   "CAPTURE_BRIDGE_TIMEOUT",
 					"message": "Capture bridge request timed out.",
-				})
+				}
+				if p.operationID != "" {
+					resp["operationId"] = p.operationID
+				}
+				_ = p.client.writeJSON(resp)
 				r.logVerbose("timeout %s", p.requestID)
 			}
 			if dispatchLine != "" {
