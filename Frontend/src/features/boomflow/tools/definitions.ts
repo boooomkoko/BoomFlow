@@ -69,6 +69,27 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
       }))
   }),
   defineTool({
+    id: "quick-xnet",
+    title: "Quick XNet",
+    titleKey: "constants:tools.quickXnet.title",
+    keyword: "Click · Box · Auto Pair",
+    keywordKey: "constants:tools.quickXnet.keyword",
+    description:
+      "Click or box-select series passive components (R/C/L/Resistor Packs/CMCs) to automatically bridge the nets on both sides into Allegro XNets.",
+    descriptionKey: "constants:tools.quickXnet.description",
+    tags: ["automation", "management"],
+    category: "allegro",
+    workflowGroup: "setup",
+    searchAliases: "xnet quick xnet espice dml signal model chuanzu 串联 电阻 电容 排阻 共模 等长 扩展网络 快速设置",
+    icon: { lucide: "Link2", hugeicons: "Link01Icon", remixicon: "RiLinkM" },
+    requiresBridge: "allegro",
+    layout: { dockedFooter: true },
+    loader: () =>
+      import("@/features/boomflow/views/quick-xnet-view").then((m) => ({
+        default: m.QuickXnetView
+      }))
+  }),
+  defineTool({
     id: "lib-path",
     title: "Library Paths",
     titleKey: "constants:tools.libPath.title",

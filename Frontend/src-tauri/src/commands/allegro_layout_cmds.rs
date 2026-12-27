@@ -1,4 +1,4 @@
-//! Allegro PCB layout workflow commands: diff via keepout, pad corner void, color presets, and library paths.
+//! Allegro PCB layout workflow commands: diff via keepout, pad corner void, quick xnet, color presets, and library paths.
 
 use std::{
     fs,
@@ -800,9 +800,529 @@ pub async fn lib_path_restore_backup(app: AppHandle, payload: Value) -> CommandR
     .await
 }
 
+// ── Quick XNet ───────────────────────────────────────────────────────────────
+
+fn is_valid_xnet_custom_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name.bytes().all(|b| {
+            (33..=126).contains(&b)
+                && !matches!(
+                    b,
+                    b'"' | b'\'' | b'\\' | b',' | b';' | b'(' | b')' | b'{' | b'}'
+                )
+        })
+}
+
+fn parse_quick_xnet_args(payload: &Value) -> CommandResult<Vec<Value>> {
+    let action_mode = if string_field(payload, "actionMode", "create")
+        .eq_ignore_ascii_case("remove")
+    {
+        "remove"
+    } else {
+        "create"
+    };
+    let skip_power_nets = bool_field(payload, "skipPowerNets", true);
+    let only_discrete = bool_field(payload, "onlyDiscrete", true);
+    let overwrite_existing = bool_field(payload, "overwriteExisting", false);
+
+    let raw_naming = string_field(payload, "namingMode", "auto");
+    let naming_mode = match raw_naming.trim().to_ascii_lowercase().as_str() {
+        "left" => "left",
+        "right" => "right",
+        "custom" => "custom",
+        _ => "auto",
+    };
+    let custom_name = string_field(payload, "customName", "").trim().to_string();
+
+    if action_mode == "create" && naming_mode == "custom" && !is_valid_xnet_custom_name(&custom_name)
+    {
+        return Err(CommandError::new(
+            "QUICK_XNET_CUSTOM_NAME_INVALID",
+            "Custom XNet name must be non-empty ASCII without spaces or quotes.",
+            String::new(),
+        ));
+    }
+
+    Ok(vec![
+        Value::String(action_mode.to_string()),
+        Value::Bool(skip_power_nets),
+        Value::Bool(only_discrete),
+        Value::Bool(overwrite_existing),
+        Value::String(naming_mode.to_string()),
+        Value::String(custom_name),
+    ])
+}
+
+#[tauri::command]
+pub async fn quick_xnet_get_context(app: AppHandle) -> CommandResult<Value> {
+    run_blocking_command(move || {
+        let result = bridge::execute_allegro_command(
+            &app,
+            "boomflow_QuickXnet_GetContext",
+            vec![],
+            Some("quick_xnet"),
+            false,
+            30_000,
+        )?;
+        parse_skill_json_ok(
+            &result,
+            "QUICK_XNET_CONTEXT_INVALID",
+            "Failed to read XNet context from Allegro.",
+            "QUICK_XNET_CONTEXT_FAILED",
+            "Failed to read board XNet context in Allegro.",
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn quick_xnet_start_pick(app: AppHandle, payload: Value) -> CommandResult<Value> {
+    run_blocking_command(move || {
+        let params = parse_quick_xnet_args(&payload)?;
+        let result = bridge::execute_allegro_command(
+            &app,
+            "boomflow_QuickXnet_StartPick",
+            params,
+            Some("quick_xnet"),
+            false,
+            600_000,
+        )?;
+        parse_skill_json_ok(
+            &result,
+            "QUICK_XNET_PICK_INVALID",
+            "Failed to start interactive Quick XNet mode in Allegro.",
+            "QUICK_XNET_PICK_FAILED",
+            "Failed to start interactive Quick XNet mode in Allegro.",
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn quick_xnet_apply_selected(app: AppHandle, payload: Value) -> CommandResult<Value> {
+    run_blocking_command(move || {
+        let params = parse_quick_xnet_args(&payload)?;
+        let result = bridge::execute_allegro_command(
+            &app,
+            "boomflow_QuickXnet_ApplySelected",
+            params,
+            Some("quick_xnet"),
+            false,
+            120_000,
+        )?;
+        parse_skill_json_ok(
+            &result,
+            "QUICK_XNET_APPLY_INVALID",
+            "Failed to apply Quick XNet on selected components in Allegro.",
+            "QUICK_XNET_APPLY_FAILED",
+            "Failed to update XNets for selected components in Allegro.",
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn quick_xnet_remove_by_comp(app: AppHandle, payload: Value) -> CommandResult<Value> {
+    run_blocking_command(move || {
+        let refdes_csv = join_string_array_or_field(&payload, "refdesList", "");
+        if refdes_csv.is_empty() {
+            return Err(CommandError::new(
+                "QUICK_XNET_REFDES_EMPTY",
+                "Component RefDes list cannot be empty.",
+                String::new(),
+            ));
+        }
+        let result = bridge::execute_allegro_command(
+            &app,
+            "boomflow_QuickXnet_RemoveByComp",
+            vec![Value::String(refdes_csv)],
+            Some("quick_xnet"),
+            false,
+            60_000,
+        )?;
+        parse_skill_json_ok(
+            &result,
+            "QUICK_XNET_REMOVE_INVALID",
+            "Failed to remove XNet model assignment in Allegro.",
+            "QUICK_XNET_REMOVE_FAILED",
+            "Failed to remove XNet in Allegro.",
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn quick_xnet_focus(app: AppHandle, payload: Value) -> CommandResult<Value> {
+    run_blocking_command(move || {
+        let xnet_name = string_field(&payload, "xnetName", "");
+        if xnet_name.is_empty() {
+            return Err(CommandError::new(
+                "QUICK_XNET_NAME_EMPTY",
+                "XNet name cannot be empty.",
+                String::new(),
+            ));
+        }
+        let result = bridge::execute_allegro_command(
+            &app,
+            "boomflow_QuickXnet_FocusXnet",
+            vec![Value::String(xnet_name)],
+            Some("quick_xnet"),
+            false,
+            30_000,
+        )?;
+        parse_skill_json_ok(
+            &result,
+            "QUICK_XNET_FOCUS_INVALID",
+            "Failed to focus XNet in Allegro.",
+            "QUICK_XNET_FOCUS_FAILED",
+            "Failed to highlight XNet in Allegro.",
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn quick_xnet_clear_highlight(app: AppHandle) -> CommandResult<Value> {
+    run_blocking_command(move || {
+        let result = bridge::execute_allegro_command(
+            &app,
+            "boomflow_QuickXnet_ClearHighlight",
+            vec![],
+            Some("quick_xnet"),
+            false,
+            15_000,
+        )?;
+        parse_skill_json_ok(
+            &result,
+            "QUICK_XNET_CLEAR_HL_INVALID",
+            "Failed to clear XNet highlight in Allegro.",
+            "QUICK_XNET_CLEAR_HL_FAILED",
+            "Failed to clear XNet highlight in Allegro.",
+        )
+    })
+    .await
+}
+
+fn quick_xnet_temp_file(prefix: &str, ext: &str) -> TempFileGuard {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = LIB_PATH_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    TempFileGuard(ascii_temp_dir().join(format!(
+        "bf_qx_{prefix}_{}_{}_{}.{ext}",
+        std::process::id(),
+        stamp,
+        seq
+    )))
+}
+
+fn sanitize_plan_cell(raw: &str) -> String {
+    raw.replace(['\t', '\r', '\n'], "").trim().to_string()
+}
+
+fn build_quick_xnet_stage_plan_lines(payload: &Value) -> CommandResult<Vec<String>> {
+    let items = payload
+        .get("items")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            CommandError::new(
+                "QUICK_XNET_STAGE_EMPTY",
+                "Staged XNet list cannot be empty.",
+                String::new(),
+            )
+        })?;
+    if items.is_empty() {
+        return Err(CommandError::new(
+            "QUICK_XNET_STAGE_EMPTY",
+            "Staged XNet list cannot be empty.",
+            String::new(),
+        ));
+    }
+
+    let mut lines = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let refdes = sanitize_plan_cell(&string_field(item, "refdes", ""));
+        let pin1 = sanitize_plan_cell(&string_field(item, "pin1", ""));
+        let pin2 = sanitize_plan_cell(&string_field(item, "pin2", ""));
+        if refdes.is_empty() || pin1.is_empty() || pin2.is_empty() {
+            return Err(CommandError::new(
+                "QUICK_XNET_STAGE_ROW_INVALID",
+                format!("Row {} is missing RefDes or pin numbers.", idx + 1),
+                String::new(),
+            ));
+        }
+        let raw_mode = string_field(item, "namingMode", "auto");
+        let mode = match raw_mode.trim().to_ascii_lowercase().as_str() {
+            "member" => "member",
+            "custom" => "custom",
+            _ => "auto",
+        };
+        let target_val = sanitize_plan_cell(&string_field(item, "targetValue", ""));
+        if mode == "member" && target_val.is_empty() {
+            return Err(CommandError::new(
+                "QUICK_XNET_STAGE_ROW_INVALID",
+                format!("Row {} ({refdes}) requires a member net name.", idx + 1),
+                String::new(),
+            ));
+        }
+        if mode == "custom" && !is_valid_xnet_custom_name(&target_val) {
+            return Err(CommandError::new(
+                "QUICK_XNET_CUSTOM_NAME_INVALID",
+                format!(
+                    "Row {} ({refdes}) has an invalid custom XNet name.",
+                    idx + 1
+                ),
+                String::new(),
+            ));
+        }
+        lines.push(format!("{refdes}\t{pin1}\t{pin2}\t{mode}\t{target_val}"));
+    }
+
+    Ok(lines)
+}
+
+#[tauri::command]
+pub async fn quick_xnet_start_stage_pick(app: AppHandle, payload: Value) -> CommandResult<Value> {
+    run_blocking_command(move || {
+        let skip_power_nets = bool_field(&payload, "skipPowerNets", true);
+        let only_discrete = bool_field(&payload, "onlyDiscrete", true);
+        let overwrite_existing = bool_field(&payload, "overwriteExisting", false);
+        let result = bridge::execute_allegro_command(
+            &app,
+            "boomflow_QuickXnet_StartStagePick",
+            vec![
+                Value::Bool(skip_power_nets),
+                Value::Bool(only_discrete),
+                Value::Bool(overwrite_existing),
+            ],
+            Some("quick_xnet"),
+            false,
+            600_000,
+        )?;
+        parse_skill_json_ok(
+            &result,
+            "QUICK_XNET_STAGE_PICK_INVALID",
+            "Failed to start Quick XNet component picker in Allegro.",
+            "QUICK_XNET_STAGE_PICK_FAILED",
+            "Failed to start Quick XNet component picker in Allegro.",
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn quick_xnet_inspect_selected(app: AppHandle, payload: Value) -> CommandResult<Value> {
+    run_blocking_command(move || {
+        let skip_power_nets = bool_field(&payload, "skipPowerNets", true);
+        let only_discrete = bool_field(&payload, "onlyDiscrete", true);
+        let overwrite_existing = bool_field(&payload, "overwriteExisting", false);
+        let result = bridge::execute_allegro_command(
+            &app,
+            "boomflow_QuickXnet_InspectSelected",
+            vec![
+                Value::Bool(skip_power_nets),
+                Value::Bool(only_discrete),
+                Value::Bool(overwrite_existing),
+            ],
+            Some("quick_xnet"),
+            false,
+            30_000,
+        )?;
+        parse_skill_json_ok(
+            &result,
+            "QUICK_XNET_INSPECT_INVALID",
+            "Failed to inspect selected components in Allegro.",
+            "QUICK_XNET_INSPECT_FAILED",
+            "Failed to inspect selected components in Allegro.",
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn quick_xnet_commit_staged(app: AppHandle, payload: Value) -> CommandResult<Value> {
+    run_blocking_command(move || {
+        let lines = build_quick_xnet_stage_plan_lines(&payload)?;
+        let overwrite_existing = bool_field(&payload, "overwriteExisting", true);
+        let plan_guard = quick_xnet_temp_file("stage_plan", "tsv");
+        write_lib_path_input_file(&plan_guard.0, &lines)?;
+        let plan_path = plan_guard.0.to_string_lossy().replace('\\', "/");
+
+        let result = bridge::execute_allegro_command(
+            &app,
+            "boomflow_QuickXnet_CommitStaged",
+            vec![Value::String(plan_path), Value::Bool(overwrite_existing)],
+            Some("quick_xnet"),
+            false,
+            120_000,
+        )?;
+        parse_skill_json_ok(
+            &result,
+            "QUICK_XNET_COMMIT_INVALID",
+            "Failed to write staged XNets to Allegro.",
+            "QUICK_XNET_COMMIT_FAILED",
+            "Failed to write staged XNets to Allegro.",
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn quick_xnet_rename(app: AppHandle, payload: Value) -> CommandResult<Value> {
+    run_blocking_command(move || {
+        let xnet_name = string_field(&payload, "xnetName", "").trim().to_string();
+        if xnet_name.is_empty() {
+            return Err(CommandError::new(
+                "QUICK_XNET_NAME_EMPTY",
+                "XNet name cannot be empty.",
+                String::new(),
+            ));
+        }
+        let raw_mode = string_field(&payload, "mode", "member");
+        let mode = match raw_mode.trim().to_ascii_lowercase().as_str() {
+            "auto" => "auto",
+            "custom" => "custom",
+            _ => "member",
+        };
+        let target_value = string_field(&payload, "targetValue", "").trim().to_string();
+        if mode == "member" && target_value.is_empty() {
+            return Err(CommandError::new(
+                "QUICK_XNET_TARGET_EMPTY",
+                "Target member net name cannot be empty.",
+                String::new(),
+            ));
+        }
+        if mode == "custom" && !is_valid_xnet_custom_name(&target_value) {
+            return Err(CommandError::new(
+                "QUICK_XNET_CUSTOM_NAME_INVALID",
+                "Custom XNet name must be non-empty ASCII without spaces or quotes.",
+                String::new(),
+            ));
+        }
+        let rename_source_net = string_field(&payload, "renameSourceNet", "")
+            .trim()
+            .to_string();
+
+        let result = bridge::execute_allegro_command(
+            &app,
+            "boomflow_QuickXnet_RenameXnet",
+            vec![
+                Value::String(xnet_name),
+                Value::String(mode.to_string()),
+                Value::String(target_value),
+                Value::String(rename_source_net),
+            ],
+            Some("quick_xnet"),
+            false,
+            30_000,
+        )?;
+        parse_skill_json_ok(
+            &result,
+            "QUICK_XNET_RENAME_INVALID",
+            "Failed to rename XNet in Allegro.",
+            "QUICK_XNET_RENAME_FAILED",
+            "Failed to rename XNet in Allegro.",
+        )
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_quick_xnet_args_defaults_and_remove_mode() {
+        let defaults = parse_quick_xnet_args(&json!({})).expect("defaults");
+        assert_eq!(
+            defaults,
+            vec![
+                Value::String("create".to_string()),
+                Value::Bool(true),
+                Value::Bool(true),
+                Value::Bool(false),
+                Value::String("auto".to_string()),
+                Value::String(String::new()),
+            ]
+        );
+
+        let custom = parse_quick_xnet_args(&json!({
+            "actionMode": "REMOVE",
+            "skipPowerNets": false,
+            "onlyDiscrete": false,
+            "overwriteExisting": true
+        }))
+        .expect("remove mode");
+        assert_eq!(
+            custom,
+            vec![
+                Value::String("remove".to_string()),
+                Value::Bool(false),
+                Value::Bool(false),
+                Value::Bool(true),
+                Value::String("auto".to_string()),
+                Value::String(String::new()),
+            ]
+        );
+
+        let left_mode = parse_quick_xnet_args(&json!({
+            "actionMode": "create",
+            "namingMode": "LEFT"
+        }))
+        .expect("left naming");
+        assert_eq!(left_mode[4], Value::String("left".to_string()));
+
+        let custom_named = parse_quick_xnet_args(&json!({
+            "actionMode": "create",
+            "namingMode": "custom",
+            "customName": " DDR_CH1/CS0_C "
+        }))
+        .expect("custom naming");
+        assert_eq!(custom_named[4], Value::String("custom".to_string()));
+        assert_eq!(custom_named[5], Value::String("DDR_CH1/CS0_C".to_string()));
+
+        assert!(parse_quick_xnet_args(&json!({
+            "actionMode": "create",
+            "namingMode": "custom",
+            "customName": "   "
+        }))
+        .is_err());
+
+        assert!(parse_quick_xnet_args(&json!({
+            "actionMode": "create",
+            "namingMode": "custom",
+            "customName": "BAD NAME"
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn build_quick_xnet_stage_plan_lines_formats_and_validates() {
+        let lines = build_quick_xnet_stage_plan_lines(&json!({
+            "items": [
+                { "refdes": "R1", "pin1": "1", "pin2": "2", "namingMode": "member", "targetValue": "DDR_CS0" },
+                { "refdes": "R2", "pin1": "1", "pin2": "2", "namingMode": "auto", "targetValue": "" },
+                { "refdes": "RN3", "pin1": "1", "pin2": "8", "namingMode": "custom", "targetValue": "MY_BUS/0" }
+            ]
+        }))
+        .expect("valid staged plan");
+        assert_eq!(
+            lines,
+            vec![
+                "R1\t1\t2\tmember\tDDR_CS0".to_string(),
+                "R2\t1\t2\tauto\t".to_string(),
+                "RN3\t1\t8\tcustom\tMY_BUS/0".to_string(),
+            ]
+        );
+
+        assert!(build_quick_xnet_stage_plan_lines(&json!({ "items": [] })).is_err());
+        assert!(build_quick_xnet_stage_plan_lines(&json!({
+            "items": [{ "refdes": "R1", "pin1": "1", "pin2": "2", "namingMode": "custom", "targetValue": "HAS SPACE" }]
+        }))
+        .is_err());
+    }
 
     #[test]
     fn normalize_lib_path_input_converts_backslashes_and_strips_newlines() {

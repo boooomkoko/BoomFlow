@@ -14,6 +14,7 @@ import enCalculator from "./locales/en/calculator.json";
 import enAutoVia from "./locales/en/auto-via.json";
 import enDiffViaKeepout from "./locales/en/diff-via-keepout.json";
 import enPadCornerVoid from "./locales/en/pad-corner-void.json";
+import enQuickXnet from "./locales/en/quick-xnet.json";
 import enColorPreset from "./locales/en/color-preset.json";
 import enLibPath from "./locales/en/lib-path.json";
 import enEnvShortcut from "./locales/en/env-shortcut.json";
@@ -47,6 +48,7 @@ import zhCalculator from "./locales/zh/calculator.json";
 import zhAutoVia from "./locales/zh/auto-via.json";
 import zhDiffViaKeepout from "./locales/zh/diff-via-keepout.json";
 import zhPadCornerVoid from "./locales/zh/pad-corner-void.json";
+import zhQuickXnet from "./locales/zh/quick-xnet.json";
 import zhColorPreset from "./locales/zh/color-preset.json";
 import zhLibPath from "./locales/zh/lib-path.json";
 import zhEnvShortcut from "./locales/zh/env-shortcut.json";
@@ -105,6 +107,7 @@ i18n.use(initReactI18next).init({
       "auto-via": enAutoVia,
       "diff-via-keepout": enDiffViaKeepout,
       "pad-corner-void": enPadCornerVoid,
+      "quick-xnet": enQuickXnet,
       "color-preset": enColorPreset,
       "lib-path": enLibPath,
       "env-shortcut": enEnvShortcut,
@@ -139,6 +142,7 @@ i18n.use(initReactI18next).init({
       "auto-via": zhAutoVia,
       "diff-via-keepout": zhDiffViaKeepout,
       "pad-corner-void": zhPadCornerVoid,
+      "quick-xnet": zhQuickXnet,
       "color-preset": zhColorPreset,
       "lib-path": zhLibPath,
       "env-shortcut": zhEnvShortcut,

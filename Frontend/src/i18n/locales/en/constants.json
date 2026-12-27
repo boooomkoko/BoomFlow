@@ -40,6 +40,11 @@
       "keyword": "Corner Cutout · Pick",
       "description": "Click or box-select component pads to cut rounded square voids (default 10×10 mil, R2.5 mil) at all four corners."
     },
+    "quickXnet": {
+      "title": "Quick XNet",
+      "keyword": "Pick / Box · Auto Pair",
+      "description": "Click or box-select series components (R/C/L/resistor packs/CMCs) to automatically assign ESpice models and create XNets from the nets on both sides."
+    },
     "colorPreset": {
       "title": "PCB Color Tool",
       "keyword": "AD · PADS · KiCad",

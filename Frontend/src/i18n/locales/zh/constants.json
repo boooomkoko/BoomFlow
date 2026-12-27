@@ -40,6 +40,11 @@
       "keyword": "圆角避铜 · 点选/框选",
       "description": "点选或框选器件焊盘，自动在四角铺铜挖除圆角小方块（默认 10×10 mil，R2.5 mil），支持 Manual Void 与 Keepout。"
     },
+    "quickXnet": {
+      "title": "快速设置 XNet",
+      "keyword": "点选/框选 · 自动配对",
+      "description": "单击或框选串联器件（电阻/电容/电感/排阻/共模），自动根据器件两侧网络生成 ESpice 模型并创建 XNet。"
+    },
     "colorPreset": {
       "title": "PCB 配色工具",
       "keyword": "AD · PADS · KiCad",

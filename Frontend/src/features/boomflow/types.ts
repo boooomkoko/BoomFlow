@@ -1921,6 +1921,202 @@ export interface PadCornerVoidApplyResult {
   keepoutsCreated: number;
 }
 
+// ── Quick XNet types ──
+
+export type QuickXnetActionMode = "create" | "remove";
+export type QuickXnetNamingMode = "auto" | "left" | "right" | "custom";
+export type QuickXnetRenameMode = "member" | "custom" | "auto";
+
+export interface QuickXnetBridgeComp {
+  refdes: string;
+  signalModel: string;
+  value: string;
+}
+
+export interface QuickXnetNetSide {
+  net: string;
+  side: "left" | "right" | "";
+}
+
+export interface QuickXnetEntry {
+  name: string;
+  selectedNet?: string;
+  nets: string[];
+  netSides?: QuickXnetNetSide[];
+  components: QuickXnetBridgeComp[];
+}
+
+export interface QuickXnetSelectedPreview {
+  refdes: string;
+  pairs: QuickXnetPinPairResult[];
+}
+
+export interface QuickXnetContext {
+  ok: boolean;
+  designName: string;
+  xnetCount: number;
+  modeledCompCount: number;
+  selectedCompCount: number;
+  selectedPreview?: QuickXnetSelectedPreview | null;
+  xnets: QuickXnetEntry[];
+}
+
+export interface QuickXnetPayload {
+  actionMode: QuickXnetActionMode;
+  skipPowerNets: boolean;
+  onlyDiscrete: boolean;
+  overwriteExisting: boolean;
+  namingMode?: QuickXnetNamingMode;
+  customName?: string;
+}
+
+export interface QuickXnetPinPairResult {
+  pin1: string;
+  net1: string;
+  pin2: string;
+  net2: string;
+  xnet: string;
+  renamedFrom?: string;
+  renamedTo?: string;
+  namingNote?: string;
+}
+
+export interface QuickXnetItemResult {
+  refdes: string;
+  status: "created" | "removed" | "skipped" | "failed";
+  reason: string;
+  model: string;
+  xnets: string[];
+  pairs: QuickXnetPinPairResult[];
+}
+
+export interface QuickXnetPickResult {
+  ok: boolean;
+  mode: "pick";
+  actionMode: QuickXnetActionMode;
+  compsProcessed: number;
+  createdCount: number;
+  removedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  xnetsAffected: number;
+}
+
+export interface QuickXnetApplyResult {
+  ok: boolean;
+  mode: "selected";
+  actionMode: QuickXnetActionMode;
+  compsProcessed: number;
+  createdCount: number;
+  removedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  xnetsAffected: number;
+  items: QuickXnetItemResult[];
+}
+
+export interface QuickXnetRemoveResult {
+  ok: boolean;
+  removedCount: number;
+  skippedCount: number;
+  xnetsAffected: number;
+}
+
+export interface QuickXnetFocusResult {
+  ok: boolean;
+  xnetName: string;
+  netCount: number;
+  highlighted?: boolean;
+}
+
+export interface QuickXnetClearHighlightResult {
+  ok: boolean;
+  cleared: boolean;
+}
+
+export interface QuickXnetRenamePayload {
+  xnetName: string;
+  mode: QuickXnetRenameMode;
+  targetValue?: string;
+  renameSourceNet?: string;
+}
+
+export interface QuickXnetRenameResult {
+  ok: boolean;
+  oldXnetName: string;
+  newXnetName: string;
+  modeApplied: QuickXnetRenameMode;
+  selectedNet: string;
+  renamedNetFrom: string;
+  renamedNetTo: string;
+  nets: string[];
+}
+
+export interface QuickXnetStagedCandidate {
+  refdes: string;
+  value: string;
+  pin1: string;
+  net1: string;
+  pin2: string;
+  net2: string;
+  currentXnet: string;
+}
+
+export interface QuickXnetSkippedInfo {
+  refdes: string;
+  reason: string;
+}
+
+export interface QuickXnetStageOptionsPayload {
+  skipPowerNets: boolean;
+  onlyDiscrete: boolean;
+  overwriteExisting: boolean;
+}
+
+export interface QuickXnetStagePickResult {
+  ok: boolean;
+  mode: "stage_pick";
+  compsProcessed: number;
+  stagedCount: number;
+  skippedCount: number;
+}
+
+export interface QuickXnetInspectSelectedResult {
+  ok: boolean;
+  mode: "inspect_selected";
+  compsProcessed: number;
+  stagedCount: number;
+  skippedCount: number;
+  items: QuickXnetStagedCandidate[];
+  skipped: QuickXnetSkippedInfo[];
+}
+
+export interface QuickXnetCommitRowPayload {
+  refdes: string;
+  pin1: string;
+  pin2: string;
+  namingMode: QuickXnetRenameMode;
+  targetValue: string;
+}
+
+export interface QuickXnetCommitStagedPayload {
+  items: QuickXnetCommitRowPayload[];
+  overwriteExisting?: boolean;
+}
+
+export interface QuickXnetCommitStagedResult {
+  ok: boolean;
+  mode: "commit_staged";
+  actionMode: QuickXnetActionMode;
+  compsProcessed: number;
+  createdCount: number;
+  removedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  xnetsAffected: number;
+  items: QuickXnetItemResult[];
+}
+
 // ── PCB Color Preset & Reuse types ──
 
 export type BuiltinColorPresetId =

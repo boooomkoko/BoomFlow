@@ -40,7 +40,21 @@ import type {
   QuickExportRunPayload,
   QuickExportRunResult,
   QuickExportSaveIbomPayload,
-  QuickGridsPayload
+  QuickGridsPayload,
+  QuickXnetApplyResult,
+  QuickXnetClearHighlightResult,
+  QuickXnetCommitStagedPayload,
+  QuickXnetCommitStagedResult,
+  QuickXnetContext,
+  QuickXnetFocusResult,
+  QuickXnetInspectSelectedResult,
+  QuickXnetPayload,
+  QuickXnetPickResult,
+  QuickXnetRemoveResult,
+  QuickXnetRenamePayload,
+  QuickXnetRenameResult,
+  QuickXnetStageOptionsPayload,
+  QuickXnetStagePickResult
 } from "@/features/boomflow/types";
 
 export const allegroApi = {
@@ -70,6 +84,54 @@ export const allegroApi = {
     "padCornerVoidApplySelected",
     { command: "pad_corner_void_apply_selected", argKey: "payload" }
   ),
+  quickXnetGetContext: bindApiMethod<[], QuickXnetContext>("quickXnetGetContext", {
+    command: "quick_xnet_get_context"
+  }),
+  quickXnetStartPick: bindApiMethod<[QuickXnetPayload], QuickXnetPickResult>(
+    "quickXnetStartPick",
+    { command: "quick_xnet_start_pick", argKey: "payload" }
+  ),
+  quickXnetApplySelected: bindApiMethod<[QuickXnetPayload], QuickXnetApplyResult>(
+    "quickXnetApplySelected",
+    { command: "quick_xnet_apply_selected", argKey: "payload" }
+  ),
+  quickXnetRemoveByComp: bindApiMethod<[{ refdesList: string[] }], QuickXnetRemoveResult>(
+    "quickXnetRemoveByComp",
+    { command: "quick_xnet_remove_by_comp", argKey: "payload" }
+  ),
+  quickXnetFocus: bindApiMethod<[{ xnetName: string }], QuickXnetFocusResult>("quickXnetFocus", {
+    command: "quick_xnet_focus",
+    argKey: "payload"
+  }),
+  quickXnetClearHighlight: bindApiMethod<[], QuickXnetClearHighlightResult>(
+    "quickXnetClearHighlight",
+    { command: "quick_xnet_clear_highlight" }
+  ),
+  quickXnetRename: bindApiMethod<[QuickXnetRenamePayload], QuickXnetRenameResult>(
+    "quickXnetRename",
+    { command: "quick_xnet_rename", argKey: "payload" }
+  ),
+  quickXnetStartStagePick: bindApiMethod<
+    [QuickXnetStageOptionsPayload],
+    QuickXnetStagePickResult
+  >("quickXnetStartStagePick", {
+    command: "quick_xnet_start_stage_pick",
+    argKey: "payload"
+  }),
+  quickXnetInspectSelected: bindApiMethod<
+    [QuickXnetStageOptionsPayload],
+    QuickXnetInspectSelectedResult
+  >("quickXnetInspectSelected", {
+    command: "quick_xnet_inspect_selected",
+    argKey: "payload"
+  }),
+  quickXnetCommitStaged: bindApiMethod<
+    [QuickXnetCommitStagedPayload],
+    QuickXnetCommitStagedResult
+  >("quickXnetCommitStaged", {
+    command: "quick_xnet_commit_staged",
+    argKey: "payload"
+  }),
   colorPresetGetContext: bindApiMethod<[], ColorPresetContext>("colorPresetGetContext", {
     command: "color_preset_get_context"
   }),
