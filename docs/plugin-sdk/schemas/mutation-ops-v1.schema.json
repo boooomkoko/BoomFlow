@@ -1,0 +1,384 @@
+{
+  "$defs": {
+    "AddKeepoutV1": {
+      "additionalProperties": false,
+      "description": "Add a polygonal keepout area with at least 3 finite [xDb, yDb] vertices.",
+      "properties": {
+        "keepoutType": {
+          "examples": [
+            "ROUTE_KEEPOUT",
+            "VIA_KEEPOUT"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "layer": {
+          "examples": [
+            "ALL",
+            "TOP"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "net": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "const": "addKeepout.v1"
+        },
+        "polygonDb": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "op",
+        "layer",
+        "keepoutType",
+        "polygonDb"
+      ],
+      "type": "object"
+    },
+    "CreateDiffPairV1": {
+      "additionalProperties": false,
+      "description": "Create a differential pair linking two distinct existing nets.",
+      "properties": {
+        "name": {
+          "examples": [
+            "USB_DP_PAIR"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "negNet": {
+          "examples": [
+            "USB_N"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "op": {
+          "const": "createDiffPair.v1"
+        },
+        "posNet": {
+          "examples": [
+            "USB_P"
+          ],
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "name",
+        "posNet",
+        "negNet"
+      ],
+      "type": "object"
+    },
+    "CreateViaV1": {
+      "additionalProperties": false,
+      "description": "Create a via on an existing net using an approved padstack and valid layer span.",
+      "properties": {
+        "endLayer": {
+          "examples": [
+            "BOTTOM"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "net": {
+          "examples": [
+            "GND"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "op": {
+          "const": "createVia.v1"
+        },
+        "padstack": {
+          "examples": [
+            "VIA_8_16"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "startLayer": {
+          "examples": [
+            "TOP"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "xDb": {
+          "type": "number"
+        },
+        "yDb": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "net",
+        "padstack",
+        "xDb",
+        "yDb",
+        "startLayer",
+        "endLayer"
+      ],
+      "type": "object"
+    },
+    "HighlightItemsV1": {
+      "additionalProperties": false,
+      "description": "Read-only temporary canvas highlight (does not mutate design database or require write permission).",
+      "properties": {
+        "color": {
+          "examples": [
+            "#22c55e",
+            "yellow"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objectKeys": {
+          "items": {
+            "$ref": "#/$defs/ObjectKey"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "op": {
+          "const": "highlightItems.v1"
+        },
+        "zoom": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "objectKeys"
+      ],
+      "type": "object"
+    },
+    "MoveRefdesV1": {
+      "additionalProperties": false,
+      "description": "Move an unlocked Allegro refdes text object guarded by exact pre-move coordinates/lock precondition.",
+      "examples": [
+        {
+          "expect": {
+            "locked": false,
+            "xDb": 1000,
+            "yDb": 1200
+          },
+          "objectKey": "component_201/refdes_text_1",
+          "op": "moveRefdes.v1",
+          "set": {
+            "xDb": 1050,
+            "yDb": 1200
+          }
+        }
+      ],
+      "properties": {
+        "expect": {
+          "additionalProperties": false,
+          "properties": {
+            "layer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "locked": {
+              "const": false,
+              "type": "boolean"
+            },
+            "rotation": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "xDb": {
+              "type": "number"
+            },
+            "yDb": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "xDb",
+            "yDb",
+            "locked"
+          ],
+          "type": "object"
+        },
+        "objectKey": {
+          "$ref": "#/$defs/ObjectKey"
+        },
+        "op": {
+          "const": "moveRefdes.v1"
+        },
+        "set": {
+          "additionalProperties": false,
+          "properties": {
+            "layer": {
+              "minLength": 1,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "rotation": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "xDb": {
+              "type": "number"
+            },
+            "yDb": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "xDb",
+            "yDb"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "op",
+        "objectKey",
+        "expect",
+        "set"
+      ],
+      "type": "object"
+    },
+    "MutationOp": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MoveRefdesV1"
+        },
+        {
+          "$ref": "#/$defs/CreateViaV1"
+        },
+        {
+          "$ref": "#/$defs/AddKeepoutV1"
+        },
+        {
+          "$ref": "#/$defs/CreateDiffPairV1"
+        },
+        {
+          "$ref": "#/$defs/SetPartPropV1"
+        },
+        {
+          "$ref": "#/$defs/HighlightItemsV1"
+        }
+      ]
+    },
+    "ObjectKey": {
+      "description": "Logical objectKey from Canonical IR (raw dbid:/ptr:/0x handles forbidden).",
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^(?![Dd][Bb][Ii][Dd]:)(?![Pp][Tt][Rr]:)(?!0[xX])[^\\s\\\\]+$",
+      "type": "string"
+    },
+    "SetPartPropV1": {
+      "additionalProperties": false,
+      "description": "Set or delete a Capture schematic part property on an explicit instance or occurrence scope.",
+      "properties": {
+        "expectExists": {
+          "type": "boolean"
+        },
+        "expectValue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "newValue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objectKey": {
+          "$ref": "#/$defs/ObjectKey"
+        },
+        "op": {
+          "const": "setPartProp.v1"
+        },
+        "propName": {
+          "examples": [
+            "MPN",
+            "PCB Footprint"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetScope": {
+          "enum": [
+            "instance",
+            "occurrence"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "objectKey",
+        "targetScope",
+        "propName",
+        "expectExists"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://flow.boooom.cn/schemas/mutation-ops/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Typed, precondition-guarded EDA mutation operations proposed by managed sandbox plugins and validated, frozen, previewed, and applied by BoomFlow's host MutationEngine.",
+  "examples": [
+    [
+      {
+        "expect": {
+          "locked": false,
+          "xDb": 1000,
+          "yDb": 1200
+        },
+        "objectKey": "component_201/refdes_text_1",
+        "op": "moveRefdes.v1",
+        "set": {
+          "xDb": 1050,
+          "yDb": 1200
+        }
+      }
+    ]
+  ],
+  "items": {
+    "$ref": "#/$defs/MutationOp"
+  },
+  "title": "BoomFlow MutationOps v1",
+  "type": "array"
+}

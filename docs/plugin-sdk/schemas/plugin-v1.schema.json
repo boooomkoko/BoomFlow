@@ -1,0 +1,1004 @@
+{
+  "$defs": {
+    "AssetContribution": {
+      "additionalProperties": false,
+      "description": "Restricted read-only JSON data preset registered into AssetRegistry<Slot>.",
+      "properties": {
+        "description": {
+          "$ref": "#/$defs/LocalizedText"
+        },
+        "displayName": {
+          "$ref": "#/$defs/LocalizedText"
+        },
+        "id": {
+          "description": "Asset identifier unique within the slot.",
+          "examples": [
+            "dark-high-contrast",
+            "jlcpcb-4layer"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "description": "Package-relative path to the validated JSON asset under 'assets/'.",
+          "examples": [
+            "assets/dark-theme.json"
+          ],
+          "pattern": "^assets/.+\\.json$",
+          "type": "string"
+        },
+        "slot": {
+          "description": "Target built-in asset slot.",
+          "enum": [
+            "colorTheme",
+            "envShortcuts",
+            "fabPreset",
+            "qaProfile",
+            "bomTemplate"
+          ],
+          "examples": [
+            "colorTheme",
+            "fabPreset",
+            "qaProfile"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "slot",
+        "id",
+        "path"
+      ],
+      "type": "object"
+    },
+    "BackupMode": {
+      "description": "Requested pre-write recovery snapshot policy ('on_first_write' canonical; 'onFirstWrite' accepted as compatibility alias).",
+      "enum": [
+        "on_first_write",
+        "onFirstWrite",
+        "none"
+      ],
+      "examples": [
+        "on_first_write",
+        "none"
+      ],
+      "type": "string"
+    },
+    "CommandContribution": {
+      "additionalProperties": false,
+      "description": "Callable plugin command routed through BoomFlow CommandInvoker.",
+      "properties": {
+        "applyFunction": {
+          "description": "FORBIDDEN on managed commands. Host MutationEngine exclusively owns Apply for managed execution.",
+          "type": "string"
+        },
+        "backup": {
+          "$ref": "#/$defs/BackupMode"
+        },
+        "entry": {
+          "description": "Package-relative entry file path (required unless runtime='none').",
+          "examples": [
+            "logic/index.js",
+            "skill/teardrop.il",
+            "tcl/bom_check.tcl"
+          ],
+          "type": "string"
+        },
+        "execution": {
+          "$ref": "#/$defs/ExecutionMode"
+        },
+        "function": {
+          "description": "Entry function name for native SKILL or Tcl commands (must follow namespace prefix rules).",
+          "examples": [
+            "acme_teardrop_apply"
+          ],
+          "type": "string"
+        },
+        "host": {
+          "$ref": "#/$defs/PluginHost"
+        },
+        "id": {
+          "description": "Unique command identifier within this plugin.",
+          "examples": [
+            "acme_refdes_align",
+            "acme_teardrop_add"
+          ],
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$",
+          "type": "string"
+        },
+        "ir": {
+          "description": "Read-only Canonical EDA IR slices requested by a managed command.",
+          "examples": [
+            [
+              "designMeta",
+              "components",
+              "selection"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "mcp": {
+          "$ref": "#/$defs/McpExposeSpec"
+        },
+        "nativeCommand": {
+          "description": "Optional Allegro interactive command name. MUST start with 'bf_<publisher>_' and MUST NOT collide with Allegro core commands (move, route, delete, undo, etc.).",
+          "examples": [
+            "bf_acme_teardrop"
+          ],
+          "pattern": "^bf_[a-z0-9_]{2,61}$",
+          "type": "string"
+        },
+        "operations": {
+          "description": "Versioned MutationOps this managed command may propose (non-readonly ops require write permission).",
+          "examples": [
+            [
+              "moveRefdes.v1"
+            ],
+            [
+              "highlightItems.v1"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "params": {
+          "description": "Package-relative path to the command's JSON Schema parameter definition.",
+          "examples": [
+            "schemas/align.params.json"
+          ],
+          "type": "string"
+        },
+        "permissions": {
+          "default": [],
+          "description": "Subset of top-level permissions required by this command.",
+          "examples": [
+            [
+              "allegro.read",
+              "allegro.write"
+            ]
+          ],
+          "items": {
+            "enum": [
+              "allegro.read",
+              "allegro.write",
+              "capture.read",
+              "capture.write",
+              "fs.read",
+              "fs.write",
+              "network",
+              "clipboard",
+              "process"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "requiresCapabilities": {
+          "description": "Optional command-level capability tightening beyond package requiresCapabilities.",
+          "examples": [
+            [
+              "form.pick_in_canvas"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "runtime": {
+          "$ref": "#/$defs/PluginRuntime"
+        },
+        "timeoutMs": {
+          "description": "Requested command execution timeout in milliseconds (host clamps to policy limits).",
+          "examples": [
+            30000
+          ],
+          "maximum": 300000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "transaction": {
+          "$ref": "#/$defs/TransactionMode"
+        }
+      },
+      "required": [
+        "id",
+        "host",
+        "runtime",
+        "execution"
+      ],
+      "type": "object"
+    },
+    "ContributesSpec": {
+      "additionalProperties": false,
+      "description": "All extension contributions declared by this plugin.",
+      "properties": {
+        "allegroMenus": {
+          "default": [],
+          "description": "Allegro menu items invoking declared commands.",
+          "items": {
+            "$ref": "#/$defs/MenuContribution"
+          },
+          "type": "array"
+        },
+        "assets": {
+          "default": [],
+          "description": "Restricted read-only JSON presets (no embedded executable code).",
+          "items": {
+            "$ref": "#/$defs/AssetContribution"
+          },
+          "type": "array"
+        },
+        "captureMenus": {
+          "default": [],
+          "description": "OrCAD Capture Accessories menu items invoking declared commands.",
+          "items": {
+            "$ref": "#/$defs/MenuContribution"
+          },
+          "type": "array"
+        },
+        "commands": {
+          "default": [],
+          "description": "Callable commands executed via BoomFlow CommandInvoker.",
+          "items": {
+            "$ref": "#/$defs/CommandContribution"
+          },
+          "type": "array"
+        },
+        "hooks": {
+          "default": [],
+          "description": "Managed pipeline/check/enrich hooks.",
+          "items": {
+            "$ref": "#/$defs/HookContribution"
+          },
+          "type": "array"
+        },
+        "surfaces": {
+          "default": [],
+          "description": "UI surfaces (tool pages, workbench slots, or headless entries).",
+          "items": {
+            "$ref": "#/$defs/SurfaceContribution"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "EnginesSpec": {
+      "additionalProperties": false,
+      "description": "Version compatibility constraints for BoomFlow and Cadence SPB hosts.",
+      "examples": [
+        {
+          "allegro": ">=16.6 <=25.1",
+          "boomflow": ">=0.4.0",
+          "capture": null,
+          "pluginApi": 1
+        }
+      ],
+      "properties": {
+        "allegro": {
+          "description": "Supported Cadence Allegro / OrCAD PCB Editor SPB range (e.g. '>=16.6 <=25.1'), or null if Allegro is not targeted.",
+          "examples": [
+            ">=16.6 <=25.1",
+            ">=17.2 <=25.1",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "boomflow": {
+          "description": "Required BoomFlow desktop version range.",
+          "examples": [
+            ">=0.4.0"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "capture": {
+          "description": "Supported Cadence OrCAD Capture CIS SPB range (e.g. '>=16.6 <=25.1'), or null if Capture is not targeted.",
+          "examples": [
+            ">=16.6 <=25.1",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pluginApi": {
+          "const": 1,
+          "description": "BoomFlow Plugin API major version (must be 1 for Manifest v1).",
+          "examples": [
+            1
+          ],
+          "type": "integer"
+        }
+      },
+      "required": [
+        "boomflow",
+        "pluginApi"
+      ],
+      "type": "object"
+    },
+    "ExecutionMode": {
+      "description": "2-mode execution contract: 'managed' (host Plan -> Preview -> Apply over read-only IR & MutationOps) vs 'native' (full-privilege EDA/OS code with explicit user consent).",
+      "enum": [
+        "managed",
+        "native"
+      ],
+      "examples": [
+        "managed",
+        "native"
+      ],
+      "type": "string"
+    },
+    "HookContribution": {
+      "additionalProperties": false,
+      "description": "Pipeline or enrichment hook bound to a managed command.",
+      "properties": {
+        "command": {
+          "description": "Managed command ID invoked when the hook fires.",
+          "examples": [
+            "acme_qa_check"
+          ],
+          "type": "string"
+        },
+        "event": {
+          "description": "Standardized hook event name.",
+          "examples": [
+            "check:design_qa",
+            "before:gerber.export",
+            "enrich:capture.hoverCard"
+          ],
+          "pattern": "^(before|after|enrich|check):[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "priority": {
+          "description": "Ordering priority (lower runs first within the same trust tier).",
+          "examples": [
+            100
+          ],
+          "type": "integer"
+        },
+        "projection": {
+          "description": "Minimal input field projection required by the hook (e.g. ['mpn', 'footprint', 'value']).",
+          "examples": [
+            [
+              "mpn",
+              "footprint",
+              "value"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "description": "Hook payload contract version.",
+          "examples": [
+            1
+          ],
+          "minimum": 1,
+          "type": "integer"
+        },
+        "timeoutMs": {
+          "description": "Maximum hook execution time in milliseconds.",
+          "examples": [
+            5000
+          ],
+          "maximum": 60000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "event",
+        "command"
+      ],
+      "type": "object"
+    },
+    "LocalizedText": {
+      "description": "Localized text map with 'zh' and 'en' keys (additional BCP-47 locale keys allowed), or a fallback plain string.",
+      "examples": [
+        {
+          "en": "Refdes Align",
+          "zh": "位号对齐"
+        }
+      ],
+      "oneOf": [
+        {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "minProperties": 1,
+          "properties": {
+            "en": {
+              "description": "English text.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "zh": {
+              "description": "Simplified Chinese text.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        {
+          "minLength": 1,
+          "type": "string"
+        }
+      ]
+    },
+    "McpExposeSpec": {
+      "additionalProperties": false,
+      "description": "Local MCP Gateway exposure preferences. Host policy always enforces final confirmation for writes.",
+      "examples": [
+        {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      ],
+      "properties": {
+        "expose": {
+          "default": false,
+          "description": "Whether the command may be listed by Local MCP Gateway (Community plugins remain opt-in).",
+          "type": "boolean"
+        },
+        "requiresConfirm": {
+          "default": true,
+          "description": "Advisory confirmation flag (host always requires explicit user confirmation for writes).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "MenuContribution": {
+      "additionalProperties": false,
+      "description": "EDA menu item binding to a declared plugin command.",
+      "properties": {
+        "command": {
+          "description": "Command ID declared under contributes.commands.",
+          "examples": [
+            "acme_teardrop_add"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "description": "Slash-delimited menu path inside the EDA host.",
+          "examples": [
+            "BoomFlow/Route",
+            "BoomFlow/Checks"
+          ],
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "command"
+      ],
+      "type": "object"
+    },
+    "PermissionGrant": {
+      "description": "Permission declaration: false to explicitly deny, a concise reason string, or a scoped object with reason + scope/domains.",
+      "examples": [
+        false,
+        "读取当前板卡叠层、网络与焊盘",
+        {
+          "reason": "导出变更报告",
+          "scope": [
+            "$designDir",
+            "$pluginData"
+          ]
+        }
+      ],
+      "oneOf": [
+        {
+          "const": false,
+          "description": "Explicitly declares the plugin does not request this permission.",
+          "type": "boolean"
+        },
+        {
+          "description": "Grants the permission with a user-facing reason sentence.",
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/ScopedPermission"
+        }
+      ]
+    },
+    "PermissionSet": {
+      "additionalProperties": false,
+      "description": "Package-level permission ceiling. Omitted keys default to denied.",
+      "examples": [
+        {
+          "allegro.read": "读取当前板卡叠层、网络与焊盘",
+          "allegro.write": "在当前设计中添加或移除泪滴",
+          "clipboard": false,
+          "fs.write": {
+            "reason": "导出变更报告",
+            "scope": [
+              "$designDir",
+              "$pluginData"
+            ]
+          },
+          "network": false,
+          "process": false
+        }
+      ],
+      "properties": {
+        "allegro.read": {
+          "$ref": "#/$defs/PermissionGrant",
+          "description": "Read Allegro board metadata, stackup, nets, components, pads, traces, or selection."
+        },
+        "allegro.write": {
+          "$ref": "#/$defs/PermissionGrant",
+          "description": "Modify Allegro board objects via managed MutationOps or native SKILL."
+        },
+        "capture.read": {
+          "$ref": "#/$defs/PermissionGrant",
+          "description": "Read OrCAD Capture project, DSN schematics, pages, parts, or properties."
+        },
+        "capture.write": {
+          "$ref": "#/$defs/PermissionGrant",
+          "description": "Modify OrCAD Capture schematic parts/properties via managed MutationOps or native Tcl."
+        },
+        "clipboard": {
+          "$ref": "#/$defs/PermissionGrant",
+          "description": "Read or write the OS clipboard via host API."
+        },
+        "fs.read": {
+          "$ref": "#/$defs/PermissionGrant",
+          "description": "Read files via host proxy within approved directory scopes."
+        },
+        "fs.write": {
+          "$ref": "#/$defs/PermissionGrant",
+          "description": "Write files via host proxy within approved directory scopes ($designDir, $pluginData, $tempDir)."
+        },
+        "network": {
+          "$ref": "#/$defs/PermissionGrant",
+          "description": "Host-proxied outbound HTTP(S) access restricted to declared domains."
+        },
+        "process": {
+          "$ref": "#/$defs/PermissionGrant",
+          "description": "Spawn OS child processes or load native binaries (.exe/.dll/.bat/.ps1). Marks plugin as high-risk or critical_opaque."
+        }
+      },
+      "type": "object"
+    },
+    "PluginHost": {
+      "description": "Target EDA host or standalone BoomFlow runtime.",
+      "enum": [
+        "allegro",
+        "capture",
+        "standalone"
+      ],
+      "examples": [
+        "allegro",
+        "capture",
+        "standalone"
+      ],
+      "type": "string"
+    },
+    "PluginRuntime": {
+      "description": "Execution runtime. 'quickjs' (QuickJS-ng) is the primary managed sandbox runtime; 'wasm' is reserved for future heavy-compute sandbox modules; 'skill'/'tcl'/'process' are full-privilege native runtimes.",
+      "enum": [
+        "none",
+        "quickjs",
+        "wasm",
+        "skill",
+        "tcl",
+        "process"
+      ],
+      "examples": [
+        "quickjs",
+        "skill",
+        "tcl",
+        "wasm",
+        "none"
+      ],
+      "type": "string"
+    },
+    "ScopedPermission": {
+      "additionalProperties": false,
+      "description": "Scoped permission object combining a concise user-facing reason with bounded filesystem scopes or network hostnames.",
+      "properties": {
+        "domains": {
+          "description": "Allowed destination hostnames for host-proxied network access (bare hostnames only, no URL scheme or loopback).",
+          "examples": [
+            [
+              "api.erp.example.com"
+            ]
+          ],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "reason": {
+          "description": "Single-sentence explanation shown in the BoomFlow consent dialog.",
+          "examples": [
+            "导出变更报告",
+            "Query ERP part inventory"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "description": "Allowed host-managed directory scopes for fs.read / fs.write.",
+          "examples": [
+            [
+              "$designDir",
+              "$pluginData"
+            ]
+          ],
+          "items": {
+            "enum": [
+              "$designDir",
+              "$pluginData",
+              "$tempDir"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "SurfaceContribution": {
+      "additionalProperties": false,
+      "description": "Declares a tool page, workbench slot, or headless entry surface.",
+      "properties": {
+        "category": {
+          "description": "Primary EDA category for grouping in BoomFlow.",
+          "examples": [
+            "allegro",
+            "capture",
+            "general"
+          ],
+          "type": "string"
+        },
+        "command": {
+          "description": "Command ID from contributes.commands invoked by this surface.",
+          "examples": [
+            "acme_refdes_align"
+          ],
+          "type": "string"
+        },
+        "entry": {
+          "description": "Package-relative HTML entry inside 'ui/' (required when renderer='webui'; only ui/ is served by bfplugin://).",
+          "examples": [
+            "ui/index.html"
+          ],
+          "type": "string"
+        },
+        "form": {
+          "description": "Package-relative path to declarative form schema (required when renderer='declarative').",
+          "examples": [
+            "forms/main.form.json"
+          ],
+          "type": "string"
+        },
+        "icon": {
+          "description": "Lucide icon name used in navigation and home tiles.",
+          "examples": [
+            "droplet",
+            "align-left",
+            "cpu"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "description": "Surface identifier unique within this plugin.",
+          "examples": [
+            "main"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "layout": {
+          "$ref": "#/$defs/SurfaceLayout"
+        },
+        "renderer": {
+          "$ref": "#/$defs/SurfaceRenderer"
+        },
+        "searchAliases": {
+          "description": "Space-separated keywords/pinyin aliases for command palette search.",
+          "examples": [
+            "td leidi 泪滴"
+          ],
+          "type": "string"
+        },
+        "slot": {
+          "description": "Target host workbench slot ID when type='slot'.",
+          "examples": [
+            "capture.hoverCard"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/SurfaceType"
+        },
+        "workflowGroup": {
+          "description": "Workflow sidebar group (defaults to 'ext' if omitted).",
+          "examples": [
+            "route",
+            "silkscreen",
+            "qa",
+            "ext"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "renderer"
+      ],
+      "type": "object"
+    },
+    "SurfaceLayout": {
+      "additionalProperties": false,
+      "description": "Layout flags matching BoomFlow frontend ToolLayoutSpec.",
+      "examples": [
+        {
+          "flexFill": false
+        }
+      ],
+      "properties": {
+        "dockedFooter": {
+          "description": "Pin the action footer to the bottom of the tool view.",
+          "type": "boolean"
+        },
+        "flexFill": {
+          "default": false,
+          "description": "Stretch the tool view to fill available viewport height.",
+          "type": "boolean"
+        },
+        "fullWidth": {
+          "description": "Expand view across full workbench width (must draw a 4-sided Card/border frame).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "SurfaceRenderer": {
+      "description": "UI rendering engine: host-rendered shadcn 'declarative' forms (preferred), sandboxed iframe 'webui', or 'none'.",
+      "enum": [
+        "declarative",
+        "webui",
+        "none"
+      ],
+      "examples": [
+        "declarative",
+        "webui",
+        "none"
+      ],
+      "type": "string"
+    },
+    "SurfaceType": {
+      "description": "Where the UI surface mounts inside BoomFlow.",
+      "enum": [
+        "tool-page",
+        "slot",
+        "headless"
+      ],
+      "examples": [
+        "tool-page",
+        "slot",
+        "headless"
+      ],
+      "type": "string"
+    },
+    "TransactionMode": {
+      "description": "Requested EDA transaction guarantee. Effective support is determined by host capability negotiation.",
+      "enum": [
+        "interactive_undo",
+        "db",
+        "none"
+      ],
+      "examples": [
+        "interactive_undo",
+        "db",
+        "none"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Canonical Manifest v1 contract for BoomFlow EDA plugins (Cadence Allegro / OrCAD Capture / Standalone). Sandbox plugins should prefer QuickJS-ng (runtime='quickjs') over read-only IR + MutationOps; WASM (runtime='wasm') is reserved for future heavy-compute workloads. Native SKILL/Tcl/process plugins execute with full user privileges and require explicit consent.",
+  "properties": {
+    "$schema": {
+      "description": "Canonical JSON Schema URI for editor validation and AI tooling.",
+      "examples": [
+        "https://flow.boooom.cn/schemas/plugin/v1.json"
+      ],
+      "format": "uri",
+      "type": "string"
+    },
+    "activation": {
+      "default": [],
+      "description": "Lazy activation triggers controlling when BoomFlow loads this plugin.",
+      "examples": [
+        [
+          "onTool",
+          "onCommand:acme_teardrop_add"
+        ],
+        [
+          "onAsset",
+          "onHook:check:design_qa"
+        ]
+      ],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "configSchema": {
+      "description": "Optional package-relative path to the JSON Schema validating persistent plugin settings.",
+      "examples": [
+        "schemas/config.schema.json"
+      ],
+      "type": "string"
+    },
+    "contributes": {
+      "$ref": "#/$defs/ContributesSpec",
+      "description": "Orthogonal extension contributions: surfaces, commands, hooks, restricted JSON assets, and EDA menus."
+    },
+    "dataVersion": {
+      "description": "Independent schema generation number for persistent plugin data in $pluginData, decoupled from code SemVer.",
+      "examples": [
+        1
+      ],
+      "minimum": 1,
+      "type": "integer"
+    },
+    "description": {
+      "$ref": "#/$defs/LocalizedText",
+      "description": "Concise single-sentence summary of what the plugin does.",
+      "examples": [
+        {
+          "en": "Preview and add/remove teardrops by net",
+          "zh": "一键预览并添加/移除泪滴，支持按网络过滤"
+        }
+      ]
+    },
+    "displayName": {
+      "$ref": "#/$defs/LocalizedText",
+      "description": "Human-readable plugin display name shown in BoomFlow Marketplace, tool sidebar, and consent dialogs.",
+      "examples": [
+        {
+          "en": "Teardrop Manager",
+          "zh": "泪滴管理"
+        },
+        {
+          "en": "Refdes Align",
+          "zh": "位号对齐"
+        }
+      ]
+    },
+    "engines": {
+      "$ref": "#/$defs/EnginesSpec",
+      "description": "Minimum BoomFlow host version, Plugin API major version, and supported Cadence SPB host version ranges."
+    },
+    "icon": {
+      "description": "Package-relative path to a 1:1 PNG icon (>=128x128 px). Path traversal is forbidden.",
+      "examples": [
+        "icon.png"
+      ],
+      "type": "string"
+    },
+    "id": {
+      "description": "Globally unique plugin identifier formatted as '<publisher>.<plugin-name>' using lowercase ASCII letters, digits, and hyphens. The prefix before '.' MUST exactly match 'publisher'.",
+      "examples": [
+        "acme.teardrop",
+        "acme.refdes-align",
+        "boomflow.fab-jlcpcb"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9-]{1,30}\\.[a-z0-9][a-z0-9-]{1,40}$",
+      "type": "string"
+    },
+    "license": {
+      "description": "SPDX license identifier declaring distribution rights (Cadence proprietary files are strictly forbidden).",
+      "examples": [
+        "MIT",
+        "Apache-2.0",
+        "BSD-3-Clause"
+      ],
+      "minLength": 1,
+      "type": "string"
+    },
+    "permissions": {
+      "$ref": "#/$defs/PermissionSet",
+      "description": "Package-level permission ceiling with user-facing reasons and optional path scopes or network domains. Every command's permissions MUST be a subset of this ceiling."
+    },
+    "publisher": {
+      "description": "Short lowercase ASCII publisher handle matching the prefix of 'id'. In public catalogs this binds to an immutable GitHub user/org ID.",
+      "examples": [
+        "acme",
+        "boomflow"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9-]{1,30}$",
+      "type": "string"
+    },
+    "repository": {
+      "description": "Source repository URL used for reproducible builds and provenance verification.",
+      "examples": [
+        "https://github.com/acme/boomflow-teardrop"
+      ],
+      "format": "uri",
+      "type": "string"
+    },
+    "requiresCapabilities": {
+      "default": [],
+      "description": "Hard package-level host capabilities required before activation (e.g. 'allegro.ir.v1', 'allegro.tx_undo', 'allegro.snapshot', 'command.plan_apply', 'ops.moveRefdes.v1', 'allegro.native.skill'). Missing capabilities disable execution rather than silently downgrading.",
+      "examples": [
+        [
+          "allegro.ir.v1",
+          "allegro.tx_undo",
+          "allegro.snapshot",
+          "command.plan_apply",
+          "ops.moveRefdes.v1"
+        ],
+        [
+          "allegro.native.skill",
+          "allegro.tx_undo",
+          "allegro.snapshot"
+        ]
+      ],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "version": {
+      "description": "Strict Semantic Versioning 2.0 string (MAJOR.MINOR.PATCH with optional prerelease/build metadata).",
+      "examples": [
+        "1.0.0",
+        "1.2.0",
+        "0.3.0-beta.1"
+      ],
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "version",
+    "publisher",
+    "displayName",
+    "description",
+    "engines"
+  ],
+  "title": "BoomFlow Plugin Manifest v1",
+  "type": "object"
+}

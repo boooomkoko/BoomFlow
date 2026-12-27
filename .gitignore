@@ -1,13 +1,16 @@
 # Generic build output directories
 **/dist/
+!packages/boomflow-sdk/dist/
+!packages/boomflow-sdk/dist/**
 **/dist-*/
 **/build/
 **/build-*/
 .playwright-mcp/
 .claude/
 
-# Cadence / Capture temporary lock files
+# Cadence / Capture temporary lock & crash dump files
 OFF-PAGE.OLBlck
+*.dmp
 
 # Generated Cadence staging resources for desktop packaging
 Frontend/src-tauri/generated/
@@ -15,6 +18,8 @@ Frontend/src-tauri/generated/
 # Native build output
 Native/**/target/
 Cadence/boomflow_bridge_server.exe
+Cadence/boomflow_bridge_server.exe~
+Native/boomflow_mcp_proxy/boomflow-mcp-proxy.exe
 
 # Local signing keys (never commit!)
 Frontend/.tauri-updater/*.key

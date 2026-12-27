@@ -1,0 +1,383 @@
+{
+  "$defs": {
+    "FormControlType": {
+      "description": "Standardized BoomFlow declarative input control types.",
+      "enum": [
+        "text",
+        "number",
+        "number-unit",
+        "select",
+        "toggle",
+        "radio-card",
+        "file",
+        "table",
+        "layer-picker",
+        "net-picker",
+        "refdes-picker",
+        "subclass-picker",
+        "pick-in-canvas",
+        "capture-page-picker"
+      ],
+      "type": "string"
+    },
+    "FormFieldSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "accept": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "default": {},
+        "defaultUnit": {
+          "$ref": "#/$defs/LengthUnit"
+        },
+        "description": {
+          "$ref": "#/$defs/LocalizedText"
+        },
+        "disabledWhen": {
+          "$ref": "#/$defs/FormPredicate"
+        },
+        "key": {
+          "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "label": {
+          "$ref": "#/$defs/LocalizedText"
+        },
+        "max": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "multiple": {
+          "type": "boolean"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/FormOptionSpec"
+          },
+          "type": "array"
+        },
+        "placeholder": {
+          "$ref": "#/$defs/LocalizedText"
+        },
+        "required": {
+          "default": false,
+          "type": "boolean"
+        },
+        "step": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "type": {
+          "$ref": "#/$defs/FormControlType"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/$defs/LengthUnit"
+          },
+          "type": "array"
+        },
+        "visibleWhen": {
+          "$ref": "#/$defs/FormPredicate"
+        }
+      },
+      "required": [
+        "key",
+        "type",
+        "label"
+      ],
+      "type": "object"
+    },
+    "FormOptionSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "$ref": "#/$defs/LocalizedText"
+        },
+        "label": {
+          "$ref": "#/$defs/LocalizedText"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
+    },
+    "FormPredicate": {
+      "description": "Bounded JSON predicate (max nesting depth 16; no eval or arbitrary expressions).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "op": {
+              "enum": [
+                "eq",
+                "neq"
+              ]
+            },
+            "value": {}
+          },
+          "required": [
+            "op",
+            "field",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "op": {
+              "const": "in"
+            },
+            "values": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "field",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "op": {
+              "enum": [
+                "gt",
+                "gte",
+                "lt",
+                "lte"
+              ]
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "op",
+            "field",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "enum": [
+                "and",
+                "or"
+              ]
+            },
+            "predicates": {
+              "items": {
+                "$ref": "#/$defs/FormPredicate"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "predicates"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "not"
+            },
+            "predicate": {
+              "$ref": "#/$defs/FormPredicate"
+            }
+          },
+          "required": [
+            "op",
+            "predicate"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LengthUnit": {
+      "enum": [
+        "mil",
+        "mm",
+        "inch",
+        "um",
+        "cm"
+      ],
+      "type": "string"
+    },
+    "LocalizedText": {
+      "oneOf": [
+        {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "minProperties": 1,
+          "properties": {
+            "en": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "zh": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        {
+          "minLength": 1,
+          "type": "string"
+        }
+      ]
+    },
+    "ResultTableColumn": {
+      "additionalProperties": false,
+      "properties": {
+        "highlightObjectKey": {
+          "default": false,
+          "type": "boolean"
+        },
+        "key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "label": {
+          "$ref": "#/$defs/LocalizedText"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ResultViewSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "items": {
+            "$ref": "#/$defs/ResultTableColumn"
+          },
+          "type": "array"
+        },
+        "dataKey": {
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "$ref": "#/$defs/LocalizedText"
+        },
+        "type": {
+          "$ref": "#/$defs/ResultViewType"
+        }
+      },
+      "required": [
+        "id",
+        "type"
+      ],
+      "type": "object"
+    },
+    "ResultViewType": {
+      "description": "Standardized BoomFlow declarative result view types.",
+      "enum": [
+        "result-table",
+        "plan-diff-card",
+        "log",
+        "key-value"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://flow.boooom.cn/schemas/declarative-form/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Host-rendered pure shadcn/ui declarative form specification supporting all 14 generic/EDA controls, 4 structured result views, and strictly bounded (depth <= 16, acyclic) JSON predicates.",
+  "properties": {
+    "$schema": {
+      "examples": [
+        "https://flow.boooom.cn/schemas/declarative-form/v1.json"
+      ],
+      "format": "uri",
+      "type": "string"
+    },
+    "commandId": {
+      "description": "Command ID declared in boomflow-plugin.json triggered on submit.",
+      "examples": [
+        "acme_refdes_align"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$",
+      "type": "string"
+    },
+    "description": {
+      "$ref": "#/$defs/LocalizedText"
+    },
+    "fields": {
+      "description": "Ordered form input controls rendered by BoomFlow.",
+      "items": {
+        "$ref": "#/$defs/FormFieldSpec"
+      },
+      "type": "array"
+    },
+    "resultViews": {
+      "default": [],
+      "description": "Structured result panels rendered below or alongside the form.",
+      "items": {
+        "$ref": "#/$defs/ResultViewSpec"
+      },
+      "type": "array"
+    },
+    "schemaVersion": {
+      "const": 1,
+      "description": "Declarative Form schema version (must be 1).",
+      "examples": [
+        1
+      ],
+      "type": "integer"
+    },
+    "submitLabel": {
+      "$ref": "#/$defs/LocalizedText"
+    },
+    "title": {
+      "$ref": "#/$defs/LocalizedText"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "title",
+    "commandId",
+    "fields"
+  ],
+  "title": "BoomFlow Declarative Form v1",
+  "type": "object"
+}

@@ -1,0 +1,16 @@
+[package]
+name = "bfpm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "BoomFlow Plugin Manager CLI (init, check, test, dev, run, status, preview, pack, inspect, publish, schema, migrate)"
+
+[[bin]]
+name = "bfpm"
+path = "src/main.rs"
+
+[dependencies]
+plugin-core = { path = "../plugin-core" }
+plugin-sandbox = { path = "../plugin-sandbox" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

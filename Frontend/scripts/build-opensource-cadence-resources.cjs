@@ -242,6 +242,7 @@ async function buildOpenSourceCadenceResources(projectRoot, options = {}) {
     if (/\/Cadence\/capture\/debug_bridge\.py$/i.test(normalized)) return false;
     if (/\/Cadence\/capture\/BRIDGE_DEBUG\.md$/i.test(normalized)) return false;
     if (/\/OFF-PAGE\.OLBlck$/i.test(normalized)) return false;
+    if (/~$/.test(normalized)) return false;
     return true;
   });
 

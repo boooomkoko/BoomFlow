@@ -1,0 +1,339 @@
+{
+  "$defs": {
+    "ObjectKey": {
+      "description": "Typed logical object key scoped to documentEpoch (never raw DBO pointer).",
+      "examples": [
+        "part/U1#occ_1",
+        "page/SCHEMATIC1/PAGE1"
+      ],
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^(?![Dd][Bb][Ii][Dd]:)(?![Pp][Tt][Rr]:)(?!0[xX])[^\\s\\\\]+$",
+      "type": "string"
+    },
+    "PropSource": {
+      "description": "Provenance of an effective property value in a hierarchical schematic.",
+      "enum": [
+        "instance",
+        "occurrence",
+        "library",
+        "inherited"
+      ],
+      "type": "string"
+    },
+    "SchematicPage": {
+      "additionalProperties": false,
+      "properties": {
+        "objectKey": {
+          "$ref": "#/$defs/ObjectKey"
+        },
+        "pageName": {
+          "examples": [
+            "PAGE1"
+          ],
+          "type": "string"
+        },
+        "pageNumber": {
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "schematicName": {
+          "examples": [
+            "SCHEMATIC1"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "objectKey",
+        "schematicName",
+        "pageName"
+      ],
+      "type": "object"
+    },
+    "SchematicPart": {
+      "additionalProperties": false,
+      "description": "Hierarchical part instance/occurrence with explicit instanceProps, occOverrides, effectiveProps, and propSources.",
+      "properties": {
+        "effectiveProps": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "footprint": {
+          "examples": [
+            "R0603"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hierPath": {
+          "examples": [
+            "/SCHEMATIC1/CH1"
+          ],
+          "type": "string"
+        },
+        "instanceProps": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "mpn": {
+          "examples": [
+            "RC0603FR-0710KL"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "objectKey": {
+          "$ref": "#/$defs/ObjectKey"
+        },
+        "occId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "occOverrides": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "pageName": {
+          "examples": [
+            "PAGE1"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "propSources": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PropSource"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "refdes": {
+          "examples": [
+            "U1",
+            "R12"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "schOccId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "examples": [
+            "10k"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "objectKey",
+        "objectId",
+        "hierPath",
+        "refdes"
+      ],
+      "type": "object"
+    },
+    "SchematicProjectMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "gridMil": {
+          "examples": [
+            100.0
+          ],
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "projectName": {
+          "examples": [
+            "mainboard.opj"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spbVersion": {
+          "examples": [
+            "17.4"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "projectName"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://flow.boooom.cn/schemas/ir-schematic/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Immutable, permission-projected OrCAD Capture Schematic IR snapshot preserving hierarchical occurrence identity (objectId, occId, schOccId, hierPath) and property provenance.",
+  "properties": {
+    "complete": {
+      "examples": [
+        true
+      ],
+      "type": "boolean"
+    },
+    "designIdentity": {
+      "examples": [
+        "dsn_9"
+      ],
+      "minLength": 1,
+      "type": "string"
+    },
+    "designRevision": {
+      "examples": [
+        5
+      ],
+      "minimum": 0,
+      "type": "integer"
+    },
+    "documentEpoch": {
+      "examples": [
+        1
+      ],
+      "minimum": 0,
+      "type": "integer"
+    },
+    "dsnPath": {
+      "description": "Logical or normalized DSN identifier/path for the active schematic.",
+      "examples": [
+        "mainboard.dsn"
+      ],
+      "minLength": 1,
+      "type": "string"
+    },
+    "irVersion": {
+      "const": 1,
+      "examples": [
+        1
+      ],
+      "type": "integer"
+    },
+    "pages": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SchematicPage"
+      },
+      "type": "array"
+    },
+    "parts": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SchematicPart"
+      },
+      "type": "array"
+    },
+    "projectMeta": {
+      "$ref": "#/$defs/SchematicProjectMeta"
+    },
+    "revisionSource": {
+      "default": "observed",
+      "enum": [
+        "host",
+        "observed"
+      ],
+      "type": "string"
+    },
+    "rootSchematic": {
+      "description": "Root schematic folder name inside the DSN.",
+      "examples": [
+        "SCHEMATIC1"
+      ],
+      "minLength": 1,
+      "type": "string"
+    },
+    "selection": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ObjectKey"
+      },
+      "type": "array"
+    },
+    "sessionId": {
+      "examples": [
+        "capture_2"
+      ],
+      "minLength": 1,
+      "type": "string"
+    },
+    "snapshotId": {
+      "examples": [
+        "snap_sch_1"
+      ],
+      "minLength": 1,
+      "type": "string"
+    },
+    "supportedFields": {
+      "default": [],
+      "examples": [
+        [
+          "projectMeta",
+          "pages",
+          "parts",
+          "selection"
+        ]
+      ],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "irVersion",
+    "snapshotId",
+    "sessionId",
+    "designIdentity",
+    "documentEpoch",
+    "designRevision",
+    "projectMeta",
+    "dsnPath",
+    "rootSchematic",
+    "complete"
+  ],
+  "title": "BoomFlow Canonical Schematic IR v1",
+  "type": "object"
+}

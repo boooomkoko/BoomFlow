@@ -1,0 +1,216 @@
+# BoomFlow Plugin SDK v1 — Full AI Engineering Context (`llms-full.txt`)
+
+> Complete self-contained specification for AI coding agents (Claude Code, Cursor, Antigravity, Codex, Trae) generating, validating, and testing BoomFlow EDA plugins targeting Cadence SPB 16.6 – 25.1 (Allegro PCB Editor & OrCAD Capture CIS).
+
+---
+
+## 1. Architecture Summary
+
+BoomFlow Plugin System v1 separates **three orthogonal primitives** (`Asset`, `Hook`, `Surface`) and **two execution modes** (`managed`, `native`):
+
+1. **Managed Execution (`execution: "managed"`) — Default & Strongly Recommended**
+   - Primary runtime: **`quickjs`** (QuickJS-ng isolated sandbox).
+   - Reserved runtime: **`wasm`** (Extism/Wasmtime reserved for P4 compute workloads).
+   - Lifecycle: **Plan -> Preview -> Apply**.
+     - Host collects permission-projected Canonical IR (`BoardIrSnapshot` or `SchematicIrSnapshot`).
+     - QuickJS sandbox receives deep-frozen `ctx = { commandId, args, ir, hookEvent, payload }`.
+     - Plugin returns JSON `{ operations?: MutationOp[], report?: any, items?: any[], decision?: any, summary?: string }`.
+     - Host `MutationEngine` validates ops (`validate_mutation_batch`), freezes immutable plan digest, shows native shadcn preview, takes pre-write backup outside transaction, re-validates preconditions, and applies atomically.
+   - Forbidden on managed commands: `applyFunction` or `runtime` in `["skill", "tcl", "process"]`.
+
+2. **Native Execution (`execution: "native"`)**
+   - Runtimes: `skill`, `tcl`, `process`.
+   - Full EDA/user privileges; requires explicit user consent and never runs unattended via MCP.
+   - Opaque encrypted Cadence files (`.ile`, `.eil`, `.cxt`) and native binaries (`.exe`, `.dll`, `.bat`, `.ps1`) receive `critical_opaque` risk classification.
+
+3. **Restricted Data Assets (`assets/*.json`)**
+   - Five allowed slots: `colorTheme`, `envShortcuts`, `fabPreset`, `qaProfile`, `bomTemplate`.
+   - Pure JSON only — executable files, raw shell commands, and Excel/spreadsheet formulas are rejected.
+
+---
+
+## 2. Manifest v1 (`boomflow-plugin.json`) Contract
+
+- Schema URL: `https://flow.boooom.cn/schemas/plugin/v1.json` (`docs/plugin-sdk/schemas/plugin-v1.schema.json`)
+- Required root keys: `id`, `version`, `publisher`, `displayName`, `description`, `engines`.
+- `id`: `^[a-z0-9][a-z0-9-]{1,30}\.[a-z0-9][a-z0-9-]{1,40}$`; prefix before `.` MUST equal `publisher`.
+- `version`: strict SemVer 2.0.
+- `engines`: `{ "boomflow": ">=0.4.0", "pluginApi": 1, "allegro": ">=16.6 <=25.1" | null, "capture": ">=16.6 <=25.1" | null }`.
+- `permissions`: ceiling object over `allegro.read`, `allegro.write`, `capture.read`, `capture.write`, `fs.read`, `fs.write`, `network`, `clipboard`, `process`.
+  - Values: `false`, concise reason string, or `{ "reason": "...", "scope": ["$designDir", "$pluginData", "$tempDir"] }` / `{ "reason": "...", "domains": ["api.example.com"] }`.
+  - Every `contributes.commands[].permissions` MUST be a subset of package `permissions`.
+- `contributes.commands[].nativeCommand`: MUST start with `bf_<publisher>_` and NEVER collide with reserved Allegro commands (`move`, `route`, `delete`, `add`, `copy`, `slide`, `spin`, `mirror`, `save`, `open`, `exit`, `quit`, `undo`, `redo`, `oops`, `done`, `cancel`).
+- `contributes.hooks[]`: `event` must begin with `before:`, `after:`, `enrich:`, or `check:` and bind to a `managed` command.
+- Relative paths: forward slashes only, no `..`, no drive letters (`:`), no Windows reserved device names (`CON`, `NUL`, `AUX`, `PRN`, `COM1`..`COM9`, `LPT1`..`LPT9`).
+
+---
+
+## 3. QuickJS-ng Sandbox Runtime Contract
+
+Every managed QuickJS invocation runs in a fresh isolated `rquickjs::Runtime` with minimal pure-ECMAScript intrinsics (`BaseObjects`, `Date`, `Eval`, `Json`, `MapSet`, `RegExp`, `TypedArrays`).
+
+### Resource Budgets (Defaults)
+- `memoryLimitBytes`: 32 MiB (`Runtime::set_memory_limit`)
+- `maxStackBytes`: 1 MiB (`Runtime::set_max_stack_size`)
+- `timeoutMs`: 15,000 ms (enforced via `Runtime::set_interrupt_handler`, returns `SANDBOX_TIMEOUT`)
+- `maxOutputBytes`: 4 MiB (returns `SANDBOX_BUDGET_EXCEEDED`)
+- `maxOperations`: 5,000 (returns `SANDBOX_BUDGET_EXCEEDED`)
+
+### Available Globals
+- `console.log(...)`, `console.warn(...)`, `console.error(...)` — frozen, bounded to 200 lines & 4,096 bytes/line.
+- `bf` (frozen):
+  - `bf.version` (`"1.0.0"`)
+  - `bf.toMm(value, unit)` — converts `mil | mm | inch | um | cm` to mm
+  - `bf.fromMm(mm, unit)` — converts mm to target unit
+  - `bf.toDbUnits(value, unit, designUnit, accuracy)` — converts and rounds to integer DB ticks
+  - `bf.fromDbUnits(dbVal, designUnit, accuracy, targetUnit)` — converts DB ticks back to target unit
+
+### Absent / Forbidden Globals
+`fetch`, `XMLHttpRequest`, `WebSocket`, `process`, `require`, `Deno`, `os`, `std`, `fs` are completely absent (`typeof ... === "undefined"`).
+
+### Supported Entrypoint Exports
+1. `module.exports = { plan(ctx) { ... } }` (or `run`, `hook`)
+2. `module.exports = function(ctx) { ... }`
+3. `exports.plan = function(ctx) { ... }`
+4. `globalThis.plan = function(ctx) { ... }`
+5. Top-level `function plan(ctx) { ... }` / `function run(ctx) { ... }` / `function hook(ctx) { ... }`
+6. Lightweight ESM `export function plan(ctx) { ... }` / `export const plan = (ctx) => ...` / `export default function(ctx) { ... }`
+
+### Input Context (`ctx`, recursively `Object.freeze`d)
+```json
+{
+  "commandId": "acme_refdes_align",
+  "args": { "...": "..." },
+  "ir": { "irVersion": 1, "...": "..." },
+  "hookEvent": null,
+  "payload": null
+}
+```
+
+### Expected Return Shape (Plain JSON Object)
+```json
+{
+  "summary": "Optional short summary string",
+  "operations": [ /* validated MutationOp v1 objects */ ],
+  "report": { /* arbitrary JSON report bound to declarative resultViews */ },
+  "items": [ /* optional array for enrich:* hover cards */ ],
+  "decision": { /* optional allow/warn/block object for before:* hooks */ }
+}
+```
+
+---
+
+## 4. Canonical EDA IR v1 (`irVersion: 1`)
+
+### Units & `LengthValue`
+- Units enum: `"mil" | "mm" | "inch" | "um" | "cm"`.
+- Structured value: `{"type": "length", "value": 10, "unit": "mil"}`.
+- DB tick scale: `1 design_unit = 10^accuracy DB units` (`0 <= accuracy <= 9`).
+
+### `objectKey` Validation Rules
+- Non-empty, `<= 256` bytes, no whitespace or control characters, no `\`, no `..`, no leading/trailing `/`.
+- MUST NEVER contain raw EDA/native memory handles: `dbid:*`, `ptr:*`, `0x*`.
+
+### Board IR v1 (`docs/plugin-sdk/schemas/ir-board-v1.schema.json`)
+Required fields: `irVersion`, `snapshotId`, `sessionId`, `designIdentity`, `documentEpoch`, `designRevision`, `revisionSource` (`"host" | "observed"`), `units`, `accuracy`, `designMeta`, `complete`.
+Optional/projected arrays:
+- `stackup[]`: `{ index, name, subclass?, layerType, material?, isPositive?, thicknessMm: number | null }` (NEVER fake `0` when missing!).
+- `nets[]`: `{ objectKey, name, pinCount?, isPower?, diffPair? }`.
+- `components[]`: `{ objectKey, refdes, footprint, xDb, yDb, rotation, layer, mirrored?, refdesText?: { objectKey, xDb, yDb, rotation, layer, locked, textBlock? } }`.
+- `vias[]`: `{ objectKey, net, xDb, yDb, startLayer, endLayer, padstack }`.
+- `tracks[]`: `{ objectKey, net, layer, kind: "line" | "arc", x1Db, y1Db, x2Db, y2Db, cxDb?, cyDb?, sweepDeg?, widthDb }`.
+- `diffPairs[]`: `{ objectKey, name, posNet, negNet, constraintSet? }`.
+- `selection[]`: `objectKey[]`.
+- `supportedFields[]`: slice names populated in this snapshot.
+
+### Schematic IR v1 (`docs/plugin-sdk/schemas/ir-schematic-v1.schema.json`)
+Required fields: `irVersion`, `snapshotId`, `sessionId`, `designIdentity`, `documentEpoch`, `designRevision`, `projectMeta`, `dsnPath`, `rootSchematic`, `complete`.
+- `pages[]`: `{ objectKey, schematicName, pageName, pageNumber? }`.
+- `parts[]`: `{ objectKey, objectId, occId?, schOccId?, hierPath, pageName?, refdes, value?, footprint?, mpn?, instanceProps, occOverrides, effectiveProps, propSources }` where `propSources` maps prop name -> `"instance" | "occurrence" | "library" | "inherited"`.
+
+---
+
+## 5. `MutationOps` v1 (`docs/plugin-sdk/schemas/mutation-ops-v1.schema.json`)
+
+Every batch is validated atomically by `validate_mutation_batch(ops, max_ops)`:
+- Rejects non-finite coordinates, out-of-range DB values, raw `dbid:/ptr:/0x` objectKeys, empty required strings, locked `moveRefdes.v1`, polygons `< 3` vertices, `posNet == negNet`, inconsistent `expectExists: false` with non-null `expectValue`, and duplicate conflicting writes to the same `(op, target_key)` or reused diff-pair nets.
+- Normalizes and deterministically sorts valid batches before Plan freezing.
+
+| Op Tag | Permission | Capability | Required Fields |
+| :--- | :--- | :--- | :--- |
+| `moveRefdes.v1` | `allegro.write` | `ops.moveRefdes.v1` | `objectKey`, `expect: { xDb, yDb, locked: false, rotation?, layer? }`, `set: { xDb, yDb, rotation?, layer? }` |
+| `createVia.v1` | `allegro.write` | `ops.createVia.v1` | `net`, `padstack`, `xDb`, `yDb`, `startLayer`, `endLayer` |
+| `addKeepout.v1` | `allegro.write` | `ops.addKeepout.v1` | `layer`, `keepoutType`, `polygonDb` (>=3 `[xDb, yDb]`), `net?` |
+| `createDiffPair.v1` | `allegro.write` | `ops.createDiffPair.v1` | `name`, `posNet`, `negNet` (distinct, non-overlapping) |
+| `setPartProp.v1` | `capture.write` | `ops.setPartProp.v1` | `objectKey`, `targetScope` (`"instance"|"occurrence"`), `propName`, `expectExists`, `expectValue?`, `newValue?` |
+| `highlightItems.v1` | none (read-only) | `ops.highlightItems.v1` | `objectKeys` (non-empty), `color?`, `zoom?` |
+
+---
+
+## 6. Declarative Form v1 (`docs/plugin-sdk/schemas/declarative-form-v1.schema.json`)
+
+- Root fields: `schemaVersion: 1`, `title`, `description?`, `commandId`, `submitLabel?`, `fields[]`, `resultViews[]`.
+- All 14 controls: `text`, `number`, `number-unit`, `select`, `toggle`, `radio-card`, `file`, `table`, `layer-picker`, `net-picker`, `refdes-picker`, `subclass-picker`, `pick-in-canvas`, `capture-page-picker`.
+- All 4 result views: `result-table`, `plan-diff-card`, `log`, `key-value`.
+- `visibleWhen` / `disabledWhen` predicates: tagged by `op` (`eq`, `neq`, `in`, `gt`, `gte`, `lt`, `lte`, `and`, `or`, `not`).
+  - Strictly bounded nesting depth `<= 16`.
+  - Zero `eval` or arbitrary JS expressions.
+  - Field references must exist in `fields[]` and form a strict DAG (cycles rejected with `FORM_PREDICATE_CYCLE`).
+
+---
+
+## 7. Native SKILL & OrCAD Capture Tcl Safety Rules
+
+- **SKILL (`.il` / `.ils`)**: Pure 7-bit ASCII; global symbols prefixed with `<publisher>_<name>_`; `nativeCommand` prefixed with `bf_<publisher>_`; poll `bf_should_cancel()`; consult `spb-api-matrix.v1.json` (e.g., `axlStepSet` & `axlPDFExport` absent in 16.6; `axlSaveDesign` invalidates dbids and must never run inside a DB transaction).
+- **Capture Tcl (`.tcl`)**: Pure 7-bit ASCII; wrapped in `namespace eval ::BoomFlowPlugin::<publisher>_<name>`; Tcl 8.4 syntax (no `{*}`, no `clock milliseconds`); use `::BoomFlowPlugin::withParts` / `withProps`; NEVER call `DboTclHelper_sReleaseAllCreatedPtrs` or `DboTclHelper_sDeleteCString`.
+
+---
+
+## 8. Isolated WebUI (`bfplugin://` & `@boomflow/sdk`, P4)
+
+Custom rich UIs (`surface.renderer: "webui"`, `surface.entry: "ui/index.html"`) run inside a strictly isolated opaque iframe mounted by BoomFlow's `WebUiPluginFrame`:
+
+### Isolation & CSP Contract
+- **Asset Serving**: Only signed files inside `ui/` are served via custom protocol `bfplugin://<session_nonce>/<asset>` (mapped on Windows WebView2 to `http://bfplugin.localhost/<session_nonce>/<asset>` / `https://bfplugin.localhost/<session_nonce>/<asset>`). Every mount binds a fresh `sessionNonce`, `channelToken`, `mountGeneration`, and package digest.
+- **Opaque Iframe & Headers**: Mounted strictly as `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` with `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `default-src 'none'`, `connect-src 'none'`, and host-only `frame-ancestors`. WebView2 blocks unapproved navigation, popups, downloads, and permission prompts.
+- **Zero Direct Host/Network/Storage Access**:
+  - `window.__TAURI_INTERNALS__` is ALWAYS `undefined` — NEVER access `__TAURI_INTERNALS__`, `tauri://`, or `ipc:`.
+  - Direct `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `localhost`, and `127.0.0.1` are blocked by `connect-src 'none'` and flagged by `bfpm check`.
+  - `localStorage`, `sessionStorage`, and `indexedDB` are forbidden in opaque sandboxes and flagged by `bfpm check`.
+
+### Handshake, Live Theme Sync & RPC Protocol
+- **Authentication**: Every `postMessage` exchange is validated by `event.source === iframe.contentWindow`, one-time `channelToken`, and `mountGeneration`. Unmounting, reloading, or revoking the plugin immediately destroys the channel.
+- **Lifecycle Messages**:
+  - Plugin -> Host (optional): `{ type: "bf:request-init" }`
+  - Host -> Plugin: `{ type: "bf:init", channelToken, mountGeneration, pluginId, pluginVersion, surfaceId, theme: { mode: "light"|"dark", styleClass: "style-nova"|..., vars: { ...19 CSS vars } } }`
+  - Plugin -> Host: `{ type: "bf:ready", channelToken, mountGeneration }`
+  - Host -> Plugin (live updates across all 7 styles `vega`/`nova`/`lyra`/`maia`/`mira`/`luma`/`rhea` & light/dark): `{ type: "bf:theme", channelToken, mountGeneration, theme }`
+  - Plugin -> Host RPC: `{ type: "bf:rpc", reqId, channelToken, mountGeneration, method, params }`
+  - Host -> Plugin RPC Response: `{ type: "bf:rpc:resp", reqId, channelToken, mountGeneration, ok, result?, error?: { code, message, detail } }`
+- **19 Synced CSS Custom Properties**: `--background`, `--foreground`, `--card`, `--card-foreground`, `--popover`, `--popover-foreground`, `--primary`, `--primary-foreground`, `--secondary`, `--secondary-foreground`, `--muted`, `--muted-foreground`, `--accent`, `--accent-foreground`, `--destructive`, `--border`, `--input`, `--ring`, `--radius`.
+
+### `@boomflow/sdk` Surface APIs
+1. **`bf.storage`** (`get(key)`, `set(key, value)`, `delete(key)`, `list()`): Per-source, per-plugin isolated and quota-metered persistent storage replacing `localStorage`/`indexedDB`.
+2. **`bf.theme`** (`get()`, `onChange(listener)`): Applies synced host theme mode (`light`/`dark`), style class (`style-vega`..`style-rhea`), and all 19 CSS variables automatically onto `document.documentElement`.
+3. **`bf.ir`** (`getBoard(slices?)`, `getSchematic(slices?)`): Requests permission-projected, deep-frozen Canonical EDA IR v1 snapshots from the active session.
+4. **`bf.command.plan(commandId, args)`**: Executes a declared `managed` QuickJS-ng command in the host sandbox and returns a validated `PluginPlanDto` (`operations`, `previewRows`, `report`). Write mutations NEVER bypass the host's trusted `PlanPreviewDialog` confirmation!
+5. **`bf.net.fetch(url, init?)`**: Host-proxied HTTPS request enforcing manifest `permissions.network.domains`, per-hop SSRF/private-IP blocking, protocol/port restrictions, redirect validation, MIME allowlists, and response byte caps.
+6. **`bf.log(level, message)`**: Writes structured lines to the plugin's isolated log drawer (`pluginGetLogs`).
+
+---
+
+## 9. `bfpm` CLI Workflow Reference (P0–P4)
+
+1. `bfpm init --template <asset|logic-quickjs|logic-wasm|script-skill|script-tcl|declarative|webui> --publisher <pub> --name <name> [--json]`
+2. `bfpm check [dir] [--fix] [--json]` — manifest validation + static security/SPB/WebUI scan.
+3. `bfpm test [dir] [--fixture <path>]... [--live] [--json]` — validates manifest, static scan, declarative form specs, executes QuickJS fixtures in real QuickJS-ng sandbox, checks `expectOpsCount`/`expectOpTypes`/`expectReportKeys`; `--live` checks Named Pipe v2 discovery and returns non-zero `skipped_missing_host` when no live EDA host is present.
+4. `bfpm run <pluginDir> <commandId> [--args <json>] [--fixture <path>] [--json]` — executes managed QuickJS commands locally or reports `BRIDGE_V2_REQUIRED` for native commands offline.
+5. `bfpm dev [dir] [-o|--out <dev-mounts.json>] [--json]` — validates plugin and writes isolated dev-mount descriptor with SHA-256 `fileHashes` and `watchHint`.
+6. `bfpm status <operationId> [--journal <path>] [--json]` — read-only query of `RecoveryJournal` with status-specific reconciliation guidance (`safeToRetry` is `false` for `unknown` / `partial` / `running`).
+7. `bfpm preview <plugin_dir> [--out <dir>] [--styles vega,nova,lyra,maia,mira,luma,rhea] [--modes light,dark] [--widths 400,1080] [--no-screenshot] [--json]` — validates manifest + `declarative`/`webui` surfaces, writes self-contained `preview-harness.html` (default `<plugin_dir>/.bfpm-preview/`) with exact 7-style OKLCH palettes and embedded Mock Host (`bf:init` / `bf:theme` / `bf:rpc`) for WebUI, and captures real PNG screenshots (`<style>-<mode>-<width>px.png`) via system `msedge.exe --headless=new` (15s timeout per capture; never bundles Chromium). Sets `screenshotStatus: "skipped_missing_msedge"` if Edge is absent and always emits `isolationCaveat` noting headless Edge checks layout/theme only — Tauri WebView2 `bfplugin://` CSP & IPC isolation MUST still be verified in BoomFlow Desktop.
+8. `bfpm pack [dir] [-o <path>] [--json]` / `bfpm inspect <bfpkg> [--json]` — deterministic packing and hardened ZIP inspection.
+9. `bfpm publish <plugin_dir> [--dry-run] [--out <dir>] [--publisher-id <id>] [--json]` — with `--dry-run`, executes all 5 pre-publish gates in order: (1) `validate_manifest` + `scan_plugin_dir` (0 errors), (2) SPDX `license` + `repository` URL check, (3) declarative forms + real QuickJS-ng fixtures, (4) deterministic `pack_plugin_dir` + `inspect_bfpkg` SHA-256 verification, (5) emits 24-field `catalog-entry.json` (`trustTier: "community"`, `downloadSha256`, compressed `sizeBytes`, `riskLevel`, `isOpaque`, `engines`, `requiresCapabilities`, `permissions`, `tags`) + PR checklist. Without `--dry-run`, explains the zero-secret catalog PR workflow cleanly without mutating git/remotes.
+10. `bfpm schema [--name plugin|ir-board|ir-schematic|mutation-ops|declarative-form] [--out <path>]` — exports canonical JSON Schemas.
+11. `bfpm migrate <legacy.json> [-o <path> | --in-place] [--json]` — migrates legacy v5 draft manifests to Manifest v1.
+
+See [cookbook.md](./cookbook.md) for complete copy-pasteable recipes.
