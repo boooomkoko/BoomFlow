@@ -1,0 +1,6 @@
+{
+  "title": "位号智能对齐",
+  "description": "将未锁定器件的位号丝印批量对齐至器件中心或指定偏移坐标，生成受控 moveRefdes.v1 变更提案。",
+  "surface.main.title": "位号对齐",
+  "command.run": "生成对齐方案"
+}

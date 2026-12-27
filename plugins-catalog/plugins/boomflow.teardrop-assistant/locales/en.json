@@ -1,0 +1,6 @@
+{
+  "title": "Teardrop Assistant",
+  "description": "Native Allegro SKILL teardrop preview, addition, and removal assistant with interactive_undo and cancellation checkpoints.",
+  "surface.main.title": "Teardrop Assistant",
+  "command.run": "Run Teardrop Assistant"
+}

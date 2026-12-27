@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Teardrop Assistant Parameters",
+  "description": "Parameters for previewing, adding, or removing Allegro pad/via teardrops via native SKILL.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "lengthValue": {
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "unit"
+          ],
+          "properties": {
+            "type": {
+              "const": "length"
+            },
+            "value": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "unit": {
+              "type": "string",
+              "enum": [
+                "mm",
+                "mil",
+                "inch",
+                "um"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "mode": "preview",
+      "targetScope": "all",
+      "layerFilter": "",
+      "netFilter": "",
+      "taperPercent": 55,
+      "maxAngleDeg": 45,
+      "skipLockedNets": true,
+      "limit": 200
+    },
+    {
+      "mode": "add",
+      "targetScope": "vias",
+      "layerFilter": "TOP",
+      "netFilter": "CLK",
+      "taperPercent": 60,
+      "maxAngleDeg": 40,
+      "maxTraceWidth": {
+        "type": "length",
+        "value": 0.3,
+        "unit": "mm"
+      },
+      "skipLockedNets": true,
+      "limit": 200
+    }
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "preview",
+        "add",
+        "remove"
+      ],
+      "default": "preview",
+      "description": "Execution mode: read-only preview count, add teardrops, or remove existing teardrops."
+    },
+    "targetScope": {
+      "type": "string",
+      "enum": [
+        "all",
+        "vias",
+        "pins"
+      ],
+      "default": "all",
+      "description": "Whether to target pins, vias, or both."
+    },
+    "layerFilter": {
+      "type": "string",
+      "default": "",
+      "maxLength": 64,
+      "description": "Optional etch subclass name filter (e.g. TOP, BOTTOM)."
+    },
+    "netFilter": {
+      "type": "string",
+      "default": "",
+      "maxLength": 128,
+      "description": "Optional case-insensitive substring filter applied to net names."
+    },
+    "taperPercent": {
+      "type": "number",
+      "minimum": 15,
+      "maximum": 95,
+      "default": 55,
+      "description": "Target teardrop base width as a percentage of pad or via diameter."
+    },
+    "maxAngleDeg": {
+      "type": "number",
+      "minimum": 15,
+      "maximum": 80,
+      "default": 45,
+      "description": "Maximum taper half-angle in degrees."
+    },
+    "maxTraceWidth": {
+      "$ref": "#/$defs/lengthValue",
+      "description": "Optional upper trace width threshold (0 means unlimited)."
+    },
+    "skipLockedNets": {
+      "type": "boolean",
+      "default": true,
+      "description": "Skip nets carrying the FIXED property."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2000,
+      "default": 200,
+      "description": "Maximum per-net rows returned in the report."
+    }
+  }
+}

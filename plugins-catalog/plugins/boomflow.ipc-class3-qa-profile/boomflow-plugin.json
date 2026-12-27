@@ -1,0 +1,49 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.ipc-class3-qa-profile",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "IPC Class 3 高可靠体检阈值",
+    "en": "IPC Class 3 Design QA Profile"
+  },
+  "description": {
+    "zh": "面向航空、工业控制与车规等高可靠场景的 IPC-6012 Class 3 纯数值设计体检阈值预设（最小线宽线距、孔环、丝印阻焊间距、阻焊桥等）。",
+    "en": "Pure numeric IPC-6012 Class 3 high-reliability Design QA threshold profile (min trace/space, annular ring, silk-to-pad clearance, and solder mask bridge)."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "asset.registry.v1"
+  ],
+  "activation": [
+    "onAsset"
+  ],
+  "permissions": {},
+  "contributes": {
+    "surfaces": [],
+    "commands": [],
+    "hooks": [],
+    "assets": [
+      {
+        "slot": "qaProfile",
+        "id": "ipc-class3",
+        "path": "assets/ipc-class3.json",
+        "displayName": {
+          "zh": "IPC-6012 Class 3 高可靠规则",
+          "en": "IPC-6012 Class 3 High-Rel Rules"
+        },
+        "description": {
+          "zh": "包含最小线宽/线距、通孔与过孔孔环、丝印到焊盘间距、阻焊桥宽度与纵横比阈值",
+          "en": "Thresholds for min trace/space, PTH/via annular rings, silk-to-pad clearance, solder mask bridge, and drill aspect ratio"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,218 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "原理图 PDF 智能导出",
+    "en": "Capture Smart PDF Export"
+  },
+  "description": {
+    "zh": "通过 BoomFlow Capture 托管 DBO 作用域枚举层次化原理图页面与元件属性，生成带书签索引的智能 PDF 导出（仅写入受权目录 $designDir / $pluginData）。",
+    "en": "Enumerate hierarchical DSN schematic pages and effective part properties via BoomFlow Capture DBO scopes and export smart PDFs with bookmarks inside $designDir / $pluginData."
+  },
+  "commandId": "boomflow_capture_pdf_smart_export_run",
+  "submitLabel": {
+    "zh": "开始智能导出",
+    "en": "Export Smart PDF"
+  },
+  "fields": [
+    {
+      "key": "pageFilter",
+      "type": "capture-page-picker",
+      "label": {
+        "zh": "导出页面范围",
+        "en": "Schematic Pages"
+      },
+      "description": {
+        "zh": "留空导出全部页面，或输入逗号分隔的页面名称（支持部分匹配）",
+        "en": "Leave blank to export all pages, or provide comma-separated schematic page names"
+      },
+      "defaultValue": ""
+    },
+    {
+      "key": "colorMode",
+      "type": "select",
+      "label": {
+        "zh": "色彩模式",
+        "en": "Color Mode"
+      },
+      "defaultValue": "color",
+      "options": [
+        {
+          "value": "color",
+          "label": {
+            "zh": "全彩 (Color)",
+            "en": "Full Color"
+          }
+        },
+        {
+          "value": "grayscale",
+          "label": {
+            "zh": "灰度 (Grayscale)",
+            "en": "Grayscale"
+          }
+        },
+        {
+          "value": "monochrome",
+          "label": {
+            "zh": "纯黑白 (Monochrome)",
+            "en": "Monochrome"
+          }
+        }
+      ]
+    },
+    {
+      "key": "paperSize",
+      "type": "select",
+      "label": {
+        "zh": "纸张规格",
+        "en": "Paper Size"
+      },
+      "defaultValue": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": {
+            "zh": "按图框自适应 (Auto)",
+            "en": "Auto Fit Sheet"
+          }
+        },
+        {
+          "value": "A4",
+          "label": {
+            "zh": "A4",
+            "en": "A4"
+          }
+        },
+        {
+          "value": "A3",
+          "label": {
+            "zh": "A3",
+            "en": "A3"
+          }
+        },
+        {
+          "value": "Letter",
+          "label": {
+            "zh": "Letter",
+            "en": "Letter"
+          }
+        },
+        {
+          "value": "Tabloid",
+          "label": {
+            "zh": "Tabloid (11x17)",
+            "en": "Tabloid (11x17)"
+          }
+        }
+      ]
+    },
+    {
+      "key": "includeBookmarks",
+      "type": "toggle",
+      "label": {
+        "zh": "生成层次化页面书签",
+        "en": "Generate Hierarchical Page Bookmarks"
+      },
+      "defaultValue": true
+    },
+    {
+      "key": "includePartProperties",
+      "type": "toggle",
+      "label": {
+        "zh": "嵌入器件位号/参数/封装属性索引",
+        "en": "Embed Part Refdes/Value/Footprint Index"
+      },
+      "defaultValue": true,
+      "visibleWhen": {
+        "op": "eq",
+        "field": "includeBookmarks",
+        "value": true
+      }
+    },
+    {
+      "key": "outputSubdir",
+      "type": "text",
+      "label": {
+        "zh": "导出子目录（相对 $designDir）",
+        "en": "Output Subdirectory (under $designDir)"
+      },
+      "defaultValue": "pdf_export"
+    },
+    {
+      "key": "fileNamePrefix",
+      "type": "text",
+      "label": {
+        "zh": "输出文件名前缀",
+        "en": "Output Filename Prefix"
+      },
+      "description": {
+        "zh": "可选，纯 ASCII 字符，例如 REV_A",
+        "en": "Optional pure-ASCII filename prefix, e.g. REV_A"
+      },
+      "defaultValue": ""
+    },
+    {
+      "key": "dryRun",
+      "type": "toggle",
+      "label": {
+        "zh": "试运行预览（仅扫描页面，不写磁盘）",
+        "en": "Dry-Run Preview (Scan Only, No Disk Write)"
+      },
+      "defaultValue": false
+    }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": {
+        "zh": "导出结果摘要",
+        "en": "Export Summary"
+      }
+    },
+    {
+      "id": "pages",
+      "type": "result-table",
+      "title": {
+        "zh": "已扫描原理图页面清单",
+        "en": "Enumerated Schematic Pages"
+      },
+      "columns": [
+        {
+          "key": "schematic",
+          "label": {
+            "zh": "原理图",
+            "en": "Schematic"
+          }
+        },
+        {
+          "key": "page",
+          "label": {
+            "zh": "页名",
+            "en": "Page"
+          }
+        },
+        {
+          "key": "hierPath",
+          "label": {
+            "zh": "层次路径",
+            "en": "Hierarchy Path"
+          }
+        },
+        {
+          "key": "partCount",
+          "label": {
+            "zh": "元件数",
+            "en": "Parts"
+          }
+        },
+        {
+          "key": "isReusedSchematic",
+          "label": {
+            "zh": "复用子图",
+            "en": "Reused"
+          }
+        }
+      ]
+    }
+  ]
+}

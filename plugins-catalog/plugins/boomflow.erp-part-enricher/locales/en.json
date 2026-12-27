@@ -1,0 +1,6 @@
+{
+  "title": "ERP Part Enricher & QA",
+  "description": "Offline ERP part catalog lookup for Capture hoverCard enrichment and Design QA compliance checks.",
+  "surface.main.title": "ERP Part Enricher",
+  "command.run": "Inspect Parts"
+}

@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Refdes Smart Align Parameters",
+  "description": "Configuration for planning moveRefdes.v1 MutationOps over Allegro Board IR v1 components.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "lengthValue": {
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "unit"
+          ],
+          "properties": {
+            "type": {
+              "const": "length"
+            },
+            "value": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "unit": {
+              "type": "string",
+              "enum": [
+                "mm",
+                "mil",
+                "inch",
+                "um",
+                "cm"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "mode": "center",
+      "skipLocked": true,
+      "refdesPrefix": "",
+      "layerFilter": "all",
+      "onlySelected": false
+    },
+    {
+      "mode": "offset",
+      "offsetX": {
+        "type": "length",
+        "value": 0,
+        "unit": "mm"
+      },
+      "offsetY": {
+        "type": "length",
+        "value": 1.5,
+        "unit": "mm"
+      },
+      "skipLocked": true,
+      "refdesPrefix": "R",
+      "layerFilter": "TOP",
+      "onlySelected": false
+    }
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "center",
+        "offset"
+      ],
+      "default": "center",
+      "description": "Align refdes text to component center or a configured X/Y offset."
+    },
+    "offsetX": {
+      "$ref": "#/$defs/lengthValue",
+      "description": "Horizontal offset applied when mode is 'offset'."
+    },
+    "offsetY": {
+      "$ref": "#/$defs/lengthValue",
+      "description": "Vertical offset applied when mode is 'offset'."
+    },
+    "refdesPrefix": {
+      "type": "string",
+      "default": "",
+      "maxLength": 32,
+      "description": "Optional case-insensitive refdes prefix filter (e.g. 'R', 'C', 'U')."
+    },
+    "layerFilter": {
+      "type": "string",
+      "enum": [
+        "all",
+        "TOP",
+        "BOTTOM"
+      ],
+      "default": "all",
+      "description": "Filter components by placement side."
+    },
+    "skipLocked": {
+      "type": "boolean",
+      "default": true,
+      "description": "Skip components whose refdes text is locked."
+    },
+    "onlySelected": {
+      "type": "boolean",
+      "default": false,
+      "description": "Restrict planning to components listed in ir.selection."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "title": "Schematic BOM vs Allegro Netlist Diff",
+  "description": "Explicitly binds Capture Schematic IR and Allegro Board IR snapshots to compare refdes coverage, footprints, and component values.",
+  "surface.main.title": "BOM vs Netlist Diff",
+  "command.compare": "Compare Live Snapshots"
+}

@@ -1,0 +1,30 @@
+{
+  "name": "erp_hover_card_enrichment",
+  "commandId": "boomflow_erp_part_enricher_hover",
+  "hookEvent": "enrich:capture.hoverCard",
+  "description": "Offline hook test fixture for enrich:capture.hoverCard with minimal {mpn, footprint, value} projection.",
+  "payload": {
+    "mpn": "STM32F405RGT6",
+    "footprint": "LQFP-64_10x10mm",
+    "value": "STM32F405RGT6"
+  },
+  "expectOpsCount": 0,
+  "expectReportKeys": [
+    "items"
+  ],
+  "hoverCardPayload": {
+    "mpn": "STM32F405RGT6",
+    "footprint": "LQFP-64_10x10mm",
+    "value": "STM32F405RGT6"
+  },
+  "hoverCardMismatchPayload": {
+    "mpn": "RC0402FR-0710KL",
+    "footprint": "R0805",
+    "value": "47k"
+  },
+  "hoverCardMissingMpnPayload": {
+    "mpn": "",
+    "footprint": "C0402",
+    "value": "100uF"
+  }
+}

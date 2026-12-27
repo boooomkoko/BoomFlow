@@ -1,0 +1,6 @@
+{
+  "title": "Refdes Smart Align",
+  "description": "Propose validated moveRefdes.v1 operations to align unlocked component refdes labels to component center or offset.",
+  "surface.main.title": "Refdes Align",
+  "command.run": "Generate Align Plan"
+}

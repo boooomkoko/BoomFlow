@@ -1,0 +1,6 @@
+{
+  "title": "IPC Class 3 高可靠体检阈值",
+  "description": "面向航空、工业控制与车规等高可靠场景的 IPC-6012 Class 3 纯数值设计体检阈值预设。",
+  "asset.ipcClass3.name": "IPC-6012 Class 3 高可靠规则",
+  "asset.ipcClass3.desc": "包含最小线宽/线距、孔环、丝印到焊盘间距、阻焊桥宽度与钻孔纵横比阈值"
+}

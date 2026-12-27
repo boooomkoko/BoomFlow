@@ -1,0 +1,6 @@
+{
+  "title": "嘉立创 6-10 层 HDI 制板预设",
+  "description": "面向嘉立创 6-10 层 HDI 高多层板的 Gerber 与钻孔导出预设（2:5/4:4 自适应精度、沉金 ENIG、IPC Class 2、盘中孔树脂塞孔）。",
+  "asset.jlcHdi.name": "嘉立创 6-10L HDI (ENIG + 树脂塞孔)",
+  "asset.jlcHdi.desc": "6-10 层 HDI 沉金工艺、2:5/4:4 自动精度、IPC-6012 Class 2 与树脂塞孔标准参数"
+}

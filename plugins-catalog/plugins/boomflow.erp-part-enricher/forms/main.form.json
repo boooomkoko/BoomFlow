@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "ERP 料号增强与质检",
+    "en": "ERP Part Enricher & QA"
+  },
+  "description": {
+    "zh": "离线检索本地标准 ERP 料号库，批量核对原理图元件 MPN、生命周期状态及封装/参数一致性；同时自动为 Capture 悬停卡片与 Design QA 提供 Hook 增强。",
+    "en": "Inspect schematic parts against the offline ERP approved vendor catalog for lifecycle, stock, missing MPNs, and footprint/value mismatches. Also powers Capture hoverCard and Design QA hooks."
+  },
+  "commandId": "boomflow_erp_part_enricher_inspect",
+  "submitLabel": {
+    "zh": "执行料号核验",
+    "en": "Inspect Parts"
+  },
+  "fields": [
+    {
+      "key": "mpnQuery",
+      "type": "text",
+      "label": {
+        "zh": "单料号快速查询 (可选)",
+        "en": "Single MPN Lookup (Optional)"
+      },
+      "description": {
+        "zh": "留空则扫描当前原理图全部元件，或输入如 STM32F405RGT6 / RC0402FR-0710KL 直接查库",
+        "en": "Leave blank to inspect all schematic parts, or enter a single MPN such as STM32F405RGT6"
+      },
+      "defaultValue": ""
+    },
+    {
+      "key": "footprintQuery",
+      "type": "text",
+      "label": {
+        "zh": "待核验封装 (单料号模式)",
+        "en": "Footprint to Verify (Single MPN Mode)"
+      },
+      "defaultValue": "",
+      "visibleWhen": {
+        "op": "neq",
+        "field": "mpnQuery",
+        "value": ""
+      }
+    },
+    {
+      "key": "valueQuery",
+      "type": "text",
+      "label": {
+        "zh": "待核验参数值 (单料号模式)",
+        "en": "Value to Verify (Single MPN Mode)"
+      },
+      "defaultValue": "",
+      "visibleWhen": {
+        "op": "neq",
+        "field": "mpnQuery",
+        "value": ""
+      }
+    },
+    {
+      "key": "mpnFilter",
+      "type": "text",
+      "label": {
+        "zh": "位号 / MPN 过滤",
+        "en": "Refdes / MPN Filter"
+      },
+      "defaultValue": "",
+      "visibleWhen": {
+        "op": "eq",
+        "field": "mpnQuery",
+        "value": ""
+      }
+    },
+    {
+      "key": "onlyIssues",
+      "type": "toggle",
+      "label": {
+        "zh": "仅显示存在风险或异常的器件",
+        "en": "Show Only Parts With QA Findings"
+      },
+      "defaultValue": false
+    },
+    {
+      "key": "includeUnmatched",
+      "type": "toggle",
+      "label": {
+        "zh": "包含未收录在本地库的料号",
+        "en": "Include Unlisted MPNs"
+      },
+      "defaultValue": true
+    },
+    {
+      "key": "limit",
+      "type": "number",
+      "label": {
+        "zh": "最大返回条数",
+        "en": "Max Rows"
+      },
+      "defaultValue": 200,
+      "min": 1,
+      "max": 2000
+    }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": {
+        "zh": "料号审计摘要",
+        "en": "ERP Audit Summary"
+      }
+    },
+    {
+      "id": "parts-table",
+      "type": "result-table",
+      "title": {
+        "zh": "器件 ERP 核验明细",
+        "en": "Part Enrichment & QA Table"
+      },
+      "columns": [
+        {
+          "key": "refdes",
+          "label": {
+            "zh": "位号",
+            "en": "Refdes"
+          }
+        },
+        {
+          "key": "mpn",
+          "label": {
+            "zh": "厂商料号 (MPN)",
+            "en": "MPN"
+          }
+        },
+        {
+          "key": "value",
+          "label": {
+            "zh": "参数值",
+            "en": "Value"
+          }
+        },
+        {
+          "key": "footprint",
+          "label": {
+            "zh": "封装",
+            "en": "Footprint"
+          }
+        },
+        {
+          "key": "erpCode",
+          "label": {
+            "zh": "ERP 编码",
+            "en": "ERP Code"
+          }
+        },
+        {
+          "key": "lifecycle",
+          "label": {
+            "zh": "生命周期",
+            "en": "Lifecycle"
+          }
+        },
+        {
+          "key": "stock",
+          "label": {
+            "zh": "库存",
+            "en": "Stock"
+          }
+        },
+        {
+          "key": "issues",
+          "label": {
+            "zh": "质检问题",
+            "en": "QA Issues"
+          }
+        }
+      ]
+    }
+  ]
+}

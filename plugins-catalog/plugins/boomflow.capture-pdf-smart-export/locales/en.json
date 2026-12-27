@@ -1,0 +1,6 @@
+{
+  "title": "Capture Smart PDF Export",
+  "description": "Enumerate hierarchical OrCAD Capture DSN pages and export smart PDF packages with scoped filesystem permissions.",
+  "surface.main.title": "Smart PDF Export",
+  "command.run": "Export Smart PDF"
+}

@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "slot": "fabPreset",
+  "id": "jlc-hdi",
+  "name": "JLCPCB 6-10L HDI (ENIG / VIPPO)",
+  "vendor": "JLCPCB",
+  "layerCountRange": {
+    "min": 6,
+    "max": 10
+  },
+  "ipcClass": "IPC-6012 Class 2",
+  "surfaceFinish": "enig",
+  "viaProcess": "resin_plugged_capped",
+  "impedanceControl": true,
+  "gerber": {
+    "format": "RS-274X",
+    "precisionMode": "auto",
+    "imperialFormat": "2:5",
+    "metricFormat": "4:4",
+    "zeroSuppression": "leading",
+    "vectorBasedPadBehavior": true,
+    "undefinedLineWidthMm": 0.15,
+    "namingConvention": "jlcpcb",
+    "layerFilenameTemplates": {
+      "topCopper": "{board}_GTL.gtl",
+      "bottomCopper": "{board}_GBL.gbl",
+      "innerCopper": "{board}_G{index}.g{index}",
+      "topSolderMask": "{board}_GTS.gts",
+      "bottomSolderMask": "{board}_GBS.gbs",
+      "topSilkscreen": "{board}_GTO.gto",
+      "bottomSilkscreen": "{board}_GBO.gbo",
+      "topPasteMask": "{board}_GTP.gtp",
+      "bottomPasteMask": "{board}_GBP.gbp",
+      "boardOutline": "{board}_GKO.gko"
+    }
+  },
+  "drill": {
+    "format": "Excellon2",
+    "followGerberFormat": true,
+    "imperialFormat": "2:5",
+    "metricFormat": "4:4",
+    "zeroSuppression": "leading",
+    "separatePlatedNonPlated": true,
+    "includeBlindBuriedDrillFiles": true,
+    "arrangeHdiDrillLegends": true,
+    "outputIpcD356Netlist": true
+  },
+  "capabilities": {
+    "minTraceWidthMm": 0.09,
+    "minTraceSpaceMm": 0.09,
+    "minMechanicalDrillMm": 0.15,
+    "minLaserMicroviaMm": 0.1,
+    "minAnnularRingMm": 0.075,
+    "minSolderMaskBridgeMm": 0.08,
+    "copperWeightOuterOz": 1.0,
+    "copperWeightInnerOz": 0.5,
+    "solderMaskColor": "green"
+  }
+}

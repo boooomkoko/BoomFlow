@@ -1,0 +1,49 @@
+{
+  "name": "erp_design_qa_hook",
+  "commandId": "boomflow_erp_part_enricher_qa",
+  "hookEvent": "check:design_qa",
+  "description": "Offline hook test fixture for check:design_qa covering Active, NRND, Obsolete, footprint/value mismatch, and missing MPN + passive heuristic validation.",
+  "payload": {
+    "parts": [
+      {
+        "objectKey": "part/U1",
+        "refdes": "U1",
+        "mpn": "STM32F405RGT6",
+        "footprint": "LQFP-64",
+        "value": "STM32F405RGT6"
+      },
+      {
+        "objectKey": "part/U2",
+        "refdes": "U2",
+        "mpn": "AMS1117-3.3",
+        "footprint": "SOT-223",
+        "value": "AMS1117-3.3"
+      },
+      {
+        "objectKey": "part/U3",
+        "refdes": "U3",
+        "mpn": "MAX232ECSE+",
+        "footprint": "SOIC-16",
+        "value": "MAX232"
+      },
+      {
+        "objectKey": "part/R10",
+        "refdes": "R10",
+        "mpn": "RC0402FR-0710KL",
+        "footprint": "R0805",
+        "value": "47k"
+      },
+      {
+        "objectKey": "part/C12",
+        "refdes": "C12",
+        "mpn": "",
+        "footprint": "C0402",
+        "value": "100uF"
+      }
+    ]
+  },
+  "expectOpsCount": 0,
+  "expectReportKeys": [
+    "findings"
+  ]
+}

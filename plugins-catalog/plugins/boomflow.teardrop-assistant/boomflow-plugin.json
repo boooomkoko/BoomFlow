@@ -1,0 +1,88 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.teardrop-assistant",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "泪滴一键助手",
+    "en": "Teardrop Assistant"
+  },
+  "description": {
+    "zh": "Allegro 原生 SKILL 泪滴工具，支持预览计数、一键添加与安全移除引脚/过孔泪滴；写前输出完整受影响对象预览统计，支持带外取消检查点、首次写入前快照与交互式 Ctrl+Z 撤销边界。",
+    "en": "Native Allegro SKILL teardrop assistant supporting read-only preview counts, tapered fillet addition, and safe teardrop removal on pins and vias with bf_should_cancel checkpoints and interactive_undo / on_first_write recovery declarations."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "allegro.native.skill",
+    "bridge.dropbox.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:boomflow_teardrop_assistant_run"
+  ],
+  "permissions": {
+    "allegro.read": "Inspect pins, vias, and clines",
+    "allegro.write": "Add or remove teardrops in active Allegro board",
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "droplet",
+        "category": "allegro",
+        "workflowGroup": "route",
+        "searchAliases": "teardrop gloss fillet pad via 泪滴 补泪滴 移除泪滴",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "boomflow_teardrop_assistant_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "boomflow_teardrop_assistant_run",
+        "host": "allegro",
+        "runtime": "skill",
+        "entry": "skill/teardrop.il",
+        "execution": "native",
+        "permissions": [
+          "allegro.read",
+          "allegro.write"
+        ],
+        "function": "boomflow_teardrop_assistant_run",
+        "params": "schemas/teardrop.params.json",
+        "transaction": "interactive_undo",
+        "backup": "on_first_write",
+        "timeoutMs": 60000,
+        "nativeCommand": "bf_boomflow_teardrop",
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/Route",
+        "command": "boomflow_teardrop_assistant_run"
+      }
+    ]
+  }
+}

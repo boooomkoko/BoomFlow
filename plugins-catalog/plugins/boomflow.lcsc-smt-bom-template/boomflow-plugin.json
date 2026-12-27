@@ -1,0 +1,49 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.lcsc-smt-bom-template",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "立创 / 嘉立创 SMT BOM 映射模板",
+    "en": "LCSC / JLCPCB SMT BOM Template"
+  },
+  "description": {
+    "zh": "标准嘉立创 SMT 贴片 BOM 字段映射模板（Comment、Designator、Footprint、LCSC Part #、Quantity），纯文本映射零公式注入风险。",
+    "en": "Standard JLCPCB / LCSC SMT assembly BOM column mapping template (Comment, Designator, Footprint, LCSC Part #, Quantity) with zero spreadsheet formulas."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": ">=16.6 <=25.1"
+  },
+  "requiresCapabilities": [
+    "asset.registry.v1"
+  ],
+  "activation": [
+    "onAsset"
+  ],
+  "permissions": {},
+  "contributes": {
+    "surfaces": [],
+    "commands": [],
+    "hooks": [],
+    "assets": [
+      {
+        "slot": "bomTemplate",
+        "id": "lcsc-smt-bom",
+        "path": "assets/lcsc-smt-bom.json",
+        "displayName": {
+          "zh": "嘉立创 / 立创 SMT 标准 BOM",
+          "en": "JLCPCB / LCSC Standard SMT BOM"
+        },
+        "description": {
+          "zh": "输出 Comment / Designator / Footprint / LCSC Part # / Quantity 五列标准 SMT 贴片表",
+          "en": "Maps Comment, Designator, Footprint, LCSC Part #, and Quantity columns for JLCPCB SMT assembly"
+        }
+      }
+    ]
+  }
+}

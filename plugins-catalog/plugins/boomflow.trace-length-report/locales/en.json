@@ -1,0 +1,6 @@
+{
+  "title": "Stackup & Trace Length Report",
+  "description": "Compute planar line and arc trace lengths separately from via vertical Z-lengths across board stackup layers.",
+  "surface.main.title": "Trace Length Report",
+  "command.run": "Generate Length Report"
+}

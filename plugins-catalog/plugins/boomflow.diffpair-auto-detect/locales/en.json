@@ -1,0 +1,6 @@
+{
+  "title": "Diff-Pair Auto Detect & Create",
+  "description": "Detect differential pairs by naming convention and propose createDiffPair.v1 operations with graceful read-only degradation.",
+  "surface.main.title": "Diff-Pair Auto Detect",
+  "command.run": "Detect Diff Pairs"
+}

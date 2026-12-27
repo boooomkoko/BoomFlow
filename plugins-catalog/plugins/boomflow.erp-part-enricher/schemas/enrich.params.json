@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ERP Part Enricher Parameters",
+  "description": "Filter and single-part query options for offline ERP catalog enrichment and part QA inspection.",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {
+      "mpnQuery": "",
+      "mpnFilter": "",
+      "onlyIssues": false,
+      "includeUnmatched": true,
+      "limit": 200
+    },
+    {
+      "mpnQuery": "STM32F405RGT6",
+      "footprintQuery": "LQFP-64",
+      "valueQuery": "STM32F405RGT6",
+      "onlyIssues": false,
+      "includeUnmatched": true,
+      "limit": 50
+    }
+  ],
+  "properties": {
+    "mpnQuery": {
+      "type": "string",
+      "default": "",
+      "maxLength": 128,
+      "description": "Optional single MPN lookup bypassing schematic IR traversal."
+    },
+    "footprintQuery": {
+      "type": "string",
+      "default": "",
+      "maxLength": 128,
+      "description": "Optional schematic footprint checked alongside mpnQuery."
+    },
+    "valueQuery": {
+      "type": "string",
+      "default": "",
+      "maxLength": 128,
+      "description": "Optional schematic part value checked alongside mpnQuery."
+    },
+    "mpnFilter": {
+      "type": "string",
+      "default": "",
+      "maxLength": 128,
+      "description": "Optional case-insensitive filter matching refdes or MPN."
+    },
+    "onlyIssues": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, return only parts that triggered QA findings."
+    },
+    "includeUnmatched": {
+      "type": "boolean",
+      "default": true,
+      "description": "Include parts whose MPN does not exist in the embedded local ERP catalog."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2000,
+      "default": 200,
+      "description": "Maximum number of enriched part rows returned."
+    }
+  }
+}

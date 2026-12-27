@@ -1,0 +1,6 @@
+{
+  "title": "ERP 料号增强与质检",
+  "description": "面向 Capture 悬停卡片与 Design QA 的离线 ERP 料号库增强与封装参数核验插件。",
+  "surface.main.title": "ERP 料号增强",
+  "command.run": "执行料号核验"
+}

@@ -1,0 +1,95 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.diffpair-auto-detect",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "差分对自动识别与创建",
+    "en": "Diff-Pair Auto Detect & Create"
+  },
+  "description": {
+    "zh": "基于只读 Board IR 与 QuickJS-ng 沙箱，按 _P/_N、_DP/_DN、+/- 命名规则识别板卡差分对并跳过已定义差分对；具备约束写入能力时生成 createDiffPair.v1 提案，否则自动降级为只读建议报告。",
+    "en": "Managed QuickJS-ng plugin that detects _P/_N, _DP/_DN, and +/- differential pairs from Board IR nets, skips existing diff pairs, proposes createDiffPair.v1 MutationOps when supported, and degrades gracefully to a read-only recommendation report otherwise."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "ir.board.v1",
+    "sandbox.quickjs.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:boomflow_diffpair_auto_detect_plan"
+  ],
+  "permissions": {
+    "allegro.read": "Read board net names and existing diff pairs",
+    "allegro.write": "Propose new differential pair constraints via host MutationEngine",
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "git-compare",
+        "category": "allegro",
+        "workflowGroup": "route",
+        "searchAliases": "diffpair differential pair dp dn p n plus minus 差分对 自动识别 约束",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "boomflow_diffpair_auto_detect_plan"
+      }
+    ],
+    "commands": [
+      {
+        "id": "boomflow_diffpair_auto_detect_plan",
+        "host": "allegro",
+        "runtime": "quickjs",
+        "entry": "src/index.js",
+        "execution": "managed",
+        "permissions": [
+          "allegro.read",
+          "allegro.write"
+        ],
+        "params": "schemas/detect.params.json",
+        "ir": [
+          "designMeta",
+          "nets",
+          "diffPairs"
+        ],
+        "operations": [
+          "createDiffPair.v1",
+          "highlightItems.v1"
+        ],
+        "transaction": "interactive_undo",
+        "backup": "on_first_write",
+        "timeoutMs": 15000,
+        "mcp": {
+          "expose": true,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/Constraints",
+        "command": "boomflow_diffpair_auto_detect_plan"
+      }
+    ]
+  }
+}

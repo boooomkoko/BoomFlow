@@ -1,0 +1,49 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.jlc-hdi-fab-preset",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "嘉立创 6-10 层 HDI 制板预设",
+    "en": "JLCPCB 6-10L HDI Fabrication Preset"
+  },
+  "description": {
+    "zh": "面向嘉立创 6-10 层 HDI 高多层板的 Gerber 与钻孔导出预设（2:5/4:4 自适应精度、沉金 ENIG、IPC Class 2、盘中孔树脂塞孔电镀盖帽）。",
+    "en": "Structured Gerber and NC drill fabrication preset for JLCPCB 6-10 layer HDI boards (2:5/4:4 auto format, ENIG, IPC Class 2, resin-plugged VIPPO vias)."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "asset.registry.v1"
+  ],
+  "activation": [
+    "onAsset"
+  ],
+  "permissions": {},
+  "contributes": {
+    "surfaces": [],
+    "commands": [],
+    "hooks": [],
+    "assets": [
+      {
+        "slot": "fabPreset",
+        "id": "jlc-hdi",
+        "path": "assets/jlc-hdi.json",
+        "displayName": {
+          "zh": "嘉立创 6-10L HDI (ENIG + 树脂塞孔)",
+          "en": "JLCPCB 6-10L HDI (ENIG + Resin Plugged)"
+        },
+        "description": {
+          "zh": "6-10 层 HDI 沉金工艺、2:5/4:4 自动精度、IPC-6012 Class 2 与树脂塞孔标准参数",
+          "en": "6-10 layer HDI ENIG process with auto 2:5/4:4 precision, IPC-6012 Class 2, and resin-plugged vias"
+        }
+      }
+    ]
+  }
+}

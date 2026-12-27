@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "slot": "envShortcuts",
+  "id": "ad-shortcuts",
+  "name": "Altium Designer Shortcuts Pack",
+  "bindings": [
+    {
+      "key": "w",
+      "commandId": "allegro.route.connect",
+      "scope": "session"
+    },
+    {
+      "key": "m",
+      "commandId": "allegro.edit.move",
+      "scope": "session"
+    },
+    {
+      "key": "s",
+      "commandId": "allegro.edit.slide",
+      "scope": "session"
+    },
+    {
+      "key": "d",
+      "commandId": "allegro.edit.delete",
+      "scope": "session"
+    },
+    {
+      "key": "c",
+      "commandId": "allegro.edit.copy",
+      "scope": "session"
+    },
+    {
+      "key": "r",
+      "commandId": "allegro.edit.rotate90",
+      "scope": "session"
+    },
+    {
+      "key": "l",
+      "commandId": "allegro.edit.mirror",
+      "scope": "session"
+    },
+    {
+      "key": "v",
+      "commandId": "allegro.route.addVia",
+      "scope": "session"
+    },
+    {
+      "key": "q",
+      "commandId": "allegro.view.toggleUnits",
+      "scope": "session"
+    },
+    {
+      "key": "g",
+      "commandId": "allegro.grid.cycle",
+      "scope": "session"
+    },
+    {
+      "key": "f",
+      "commandId": "allegro.view.zoomFit",
+      "scope": "session"
+    },
+    {
+      "key": "Ctrl+m",
+      "commandId": "allegro.edit.measure",
+      "scope": "session"
+    },
+    {
+      "key": "Shift+s",
+      "commandId": "allegro.layer.singleLayerToggle",
+      "scope": "session"
+    },
+    {
+      "key": "Shift+c",
+      "commandId": "allegro.view.clearFilter",
+      "scope": "session"
+    },
+    {
+      "key": "h",
+      "commandId": "allegro.view.highlightNet",
+      "scope": "session"
+    },
+    {
+      "key": "Shift+h",
+      "commandId": "allegro.view.dehighlightAll",
+      "scope": "session"
+    },
+    {
+      "key": "n",
+      "commandId": "allegro.view.toggleRatsnest",
+      "scope": "session"
+    }
+  ]
+}

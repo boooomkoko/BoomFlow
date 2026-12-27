@@ -1,0 +1,6 @@
+{
+  "title": "Altium Classic Dark Theme",
+  "description": "High-contrast Altium-inspired Allegro PCB layer color palette (red Top, blue Bottom, yellow Silkscreen, magenta Outline).",
+  "asset.altiumDark.name": "Altium Classic Dark",
+  "asset.altiumDark.desc": "Classic Altium dark layer color preset tuned for 2-12 layer Allegro PCBs"
+}

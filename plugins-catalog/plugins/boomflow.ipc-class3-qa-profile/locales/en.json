@@ -1,0 +1,6 @@
+{
+  "title": "IPC Class 3 Design QA Profile",
+  "description": "Pure numeric IPC-6012 Class 3 high-reliability Design QA threshold profile (min trace/space, annular ring, silk-to-pad clearance, and solder mask bridge).",
+  "asset.ipcClass3.name": "IPC-6012 Class 3 High-Rel Rules",
+  "asset.ipcClass3.desc": "Thresholds for min trace/space, PTH/via annular rings, silk-to-pad clearance, solder mask bridge, and drill aspect ratio"
+}

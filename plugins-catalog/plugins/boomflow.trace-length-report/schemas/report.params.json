@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Stackup & Trace Length Report Parameters",
+  "description": "Filtering, stackup Z-length, sorting, and highlight options for computing Allegro net trace lengths from Board IR v1.",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {
+      "netFilter": "",
+      "minLengthMm": 0,
+      "includeViaZ": true,
+      "sortBy": "planarLengthMm",
+      "highlightTopNet": true,
+      "limit": 100
+    },
+    {
+      "netFilter": "DDR4_",
+      "minLengthMm": 5,
+      "includeViaZ": true,
+      "sortBy": "totalLengthMm",
+      "highlightTopNet": false,
+      "limit": 50
+    }
+  ],
+  "properties": {
+    "netFilter": {
+      "type": "string",
+      "default": "",
+      "maxLength": 128,
+      "description": "Optional case-insensitive substring filter for net names."
+    },
+    "minLengthMm": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000,
+      "default": 0,
+      "description": "Minimum planar trace length in millimeters required to include a net."
+    },
+    "includeViaZ": {
+      "type": "boolean",
+      "default": true,
+      "description": "Calculate separate via vertical Z-length from intermediate stackup thicknesses."
+    },
+    "sortBy": {
+      "type": "string",
+      "enum": [
+        "planarLengthMm",
+        "totalLengthMm",
+        "viaCount",
+        "net"
+      ],
+      "default": "planarLengthMm",
+      "description": "Primary ordering applied to matched net rows."
+    },
+    "highlightTopNet": {
+      "type": "boolean",
+      "default": true,
+      "description": "Emit a read-only highlightItems.v1 operation targeting the top ranked net."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2000,
+      "default": 100,
+      "description": "Maximum number of net rows returned."
+    }
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "name": "diffpair_detect_degraded_readonly",
+  "commandId": "boomflow_diffpair_auto_detect_plan",
+  "description": "Offline Board IR v1 fixture without diffPairsWrite capability verifying graceful degradation to read-only recommendation report (operations=[]).",
+  "args": {
+    "netFilter": "",
+    "patternMode": "all",
+    "namePrefix": "",
+    "applyCreate": true,
+    "allowWrite": true,
+    "includeExisting": true
+  },
+  "expectOpsCount": 0,
+  "expectOpTypes": [],
+  "expectReportKeys": [
+    "summary",
+    "rows",
+    "warnings"
+  ],
+  "ir": {
+    "irVersion": 1,
+    "units": "mm",
+    "accuracy": 4,
+    "stackup": [
+      {
+        "name": "TOP",
+        "layerType": "CONDUCTOR",
+        "subclass": "TOP",
+        "thicknessMm": 0.035
+      }
+    ],
+    "nets": [
+      {
+        "objectKey": "net/ETH_TX_P",
+        "name": "ETH_TX_P",
+        "pinCount": 2,
+        "viaCount": 2
+      },
+      {
+        "objectKey": "net/ETH_TX_N",
+        "name": "ETH_TX_N",
+        "pinCount": 2,
+        "viaCount": 2
+      },
+      {
+        "objectKey": "net/USB_D_P",
+        "name": "USB_D_P",
+        "pinCount": 2,
+        "viaCount": 0
+      },
+      {
+        "objectKey": "net/USB_D_N",
+        "name": "USB_D_N",
+        "pinCount": 2,
+        "viaCount": 0
+      },
+      {
+        "objectKey": "net/HDMI_CLK_DP",
+        "name": "HDMI_CLK_DP",
+        "pinCount": 2,
+        "viaCount": 2
+      },
+      {
+        "objectKey": "net/HDMI_CLK_DN",
+        "name": "HDMI_CLK_DN",
+        "pinCount": 2,
+        "viaCount": 2
+      }
+    ],
+    "components": [],
+    "vias": [],
+    "tracks": [],
+    "diffPairs": [
+      {
+        "name": "ETH_TX",
+        "posNet": "ETH_TX_P",
+        "negNet": "ETH_TX_N"
+      }
+    ],
+    "selection": [],
+    "supportedFields": [
+      "designMeta",
+      "nets",
+      "diffPairs"
+    ],
+    "complete": true
+  }
+}

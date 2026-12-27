@@ -1,0 +1,256 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "泪滴一键助手",
+    "en": "Teardrop Assistant"
+  },
+  "description": {
+    "zh": "原生 Allegro SKILL 泪滴工具：推荐先以「仅预览」模式统计候选焊盘/过孔连接点，再执行一键添加或移除（支持交互式 Ctrl+Z 撤销与首次写前快照）。",
+    "en": "Native Allegro SKILL teardrop tool. Run Preview first to inspect eligible pin/via junctions and existing teardrops before Add or Remove (interactive_undo + on_first_write)."
+  },
+  "commandId": "boomflow_teardrop_assistant_run",
+  "submitLabel": {
+    "zh": "执行泪滴操作",
+    "en": "Run Teardrop Assistant"
+  },
+  "fields": [
+    {
+      "key": "mode",
+      "type": "radio-card",
+      "label": {
+        "zh": "执行模式",
+        "en": "Operation Mode"
+      },
+      "defaultValue": "preview",
+      "required": true,
+      "options": [
+        {
+          "value": "preview",
+          "label": {
+            "zh": "仅预览统计（只读）",
+            "en": "Preview Count Only"
+          },
+          "description": {
+            "zh": "扫描候选引脚、过孔连接点与已有泪滴数量，不修改板卡",
+            "en": "Scan eligible pin/via junctions and existing teardrops without modifying the board"
+          }
+        },
+        {
+          "value": "add",
+          "label": {
+            "zh": "添加泪滴",
+            "en": "Add Teardrops"
+          },
+          "description": {
+            "zh": "按设定锥度与最大张角在符合条件的焊盘/过孔连接处生成泪滴",
+            "en": "Create tapered teardrop fillets at eligible pin and via junctions"
+          }
+        },
+        {
+          "value": "remove",
+          "label": {
+            "zh": "移除泪滴",
+            "en": "Remove Teardrops"
+          },
+          "description": {
+            "zh": "清理筛选范围内的现有泪滴/圆角铜皮对象",
+            "en": "Remove existing teardrop fillet shapes within the selected filter scope"
+          }
+        }
+      ]
+    },
+    {
+      "key": "targetScope",
+      "type": "select",
+      "label": {
+        "zh": "作用对象",
+        "en": "Target Objects"
+      },
+      "defaultValue": "all",
+      "options": [
+        {
+          "value": "all",
+          "label": {
+            "zh": "引脚与过孔 (Pins + Vias)",
+            "en": "Pins and Vias"
+          }
+        },
+        {
+          "value": "vias",
+          "label": {
+            "zh": "仅过孔 (Vias Only)",
+            "en": "Vias Only"
+          }
+        },
+        {
+          "value": "pins",
+          "label": {
+            "zh": "仅引脚 (Pins Only)",
+            "en": "Pins Only"
+          }
+        }
+      ]
+    },
+    {
+      "key": "layerFilter",
+      "type": "layer-picker",
+      "label": {
+        "zh": "走线层过滤",
+        "en": "Etch Layer Filter"
+      },
+      "description": {
+        "zh": "留空处理全部信号层，或指定如 TOP / BOTTOM",
+        "en": "Leave blank for all etch layers, or enter a subclass such as TOP or BOTTOM"
+      },
+      "defaultValue": ""
+    },
+    {
+      "key": "netFilter",
+      "type": "net-picker",
+      "label": {
+        "zh": "网络名过滤",
+        "en": "Net Name Filter"
+      },
+      "defaultValue": ""
+    },
+    {
+      "key": "taperPercent",
+      "type": "number",
+      "label": {
+        "zh": "泪滴覆盖焊盘比例 (%)",
+        "en": "Pad Coverage Taper (%)"
+      },
+      "defaultValue": 55,
+      "min": 15,
+      "max": 95,
+      "visibleWhen": {
+        "op": "neq",
+        "field": "mode",
+        "value": "remove"
+      }
+    },
+    {
+      "key": "maxAngleDeg",
+      "type": "number",
+      "label": {
+        "zh": "最大渐缩张角 (度)",
+        "en": "Max Taper Angle (deg)"
+      },
+      "defaultValue": 45,
+      "min": 15,
+      "max": 80,
+      "visibleWhen": {
+        "op": "neq",
+        "field": "mode",
+        "value": "remove"
+      }
+    },
+    {
+      "key": "maxTraceWidth",
+      "type": "number-unit",
+      "label": {
+        "zh": "最大线宽上限（0 为不限）",
+        "en": "Max Trace Width (0 = Unlimited)"
+      },
+      "defaultValue": {
+        "type": "length",
+        "value": 0,
+        "unit": "mm"
+      },
+      "unit": "mm",
+      "units": [
+        "mm",
+        "mil"
+      ],
+      "min": 0,
+      "max": 50,
+      "visibleWhen": {
+        "op": "neq",
+        "field": "mode",
+        "value": "remove"
+      }
+    },
+    {
+      "key": "skipLockedNets",
+      "type": "toggle",
+      "label": {
+        "zh": "跳过已固定 (FIXED) 网络",
+        "en": "Skip FIXED / Locked Nets"
+      },
+      "defaultValue": true
+    },
+    {
+      "key": "limit",
+      "type": "number",
+      "label": {
+        "zh": "明细表最大显示网络数",
+        "en": "Max Result Rows"
+      },
+      "defaultValue": 200,
+      "min": 1,
+      "max": 2000
+    }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": {
+        "zh": "预览与执行统计",
+        "en": "Preview & Execution Summary"
+      }
+    },
+    {
+      "id": "table",
+      "type": "result-table",
+      "title": {
+        "zh": "按网络泪滴明细",
+        "en": "Per-Net Teardrop Breakdown"
+      },
+      "columns": [
+        {
+          "key": "net",
+          "label": {
+            "zh": "网络名",
+            "en": "Net"
+          }
+        },
+        {
+          "key": "eligiblePins",
+          "label": {
+            "zh": "引脚数",
+            "en": "Pins"
+          }
+        },
+        {
+          "key": "eligibleVias",
+          "label": {
+            "zh": "过孔数",
+            "en": "Vias"
+          }
+        },
+        {
+          "key": "candidateJunctions",
+          "label": {
+            "zh": "候选连接点",
+            "en": "Candidates"
+          }
+        },
+        {
+          "key": "existingTeardrops",
+          "label": {
+            "zh": "已有泪滴",
+            "en": "Existing"
+          }
+        },
+        {
+          "key": "modified",
+          "label": {
+            "zh": "本次变更",
+            "en": "Modified"
+          }
+        }
+      ]
+    }
+  ]
+}

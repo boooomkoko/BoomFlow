@@ -1,0 +1,276 @@
+{
+  "name": "bom_pcb_diff_dual_snapshot_complete",
+  "commandId": "boomflow_bom_netlist_diff_compare",
+  "description": "Offline dual-snapshot fixture verifying matched, missing_in_pcb, extra_in_pcb, footprint_mismatch, value_mismatch, DNP/DNR skip, and read-only highlightItems.v1 emission.",
+  "args": {
+    "ignoreDnp": true,
+    "caseInsensitiveFootprint": true,
+    "compareValues": true,
+    "highlightMismatches": true,
+    "statusFilter": "all",
+    "maxRows": 500,
+    "schematicIr": {
+      "irVersion": 1,
+      "snapshotId": "snap_sch_bom_2026_01",
+      "sessionId": "capture_4",
+      "designIdentity": "dsn_controller_rev2",
+      "documentEpoch": 2,
+      "designRevision": 11,
+      "revisionSource": "observed",
+      "projectMeta": {
+        "projectName": "controller_rev2.opj",
+        "projectPath": null,
+        "gridMil": 100.0,
+        "spbVersion": "17.4"
+      },
+      "dsnPath": "controller_rev2.dsn",
+      "rootSchematic": "SCHEMATIC1",
+      "pages": [
+        {
+          "objectKey": "page/SCHEMATIC1/POWER",
+          "schematicName": "SCHEMATIC1",
+          "pageName": "POWER",
+          "pageNumber": 1
+        },
+        {
+          "objectKey": "page/SCHEMATIC1/MCU",
+          "schematicName": "SCHEMATIC1",
+          "pageName": "MCU",
+          "pageNumber": 2
+        }
+      ],
+      "parts": [
+        {
+          "objectKey": "part/R1#occ_1",
+          "objectId": "obj_r1",
+          "occId": "occ_1",
+          "schOccId": "sch_1",
+          "hierPath": "/SCHEMATIC1/MCU",
+          "pageName": "MCU",
+          "refdes": "R1",
+          "footprint": "R0603",
+          "value": "10k",
+          "mpn": "RC0603FR-0710KL",
+          "effectiveProps": {
+            "Value": "10k",
+            "PCB Footprint": "R0603"
+          }
+        },
+        {
+          "objectKey": "part/U1#occ_2",
+          "objectId": "obj_u1",
+          "occId": "occ_2",
+          "schOccId": "sch_1",
+          "hierPath": "/SCHEMATIC1/MCU",
+          "pageName": "MCU",
+          "refdes": "U1",
+          "footprint": "QFN32_5X5",
+          "value": "STM32F405RGT6",
+          "mpn": "STM32F405RGT6",
+          "effectiveProps": {
+            "Value": "STM32F405RGT6",
+            "PCB Footprint": "QFN32_5X5"
+          }
+        },
+        {
+          "objectKey": "part/C1#occ_3",
+          "objectId": "obj_c1",
+          "occId": "occ_3",
+          "schOccId": "sch_1",
+          "hierPath": "/SCHEMATIC1/POWER",
+          "pageName": "POWER",
+          "refdes": "C1",
+          "footprint": "C0402",
+          "value": "100nF",
+          "mpn": "CL05B104KO5NNNC",
+          "effectiveProps": {
+            "Value": "100nF",
+            "PCB Footprint": "C0402"
+          }
+        },
+        {
+          "objectKey": "part/R5#occ_4",
+          "objectId": "obj_r5",
+          "occId": "occ_4",
+          "schOccId": "sch_1",
+          "hierPath": "/SCHEMATIC1/POWER",
+          "pageName": "POWER",
+          "refdes": "R5",
+          "footprint": "R0603",
+          "value": "4.7k",
+          "mpn": "RC0603FR-074K7L",
+          "effectiveProps": {
+            "Value": "4.7k",
+            "PCB Footprint": "R0603"
+          }
+        },
+        {
+          "objectKey": "part/R6#occ_5",
+          "objectId": "obj_r6",
+          "occId": "occ_5",
+          "schOccId": "sch_1",
+          "hierPath": "/SCHEMATIC1/MCU",
+          "pageName": "MCU",
+          "refdes": "R6",
+          "footprint": "R0402",
+          "value": "10k",
+          "mpn": "RC0402FR-0710KL",
+          "effectiveProps": {
+            "Value": "10k",
+            "PCB Footprint": "R0402"
+          }
+        },
+        {
+          "objectKey": "part/R99#occ_6",
+          "objectId": "obj_r99",
+          "occId": "occ_6",
+          "schOccId": "sch_1",
+          "hierPath": "/SCHEMATIC1/MCU",
+          "pageName": "MCU",
+          "refdes": "R99",
+          "footprint": "R0402",
+          "value": "0R (DNP)",
+          "mpn": "RC0402JR-070RL",
+          "effectiveProps": {
+            "DNP": "TRUE",
+            "Value": "0R (DNP)",
+            "PCB Footprint": "R0402"
+          }
+        }
+      ],
+      "selection": [],
+      "supportedFields": [
+        "projectMeta",
+        "pages",
+        "parts",
+        "selection"
+      ],
+      "complete": true
+    }
+  },
+  "expectOpsCount": 1,
+  "expectOpTypes": [
+    "highlightItems.v1"
+  ],
+  "expectReportKeys": [
+    "snapshots",
+    "summary",
+    "rows",
+    "truncated",
+    "dnpSkipped",
+    "warnings"
+  ],
+  "ir": {
+    "irVersion": 1,
+    "snapshotId": "snap_brd_pcb_2026_09",
+    "sessionId": "allegro_9",
+    "designIdentity": "brd_controller_rev2",
+    "documentEpoch": 3,
+    "designRevision": 27,
+    "revisionSource": "observed",
+    "units": "mm",
+    "accuracy": 4,
+    "designMeta": {
+      "boardName": "controller_rev2.brd",
+      "boardPath": null,
+      "originDb": [0, 0],
+      "outlineBboxDb": [0, 0, 120, 85],
+      "spbVersion": "17.4"
+    },
+    "stackup": [],
+    "nets": [
+      {
+        "objectKey": "net/VCC_3V3",
+        "name": "VCC_3V3",
+        "pinCount": 8,
+        "isPower": true
+      },
+      {
+        "objectKey": "net/GND",
+        "name": "GND",
+        "pinCount": 14,
+        "isPower": true
+      },
+      {
+        "objectKey": "net/SWDIO",
+        "name": "SWDIO",
+        "pinCount": 2,
+        "isPower": false
+      }
+    ],
+    "components": [
+      {
+        "objectKey": "comp/R1",
+        "refdes": "R1",
+        "footprint": "r0603",
+        "value": "10k",
+        "xDb": 12.5,
+        "yDb": 18.0,
+        "rotation": 0,
+        "layer": "TOP"
+      },
+      {
+        "objectKey": "comp/U1",
+        "refdes": "U1",
+        "footprint": "QFN32_5X5",
+        "value": "STM32F405RGT6",
+        "xDb": 45.0,
+        "yDb": 42.0,
+        "rotation": 90,
+        "layer": "TOP"
+      },
+      {
+        "objectKey": "comp/R5",
+        "refdes": "R5",
+        "footprint": "R0805",
+        "value": "4.7k",
+        "xDb": 22.0,
+        "yDb": 14.0,
+        "rotation": 0,
+        "layer": "TOP"
+      },
+      {
+        "objectKey": "comp/R6",
+        "refdes": "R6",
+        "footprint": "R0402",
+        "value": "4.7k",
+        "xDb": 26.0,
+        "yDb": 14.0,
+        "rotation": 180,
+        "layer": "BOTTOM"
+      },
+      {
+        "objectKey": "comp/TP1",
+        "refdes": "TP1",
+        "footprint": "TP_1MM",
+        "xDb": 5.0,
+        "yDb": 5.0,
+        "rotation": 0,
+        "layer": "TOP"
+      }
+    ],
+    "vias": [],
+    "tracks": [],
+    "diffPairs": [],
+    "selection": [],
+    "supportedFields": [
+      "designMeta",
+      "components",
+      "nets",
+      "selection"
+    ],
+    "complete": true
+  },
+  "expectedAssertions": {
+    "boardSnapshotId": "snap_brd_pcb_2026_09",
+    "schematicSnapshotId": "snap_sch_bom_2026_01",
+    "matchedCount": 2,
+    "missingInPcbCount": 1,
+    "extraInPcbCount": 1,
+    "footprintMismatchCount": 1,
+    "valueMismatchCount": 1,
+    "dnpSkippedCount": 1,
+    "dnpSkipped": ["R99"],
+    "highlightCount": 3
+  }
+}

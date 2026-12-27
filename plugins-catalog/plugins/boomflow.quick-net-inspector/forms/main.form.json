@@ -1,0 +1,162 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "网络快速检视器",
+    "en": "Quick Net Inspector"
+  },
+  "description": {
+    "zh": "统计当前 Allegro 设计中各网络的引脚数、过孔数与分支结构（纯只读检查）",
+    "en": "Inspect pin, via, and branch counts across nets in the active Allegro design (read-only)"
+  },
+  "commandId": "boomflow_quick_net_inspector_run",
+  "submitLabel": {
+    "zh": "扫描网络",
+    "en": "Inspect Nets"
+  },
+  "fields": [
+    {
+      "key": "netFilter",
+      "type": "text",
+      "label": {
+        "zh": "网络名过滤",
+        "en": "Net Name Filter"
+      },
+      "placeholder": {
+        "zh": "留空扫描全部，或输入如 GND / SPI_",
+        "en": "Leave blank for all nets, or e.g. GND / SPI_"
+      },
+      "default": "",
+      "defaultValue": ""
+    },
+    {
+      "key": "minPins",
+      "type": "number",
+      "label": {
+        "zh": "最小引脚数",
+        "en": "Minimum Pins"
+      },
+      "default": 0,
+      "defaultValue": 0,
+      "min": 0,
+      "max": 100000
+    },
+    {
+      "key": "includeUnconnected",
+      "type": "toggle",
+      "label": {
+        "zh": "包含单脚 / 空网络",
+        "en": "Include Single-Pin / Empty Nets"
+      },
+      "default": true,
+      "defaultValue": true
+    },
+    {
+      "key": "sortBy",
+      "type": "select",
+      "label": {
+        "zh": "排序字段",
+        "en": "Sort By"
+      },
+      "default": "pinCount",
+      "defaultValue": "pinCount",
+      "options": [
+        {
+          "value": "pinCount",
+          "label": {
+            "zh": "按引脚数降序",
+            "en": "Pin Count (Desc)"
+          }
+        },
+        {
+          "value": "viaCount",
+          "label": {
+            "zh": "按过孔数降序",
+            "en": "Via Count (Desc)"
+          }
+        },
+        {
+          "value": "name",
+          "label": {
+            "zh": "按网络名升序",
+            "en": "Net Name (Asc)"
+          }
+        }
+      ]
+    },
+    {
+      "key": "limit",
+      "type": "number",
+      "label": {
+        "zh": "最大返回条数",
+        "en": "Max Rows"
+      },
+      "default": 100,
+      "defaultValue": 100,
+      "min": 1,
+      "max": 2000
+    }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": {
+        "zh": "网络统计摘要",
+        "en": "Net Summary"
+      }
+    },
+    {
+      "id": "table",
+      "type": "result-table",
+      "title": {
+        "zh": "网络明细列表",
+        "en": "Net Details"
+      },
+      "dataKey": "rows",
+      "columns": [
+        {
+          "key": "name",
+          "label": {
+            "zh": "网络名",
+            "en": "Net"
+          }
+        },
+        {
+          "key": "pinCount",
+          "label": {
+            "zh": "引脚数",
+            "en": "Pins"
+          }
+        },
+        {
+          "key": "viaCount",
+          "label": {
+            "zh": "过孔数",
+            "en": "Vias"
+          }
+        },
+        {
+          "key": "branchCount",
+          "label": {
+            "zh": "分支数",
+            "en": "Branches"
+          }
+        },
+        {
+          "key": "clineCount",
+          "label": {
+            "zh": "走线段",
+            "en": "Clines"
+          }
+        },
+        {
+          "key": "shapeCount",
+          "label": {
+            "zh": "铜皮数",
+            "en": "Shapes"
+          }
+        }
+      ]
+    }
+  ]
+}

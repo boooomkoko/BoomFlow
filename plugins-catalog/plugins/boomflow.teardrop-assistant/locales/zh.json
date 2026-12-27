@@ -1,0 +1,6 @@
+{
+  "title": "泪滴一键助手",
+  "description": "原生 Allegro SKILL 泪滴预览、添加与移除工具，支持交互式撤销边界与带外取消。",
+  "surface.main.title": "泪滴助手",
+  "command.run": "执行泪滴操作"
+}

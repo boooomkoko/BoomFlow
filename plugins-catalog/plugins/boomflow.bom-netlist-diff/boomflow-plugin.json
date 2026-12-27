@@ -1,0 +1,100 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.bom-netlist-diff",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "原理图 BOM 与 Allegro 网表差异",
+    "en": "BOM vs Netlist Diff"
+  },
+  "description": {
+    "zh": "基于隔离 WebUI iframe (@boomflow/sdk) 与 QuickJS-ng 受控沙箱，显式绑定 OrCAD Capture 原理图快照与 Allegro PCB 板卡快照，精准核验位号缺失、多出器件、封装不匹配与阻容参数差异，支持 DNP 过滤、差异高亮与大表格渲染预算。",
+    "en": "Isolated WebUI iframe (@boomflow/sdk) and managed QuickJS-ng plugin that explicitly binds OrCAD Capture Schematic IR and Allegro Board IR snapshots to compare refdes coverage, footprints, and component values with DNP filtering, mismatch highlighting, and large-table rendering budgets."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": ">=16.6 <=25.1"
+  },
+  "requiresCapabilities": [
+    "ui.webui.iframe.v1",
+    "ir.board.v1",
+    "ir.schematic.v1",
+    "sandbox.quickjs.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:boomflow_bom_netlist_diff_compare"
+  ],
+  "permissions": {
+    "allegro.read": "Read Allegro PCB component refdes, footprint, and netlist summary",
+    "allegro.write": false,
+    "capture.read": "Read Capture schematic BOM parts, footprints, and values",
+    "capture.write": false,
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "git-compare",
+        "category": "allegro",
+        "workflowGroup": "qa",
+        "searchAliases": "bom netlist diff schematic allegro capture footprint mismatch dnp 原理图 网表 差异 核对 封装",
+        "layout": {
+          "flexFill": true,
+          "fullWidth": true
+        },
+        "renderer": "webui",
+        "entry": "ui/index.html",
+        "command": "boomflow_bom_netlist_diff_compare"
+      }
+    ],
+    "commands": [
+      {
+        "id": "boomflow_bom_netlist_diff_compare",
+        "host": "allegro",
+        "runtime": "quickjs",
+        "entry": "src/index.js",
+        "execution": "managed",
+        "permissions": [
+          "allegro.read",
+          "capture.read"
+        ],
+        "params": "schemas/compare.params.json",
+        "ir": [
+          "designMeta",
+          "components",
+          "nets",
+          "selection"
+        ],
+        "operations": [
+          "highlightItems.v1"
+        ],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 15000,
+        "mcp": {
+          "expose": true,
+          "requiresConfirm": false
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/QA",
+        "command": "boomflow_bom_netlist_diff_compare"
+      }
+    ]
+  }
+}

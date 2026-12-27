@@ -1,0 +1,214 @@
+{
+  "name": "trace_length_planar_arc_and_via_z",
+  "commandId": "boomflow_trace_length_report_run",
+  "description": "Offline Board IR v1 fixture for boomflow.trace-length-report covering Euclidean line segments, circular arc segments, multi-layer vias with known stackup thicknesses, and a core dielectric layer with thicknessMm: null to verify verticalLengthUnknown warning behavior.",
+  "args": {
+    "netFilter": "",
+    "minLengthMm": 0,
+    "includeViaZ": true,
+    "sortBy": "planarLengthMm",
+    "highlightTopNet": true,
+    "limit": 100
+  },
+  "expectOpsCount": 1,
+  "expectOpTypes": [
+    "highlightItems.v1"
+  ],
+  "expectReportKeys": [
+    "summary",
+    "rows",
+    "warnings"
+  ],
+  "ir": {
+    "irVersion": 1,
+    "units": "mm",
+    "accuracy": 4,
+    "stackup": [
+      {
+        "name": "TOP",
+        "layerType": "CONDUCTOR",
+        "subclass": "TOP",
+        "thicknessMm": 0.035
+      },
+      {
+        "name": "PREPREG_1",
+        "layerType": "DIELECTRIC",
+        "subclass": "DIELECTRIC_1",
+        "thicknessMm": 0.12
+      },
+      {
+        "name": "INNER_GND",
+        "layerType": "PLANE",
+        "subclass": "GND",
+        "thicknessMm": 0.035
+      },
+      {
+        "name": "CORE_1",
+        "layerType": "DIELECTRIC",
+        "subclass": "CORE_1",
+        "thicknessMm": null
+      },
+      {
+        "name": "INNER_PWR",
+        "layerType": "PLANE",
+        "subclass": "PWR",
+        "thicknessMm": 0.035
+      },
+      {
+        "name": "PREPREG_2",
+        "layerType": "DIELECTRIC",
+        "subclass": "DIELECTRIC_2",
+        "thicknessMm": 0.12
+      },
+      {
+        "name": "BOTTOM",
+        "layerType": "CONDUCTOR",
+        "subclass": "BOTTOM",
+        "thicknessMm": 0.035
+      }
+    ],
+    "nets": [
+      {
+        "objectKey": "net/CLK_100M",
+        "name": "CLK_100M",
+        "pinCount": 3,
+        "viaCount": 1
+      },
+      {
+        "objectKey": "net/DDR4_DQ0",
+        "name": "DDR4_DQ0",
+        "pinCount": 2,
+        "viaCount": 1
+      },
+      {
+        "objectKey": "net/SPI_SCLK",
+        "name": "SPI_SCLK",
+        "pinCount": 4,
+        "viaCount": 0
+      }
+    ],
+    "components": [],
+    "vias": [
+      {
+        "objectKey": "via/V1",
+        "net": "CLK_100M",
+        "xDb": 20.0,
+        "yDb": 15.0,
+        "startLayer": "TOP",
+        "endLayer": "GND",
+        "padstack": "VIA_UVIA_10_4"
+      },
+      {
+        "objectKey": "via/V2",
+        "net": "DDR4_DQ0",
+        "xDb": 30.0,
+        "yDb": 20.0,
+        "startLayer": "TOP",
+        "endLayer": "BOTTOM",
+        "padstack": "VIA_TH_16_8"
+      }
+    ],
+    "tracks": [
+      {
+        "objectKey": "track/T1",
+        "net": "CLK_100M",
+        "layer": "TOP",
+        "kind": "line",
+        "x1Db": 0.0,
+        "y1Db": 0.0,
+        "x2Db": 12.0,
+        "y2Db": 0.0,
+        "cxDb": null,
+        "cyDb": null,
+        "sweepDeg": null,
+        "widthDb": 0.15
+      },
+      {
+        "objectKey": "track/T2",
+        "net": "CLK_100M",
+        "layer": "TOP",
+        "kind": "arc",
+        "x1Db": 12.0,
+        "y1Db": 0.0,
+        "x2Db": 16.0,
+        "y2Db": 4.0,
+        "cxDb": 12.0,
+        "cyDb": 4.0,
+        "sweepDeg": 90.0,
+        "widthDb": 0.15
+      },
+      {
+        "objectKey": "track/T3",
+        "net": "DDR4_DQ0",
+        "layer": "TOP",
+        "kind": "line",
+        "x1Db": 5.0,
+        "y1Db": 5.0,
+        "x2Db": 25.0,
+        "y2Db": 5.0,
+        "cxDb": null,
+        "cyDb": null,
+        "sweepDeg": null,
+        "widthDb": 0.12
+      },
+      {
+        "objectKey": "track/T4",
+        "net": "DDR4_DQ0",
+        "layer": "BOTTOM",
+        "kind": "arc",
+        "x1Db": 25.0,
+        "y1Db": 5.0,
+        "x2Db": 25.0,
+        "y2Db": 11.0,
+        "cxDb": 25.0,
+        "cyDb": 8.0,
+        "sweepDeg": -180.0,
+        "widthDb": 0.12
+      },
+      {
+        "objectKey": "track/T5",
+        "net": "SPI_SCLK",
+        "layer": "TOP",
+        "kind": "line",
+        "x1Db": 0.0,
+        "y1Db": 0.0,
+        "x2Db": 6.0,
+        "y2Db": 8.0,
+        "cxDb": null,
+        "cyDb": null,
+        "sweepDeg": null,
+        "widthDb": 0.2
+      }
+    ],
+    "diffPairs": [],
+    "selection": [],
+    "supportedFields": [
+      "designMeta",
+      "stackup",
+      "nets",
+      "vias",
+      "tracks",
+      "selection"
+    ],
+    "complete": true
+  },
+  "defaultArgs": {
+    "netFilter": "",
+    "minLengthMm": 0,
+    "includeViaZ": true,
+    "sortBy": "planarLengthMm",
+    "highlightTopNet": true,
+    "limit": 100
+  },
+  "expectedAssertions": {
+    "topNet": "DDR4_DQ0",
+    "ddr4PlanarLengthMm": 29.4248,
+    "ddr4VerticalLengthUnknown": true,
+    "clkPlanarLengthMm": 18.2832,
+    "clkViaVerticalLengthMm": 0.12,
+    "clkTotalLengthMm": 18.4032,
+    "clkVerticalLengthUnknown": false,
+    "spiPlanarLengthMm": 10.0,
+    "highlightOperationCount": 1
+  }
+}

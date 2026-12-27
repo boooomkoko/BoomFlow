@@ -18,6 +18,7 @@ import (
 
 	"boomflow/backend/internal/config"
 	"boomflow/backend/internal/ota"
+	"boomflow/backend/internal/plugins"
 )
 
 var contentRangePattern = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\d+)$`)
@@ -27,6 +28,7 @@ const allowedPublicCORSOrigin = "https://flow.boooom.cn"
 type Server struct {
 	config        config.Config
 	ota           *ota.Service
+	plugins       *plugins.Service
 	ghSync        githubSyncManager
 	githubAPIBase string
 	githubWebBase string
@@ -34,14 +36,29 @@ type Server struct {
 }
 
 func NewRouter(cfg config.Config, otaService *ota.Service) http.Handler {
-	_, router := newServerWithRouter(cfg, otaService)
+	_, router := newServerWithRouterAndPlugins(cfg, otaService, nil)
+	return router
+}
+
+func NewRouterWithPlugins(cfg config.Config, otaService *ota.Service, pluginService *plugins.Service) http.Handler {
+	_, router := newServerWithRouterAndPlugins(cfg, otaService, pluginService)
 	return router
 }
 
 func newServerWithRouter(cfg config.Config, otaService *ota.Service) (*Server, http.Handler) {
+	return newServerWithRouterAndPlugins(cfg, otaService, nil)
+}
+
+func newServerWithRouterAndPlugins(cfg config.Config, otaService *ota.Service, pluginService *plugins.Service) (*Server, http.Handler) {
+	if pluginService == nil && strings.TrimSpace(cfg.DataDir) != "" {
+		if svc, err := plugins.NewService(plugins.ServiceConfig{DataDir: cfg.DataDir}); err == nil {
+			pluginService = svc
+		}
+	}
 	server := &Server{
-		config: cfg,
-		ota:    otaService,
+		config:  cfg,
+		ota:     otaService,
+		plugins: pluginService,
 	}
 	router := chi.NewRouter()
 	router.Use(middleware.Recoverer)
@@ -78,6 +95,9 @@ func newServerWithRouter(cfg config.Config, otaService *ota.Service) (*Server, h
 		router.Post("/community/wechat-group", server.handleAdminUploadWeChatGroupQR)
 		router.Patch("/community/wechat-group", server.handleAdminUpdateWeChatGroupQRMeta)
 		router.Delete("/community/wechat-group", server.handleAdminDeleteWeChatGroupQR)
+		router.Post("/plugins/publish", server.handleAdminPublishPlugin)
+		router.Post("/plugins/revoke", server.handleAdminRevokePlugin)
+		router.Get("/plugins/reports", server.handleAdminListPluginReports)
 	})
 
 	router.Group(func(router chi.Router) {
@@ -95,6 +115,26 @@ func newServerWithRouter(cfg config.Config, otaService *ota.Service) (*Server, h
 		router.Options("/ota/{channel}/{platform}/{arch}/latest.yml", handleCORSPreflight)
 		router.Get("/ota/{channel}/{platform}/{arch}/{artifact}", server.handlePublicArtifact)
 		router.Options("/ota/{channel}/{platform}/{arch}/{artifact}", handleCORSPreflight)
+		router.Get("/plugins/index.json", server.handlePublicPluginIndex)
+		router.Head("/plugins/index.json", server.handlePublicPluginIndex)
+		router.Options("/plugins/index.json", handleCORSPreflight)
+		router.Get("/plugins/index.json.minisig", server.handlePublicPluginIndexSignature)
+		router.Head("/plugins/index.json.minisig", server.handlePublicPluginIndexSignature)
+		router.Options("/plugins/index.json.minisig", handleCORSPreflight)
+		router.Get("/plugins/packages/{pluginId}/{version}/{filename}", server.handlePublicPluginPackage)
+		router.Head("/plugins/packages/{pluginId}/{version}/{filename}", server.handlePublicPluginPackage)
+		router.Options("/plugins/packages/{pluginId}/{version}/{filename}", handleCORSPreflight)
+		router.Get("/plugins/details/{pluginId}/{versionFile}", server.handlePublicPluginDetail)
+		router.Head("/plugins/details/{pluginId}/{versionFile}", server.handlePublicPluginDetail)
+		router.Options("/plugins/details/{pluginId}/{versionFile}", handleCORSPreflight)
+		router.Get("/api/public/plugins/quality/{pluginId}", server.handlePublicPluginQuality)
+		router.Options("/api/public/plugins/quality/{pluginId}", handleCORSPreflight)
+		router.Get("/api/public/plugins/compat/{pluginId}", server.handlePublicPluginCompat)
+		router.Options("/api/public/plugins/compat/{pluginId}", handleCORSPreflight)
+		router.Post("/api/public/plugins/compat-vote", server.handlePublicPluginCompatVote)
+		router.Options("/api/public/plugins/compat-vote", handleCORSPreflight)
+		router.Post("/api/public/plugins/report", server.handlePublicPluginReport)
+		router.Options("/api/public/plugins/report", handleCORSPreflight)
 	})
 	return server, router
 }
@@ -127,7 +167,8 @@ func publicCORSMiddleware(next http.Handler) http.Handler {
 		if isAllowedPublicCORSOrigin(origin) {
 			writer.Header().Set("Access-Control-Allow-Origin", origin)
 			writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
-			writer.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
+			writer.Header().Set("Access-Control-Expose-Headers", "ETag, X-Checksum-Sha256")
 			writer.Header().Set("Access-Control-Max-Age", "86400")
 			writer.Header().Add("Vary", "Origin")
 		}

@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "差分对自动识别与创建",
+    "en": "Diff-Pair Auto Detect & Create"
+  },
+  "description": {
+    "zh": "按命名约定自动识别正负差分网络并跳过已存在的差分对；若当前宿主许可证不支持约束写入，将自动降级为只读建议报告而不提交写入操作。",
+    "en": "Detect differential net pairs by naming convention while skipping already defined pairs. Gracefully degrades to a read-only recommendation report when constraint write capability is unavailable."
+  },
+  "commandId": "boomflow_diffpair_auto_detect_plan",
+  "submitLabel": {
+    "zh": "扫描并生成差分对方案",
+    "en": "Detect Diff Pairs"
+  },
+  "fields": [
+    {
+      "key": "netFilter",
+      "type": "net-picker",
+      "label": {
+        "zh": "网络名过滤",
+        "en": "Net Name Filter"
+      },
+      "description": {
+        "zh": "留空扫描全部网络，或输入如 USB / HDMI / PCIE / CAN",
+        "en": "Leave blank to scan all nets, or enter a substring such as USB, HDMI, PCIE, or CAN"
+      },
+      "defaultValue": ""
+    },
+    {
+      "key": "patternMode",
+      "type": "select",
+      "label": {
+        "zh": "识别命名规则",
+        "en": "Naming Pattern"
+      },
+      "defaultValue": "all",
+      "options": [
+        {
+          "value": "all",
+          "label": {
+            "zh": "全部规则 (_DP/_DN, _P/_N, +/-)",
+            "en": "All Patterns (_DP/_DN, _P/_N, +/-)"
+          }
+        },
+        {
+          "value": "dp_dn",
+          "label": {
+            "zh": "仅 _DP / _DN",
+            "en": "_DP / _DN Only"
+          }
+        },
+        {
+          "value": "p_n",
+          "label": {
+            "zh": "仅 _P / _N",
+            "en": "_P / _N Only"
+          }
+        },
+        {
+          "value": "plus_minus",
+          "label": {
+            "zh": "仅 + / -",
+            "en": "+ / - Only"
+          }
+        }
+      ]
+    },
+    {
+      "key": "namePrefix",
+      "type": "text",
+      "label": {
+        "zh": "新建差分对名称前缀",
+        "en": "Pair Name Prefix"
+      },
+      "description": {
+        "zh": "可选，例如 DP_（留空则直接使用归一化基名）",
+        "en": "Optional prefix such as DP_ (leave blank to use normalized base net name)"
+      },
+      "defaultValue": ""
+    },
+    {
+      "key": "applyCreate",
+      "type": "toggle",
+      "label": {
+        "zh": "生成 createDiffPair.v1 创建提案",
+        "en": "Propose createDiffPair.v1 Mutations"
+      },
+      "description": {
+        "zh": "开启后在宿主支持约束写入时输出受控创建提案；关闭则仅生成识别报告。",
+        "en": "When enabled and host supports constraint writes, emit createDiffPair.v1 ops; otherwise return read-only recommendations."
+      },
+      "defaultValue": true
+    },
+    {
+      "key": "allowWrite",
+      "type": "toggle",
+      "label": {
+        "zh": "允许写入约束管理器",
+        "en": "Allow Constraint Manager Write"
+      },
+      "description": {
+        "zh": "关闭此项可强制演练只读降级模式（operations 为空）。",
+        "en": "Disable to force read-only recommendation degradation with empty operations."
+      },
+      "defaultValue": true,
+      "visibleWhen": {
+        "op": "eq",
+        "field": "applyCreate",
+        "value": true
+      }
+    },
+    {
+      "key": "includeExisting",
+      "type": "toggle",
+      "label": {
+        "zh": "结果表中显示已存在差分对",
+        "en": "Show Already-Defined Diff Pairs"
+      },
+      "defaultValue": true
+    }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": {
+        "zh": "识别摘要与能力状态",
+        "en": "Detection Summary & Capability Status"
+      }
+    },
+    {
+      "id": "plan-diff",
+      "type": "plan-diff-card",
+      "title": {
+        "zh": "新建差分对提案 (createDiffPair.v1)",
+        "en": "Proposed Diff Pairs (createDiffPair.v1)"
+      }
+    },
+    {
+      "id": "pairs-table",
+      "type": "result-table",
+      "title": {
+        "zh": "识别结果明细",
+        "en": "Detected Differential Pairs"
+      },
+      "columns": [
+        {
+          "key": "pairName",
+          "label": {
+            "zh": "差分对名称",
+            "en": "Diff Pair"
+          }
+        },
+        {
+          "key": "posNet",
+          "label": {
+            "zh": "正端网络",
+            "en": "Positive Net"
+          }
+        },
+        {
+          "key": "negNet",
+          "label": {
+            "zh": "负端网络",
+            "en": "Negative Net"
+          }
+        },
+        {
+          "key": "pattern",
+          "label": {
+            "zh": "匹配规则",
+            "en": "Pattern"
+          }
+        },
+        {
+          "key": "status",
+          "label": {
+            "zh": "处理状态",
+            "en": "Status"
+          }
+        }
+      ]
+    }
+  ]
+}

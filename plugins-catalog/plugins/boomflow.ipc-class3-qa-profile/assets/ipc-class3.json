@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "slot": "qaProfile",
+  "id": "ipc-class3",
+  "name": "IPC-6012 Class 3 High-Reliability QA Profile",
+  "standard": "IPC-6012E Class 3",
+  "rules": {
+    "minTraceWidth": {
+      "value": 5.0,
+      "unit": "mil",
+      "comparison": "min",
+      "severity": "error",
+      "ruleId": "process_copper_trace_cap",
+      "standardRef": "IPC-6012E Class 3 (3.2.2)"
+    },
+    "minTraceSpace": {
+      "value": 5.0,
+      "unit": "mil",
+      "comparison": "min",
+      "severity": "error",
+      "ruleId": "process_copper_trace_cap",
+      "standardRef": "IPC-6012E Class 3 (3.2.2)"
+    },
+    "minAnnularRingVia": {
+      "value": 4.0,
+      "unit": "mil",
+      "comparison": "min",
+      "severity": "error",
+      "ruleId": "process_annular_ring",
+      "standardRef": "IPC-6012E Class 3 (Table 3-2)"
+    },
+    "minAnnularRingPth": {
+      "value": 5.0,
+      "unit": "mil",
+      "comparison": "min",
+      "severity": "error",
+      "ruleId": "process_annular_ring",
+      "standardRef": "IPC-6012E Class 3 (Table 3-2)"
+    },
+    "silkToPadClearance": {
+      "value": 6.0,
+      "unit": "mil",
+      "comparison": "min",
+      "severity": "error",
+      "ruleId": "process_text_to_solder_mask",
+      "standardRef": "IPC-6012E Class 3 (3.6.3)"
+    },
+    "solderMaskBridge": {
+      "value": 4.0,
+      "unit": "mil",
+      "comparison": "min",
+      "severity": "error",
+      "ruleId": "process_etch_on_solder",
+      "standardRef": "IPC-6012E Class 3 (3.7.3)"
+    },
+    "silkMinLineWidth": {
+      "value": 5.0,
+      "unit": "mil",
+      "comparison": "min",
+      "severity": "warning",
+      "ruleId": "process_check_silk_width",
+      "standardRef": "IPC-6012E Class 3 (3.6.3)"
+    },
+    "maxDrillAspectRatio": {
+      "value": 8.0,
+      "unit": "ratio",
+      "comparison": "max",
+      "severity": "error",
+      "ruleId": "process_aspect_ratio",
+      "standardRef": "IPC-6012E Class 3"
+    },
+    "minAntipadClearance": {
+      "value": 16.0,
+      "unit": "mil",
+      "comparison": "min",
+      "severity": "warning",
+      "ruleId": "design_antipad_clearance",
+      "standardRef": "IPC-6012E Class 3"
+    },
+    "boardEdgeComponentClearance": {
+      "value": 1.0,
+      "unit": "mm",
+      "comparison": "min",
+      "severity": "warning",
+      "ruleId": "dfa_board_edge_clear",
+      "standardRef": "IPC-7351 Class 3 Assembly"
+    },
+    "maxTestpointStubLength": {
+      "value": 50.0,
+      "unit": "mil",
+      "comparison": "max",
+      "severity": "warning",
+      "ruleId": "si_testpoint_stub",
+      "standardRef": "High-Reliability SI Guideline"
+    }
+  }
+}

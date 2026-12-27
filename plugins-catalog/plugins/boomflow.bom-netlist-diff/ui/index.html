@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BOM vs Netlist Diff — BoomFlow WebUI</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="top-bar">
+        <div class="title-block">
+          <h1 class="app-title">原理图 BOM 与 Allegro 网表差异</h1>
+          <p class="app-subtitle">
+            Schematic BOM vs Allegro Netlist Diff · Dual-Snapshot Isolated WebUI
+          </p>
+        </div>
+        <div class="status-pills" aria-label="Runtime status">
+          <span id="pill-host" class="pill pill-outline">Connecting…</span>
+          <span id="pill-theme" class="pill pill-muted">light · nova</span>
+          <span id="pill-storage" class="pill pill-muted">storage: 0 B</span>
+        </div>
+      </header>
+
+      <section class="panel action-panel" aria-label="Comparison actions">
+        <div class="action-row">
+          <button id="btn-compare-live" type="button" class="btn btn-primary">
+            拉取双端快照并对比 / Compare Live
+          </button>
+          <button id="btn-load-sample" type="button" class="btn btn-secondary">
+            加载内置演示样本 / Load Sample
+          </button>
+          <button id="btn-load-large" type="button" class="btn btn-outline">
+            大表预算演示 (450行) / 450-Row Budget
+          </button>
+        </div>
+
+        <div class="options-row">
+          <label class="toggle-item">
+            <input id="opt-ignore-dnp" type="checkbox" checked />
+            <span>忽略 DNP/DNR 器件 / Ignore DNP</span>
+          </label>
+          <label class="toggle-item">
+            <input id="opt-ci-footprint" type="checkbox" checked />
+            <span>封装忽略大小写 / Case-insensitive Footprint</span>
+          </label>
+          <label class="toggle-item">
+            <input id="opt-highlight" type="checkbox" checked />
+            <span>高亮差异器件 / Highlight Mismatches</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="snapshot-grid" aria-label="Explicitly bound EDA snapshots">
+        <article class="panel snapshot-card">
+          <div class="snapshot-header">
+            <span class="snapshot-kind">Allegro Board IR Snapshot</span>
+            <code id="snap-board-id" class="snap-id">— unbound —</code>
+          </div>
+          <div id="snap-board-meta" class="snapshot-meta">
+            尚未绑定 Allegro PCB 快照 / No board snapshot bound
+          </div>
+        </article>
+
+        <article class="panel snapshot-card">
+          <div class="snapshot-header">
+            <span class="snapshot-kind">Capture Schematic IR Snapshot</span>
+            <code id="snap-schematic-id" class="snap-id">— unbound —</code>
+          </div>
+          <div id="snap-schematic-meta" class="snapshot-meta">
+            尚未绑定 Capture 原理图快照 / No schematic snapshot bound
+          </div>
+        </article>
+      </section>
+
+      <div id="banner-area" class="banner-area" aria-live="polite"></div>
+
+      <section class="kpi-grid" aria-label="Diff summary metrics">
+        <div class="panel kpi-card">
+          <span class="kpi-label">匹配 / Matched</span>
+          <strong id="kpi-matched" class="kpi-value kpi-ok">0</strong>
+        </div>
+        <div class="panel kpi-card">
+          <span class="kpi-label">PCB 缺失 / Missing</span>
+          <strong id="kpi-missing" class="kpi-value kpi-danger">0</strong>
+        </div>
+        <div class="panel kpi-card">
+          <span class="kpi-label">PCB 多出 / Extra</span>
+          <strong id="kpi-extra" class="kpi-value kpi-warn">0</strong>
+        </div>
+        <div class="panel kpi-card">
+          <span class="kpi-label">封装或参数不符 / Mismatch</span>
+          <strong id="kpi-mismatch" class="kpi-value kpi-danger">0</strong>
+        </div>
+        <div class="panel kpi-card">
+          <span class="kpi-label">已跳过 DNP / Skipped</span>
+          <strong id="kpi-dnp" class="kpi-value">0</strong>
+        </div>
+      </section>
+
+      <section class="panel table-panel" aria-label="Comparison results">
+        <div class="filter-bar">
+          <div id="filter-tabs" class="tab-group" role="tablist" aria-label="Status filter">
+            <button type="button" class="tab-btn active" data-filter="all" role="tab" aria-selected="true">
+              全部 / All <span id="cnt-all" class="tab-count">0</span>
+            </button>
+            <button type="button" class="tab-btn" data-filter="missing_in_pcb" role="tab" aria-selected="false">
+              缺失 / Missing <span id="cnt-missing" class="tab-count">0</span>
+            </button>
+            <button type="button" class="tab-btn" data-filter="extra_in_pcb" role="tab" aria-selected="false">
+              多出 / Extra <span id="cnt-extra" class="tab-count">0</span>
+            </button>
+            <button type="button" class="tab-btn" data-filter="mismatch" role="tab" aria-selected="false">
+              不匹配 / Mismatch <span id="cnt-mismatch" class="tab-count">0</span>
+            </button>
+            <button type="button" class="tab-btn" data-filter="matched" role="tab" aria-selected="false">
+              匹配 / Matched <span id="cnt-matched" class="tab-count">0</span>
+            </button>
+          </div>
+
+          <div class="search-wrap">
+            <input
+              id="input-search"
+              type="search"
+              class="search-input"
+              placeholder="筛选位号 / 封装 / 料号 (Refdes, Footprint, MPN)…"
+              aria-label="Filter rows"
+            />
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table class="diff-table">
+            <thead>
+              <tr>
+                <th>位号 / Refdes</th>
+                <th>状态 / Status</th>
+                <th>原理图封装 / BOM FP</th>
+                <th>PCB 封装 / PCB FP</th>
+                <th>参数 / Value (BOM / PCB)</th>
+                <th>层 / Layer</th>
+                <th>说明 / Detail</th>
+              </tr>
+            </thead>
+            <tbody id="diff-tbody">
+              <tr class="empty-row">
+                <td colspan="7">
+                  点击上方「拉取双端快照并对比」或「加载内置演示样本」开始核验。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <footer class="table-footer">
+          <div id="pagination-info" class="footer-meta">
+            显示 0 / 0 条（大表渲染预算上限：200 行/页）
+          </div>
+          <div class="pagination-controls">
+            <button id="btn-prev-page" type="button" class="btn btn-outline btn-xs" disabled>
+              上一页 / Prev
+            </button>
+            <span id="page-indicator" class="page-indicator">1 / 1</span>
+            <button id="btn-next-page" type="button" class="btn btn-outline btn-xs" disabled>
+              下一页 / Next
+            </button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BOM vs Netlist Diff Parameters",
+  "description": "Explicitly binds a Capture Schematic IR v1 snapshot against the active Allegro Board IR v1 snapshot and configures DNP filtering, value comparison, row budget, and PCB highlight output.",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {
+      "ignoreDnp": true,
+      "caseInsensitiveFootprint": true,
+      "compareValues": true,
+      "highlightMismatches": true,
+      "statusFilter": "all",
+      "refdesPrefix": "",
+      "maxRows": 500
+    }
+  ],
+  "properties": {
+    "schematicIr": {
+      "type": "object",
+      "description": "Explicitly bound OrCAD Capture Schematic IR v1 snapshot (from bf.ir.getSchematic) to compare against the active Allegro Board IR snapshot."
+    },
+    "ignoreDnp": {
+      "type": "boolean",
+      "default": true,
+      "description": "Skip schematic parts marked as DNP, DNR, DNI, NC, or Populate=False."
+    },
+    "caseInsensitiveFootprint": {
+      "type": "boolean",
+      "default": true,
+      "description": "Normalize footprint names case-insensitively before comparing BOM vs PCB."
+    },
+    "compareValues": {
+      "type": "boolean",
+      "default": true,
+      "description": "Report value_mismatch when both Schematic BOM and PCB component carry non-empty values that differ."
+    },
+    "highlightMismatches": {
+      "type": "boolean",
+      "default": true,
+      "description": "Emit a read-only highlightItems.v1 operation targeting mismatched and extra PCB components."
+    },
+    "statusFilter": {
+      "type": "string",
+      "enum": [
+        "all",
+        "issues",
+        "matched",
+        "missing_in_pcb",
+        "extra_in_pcb",
+        "mismatch",
+        "footprint_mismatch",
+        "value_mismatch"
+      ],
+      "default": "all",
+      "description": "Filter output diff rows by status category."
+    },
+    "refdesPrefix": {
+      "type": "string",
+      "default": "",
+      "maxLength": 32,
+      "description": "Optional case-insensitive refdes prefix filter (for example 'R', 'C', or 'U')."
+    },
+    "maxRows": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5000,
+      "default": 500,
+      "description": "Maximum number of diff rows returned in the report before truncating with truncated=true."
+    }
+  }
+}

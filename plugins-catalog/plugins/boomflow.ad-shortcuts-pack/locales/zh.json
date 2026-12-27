@@ -1,0 +1,6 @@
+{
+  "title": "Altium 风格快捷键包",
+  "description": "面向从 Altium Designer 迁移至 Allegro 的受限会话快捷键预设，仅映射宿主审核过的标准命令 ID。",
+  "asset.adShortcuts.name": "AD 迁移快捷键（会话级）",
+  "asset.adShortcuts.desc": "包含走线、移动、推挤、测距、单层切换、单位切换等高频键位映射"
+}

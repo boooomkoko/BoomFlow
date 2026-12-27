@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "位号智能对齐",
+    "en": "Refdes Smart Align"
+  },
+  "description": {
+    "zh": "将未锁定器件的位号丝印对齐到器件中心或固定偏移坐标；先生成受控 Plan 预览差异，再由宿主原子事务写入并支持 Ctrl+Z 撤销。",
+    "en": "Align unlocked component refdes text to component centers or a fixed offset. Generates a frozen host MutationEngine Plan for review before transactional apply."
+  },
+  "commandId": "boomflow_refdes_align_plan",
+  "submitLabel": {
+    "zh": "生成对齐方案",
+    "en": "Generate Align Plan"
+  },
+  "fields": [
+    {
+      "key": "mode",
+      "type": "radio-card",
+      "label": {
+        "zh": "对齐模式",
+        "en": "Alignment Mode"
+      },
+      "defaultValue": "center",
+      "required": true,
+      "options": [
+        {
+          "value": "center",
+          "label": {
+            "zh": "器件中心居中",
+            "en": "Component Center"
+          },
+          "description": {
+            "zh": "将位号文字精确移动到器件原点 (xDb, yDb)",
+            "en": "Place refdes text directly at each component origin (xDb, yDb)"
+          }
+        },
+        {
+          "value": "offset",
+          "label": {
+            "zh": "相对中心固定偏移",
+            "en": "Fixed Offset from Center"
+          },
+          "description": {
+            "zh": "按带单位的 X / Y 偏移量放置位号文字，自动换算为当前板卡 DB 单位",
+            "en": "Place refdes text at a unit-bearing X / Y offset converted to active board DB units"
+          }
+        }
+      ]
+    },
+    {
+      "key": "offsetX",
+      "type": "number-unit",
+      "label": {
+        "zh": "X 方向偏移",
+        "en": "X Offset"
+      },
+      "description": {
+        "zh": "相对器件中心的水平偏移（向右为正）",
+        "en": "Horizontal offset relative to component origin (+X right)"
+      },
+      "defaultValue": {
+        "type": "length",
+        "value": 0,
+        "unit": "mm"
+      },
+      "unit": "mm",
+      "units": [
+        "mm",
+        "mil",
+        "inch",
+        "um"
+      ],
+      "min": -500,
+      "max": 500,
+      "visibleWhen": {
+        "op": "eq",
+        "field": "mode",
+        "value": "offset"
+      }
+    },
+    {
+      "key": "offsetY",
+      "type": "number-unit",
+      "label": {
+        "zh": "Y 方向偏移",
+        "en": "Y Offset"
+      },
+      "description": {
+        "zh": "相对器件中心的垂直偏移（向上为正）",
+        "en": "Vertical offset relative to component origin (+Y up)"
+      },
+      "defaultValue": {
+        "type": "length",
+        "value": 1.5,
+        "unit": "mm"
+      },
+      "unit": "mm",
+      "units": [
+        "mm",
+        "mil",
+        "inch",
+        "um"
+      ],
+      "min": -500,
+      "max": 500,
+      "visibleWhen": {
+        "op": "eq",
+        "field": "mode",
+        "value": "offset"
+      }
+    },
+    {
+      "key": "refdesPrefix",
+      "type": "refdes-picker",
+      "label": {
+        "zh": "位号前缀过滤",
+        "en": "Refdes Prefix Filter"
+      },
+      "description": {
+        "zh": "留空处理全部器件，或输入如 R / C / U 仅处理指定前缀",
+        "en": "Leave blank for all components, or specify a prefix such as R, C, or U"
+      },
+      "defaultValue": ""
+    },
+    {
+      "key": "layerFilter",
+      "type": "select",
+      "label": {
+        "zh": "器件所在层",
+        "en": "Component Layer"
+      },
+      "defaultValue": "all",
+      "options": [
+        {
+          "value": "all",
+          "label": {
+            "zh": "全部层 (Top + Bottom)",
+            "en": "All Layers (Top + Bottom)"
+          }
+        },
+        {
+          "value": "TOP",
+          "label": {
+            "zh": "仅顶层 (TOP)",
+            "en": "Top Layer Only"
+          }
+        },
+        {
+          "value": "BOTTOM",
+          "label": {
+            "zh": "仅底层 (BOTTOM)",
+            "en": "Bottom Layer Only"
+          }
+        }
+      ]
+    },
+    {
+      "key": "skipLocked",
+      "type": "toggle",
+      "label": {
+        "zh": "跳过已锁定位号",
+        "en": "Skip Locked Refdes Labels"
+      },
+      "description": {
+        "zh": "已锁定的位号文字保持不动，所有 moveRefdes.v1 操作均附带 locked=false 前置校验。",
+        "en": "Skip locked refdes labels cleanly; every moveRefdes.v1 op enforces locked=false precondition."
+      },
+      "defaultValue": true
+    },
+    {
+      "key": "onlySelected",
+      "type": "toggle",
+      "label": {
+        "zh": "仅处理当前选中器件",
+        "en": "Selected Components Only"
+      },
+      "defaultValue": false
+    }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": {
+        "zh": "对齐方案摘要",
+        "en": "Alignment Summary"
+      }
+    },
+    {
+      "id": "plan-diff",
+      "type": "plan-diff-card",
+      "title": {
+        "zh": "受控写入提案 (moveRefdes.v1)",
+        "en": "Proposed Mutations (moveRefdes.v1)"
+      }
+    },
+    {
+      "id": "details",
+      "type": "result-table",
+      "title": {
+        "zh": "位号坐标对比明细",
+        "en": "Refdes Coordinate Details"
+      },
+      "columns": [
+        {
+          "key": "refdes",
+          "label": {
+            "zh": "位号",
+            "en": "Refdes"
+          }
+        },
+        {
+          "key": "layer",
+          "label": {
+            "zh": "层",
+            "en": "Layer"
+          }
+        },
+        {
+          "key": "status",
+          "label": {
+            "zh": "状态",
+            "en": "Status"
+          }
+        },
+        {
+          "key": "currentXDb",
+          "label": {
+            "zh": "原 X",
+            "en": "Old X"
+          }
+        },
+        {
+          "key": "currentYDb",
+          "label": {
+            "zh": "原 Y",
+            "en": "Old Y"
+          }
+        },
+        {
+          "key": "targetXDb",
+          "label": {
+            "zh": "目标 X",
+            "en": "New X"
+          }
+        },
+        {
+          "key": "targetYDb",
+          "label": {
+            "zh": "目标 Y",
+            "en": "New Y"
+          }
+        }
+      ]
+    }
+  ]
+}

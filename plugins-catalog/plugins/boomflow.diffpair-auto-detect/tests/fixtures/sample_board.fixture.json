@@ -1,0 +1,142 @@
+{
+  "name": "diffpair_detect_with_write_capability",
+  "commandId": "boomflow_diffpair_auto_detect_plan",
+  "description": "Offline Board IR v1 fixture for boomflow.diffpair-auto-detect with existing diff pair (ETH_TX), new _P/_N, _DP/_DN, and +/- pairs, plus unpaired active-low and power nets.",
+  "args": {
+    "netFilter": "",
+    "patternMode": "all",
+    "namePrefix": "",
+    "applyCreate": true,
+    "allowWrite": true,
+    "includeExisting": true
+  },
+  "expectOpsCount": 3,
+  "expectOpTypes": [
+    "createDiffPair.v1"
+  ],
+  "expectReportKeys": [
+    "summary",
+    "rows",
+    "warnings"
+  ],
+  "ir": {
+    "irVersion": 1,
+    "units": "mm",
+    "accuracy": 4,
+    "stackup": [
+      {
+        "name": "TOP",
+        "layerType": "CONDUCTOR",
+        "subclass": "TOP",
+        "thicknessMm": 0.035
+      },
+      {
+        "name": "BOTTOM",
+        "layerType": "CONDUCTOR",
+        "subclass": "BOTTOM",
+        "thicknessMm": 0.035
+      }
+    ],
+    "nets": [
+      {
+        "objectKey": "net/ETH_TX_P",
+        "name": "ETH_TX_P",
+        "pinCount": 2,
+        "viaCount": 2
+      },
+      {
+        "objectKey": "net/ETH_TX_N",
+        "name": "ETH_TX_N",
+        "pinCount": 2,
+        "viaCount": 2
+      },
+      {
+        "objectKey": "net/USB_D_P",
+        "name": "USB_D_P",
+        "pinCount": 2,
+        "viaCount": 0
+      },
+      {
+        "objectKey": "net/USB_D_N",
+        "name": "USB_D_N",
+        "pinCount": 2,
+        "viaCount": 0
+      },
+      {
+        "objectKey": "net/HDMI_CLK_DP",
+        "name": "HDMI_CLK_DP",
+        "pinCount": 2,
+        "viaCount": 2
+      },
+      {
+        "objectKey": "net/HDMI_CLK_DN",
+        "name": "HDMI_CLK_DN",
+        "pinCount": 2,
+        "viaCount": 2
+      },
+      {
+        "objectKey": "net/CAN0+",
+        "name": "CAN0+",
+        "pinCount": 3,
+        "viaCount": 0
+      },
+      {
+        "objectKey": "net/CAN0-",
+        "name": "CAN0-",
+        "pinCount": 3,
+        "viaCount": 0
+      },
+      {
+        "objectKey": "net/SPI_CS_N",
+        "name": "SPI_CS_N",
+        "pinCount": 2,
+        "viaCount": 1
+      },
+      {
+        "objectKey": "net/GND",
+        "name": "GND",
+        "pinCount": 42,
+        "viaCount": 18
+      }
+    ],
+    "components": [],
+    "vias": [],
+    "tracks": [],
+    "diffPairs": [
+      {
+        "name": "ETH_TX",
+        "posNet": "ETH_TX_P",
+        "negNet": "ETH_TX_N"
+      }
+    ],
+    "selection": [],
+    "supportedFields": [
+      "designMeta",
+      "nets",
+      "diffPairs",
+      "diffPairsWrite"
+    ],
+    "complete": true
+  },
+  "defaultArgs": {
+    "netFilter": "",
+    "patternMode": "all",
+    "namePrefix": "",
+    "applyCreate": true,
+    "allowWrite": true,
+    "includeExisting": true
+  },
+  "degradedIrWithoutWrite": {
+    "supportedFields": [
+      "designMeta",
+      "nets",
+      "diffPairs"
+    ]
+  },
+  "expectedAssertions": {
+    "newCandidatesDetected": 3,
+    "skippedExistingPairs": 1,
+    "proposedCreateOpsWhenWritable": 3,
+    "proposedCreateOpsWhenDegraded": 0
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "title": "立创 / 嘉立创 SMT BOM 映射模板",
+  "description": "标准嘉立创 SMT 贴片 BOM 字段映射模板（Comment、Designator、Footprint、LCSC Part #、Quantity），纯文本映射零公式风险。",
+  "asset.lcscSmtBom.name": "嘉立创 / 立创 SMT 标准 BOM",
+  "asset.lcscSmtBom.desc": "输出 Comment / Designator / Footprint / LCSC Part # / Quantity 五列标准 SMT 贴片表"
+}

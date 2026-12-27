@@ -1,0 +1,157 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.erp-part-enricher",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "ERP 料号增强与质检",
+    "en": "ERP Part Enricher & QA"
+  },
+  "description": {
+    "zh": "基于 QuickJS-ng 受控沙箱与最小字段投影，为 OrCAD Capture 悬停卡片提供本地标准料号库 ERP 编码、生命周期与封装核验（enrich:capture.hoverCard），并在设计体检中自动标记缺失 MPN 与封装/参数不匹配问题（check:design_qa）。",
+    "en": "Managed QuickJS-ng plugin providing Capture hover card ERP enrichment from minimal {mpn, footprint, value} projection (enrich:capture.hoverCard) and automated Design QA part validation (check:design_qa) plus standalone catalog inspection."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": null,
+    "capture": ">=16.6 <=25.1"
+  },
+  "requiresCapabilities": [
+    "sandbox.quickjs.v1",
+    "hooks.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onHook:enrich:capture.hoverCard",
+    "onHook:check:design_qa",
+    "onCommand:boomflow_erp_part_enricher_inspect"
+  ],
+  "permissions": {
+    "allegro.read": false,
+    "allegro.write": false,
+    "capture.read": "Read minimal part MPN/footprint/value fields for local catalog enrichment",
+    "capture.write": false,
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "database",
+        "category": "capture",
+        "workflowGroup": "qa",
+        "searchAliases": "erp part mpn lcsc lifecycle stock bom hovercard qa 料号 库存 生命周期 悬浮卡 体检",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "boomflow_erp_part_enricher_inspect"
+      }
+    ],
+    "commands": [
+      {
+        "id": "boomflow_erp_part_enricher_inspect",
+        "host": "capture",
+        "runtime": "quickjs",
+        "entry": "src/index.js",
+        "execution": "managed",
+        "permissions": [
+          "capture.read"
+        ],
+        "params": "schemas/enrich.params.json",
+        "ir": [
+          "projectMeta",
+          "parts"
+        ],
+        "operations": [],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 10000,
+        "mcp": {
+          "expose": true,
+          "requiresConfirm": false
+        }
+      },
+      {
+        "id": "boomflow_erp_part_enricher_hover",
+        "host": "capture",
+        "runtime": "quickjs",
+        "entry": "src/index.js",
+        "execution": "managed",
+        "permissions": [
+          "capture.read"
+        ],
+        "operations": [],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 1500,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": false
+        }
+      },
+      {
+        "id": "boomflow_erp_part_enricher_qa",
+        "host": "capture",
+        "runtime": "quickjs",
+        "entry": "src/index.js",
+        "execution": "managed",
+        "permissions": [
+          "capture.read"
+        ],
+        "operations": [],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 3000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": false
+        }
+      }
+    ],
+    "hooks": [
+      {
+        "event": "enrich:capture.hoverCard",
+        "command": "boomflow_erp_part_enricher_hover",
+        "schemaVersion": 1,
+        "priority": 50,
+        "timeoutMs": 1500,
+        "projection": [
+          "mpn",
+          "footprint",
+          "value"
+        ]
+      },
+      {
+        "event": "check:design_qa",
+        "command": "boomflow_erp_part_enricher_qa",
+        "schemaVersion": 1,
+        "priority": 50,
+        "timeoutMs": 3000,
+        "projection": [
+          "refdes",
+          "mpn",
+          "footprint",
+          "value",
+          "objectKey"
+        ]
+      }
+    ],
+    "assets": [],
+    "captureMenus": [
+      {
+        "path": "BoomFlow/QA",
+        "command": "boomflow_erp_part_enricher_inspect"
+      }
+    ]
+  }
+}

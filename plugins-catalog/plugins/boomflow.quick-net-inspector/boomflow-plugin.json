@@ -1,0 +1,87 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.quick-net-inspector",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "网络快速检视器",
+    "en": "Quick Net Inspector"
+  },
+  "description": {
+    "zh": "只读扫描当前 Allegro 板卡全部网络，快速统计引脚数、过孔数、分支数与孤立单脚网络，支持关键词过滤与排序。",
+    "en": "Read-only Allegro board net inspector that summarizes pin, via, branch, cline, and shape counts with filtering, sorting, and single-pin net detection."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "allegro.native.skill",
+    "bridge.dropbox.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:boomflow_quick_net_inspector_run"
+  ],
+  "permissions": {
+    "allegro.read": "Read active design net summary and pin count",
+    "allegro.write": false,
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "network",
+        "category": "allegro",
+        "workflowGroup": "qa",
+        "searchAliases": "net pin via inspector 网络 引脚 过孔 统计",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "boomflow_quick_net_inspector_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "boomflow_quick_net_inspector_run",
+        "host": "allegro",
+        "runtime": "skill",
+        "entry": "skill/net_inspector.il",
+        "execution": "native",
+        "permissions": [
+          "allegro.read"
+        ],
+        "function": "boomflow_quick_net_inspector_run",
+        "params": "schemas/inspect.params.json",
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 30000,
+        "nativeCommand": "bf_boomflow_net_inspect",
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/Inspect",
+        "command": "boomflow_quick_net_inspector_run"
+      }
+    ]
+  }
+}

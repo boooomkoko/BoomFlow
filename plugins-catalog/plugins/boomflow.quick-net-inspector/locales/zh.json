@@ -1,0 +1,6 @@
+{
+  "title": "网络快速检视器",
+  "description": "只读扫描当前 Allegro 板卡全部网络，快速统计引脚数、过孔数、分支数与孤立单脚网络。",
+  "surface.main.title": "网络检视",
+  "command.run": "开始扫描网络"
+}

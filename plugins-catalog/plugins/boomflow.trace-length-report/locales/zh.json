@@ -1,0 +1,6 @@
+{
+  "title": "叠层与网络走线长度报告",
+  "description": "基于只读 Board IR 分别统计每个网络的直线、圆弧平面长度与跨层过孔垂直 Z 轴长度。",
+  "surface.main.title": "走线长度报告",
+  "command.run": "生成长度报告"
+}

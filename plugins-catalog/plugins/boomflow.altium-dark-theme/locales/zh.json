@@ -1,0 +1,6 @@
+{
+  "title": "Altium 经典暗色配色",
+  "description": "高对比度 Altium 风格 Allegro PCB 图层配色方案（红顶层、蓝底层、黄丝印、洋红板框）。",
+  "asset.altiumDark.name": "Altium 经典暗色",
+  "asset.altiumDark.desc": "适配 2-12 层 PCB 设计的 Altium 经典暗色调 Allegro 配色预设"
+}

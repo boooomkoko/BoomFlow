@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Quick Net Inspector Parameters",
+  "description": "Filter, threshold, and sorting options for inspecting active Allegro board nets and pin/via counts.",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {
+      "netFilter": "GND",
+      "minPins": 2,
+      "includeUnconnected": false,
+      "sortBy": "pinCount",
+      "limit": 100
+    },
+    {
+      "netFilter": "",
+      "minPins": 0,
+      "includeUnconnected": true,
+      "sortBy": "viaCount",
+      "limit": 50
+    }
+  ],
+  "properties": {
+    "netFilter": {
+      "type": "string",
+      "default": "",
+      "maxLength": 128,
+      "description": "Optional case-insensitive substring filter applied to Allegro net names.",
+      "examples": [
+        "",
+        "GND",
+        "DDR4_",
+        "SPI_"
+      ]
+    },
+    "minPins": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000,
+      "default": 0,
+      "description": "Minimum pin count required for a net to be included in the result table.",
+      "examples": [
+        0,
+        2,
+        10
+      ]
+    },
+    "includeUnconnected": {
+      "type": "boolean",
+      "default": true,
+      "description": "Include zero-pin and single-pin nets when scanning the active board design.",
+      "examples": [
+        true,
+        false
+      ]
+    },
+    "sortBy": {
+      "type": "string",
+      "enum": [
+        "pinCount",
+        "viaCount",
+        "name"
+      ],
+      "default": "pinCount",
+      "description": "Primary ordering applied to matched net rows before applying the result limit.",
+      "examples": [
+        "pinCount",
+        "viaCount",
+        "name"
+      ]
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2000,
+      "default": 100,
+      "description": "Maximum number of net summary rows returned to BoomFlow.",
+      "examples": [
+        50,
+        100,
+        500
+      ]
+    }
+  }
+}

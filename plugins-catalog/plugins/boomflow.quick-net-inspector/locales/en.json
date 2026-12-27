@@ -1,0 +1,6 @@
+{
+  "title": "Quick Net Inspector",
+  "description": "Read-only Allegro board net inspector that summarizes pin, via, branch, cline, and shape counts with filtering and sorting.",
+  "surface.main.title": "Net Inspector",
+  "command.run": "Inspect Nets"
+}

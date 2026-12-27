@@ -1,0 +1,6 @@
+{
+  "title": "LCSC / JLCPCB SMT BOM Template",
+  "description": "Standard JLCPCB / LCSC SMT assembly BOM column mapping template (Comment, Designator, Footprint, LCSC Part #, Quantity) with zero spreadsheet formulas.",
+  "asset.lcscSmtBom.name": "JLCPCB / LCSC Standard SMT BOM",
+  "asset.lcscSmtBom.desc": "Maps Comment, Designator, Footprint, LCSC Part #, and Quantity columns for JLCPCB SMT assembly"
+}

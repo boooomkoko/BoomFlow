@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Diff-Pair Auto Detect Parameters",
+  "description": "Pattern matching and capability-aware creation options for detecting differential net pairs in Board IR v1.",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {
+      "netFilter": "",
+      "patternMode": "all",
+      "namePrefix": "",
+      "applyCreate": true,
+      "allowWrite": true,
+      "includeExisting": true
+    },
+    {
+      "netFilter": "USB",
+      "patternMode": "dp_dn",
+      "namePrefix": "DP_",
+      "applyCreate": true,
+      "allowWrite": false,
+      "includeExisting": false
+    }
+  ],
+  "properties": {
+    "netFilter": {
+      "type": "string",
+      "default": "",
+      "maxLength": 128,
+      "description": "Optional case-insensitive substring filter applied to board net names."
+    },
+    "patternMode": {
+      "type": "string",
+      "enum": [
+        "all",
+        "dp_dn",
+        "p_n",
+        "plus_minus"
+      ],
+      "default": "all",
+      "description": "Differential pair suffix rules to evaluate."
+    },
+    "namePrefix": {
+      "type": "string",
+      "default": "",
+      "maxLength": 32,
+      "description": "Optional prefix prepended to generated differential pair names."
+    },
+    "applyCreate": {
+      "type": "boolean",
+      "default": true,
+      "description": "Emit createDiffPair.v1 MutationOps when constraint write capability is available."
+    },
+    "allowWrite": {
+      "type": "boolean",
+      "default": true,
+      "description": "Caller-level guard; setting false forces graceful read-only recommendation degradation."
+    },
+    "includeExisting": {
+      "type": "boolean",
+      "default": true,
+      "description": "Include already-defined differential pairs in report rows."
+    }
+  }
+}

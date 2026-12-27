@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "slot": "bomTemplate",
+  "id": "lcsc_smt_bom",
+  "name": "JLCPCB / LCSC SMT Assembly BOM Template",
+  "vendor": "JLCPCB / LCSC",
+  "format": "csv",
+  "encoding": "UTF8",
+  "delimiter": ",",
+  "groupBy": [
+    "value",
+    "footprint",
+    "lcscPart"
+  ],
+  "sortBy": "designatorNatural",
+  "excludeDnp": true,
+  "columns": [
+    {
+      "header": "Comment",
+      "sourceField": "value",
+      "fallbackFields": [
+        "partValue",
+        "device",
+        "partNumber"
+      ],
+      "required": true,
+      "joinDelimiter": " "
+    },
+    {
+      "header": "Designator",
+      "sourceField": "designators",
+      "fallbackFields": [
+        "refdes"
+      ],
+      "required": true,
+      "joinDelimiter": ","
+    },
+    {
+      "header": "Footprint",
+      "sourceField": "footprint",
+      "fallbackFields": [
+        "pcbFootprint",
+        "package"
+      ],
+      "required": true,
+      "joinDelimiter": ""
+    },
+    {
+      "header": "LCSC Part #",
+      "sourceField": "lcscPart",
+      "fallbackFields": [
+        "lcsc",
+        "supplierPart",
+        "mpn"
+      ],
+      "required": false,
+      "joinDelimiter": ""
+    },
+    {
+      "header": "Quantity",
+      "sourceField": "quantity",
+      "fallbackFields": [
+        "qty"
+      ],
+      "required": true,
+      "joinDelimiter": ""
+    }
+  ]
+}

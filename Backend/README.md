@@ -87,6 +87,9 @@ Authorization: Bearer <OTA_ADMIN_TOKEN>
 - `POST /api/admin/community/wechat-group`（`multipart/form-data`，字段 `file`、可选 `validDays` / `expiresAt` / `note`）
 - `PATCH /api/admin/community/wechat-group`
 - `DELETE /api/admin/community/wechat-group`
+- `POST /api/admin/plugins/publish`（发布 `.bfpkg` 插件包并原子更新签名目录索引与 `serial`）
+- `POST /api/admin/plugins/revoke`（远程吊销指定插件或版本并写入 `revocations`）
+- `GET /api/admin/plugins/reports`（查看社区插件违规举报队列）
 
 公开接口：
 
@@ -97,3 +100,8 @@ Authorization: Bearer <OTA_ADMIN_TOKEN>
 - `GET /ota/stable/win32/x64/latest.yml`
 - `GET /ota/stable/win32/x64/{artifact}`
 - `GET /ota/stable/windows/x86_64/{currentVersion}`，用于 Tauri 动态 updater，或返回 `204 No Content`
+- `GET /plugins/index.json` & `GET /plugins/index.json.minisig`（带 `ETag` / `If-None-Match` 缓存与独立 Minisign 签名的插件市场目录）
+- `GET /plugins/packages/{pluginId}/{version}/{filename}`（带 `X-Checksum-Sha256`、`ETag` 与 `immutable` 缓存的 `.bfpkg` 包分发）
+- `GET /plugins/details/{pluginId}/{version}.json`（插件版本详情）
+- `GET /api/public/plugins/quality/{pluginId}` & `GET /api/public/plugins/compat/{pluginId}`（插件质量评分明细与 Cadence SPB 兼容性统计）
+- `POST /api/public/plugins/compat-vote` & `POST /api/public/plugins/report`（兼容性反馈投票与违规举报）

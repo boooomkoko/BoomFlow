@@ -1,0 +1,58 @@
+{
+  "name": "erp_inspect_command_plan",
+  "commandId": "boomflow_erp_part_enricher_inspect",
+  "description": "Offline command fixture for standalone boomflow_erp_part_enricher_inspect over Schematic IR parts.",
+  "args": {
+    "mpnQuery": "",
+    "mpnFilter": "",
+    "onlyIssues": false,
+    "includeUnmatched": true,
+    "limit": 200
+  },
+  "ir": {
+    "irVersion": 1,
+    "parts": [
+      {
+        "objectKey": "part/U1",
+        "refdes": "U1",
+        "mpn": "STM32F405RGT6",
+        "footprint": "LQFP-64",
+        "value": "STM32F405RGT6"
+      },
+      {
+        "objectKey": "part/U2",
+        "refdes": "U2",
+        "mpn": "AMS1117-3.3",
+        "footprint": "SOT-223",
+        "value": "AMS1117-3.3"
+      },
+      {
+        "objectKey": "part/U3",
+        "refdes": "U3",
+        "mpn": "MAX232ECSE+",
+        "footprint": "SOIC-16",
+        "value": "MAX232"
+      },
+      {
+        "objectKey": "part/R10",
+        "refdes": "R10",
+        "mpn": "RC0402FR-0710KL",
+        "footprint": "R0805",
+        "value": "47k"
+      },
+      {
+        "objectKey": "part/C12",
+        "refdes": "C12",
+        "mpn": "",
+        "footprint": "C0402",
+        "value": "100uF"
+      }
+    ]
+  },
+  "expectOpsCount": 0,
+  "expectReportKeys": [
+    "summary",
+    "rows",
+    "warnings"
+  ]
+}

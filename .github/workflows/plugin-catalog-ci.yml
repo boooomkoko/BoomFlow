@@ -1,0 +1,368 @@
+name: Plugin Catalog PR Validation (Zero-Secret)
+
+# SECURITY POSTURE (Design §8.1):
+# - Strictly `pull_request` + `permissions: { contents: read }` — NEVER `pull_request_target`!
+# - Zero repository secrets, zero signing keys, zero write tokens, `persist-credentials: false`.
+# - Untrusted plugin PRs are validated, statically scanned, deterministically packed, and
+#   checked against Zip safety limits + `plugins-catalog/index.json` SHA-256 integrity here.
+# - Privileged merge + isolated minisign catalog signing run ONLY after merge in an isolated
+#   signing service that re-verifies provenance and never executes plugin build code.
+
+on:
+  pull_request:
+    paths:
+      - "plugins-catalog/**"
+      - "Frontend/src-tauri/crates/bfpm/**"
+      - "Frontend/src-tauri/crates/plugin-core/**"
+      - ".github/workflows/plugin-catalog-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-catalog-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate-catalog:
+    name: Zero-Secret bfpm Check, Pack & Integrity Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout (read-only, no persisted git credentials)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache bfpm & plugin-core build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            Frontend/src-tauri/crates/bfpm -> target
+            Frontend/src-tauri/crates/plugin-core -> target
+
+      - name: Run plugin-core & bfpm unit tests
+        run: |
+          cargo test --manifest-path Frontend/src-tauri/crates/plugin-core/Cargo.toml --locked
+          cargo test --manifest-path Frontend/src-tauri/crates/bfpm/Cargo.toml --locked
+
+      - name: Build bfpm CLI binary
+        run: |
+          cargo build --release --locked --manifest-path Frontend/src-tauri/crates/bfpm/Cargo.toml
+          BFPM_BIN="${PWD}/Frontend/src-tauri/crates/bfpm/target/release/bfpm"
+          "${BFPM_BIN}" --version
+          echo "BFPM_BIN=${BFPM_BIN}" >> "${GITHUB_ENV}"
+
+      - name: Validate every plugin with bfpm check, pack & Zip safety limits
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="$(mktemp -d)"
+          echo "PACK_OUT_DIR=${OUT_DIR}" >> "${GITHUB_ENV}"
+
+          python3 - "${BFPM_BIN}" "${OUT_DIR}" <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import sys
+          import zipfile
+
+          bfpm_bin = sys.argv[1]
+          out_dir = pathlib.Path(sys.argv[2])
+          catalog_root = pathlib.Path("plugins-catalog")
+          plugins_root = catalog_root / "plugins"
+          index_path = catalog_root / "index.json"
+          publishers_path = catalog_root / "publishers.json"
+
+          # Hardened Zip limits mirrored from plugin-core SafeUnpackLimits (Design §8.1).
+          MAX_ARCHIVE_BYTES = 50 * 1024 * 1024      # 50 MiB compressed download ceiling
+          MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024 # 50 MiB total extracted ceiling
+          MAX_ENTRIES = 500
+          MAX_SINGLE_FILE_BYTES = 20 * 1024 * 1024  # 20 MiB single entry ceiling
+          MAX_COMPRESSION_RATIO = 100
+          MAX_PATH_DEPTH = 16
+          MAX_PATH_LEN = 220
+
+          IMMUTABLE_PUBLISHER_ID_RE = re.compile(
+              r"^(official:[a-z0-9][a-z0-9._-]{0,63}|github:[1-9][0-9]{0,19}|org:[a-z0-9][a-z0-9._-]{0,63})$"
+          )
+
+          if not plugins_root.is_dir():
+              print("::notice::plugins-catalog/plugins/ not present yet; skipping plugin scan.")
+              sys.exit(0)
+
+          plugin_dirs = sorted(
+              p for p in plugins_root.iterdir()
+              if p.is_dir() and (p / "boomflow-plugin.json").is_file()
+          )
+          if not plugin_dirs:
+              print("::notice::No plugin manifests found under plugins-catalog/plugins/*.")
+              sys.exit(0)
+
+          packed_results = {}
+          failures = []
+
+          for plugin_dir in plugin_dirs:
+              manifest_file = plugin_dir / "boomflow-plugin.json"
+              manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+              plugin_id = manifest.get("id", "")
+              version = manifest.get("version", "")
+              publisher = manifest.get("publisher", "")
+              print(f"=== Validating {plugin_dir} ({plugin_id}@{version}) ===")
+
+              # 1. Static security & Manifest v1 schema check
+              check_proc = subprocess.run(
+                  [bfpm_bin, "check", str(plugin_dir), "--json"],
+                  capture_output=True,
+                  text=True,
+              )
+              if check_proc.returncode != 0:
+                  failures.append(f"{plugin_dir}: bfpm check failed (exit={check_proc.returncode}):\n{check_proc.stdout}\n{check_proc.stderr}")
+                  continue
+              check_json = json.loads(check_proc.stdout)
+              if not check_json.get("ok"):
+                  failures.append(f"{plugin_dir}: bfpm check reported ok=false: {json.dumps(check_json, ensure_ascii=False)}")
+                  continue
+
+              # 2. Deterministic .bfpkg archive build
+              pkg_filename = f"{plugin_id}-{version}.bfpkg"
+              pkg_path = out_dir / pkg_filename
+              pack_proc = subprocess.run(
+                  [bfpm_bin, "pack", str(plugin_dir), "-o", str(pkg_path), "--json"],
+                  capture_output=True,
+                  text=True,
+              )
+              if pack_proc.returncode != 0:
+                  failures.append(f"{plugin_dir}: bfpm pack failed (exit={pack_proc.returncode}):\n{pack_proc.stdout}\n{pack_proc.stderr}")
+                  continue
+              pack_json = json.loads(pack_proc.stdout)
+
+              # 3. Safe non-destructive inspect via bfpm (enforces SafeUnpackLimits)
+              inspect_proc = subprocess.run(
+                  [bfpm_bin, "inspect", str(pkg_path), "--json"],
+                  capture_output=True,
+                  text=True,
+              )
+              if inspect_proc.returncode != 0:
+                  failures.append(f"{plugin_dir}: bfpm inspect failed (exit={inspect_proc.returncode}):\n{inspect_proc.stdout}\n{inspect_proc.stderr}")
+                  continue
+              inspect_json = json.loads(inspect_proc.stdout)
+
+              # 4. Independent Python Zip boundary & SHA-256 verification
+              pkg_bytes = pkg_path.read_bytes()
+              pkg_size = len(pkg_bytes)
+              pkg_sha256 = hashlib.sha256(pkg_bytes).hexdigest()
+
+              if pkg_sha256 != pack_json.get("packageSha256") or pkg_sha256 != inspect_json.get("packageSha256"):
+                  failures.append(f"{plugin_dir}: SHA-256 mismatch across pack/inspect/file ({pkg_sha256})")
+                  continue
+              if pkg_size == 0 or pkg_size > MAX_ARCHIVE_BYTES:
+                  failures.append(f"{plugin_dir}: archive size {pkg_size} outside (0, {MAX_ARCHIVE_BYTES}]")
+                  continue
+
+              with zipfile.ZipFile(pkg_path, "r") as zf:
+                  infos = zf.infolist()
+                  if len(infos) > MAX_ENTRIES:
+                      failures.append(f"{plugin_dir}: zip entry count {len(infos)} > {MAX_ENTRIES}")
+                      continue
+                  total_uncompressed = 0
+                  for info in infos:
+                      name = info.filename
+                      if len(name) > MAX_PATH_LEN or len(name.split("/")) > MAX_PATH_DEPTH:
+                          failures.append(f"{plugin_dir}: zip path limit exceeded for {name!r}")
+                          break
+                      if name.startswith("/") or "\\" in name or ".." in name.split("/"):
+                          failures.append(f"{plugin_dir}: unsafe zip path {name!r}")
+                          break
+                      if info.file_size > MAX_SINGLE_FILE_BYTES:
+                          failures.append(f"{plugin_dir}: entry {name!r} exceeds single-file limit ({info.file_size})")
+                          break
+                      if info.compress_size > 0 and (info.file_size / info.compress_size) > MAX_COMPRESSION_RATIO:
+                          failures.append(f"{plugin_dir}: entry {name!r} exceeds compression ratio limit")
+                          break
+                      total_uncompressed += info.file_size
+                  if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
+                      failures.append(f"{plugin_dir}: uncompressed total {total_uncompressed} > {MAX_UNCOMPRESSED_BYTES}")
+                      continue
+
+              packed_results[(plugin_id, version)] = {
+                  "dir": str(plugin_dir),
+                  "publisher": publisher,
+                  "license": manifest.get("license", ""),
+                  "sha256": pkg_sha256,
+                  "sizeBytes": pkg_size,
+                  "entryCount": inspect_json.get("entryCount", 0),
+                  "riskLevel": check_json.get("riskLevel"),
+                  "isOpaque": check_json.get("isOpaque", False),
+              }
+              print(f"  OK: {pkg_filename} ({pkg_size} bytes, sha256={pkg_sha256[:16]}...)")
+
+          # 5. Cross-check plugins-catalog/index.json consistency & immutable publisher ownership
+          if index_path.is_file():
+              index_data = json.loads(index_path.read_text(encoding="utf-8"))
+              if index_data.get("schemaVersion") != 1:
+                  failures.append(f"plugins-catalog/index.json: expected schemaVersion == 1, got {index_data.get('schemaVersion')!r}")
+              if not isinstance(index_data.get("plugins"), list):
+                  failures.append("plugins-catalog/index.json: 'plugins' must be a list")
+              if not isinstance(index_data.get("revocations"), list):
+                  failures.append("plugins-catalog/index.json: 'revocations' must be a list")
+
+              index_by_key = {}
+              for entry in index_data.get("plugins", []):
+                  key = (entry.get("id", ""), entry.get("version", ""))
+                  if key in index_by_key:
+                      failures.append(f"plugins-catalog/index.json: duplicate entry for {key[0]}@{key[1]}")
+                      continue
+                  index_by_key[key] = entry
+
+                  # Verify immutable publisherId format (numeric GitHub user_id, never mutable username alone)
+                  pub_id = entry.get("publisherId", "")
+                  if not IMMUTABLE_PUBLISHER_ID_RE.match(pub_id):
+                      failures.append(
+                          f"plugins-catalog/index.json: {key[0]}@{key[1]} has non-immutable publisherId {pub_id!r} "
+                          "(expected 'official:<name>', 'github:<numeric_user_id>', or 'org:<name>')"
+                      )
+
+              # Optional immutable publisher ownership registry check (if plugins-catalog/publishers.json exists)
+              publisher_registry = {}
+              if publishers_path.is_file():
+                  publisher_registry = json.loads(publishers_path.read_text(encoding="utf-8"))
+
+              for key, built in packed_results.items():
+                  entry = index_by_key.get(key)
+                  if entry is None:
+                      failures.append(f"plugins-catalog/index.json: missing entry for packed plugin {key[0]}@{key[1]}")
+                      continue
+                  declared_sha = (entry.get("downloadSha256") or "").lower()
+                  if declared_sha != built["sha256"]:
+                      failures.append(
+                          f"plugins-catalog/index.json: SHA-256 mismatch for {key[0]}@{key[1]}: "
+                          f"index={declared_sha} vs packed={built['sha256']}"
+                      )
+                  if entry.get("sizeBytes") != built["sizeBytes"]:
+                      failures.append(
+                          f"plugins-catalog/index.json: sizeBytes mismatch for {key[0]}@{key[1]}: "
+                          f"index={entry.get('sizeBytes')} vs packed={built['sizeBytes']}"
+                      )
+                  if entry.get("publisher") != built["publisher"]:
+                      failures.append(
+                          f"plugins-catalog/index.json: publisher mismatch for {key[0]}@{key[1]}: "
+                          f"index={entry.get('publisher')!r} vs manifest={built['publisher']!r}"
+                      )
+                  if not (entry.get("license") or built["license"]):
+                      failures.append(f"{key[0]}@{key[1]}: missing SPDX license declaration")
+                  if publisher_registry and built["publisher"] in publisher_registry:
+                      allowed_owner = publisher_registry[built["publisher"]].get("publisherId")
+                      if allowed_owner and entry.get("publisherId") != allowed_owner:
+                          failures.append(
+                              f"{key[0]}@{key[1]}: publisherId {entry.get('publisherId')!r} does not match "
+                              f"registered immutable owner {allowed_owner!r}"
+                          )
+          else:
+              print("::notice::plugins-catalog/index.json not present yet; skipping index consistency check.")
+
+          if failures:
+              print("\nPlugin Catalog PR Validation FAILED:")
+              for msg in failures:
+                  print(f"  - {msg}")
+              sys.exit(1)
+
+          print(f"\nValidated {len(packed_results)} plugin(s) cleanly with zero secrets.")
+          PY
+
+      - name: Verify immutable GitHub numeric user_id publisher ownership (PR metadata audit)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_AUTHOR_USER_ID: ${{ github.event.pull_request.user.id }}
+          PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # SECURITY DESIGN (§3.3 & §8.1):
+          # Publisher ownership MUST bind to immutable GitHub numeric `user_id` (`github:<id>`),
+          # NEVER to mutable GitHub usernames (`login`) which can be renamed or reclaimed.
+          #
+          # When `plugins-catalog/publishers.json` is populated, PRs modifying a publisher's
+          # namespace (`plugins-catalog/plugins/<publisher>.*`) verify that
+          # `github:${PR_AUTHOR_USER_ID}` is listed in `publishers[publisher].allowedUserIds`
+          # (or matches `publishers[publisher].publisherId`). The privileged Merge Bot re-checks
+          # this invariant at merge time using the GitHub API against the final head commit SHA.
+          echo "PR author immutable identity: github:${PR_AUTHOR_USER_ID} (display login: ${PR_AUTHOR_LOGIN})"
+          if [ -f "plugins-catalog/publishers.json" ]; then
+            python3 - "${PR_AUTHOR_USER_ID}" <<'PY'
+          import json
+          import pathlib
+          import subprocess
+          import sys
+
+          actor_id = f"github:{sys.argv[1]}"
+          registry = json.loads(pathlib.Path("plugins-catalog/publishers.json").read_text(encoding="utf-8"))
+          diff = subprocess.run(
+              ["git", "diff", "--name-only", "HEAD~1", "HEAD"],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          touched_publishers = set()
+          for line in diff.stdout.splitlines():
+              parts = pathlib.Path(line).parts
+              if len(parts) >= 3 and parts[0] == "plugins-catalog" and parts[1] == "plugins":
+                  pub = parts[2].split(".", 1)[0]
+                  touched_publishers.add(pub)
+
+          for pub in sorted(touched_publishers):
+              record = registry.get(pub)
+              if not record:
+                  continue
+              allowed = set(record.get("allowedUserIds", []))
+              if record.get("publisherId"):
+                  allowed.add(record["publisherId"])
+              if allowed and actor_id not in allowed:
+                  print(f"::error::Actor {actor_id} is not an authorized immutable owner for publisher '{pub}' (allowed: {sorted(allowed)})")
+                  sys.exit(1)
+          print("Immutable numeric user_id publisher ownership check passed.")
+          PY
+          else
+            echo "::notice::plugins-catalog/publishers.json not present yet; immutable user_id enforcement ready."
+          fi
+
+      # ---------------------------------------------------------------------------
+      # P4 FUTURE STAGE (DOCUMENTED TEMPLATE — ISOLATED network=none WEBUI BUILD)
+      # ---------------------------------------------------------------------------
+      # Untrusted WebUI plugins contain `vite.config.ts` / `package.json` build code.
+      # Following Design §8.1, WebUI builds MUST split into two strictly isolated stages:
+      #
+      #   Stage A (Fetch-only, outside build container):
+      #     Download locked lockfile dependencies (`package-lock.json`) into a content-addressed
+      #     read-only offline store and verify every tarball integrity hash.
+      #
+      #   Stage B (Zero-secret, zero-network container build):
+      #     docker run --rm \
+      #       --network=none \
+      #       --read-only \
+      #       --cap-drop=ALL \
+      #       --security-opt=no-new-privileges \
+      #       --user 65534:65534 \
+      #       --cpus=2 --memory=2g --pids-limit=256 \
+      #       --tmpfs /tmp:rw,noexec,nosuid,size=256m \
+      #       -v "${READONLY_SRC}:/src:ro" \
+      #       -v "${READONLY_OFFLINE_CACHE}:/npm-cache:ro" \
+      #       -v "${OUT_UI_DIR}:/out:rw" \
+      #       node:20-alpine \
+      #       sh -c "cd /tmp && cp -r /src work && cd work && npm ci --offline --ignore-scripts --cache /npm-cache && npm run build && cp -r dist/* /out/"
+      #
+      #   Invariants enforced:
+      #     - `--network=none` blocks all outbound exfiltration during Vite/Rollup execution.
+      #     - `--ignore-scripts` blocks malicious `preinstall`/`postinstall` lifecycle hooks.
+      #     - Non-root UID 65534 + `--cap-drop=ALL` + `--read-only` + cgroup limits.
+      #     - NEVER mount Docker socket, host secrets, signing keys, or writable shared caches.
+      #     - After Stage B exits, `bfpm check` + `bfpm pack` + `bfpm inspect` audit `/out`.
+      # ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import (
 	"boomflow/backend/internal/config"
 	"boomflow/backend/internal/httpapi"
 	"boomflow/backend/internal/ota"
+	"boomflow/backend/internal/plugins"
 )
 
 func main() {
@@ -30,9 +31,16 @@ func main() {
 		log.Fatalf("failed to initialize ota service: %v", err)
 	}
 
+	pluginService, err := plugins.NewService(plugins.ServiceConfig{
+		DataDir: cfg.DataDir,
+	})
+	if err != nil {
+		log.Fatalf("failed to initialize plugin catalog service: %v", err)
+	}
+
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewRouter(cfg, otaService),
+		Handler:           httpapi.NewRouterWithPlugins(cfg, otaService, pluginService),
 		ReadTimeout:       30 * time.Second,
 		ReadHeaderTimeout: 10 * time.Second,
 		WriteTimeout:      60 * time.Second,

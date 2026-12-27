@@ -1,0 +1,202 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "叠层与网络走线长度报告",
+    "en": "Stackup & Trace Length Report"
+  },
+  "description": {
+    "zh": "分别计算每个网络的直线段、圆弧段平面长度与跨层过孔垂直 Z 轴长度；遇到缺失厚度的介质层时自动标记未知并告警。",
+    "en": "Compute planar line and arc trace lengths separately from via vertical Z-lengths across stackup layers; missing layer thicknesses are flagged as unknown."
+  },
+  "commandId": "boomflow_trace_length_report_run",
+  "submitLabel": {
+    "zh": "生成长度报告",
+    "en": "Generate Length Report"
+  },
+  "fields": [
+    {
+      "key": "netFilter",
+      "type": "net-picker",
+      "label": {
+        "zh": "网络名过滤",
+        "en": "Net Name Filter"
+      },
+      "description": {
+        "zh": "留空统计全部网络，或输入子串如 DDR4_ / CLK_ / SPI_",
+        "en": "Leave blank for all nets, or enter a case-insensitive substring such as DDR4_ / CLK_ / SPI_"
+      },
+      "defaultValue": ""
+    },
+    {
+      "key": "minLengthMm",
+      "type": "number",
+      "label": {
+        "zh": "最小平面长度 (mm)",
+        "en": "Minimum Planar Length (mm)"
+      },
+      "defaultValue": 0,
+      "min": 0,
+      "max": 100000
+    },
+    {
+      "key": "includeViaZ",
+      "type": "toggle",
+      "label": {
+        "zh": "计算过孔垂直 Z 轴长度",
+        "en": "Include Via Vertical Z-Length"
+      },
+      "description": {
+        "zh": "按叠层厚度单独累加过孔垂直长度；若任意穿越层缺失厚度，则标记 verticalLengthUnknown 而不按 0 计算。",
+        "en": "Sum intermediate stackup thicknesses for each via; flags verticalLengthUnknown when any traversed layer lacks thicknessMm."
+      },
+      "defaultValue": true
+    },
+    {
+      "key": "sortBy",
+      "type": "select",
+      "label": {
+        "zh": "排序方式",
+        "en": "Sort Order"
+      },
+      "defaultValue": "planarLengthMm",
+      "options": [
+        {
+          "value": "planarLengthMm",
+          "label": {
+            "zh": "按平面长度降序",
+            "en": "Planar Length (Desc)"
+          }
+        },
+        {
+          "value": "totalLengthMm",
+          "label": {
+            "zh": "按总长度降序",
+            "en": "Total Length (Desc)"
+          }
+        },
+        {
+          "value": "viaCount",
+          "label": {
+            "zh": "按过孔数降序",
+            "en": "Via Count (Desc)"
+          }
+        },
+        {
+          "value": "net",
+          "label": {
+            "zh": "按网络名升序",
+            "en": "Net Name (Asc)"
+          }
+        }
+      ]
+    },
+    {
+      "key": "highlightTopNet",
+      "type": "toggle",
+      "label": {
+        "zh": "高亮最长网络",
+        "en": "Highlight Top Net in Canvas"
+      },
+      "description": {
+        "zh": "生成只读 highlightItems.v1 视图高亮操作，自动聚焦排序第一的网络。",
+        "en": "Emit a read-only highlightItems.v1 view operation to highlight and zoom to the top ranked net."
+      },
+      "defaultValue": true
+    },
+    {
+      "key": "limit",
+      "type": "number",
+      "label": {
+        "zh": "最大返回行数",
+        "en": "Max Rows"
+      },
+      "defaultValue": 100,
+      "min": 1,
+      "max": 2000
+    }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": {
+        "zh": "统计摘要",
+        "en": "Report Summary"
+      }
+    },
+    {
+      "id": "table",
+      "type": "result-table",
+      "title": {
+        "zh": "网络走线长度明细",
+        "en": "Net Trace Length Breakdown"
+      },
+      "columns": [
+        {
+          "key": "net",
+          "label": {
+            "zh": "网络名",
+            "en": "Net"
+          }
+        },
+        {
+          "key": "planarLengthMm",
+          "label": {
+            "zh": "平面长度 (mm)",
+            "en": "Planar (mm)"
+          }
+        },
+        {
+          "key": "lineLengthMm",
+          "label": {
+            "zh": "直线段 (mm)",
+            "en": "Line (mm)"
+          }
+        },
+        {
+          "key": "arcLengthMm",
+          "label": {
+            "zh": "圆弧段 (mm)",
+            "en": "Arc (mm)"
+          }
+        },
+        {
+          "key": "viaCount",
+          "label": {
+            "zh": "过孔数",
+            "en": "Vias"
+          }
+        },
+        {
+          "key": "viaVerticalLengthMm",
+          "label": {
+            "zh": "过孔 Z 长 (mm)",
+            "en": "Via Z (mm)"
+          }
+        },
+        {
+          "key": "totalLengthMm",
+          "label": {
+            "zh": "总长度 (mm)",
+            "en": "Total (mm)"
+          }
+        },
+        {
+          "key": "verticalLengthUnknown",
+          "label": {
+            "zh": "Z 轴未知",
+            "en": "Z Unknown"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ops",
+      "type": "plan-diff-card",
+      "title": {
+        "zh": "视图高亮操作",
+        "en": "View Highlight Actions"
+      }
+    }
+  ]
+}

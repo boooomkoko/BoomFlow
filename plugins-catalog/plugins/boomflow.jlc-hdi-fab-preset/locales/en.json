@@ -1,0 +1,6 @@
+{
+  "title": "JLCPCB 6-10L HDI Fabrication Preset",
+  "description": "Structured Gerber and NC drill fabrication preset for JLCPCB 6-10 layer HDI boards (2:5/4:4 auto format, ENIG, IPC Class 2, resin-plugged VIPPO vias).",
+  "asset.jlcHdi.name": "JLCPCB 6-10L HDI (ENIG + Resin Plugged)",
+  "asset.jlcHdi.desc": "6-10 layer HDI ENIG process with auto 2:5/4:4 precision, IPC-6012 Class 2, and resin-plugged vias"
+}

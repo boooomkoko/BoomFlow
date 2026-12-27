@@ -1,0 +1,172 @@
+{
+  "name": "refdes_align_center_mode",
+  "commandId": "boomflow_refdes_align_plan",
+  "description": "Offline Board IR v1 fixture for boomflow.refdes-align containing unlocked off-center components, an already-centered component, and a locked connector refdes label to test moveRefdes.v1 preconditions.",
+  "args": {
+    "mode": "center",
+    "skipLocked": true,
+    "refdesPrefix": "",
+    "layerFilter": "all",
+    "onlySelected": false
+  },
+  "expectOpsCount": 3,
+  "expectOpTypes": [
+    "moveRefdes.v1"
+  ],
+  "expectReportKeys": [
+    "summary",
+    "rows",
+    "warnings"
+  ],
+  "ir": {
+    "irVersion": 1,
+    "units": "mm",
+    "accuracy": 4,
+    "stackup": [
+      {
+        "name": "TOP",
+        "layerType": "CONDUCTOR",
+        "subclass": "TOP",
+        "thicknessMm": 0.035
+      },
+      {
+        "name": "BOTTOM",
+        "layerType": "CONDUCTOR",
+        "subclass": "BOTTOM",
+        "thicknessMm": 0.035
+      }
+    ],
+    "nets": [],
+    "components": [
+      {
+        "objectKey": "comp/U1",
+        "refdes": "U1",
+        "footprint": "LQFP64_10X10",
+        "xDb": 25.0,
+        "yDb": 30.0,
+        "rotation": 0,
+        "layer": "TOP",
+        "refdesText": {
+          "objectKey": "comp/U1/refdes",
+          "xDb": 27.5,
+          "yDb": 36.2,
+          "rotation": 0,
+          "layer": "SILKSCREEN_TOP",
+          "locked": false
+        }
+      },
+      {
+        "objectKey": "comp/R1",
+        "refdes": "R1",
+        "footprint": "R0402",
+        "xDb": 12.0,
+        "yDb": 18.0,
+        "rotation": 90,
+        "layer": "TOP",
+        "refdesText": {
+          "objectKey": "comp/R1/refdes",
+          "xDb": 12.8,
+          "yDb": 19.4,
+          "rotation": 0,
+          "layer": "SILKSCREEN_TOP",
+          "locked": false
+        }
+      },
+      {
+        "objectKey": "comp/R2",
+        "refdes": "R2",
+        "footprint": "R0402",
+        "xDb": 15.0,
+        "yDb": 18.0,
+        "rotation": 90,
+        "layer": "BOTTOM",
+        "refdesText": {
+          "objectKey": "comp/R2/refdes",
+          "xDb": 16.2,
+          "yDb": 18.9,
+          "rotation": 0,
+          "layer": "SILKSCREEN_BOTTOM",
+          "locked": false
+        }
+      },
+      {
+        "objectKey": "comp/C1",
+        "refdes": "C1",
+        "footprint": "C0402",
+        "xDb": 20.0,
+        "yDb": 22.0,
+        "rotation": 0,
+        "layer": "TOP",
+        "refdesText": {
+          "objectKey": "comp/C1/refdes",
+          "xDb": 20.0,
+          "yDb": 22.0,
+          "rotation": 0,
+          "layer": "SILKSCREEN_TOP",
+          "locked": false
+        }
+      },
+      {
+        "objectKey": "comp/J1",
+        "refdes": "J1",
+        "footprint": "USB_TYPEC_16P",
+        "xDb": 5.0,
+        "yDb": 10.0,
+        "rotation": 0,
+        "layer": "TOP",
+        "refdesText": {
+          "objectKey": "comp/J1/refdes",
+          "xDb": 9.5,
+          "yDb": 14.0,
+          "rotation": 0,
+          "layer": "SILKSCREEN_TOP",
+          "locked": true
+        }
+      }
+    ],
+    "vias": [],
+    "tracks": [],
+    "diffPairs": [],
+    "selection": [
+      "comp/U1",
+      "comp/R1"
+    ],
+    "supportedFields": [
+      "designMeta",
+      "components",
+      "selection"
+    ],
+    "complete": true
+  },
+  "defaultArgs": {
+    "mode": "center",
+    "skipLocked": true,
+    "refdesPrefix": "",
+    "layerFilter": "all",
+    "onlySelected": false
+  },
+  "offsetArgs": {
+    "mode": "offset",
+    "offsetX": {
+      "type": "length",
+      "value": 0,
+      "unit": "mm"
+    },
+    "offsetY": {
+      "type": "length",
+      "value": 50,
+      "unit": "mil"
+    },
+    "skipLocked": true,
+    "refdesPrefix": "R",
+    "layerFilter": "all",
+    "onlySelected": false
+  },
+  "expectedAssertions": {
+    "centerProposedMoves": 3,
+    "centerAlreadyAligned": 1,
+    "centerSkippedLocked": 1,
+    "offsetRProposedMoves": 2,
+    "offsetYConvertedMm": 1.27
+  }
+}

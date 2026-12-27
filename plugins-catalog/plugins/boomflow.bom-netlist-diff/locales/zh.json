@@ -1,0 +1,6 @@
+{
+  "title": "原理图 BOM 与 Allegro 网表差异",
+  "description": "显式绑定 Capture 原理图快照与 Allegro PCB 板卡快照，核对位号缺失、多出器件、封装不匹配与阻容值差异。",
+  "surface.main.title": "BOM 与网表差异对比",
+  "command.compare": "拉取双端快照并对比"
+}

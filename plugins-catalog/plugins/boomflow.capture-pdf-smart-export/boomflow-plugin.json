@@ -1,0 +1,95 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.capture-pdf-smart-export",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "原理图 PDF 智能导出",
+    "en": "Capture Smart PDF Export"
+  },
+  "description": {
+    "zh": "基于 OrCAD Capture 原生 Tcl 8.4 托管 DBO 作用域，枚举层次化 DSN 页面与器件属性，生成带书签与属性索引的智能 PDF 导出任务；严格限定文件写入范围在 $designDir 与 $pluginData 内。",
+    "en": "Native Tcl 8.4 OrCAD Capture plugin using BoomFlow managed DBO scopes to enumerate hierarchical DSN schematic pages and part properties, producing bookmark-enriched PDF exports strictly scoped to $designDir and $pluginData."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": null,
+    "capture": ">=16.6 <=25.1"
+  },
+  "requiresCapabilities": [
+    "capture.native.tcl",
+    "bridge.dropbox.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:boomflow_capture_pdf_smart_export_run"
+  ],
+  "permissions": {
+    "allegro.read": false,
+    "allegro.write": false,
+    "capture.read": "Enumerate DSN schematic pages and properties",
+    "capture.write": false,
+    "fs.read": false,
+    "fs.write": {
+      "reason": "Export schematic PDF to chosen output directory",
+      "scope": [
+        "$designDir",
+        "$pluginData"
+      ]
+    },
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "file-text",
+        "category": "capture",
+        "workflowGroup": "export",
+        "searchAliases": "pdf export schematic capture dsn bookmark print 原理图 导出 智能书签",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "boomflow_capture_pdf_smart_export_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "boomflow_capture_pdf_smart_export_run",
+        "host": "capture",
+        "runtime": "tcl",
+        "entry": "tcl/pdf_export.tcl",
+        "execution": "native",
+        "permissions": [
+          "capture.read",
+          "fs.write"
+        ],
+        "function": "::BoomFlowPlugin::boomflow_capture_pdf_smart_export::run",
+        "params": "schemas/export.params.json",
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 60000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "captureMenus": [
+      {
+        "path": "BoomFlow/Export",
+        "command": "boomflow_capture_pdf_smart_export_run"
+      }
+    ]
+  }
+}

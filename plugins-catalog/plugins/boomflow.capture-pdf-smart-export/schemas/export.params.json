@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Capture Smart PDF Export Parameters",
+  "description": "Page filtering, layout, bookmark, and scoped output options for OrCAD Capture PDF smart export.",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {
+      "pageFilter": "",
+      "colorMode": "color",
+      "paperSize": "auto",
+      "includeBookmarks": true,
+      "includePartProperties": true,
+      "outputSubdir": "pdf_export",
+      "fileNamePrefix": "REV_A",
+      "dryRun": false
+    },
+    {
+      "pageFilter": "01_POWER,02_MCU",
+      "colorMode": "grayscale",
+      "paperSize": "A3",
+      "includeBookmarks": true,
+      "includePartProperties": false,
+      "outputSubdir": "pdf_export",
+      "fileNamePrefix": "",
+      "dryRun": true
+    }
+  ],
+  "properties": {
+    "pageFilter": {
+      "type": "string",
+      "default": "",
+      "maxLength": 512,
+      "description": "Optional comma-separated list of schematic page names to include."
+    },
+    "colorMode": {
+      "type": "string",
+      "enum": [
+        "color",
+        "grayscale",
+        "monochrome"
+      ],
+      "default": "color",
+      "description": "PDF rendering color mode."
+    },
+    "paperSize": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "A4",
+        "A3",
+        "Letter",
+        "Tabloid"
+      ],
+      "default": "auto",
+      "description": "Target PDF sheet size."
+    },
+    "includeBookmarks": {
+      "type": "boolean",
+      "default": true,
+      "description": "Generate hierarchical page and schematic bookmarks."
+    },
+    "includePartProperties": {
+      "type": "boolean",
+      "default": true,
+      "description": "Include per-part refdes, value, and footprint metadata in bookmarks."
+    },
+    "outputDir": {
+      "type": "string",
+      "default": "",
+      "maxLength": 220,
+      "description": "Optional explicit ASCII output directory inside approved $designDir or $pluginData scope."
+    },
+    "outputSubdir": {
+      "type": "string",
+      "default": "pdf_export",
+      "maxLength": 64,
+      "description": "Subdirectory created under $designDir when outputDir is omitted."
+    },
+    "fileNamePrefix": {
+      "type": "string",
+      "default": "",
+      "maxLength": 64,
+      "description": "Optional ASCII filename prefix for generated PDF and bookmark sidecar files."
+    },
+    "dryRun": {
+      "type": "boolean",
+      "default": false,
+      "description": "Scan schematic pages and report summary without writing files to disk."
+    }
+  }
+}

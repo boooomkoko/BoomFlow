@@ -1,0 +1,96 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.trace-length-report",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "叠层与网络走线长度报告",
+    "en": "Stackup & Trace Length Report"
+  },
+  "description": {
+    "zh": "基于只读 Board IR 与 QuickJS-ng 沙箱，精确计算每个网络的直线段与圆弧段平面走线长度，并依据叠层厚度单独统计过孔垂直 Z 轴长度（缺失厚度绝不按 0 处理），支持高亮最长网络。",
+    "en": "Managed QuickJS-ng plugin over read-only Board IR that computes exact planar line and arc trace lengths separately from via vertical Z-lengths using stackup thicknesses (never treating missing thickness as zero), with optional top-net highlight."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "ir.board.v1",
+    "sandbox.quickjs.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:boomflow_trace_length_report_run"
+  ],
+  "permissions": {
+    "allegro.read": "Read board stackup, tracks, and vias to compute trace length report",
+    "allegro.write": false,
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "ruler",
+        "category": "allegro",
+        "workflowGroup": "qa",
+        "searchAliases": "trace length stackup via arc delay 走线 长度 等长 叠层 过孔",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "boomflow_trace_length_report_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "boomflow_trace_length_report_run",
+        "host": "allegro",
+        "runtime": "quickjs",
+        "entry": "src/index.js",
+        "execution": "managed",
+        "permissions": [
+          "allegro.read"
+        ],
+        "params": "schemas/report.params.json",
+        "ir": [
+          "designMeta",
+          "stackup",
+          "nets",
+          "vias",
+          "tracks",
+          "selection"
+        ],
+        "operations": [
+          "highlightItems.v1"
+        ],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 15000,
+        "mcp": {
+          "expose": true,
+          "requiresConfirm": false
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/Inspect",
+        "command": "boomflow_trace_length_report_run"
+      }
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "title": "差分对自动识别与创建",
+  "description": "按命名规则自动识别板卡差分对并提出 createDiffPair.v1 提案，约束写入不可用时平滑降级为只读建议。",
+  "surface.main.title": "差分对识别",
+  "command.run": "扫描差分对"
+}

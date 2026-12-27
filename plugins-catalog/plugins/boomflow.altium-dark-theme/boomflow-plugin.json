@@ -1,0 +1,49 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.altium-dark-theme",
+  "version": "1.0.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "Altium 经典暗色配色",
+    "en": "Altium Classic Dark Theme"
+  },
+  "description": {
+    "zh": "高对比度 Altium 风格 Allegro PCB 图层配色方案（红顶层、蓝底层、黄丝印、洋红板框），安装仅注册预设，应用前预览差异。",
+    "en": "High-contrast Altium-inspired Allegro PCB layer color palette (red Top, blue Bottom, yellow Silkscreen, magenta Outline)."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+  "engines": {
+    "boomflow": ">=0.3.28",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "asset.registry.v1"
+  ],
+  "activation": [
+    "onAsset"
+  ],
+  "permissions": {},
+  "contributes": {
+    "surfaces": [],
+    "commands": [],
+    "hooks": [],
+    "assets": [
+      {
+        "slot": "colorTheme",
+        "id": "altium-dark",
+        "path": "assets/altium-dark.json",
+        "displayName": {
+          "zh": "Altium 经典暗色",
+          "en": "Altium Classic Dark"
+        },
+        "description": {
+          "zh": "适配 2-12 层 PCB 设计的 Altium 经典暗色调 Allegro 配色预设",
+          "en": "Classic Altium dark layer color preset tuned for 2-12 layer Allegro PCBs"
+        }
+      }
+    ]
+  }
+}

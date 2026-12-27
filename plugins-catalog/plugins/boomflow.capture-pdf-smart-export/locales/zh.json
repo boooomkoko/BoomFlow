@@ -1,0 +1,6 @@
+{
+  "title": "原理图 PDF 智能导出",
+  "description": "基于 Capture 托管 DBO 作用域枚举层次化页面并导出带书签索引的原理图 PDF。",
+  "surface.main.title": "智能 PDF 导出",
+  "command.run": "开始智能导出"
+}

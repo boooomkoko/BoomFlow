@@ -1,0 +1,6 @@
+{
+  "title": "Altium Designer Shortcuts Pack",
+  "description": "Restricted session shortcut bindings for engineers migrating from Altium Designer to Allegro, mapped exclusively to audited host commandIds.",
+  "asset.adShortcuts.name": "AD Migration Shortcuts (Session)",
+  "asset.adShortcuts.desc": "High-frequency bindings for routing, move, slide, measure, single-layer mode, and unit toggle"
+}
