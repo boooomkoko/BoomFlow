@@ -4,20 +4,35 @@ use tauri::AppHandle;
 
 use crate::{
     error::CommandResult,
-    settings,
     stackup::{
         self, ImpedanceSolvedCell, StackupApplyPayload, StackupApplyResult, StackupBoardContext,
-        StackupExportPayload, StackupImportAiPayload, StackupImportFilePayload,
-        StackupImportResult, StackupImportTextPayload, StackupPresetsBundle,
-        StackupSolveMatrixPayload, StackupSolveMatrixResult, StackupSolveSinglePayload,
-        StackupUndoResult,
+        StackupDeleteTemplatePayload, StackupExportPayload, StackupImportFilePayload,
+        StackupImportResult, StackupImportTextPayload, StackupPreset, StackupPresetsBundle,
+        StackupSaveTemplatePayload, StackupSolveMatrixPayload, StackupSolveMatrixResult,
+        StackupSolveSinglePayload, StackupUndoResult,
     },
     util::run_blocking_command,
 };
 
 #[tauri::command]
-pub async fn stackup_get_presets() -> CommandResult<StackupPresetsBundle> {
-    Ok(stackup::get_presets_bundle())
+pub async fn stackup_get_presets(app: AppHandle) -> CommandResult<StackupPresetsBundle> {
+    run_blocking_command(move || Ok(stackup::get_presets_bundle(Some(&app)))).await
+}
+
+#[tauri::command]
+pub async fn stackup_save_custom_template(
+    app: AppHandle,
+    payload: StackupSaveTemplatePayload,
+) -> CommandResult<Vec<StackupPreset>> {
+    run_blocking_command(move || stackup::save_custom_template(&app, payload)).await
+}
+
+#[tauri::command]
+pub async fn stackup_delete_custom_template(
+    app: AppHandle,
+    payload: StackupDeleteTemplatePayload,
+) -> CommandResult<Vec<StackupPreset>> {
+    run_blocking_command(move || stackup::delete_custom_template(&app, payload)).await
 }
 
 #[tauri::command]
@@ -38,23 +53,6 @@ pub async fn stackup_import_text(
 ) -> CommandResult<StackupImportResult> {
     run_blocking_command(move || {
         stackup::importer::import_from_text(&payload.text, payload.source_name.as_deref())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn stackup_import_ai_image(
-    app: AppHandle,
-    payload: StackupImportAiPayload,
-) -> CommandResult<StackupImportResult> {
-    run_blocking_command(move || {
-        let cfg = settings::read_settings(&app);
-        let imgs: Vec<(String, String)> = payload
-            .images
-            .into_iter()
-            .map(|i| (i.base64, i.mime_type))
-            .collect();
-        stackup::importer::import_from_ai_image(&cfg, &imgs)
     })
     .await
 }

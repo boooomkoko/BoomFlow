@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -32,17 +33,20 @@ import type {
 import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { useAppStore } from "@/features/boomflow/store";
 import {
+  MM_PER_MIL,
   useStackupStore,
   type StackupDisplayUnit
 } from "@/features/boomflow/stores/stackup-store";
+import { cn } from "@/lib/utils";
 
 import { StackupCmSyncPanel } from "./stackup-cm-sync-panel";
 import { StackupImpedancePanel } from "./stackup-impedance-panel";
 import { StackupImportDialog } from "./stackup-import-dialog";
 import { StackupLayersPanel } from "./stackup-layers-panel";
 import { StackupSandboxPanel } from "./stackup-sandbox-panel";
+import { StackupSaveTemplateDialog } from "./stackup-save-template-dialog";
 
-const SPLIT_BREAKPOINT_PX = 768;
+const SPLIT_BREAKPOINT_PX = 960;
 
 function extractErrMessage(err: unknown): string {
   if (err && typeof err === "object" && "meta" in err) {
@@ -75,12 +79,15 @@ export function StackupManagerView() {
   const lastApplyResult = useStackupStore((s) => s.lastApplyResult);
 
   const setUnit = useStackupStore((s) => s.setUnit);
+  const setProfileName = useStackupStore((s) => s.setProfileName);
   const setSelectedLayerId = useStackupStore((s) => s.setSelectedLayerId);
   const initFromBundle = useStackupStore((s) => s.initFromBundle);
+  const setPresets = useStackupStore((s) => s.setPresets);
   const loadPreset = useStackupStore((s) => s.loadPreset);
   const setLayers = useStackupStore((s) => s.setLayers);
   const updateLayer = useStackupStore((s) => s.updateLayer);
   const updateRule = useStackupStore((s) => s.updateRule);
+  const setRuleLayerOverride = useStackupStore((s) => s.setRuleLayerOverride);
   const addRule = useStackupStore((s) => s.addRule);
   const removeRule = useStackupStore((s) => s.removeRule);
   const updateSolverOptions = useStackupStore((s) => s.updateSolverOptions);
@@ -94,6 +101,7 @@ export function StackupManagerView() {
   const applyImported = useStackupStore((s) => s.applyImported);
 
   const [importOpen, setImportOpen] = useState(false);
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
   const [solving, setSolving] = useState(false);
   const [readingBoard, setReadingBoard] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -150,10 +158,14 @@ export function StackupManagerView() {
   );
 
   useEffect(() => {
-    if (bridgeAvailable && allegroReady && !boardContext) {
+    if (!allegroReady) {
+      if (boardContext) setBoardContext(null);
+      return;
+    }
+    if (bridgeAvailable && !boardContext) {
       void refreshBoardContext(false);
     }
-  }, [allegroReady, boardContext, bridgeAvailable, refreshBoardContext]);
+  }, [allegroReady, boardContext, bridgeAvailable, refreshBoardContext, setBoardContext]);
 
   // 3. Automatically run 2D EM field solver whenever stackup, rules, options, or manual overrides change
   const runMatrixSolve = useCallback(async () => {
@@ -264,10 +276,30 @@ export function StackupManagerView() {
           createNetClasses: mode === "stackup" ? false : applyOptions.createNetClasses,
           applyElectricalCsets: mode === "stackup" ? false : applyOptions.applyElectricalCsets
         };
+
+        // Ensure freshly solved impedance cells are always sent to Allegro (never stale pre-debounce values)
+        let freshCells = matrixResult?.cells ?? [];
+        if (
+          mode !== "stackup" &&
+          layers.length >= 2 &&
+          (effectiveApplyOptions.applyPhysicalCsets ||
+            effectiveApplyOptions.applySpacingCsets ||
+            effectiveApplyOptions.applyElectricalCsets)
+        ) {
+          const solved = await boomflowApi.stackupSolveMatrix({
+            layers,
+            rules,
+            options: solverOptions,
+            overrides
+          });
+          setMatrixResult(solved);
+          freshCells = solved.cells;
+        }
+
         const res = await boomflowApi.stackupApplyToAllegro({
           layers,
           rules,
-          solvedCells: matrixResult?.cells ?? [],
+          solvedCells: freshCells,
           solverOptions,
           spacing,
           applyOptions: effectiveApplyOptions
@@ -286,9 +318,11 @@ export function StackupManagerView() {
       applyOptions,
       layers,
       matrixResult,
+      overrides,
       refreshBoardContext,
       rules,
       setLastApplyResult,
+      setMatrixResult,
       solverOptions,
       spacing,
       t
@@ -309,12 +343,62 @@ export function StackupManagerView() {
     }
   }, [allegroReady, refreshBoardContext, t]);
 
+  const handleAddCustomRule = useCallback(() => {
+    const used = new Set(rules.map((r) => r.name.trim().toUpperCase()));
+    let seq = rules.length + 1;
+    while (used.has(`IMP_${seq}`)) {
+      seq += 1;
+    }
+    addRule({
+      id: `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      name: `IMP_${seq}`,
+      mode: "differential",
+      targetOhm: 100,
+      preferredSpacingMm: 5.0 * MM_PER_MIL,
+      spacingRatio: null,
+      coplanarGapMm: null,
+      topologyOverride: null,
+      layerOverrides: {},
+      enabled: true,
+      createSpacingCset: true,
+      spacingMultiplier: 3.0,
+      description: ""
+    });
+  }, [addRule, rules]);
+
   const handleAdoptSandboxRule = useCallback(
     (rule: ImpedanceRuleConfig) => {
       addRule(rule);
       toast.success(t("toast.adoptedRule", { name: rule.name }));
     },
     [addRule, t]
+  );
+
+  const customTemplates = useMemo(
+    () => presets.filter((p) => p.isCustom),
+    [presets]
+  );
+
+  const handleTemplateSaved = useCallback(
+    (updatedPresets: StackupPreset[], savedName: string) => {
+      setPresets(updatedPresets);
+      setProfileName(savedName);
+      toast.success(t("toast.templateSaved", { name: savedName }));
+    },
+    [setPresets, setProfileName, t]
+  );
+
+  const handleDeleteTemplate = useCallback(
+    async (id: string, name: string) => {
+      try {
+        const updatedPresets = await boomflowApi.stackupDeleteCustomTemplate({ id });
+        setPresets(updatedPresets);
+        toast.success(t("toast.templateDeleted", { name }));
+      } catch (err) {
+        toast.error(extractErrMessage(err));
+      }
+    },
+    [setPresets, t]
   );
 
   const canUndo = Boolean(boardContext?.hasUndo || lastApplyResult?.hasUndo);
@@ -329,6 +413,7 @@ export function StackupManagerView() {
       onSelectLayer={setSelectedLayerId}
       onUpdateLayer={updateLayer}
       onSetLayers={setLayers}
+      onSaveTemplate={() => setSaveTemplateOpen(true)}
     />
   );
 
@@ -340,7 +425,9 @@ export function StackupManagerView() {
       overrides={overrides}
       matrixResult={matrixResult}
       solving={solving}
+      hideTopActions={isSplitLayout}
       onUpdateRule={updateRule}
+      onSetRuleLayerOverride={setRuleLayerOverride}
       onAddRule={addRule}
       onRemoveRule={removeRule}
       onUpdateSolverOptions={updateSolverOptions}
@@ -378,17 +465,24 @@ export function StackupManagerView() {
       <div className="flex min-h-0 flex-1 flex-col gap-3">
         {/* Top Toolbar Card (uniform sm controls, zero Input) */}
         <Card size="sm" className="shrink-0">
-          <CardHeader>
-            <CardTitle className="truncate text-sm">{profileName}</CardTitle>
-            <CardDescription className="text-xs">{t("subtitle")}</CardDescription>
+          <CardHeader className="min-w-0">
+            <CardTitle
+              className="min-w-0 truncate text-sm"
+              title={profileName}
+            >
+              {profileName}
+            </CardTitle>
+            <CardDescription className="min-w-0 text-xs">
+              {t("subtitle")}
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <Button size="sm" onClick={() => setImportOpen(true)}>
                 <IconPlaceholder
-                  lucide="Upload"
-                  hugeicons="Upload04Icon"
-                  remixicon="RiUpload2Line"
+                  lucide="FileInput"
+                  hugeicons="FileImportIcon"
+                  remixicon="RiImportLine"
                 />
                 {t("toolbar.importBtn")}
               </Button>
@@ -400,9 +494,9 @@ export function StackupManagerView() {
                 onClick={() => void refreshBoardContext(true)}
               >
                 <IconPlaceholder
-                  lucide="Download"
-                  hugeicons="Download04Icon"
-                  remixicon="RiDownload2Line"
+                  lucide="Cpu"
+                  hugeicons="ChipIcon"
+                  remixicon="RiCpuLine"
                 />
                 {t("toolbar.readBoard")}
               </Button>
@@ -428,9 +522,9 @@ export function StackupManagerView() {
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="icon-sm" title={t("toolbar.export")}>
                     <IconPlaceholder
-                      lucide="FileDown"
+                      lucide="FileOutput"
                       hugeicons="FileExportIcon"
-                      remixicon="RiFileDownloadLine"
+                      remixicon="RiExportLine"
                     />
                   </Button>
                 </DropdownMenuTrigger>
@@ -449,7 +543,7 @@ export function StackupManagerView() {
 
       {/* Main Content Area: Wide Split-Pane vs Narrow Full-Height Native Tabs */}
       {isSplitLayout ? (
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(360px,1.02fr)_minmax(440px,1.25fr)] gap-3">
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1.22fr)] gap-3">
           {/* Left Pane: Cross-Section & Editable Stackup */}
           <Card size="sm" className="flex min-h-0 flex-col">
             <CardHeader>
@@ -470,29 +564,68 @@ export function StackupManagerView() {
               onValueChange={(v) => setWideRightTab(v as typeof wideRightTab)}
               className="flex min-h-0 flex-1 flex-col"
             >
-              <CardHeader className="pb-2">
+              <CardHeader className="items-center">
                 <TabsList>
                   <TabsTrigger value="impedance">{t("tabs.impedance")}</TabsTrigger>
                   <TabsTrigger value="cmSync">{t("tabs.cmSync")}</TabsTrigger>
                   <TabsTrigger value="sandbox">{t("tabs.sandbox")}</TabsTrigger>
                 </TabsList>
+                {wideRightTab === "impedance" ? (
+                  <CardAction className="flex flex-wrap items-center justify-end gap-1.5 self-center">
+                    {matrixResult ? (
+                      <Badge variant="outline" className="hidden font-mono xl:inline-flex">
+                        {t("kpi.solveTime", { ms: matrixResult.elapsedMs })}
+                      </Badge>
+                    ) : null}
+                    {overrides.length > 0 ? (
+                      <Button variant="ghost" size="sm" onClick={clearOverrides}>
+                        {t("impedance.clearOverrides")} ({overrides.length})
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="outline"
+                      size="icon-sm"
+                      title={t("impedance.recompute")}
+                      onClick={() => void runMatrixSolve()}
+                      disabled={solving}
+                    >
+                      <IconPlaceholder
+                        lucide="RefreshCw"
+                        hugeicons="RefreshIcon"
+                        remixicon="RiRefreshLine"
+                        className={cn(solving && "animate-spin")}
+                      />
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={handleAddCustomRule}>
+                      <IconPlaceholder
+                        lucide="Plus"
+                        hugeicons="PlusSignIcon"
+                        remixicon="RiAddLine"
+                      />
+                      {t("impedance.addRule")}
+                    </Button>
+                  </CardAction>
+                ) : null}
               </CardHeader>
               <CardContent className="flex min-h-0 flex-1 flex-col">
                 <TabsContent
                   value="impedance"
-                  className="mt-0 flex min-h-0 flex-1 flex-col"
+                  forceMount
+                  className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
                 >
                   {impedancePanelNode}
                 </TabsContent>
                 <TabsContent
                   value="cmSync"
-                  className="mt-0 flex min-h-0 flex-1 flex-col"
+                  forceMount
+                  className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
                 >
                   {cmSyncPanelNode}
                 </TabsContent>
                 <TabsContent
                   value="sandbox"
-                  className="mt-0 flex min-h-0 flex-1 flex-col"
+                  forceMount
+                  className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
                 >
                   {sandboxPanelNode}
                 </TabsContent>
@@ -507,7 +640,7 @@ export function StackupManagerView() {
             onValueChange={(v) => setNarrowTab(v as typeof narrowTab)}
             className="flex min-h-0 flex-1 flex-col"
           >
-            <CardHeader className="pb-2">
+            <CardHeader>
               <TabsList className="w-full">
                 <TabsTrigger value="stackup" className="flex-1">
                   {t("tabs.stackup")}
@@ -526,25 +659,29 @@ export function StackupManagerView() {
             <CardContent className="flex min-h-0 flex-1 flex-col">
               <TabsContent
                 value="stackup"
-                className="mt-0 flex min-h-0 flex-1 flex-col"
+                forceMount
+                className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
               >
                 {stackupPanelNode}
               </TabsContent>
               <TabsContent
                 value="impedance"
-                className="mt-0 flex min-h-0 flex-1 flex-col"
+                forceMount
+                className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
               >
                 {impedancePanelNode}
               </TabsContent>
               <TabsContent
                 value="cmSync"
-                className="mt-0 flex min-h-0 flex-1 flex-col"
+                forceMount
+                className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
               >
                 {cmSyncPanelNode}
               </TabsContent>
               <TabsContent
                 value="sandbox"
-                className="mt-0 flex min-h-0 flex-1 flex-col"
+                forceMount
+                className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
               >
                 {sandboxPanelNode}
               </TabsContent>
@@ -555,15 +692,28 @@ export function StackupManagerView() {
 
       {/* Bottom Unified Action Bar (uniform sm tier) */}
       <Card size="sm" className="shrink-0">
-        <CardContent className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={allegroReady ? "secondary" : "outline"}>
-              {allegroReady && boardContext
-                ? t("footer.connected", {
-                    name: boardContext.designName,
-                    units: boardContext.units
-                  })
-                : t("footer.offline")}
+        <CardContent className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-[min(100%,180px)] max-w-full flex-1 flex-wrap items-center gap-2">
+            <Badge
+              variant={allegroReady ? "secondary" : "outline"}
+              className="min-w-0 max-w-full"
+              title={
+                allegroReady && boardContext
+                  ? t("footer.connected", {
+                      name: boardContext.designName,
+                      units: boardContext.units
+                    })
+                  : t("footer.offline")
+              }
+            >
+              <span className="min-w-0 truncate">
+                {allegroReady && boardContext
+                  ? t("footer.connected", {
+                      name: boardContext.designName,
+                      units: boardContext.units
+                    })
+                  : t("footer.offline")}
+              </span>
             </Badge>
             {canUndo ? (
               <Button
@@ -586,7 +736,7 @@ export function StackupManagerView() {
             <Button
               variant="outline"
               size="sm"
-              disabled={!allegroReady || applying || layers.length < 2}
+              disabled={!allegroReady || applying || solving || layers.length < 2}
               onClick={() => void handleApply("stackup")}
             >
               {t("footer.applyStackupOnly")}
@@ -594,7 +744,12 @@ export function StackupManagerView() {
             <Button
               variant="outline"
               size="sm"
-              disabled={!allegroReady || applying || (matrixResult?.cells.length ?? 0) === 0}
+              disabled={
+                !allegroReady ||
+                applying ||
+                solving ||
+                (matrixResult?.cells.length ?? 0) === 0
+              }
               onClick={() => void handleApply("cm")}
             >
               {t("footer.applyCmOnly")}
@@ -602,7 +757,17 @@ export function StackupManagerView() {
             <Separator orientation="vertical" className="mx-0.5 hidden h-5 sm:block" />
             <Button
               size="sm"
-              disabled={!allegroReady || applying || layers.length < 2}
+              disabled={
+                !allegroReady ||
+                applying ||
+                solving ||
+                layers.length < 2 ||
+                (!applyOptions.applyStackup &&
+                  !applyOptions.applyPhysicalCsets &&
+                  !applyOptions.applySpacingCsets &&
+                  !applyOptions.createNetClasses &&
+                  !applyOptions.applyElectricalCsets)
+              }
               onClick={() => void handleApply("all")}
             >
               <IconPlaceholder
@@ -623,8 +788,22 @@ export function StackupManagerView() {
         presets={presets}
         allegroReady={allegroReady}
         onSelectPreset={handleSelectPreset}
+        onDeleteTemplate={handleDeleteTemplate}
         onImported={handleImported}
         onReadLiveBoard={() => refreshBoardContext(true)}
+      />
+
+      {/* Save Current Stackup as Reusable Template Dialog */}
+      <StackupSaveTemplateDialog
+        open={saveTemplateOpen}
+        onOpenChange={setSaveTemplateOpen}
+        defaultName={profileName}
+        layers={layers}
+        rules={rules}
+        solverOptions={solverOptions}
+        spacing={spacing}
+        existingCustomTemplates={customTemplates}
+        onSaved={handleTemplateSaved}
       />
       </div>
     </TooltipProvider>

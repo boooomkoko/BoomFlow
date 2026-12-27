@@ -3,6 +3,8 @@
 //! All dielectric thicknesses, glass weave styles, copper weights, and Dk/Df values
 //! are calibrated against published manufacturer stackup specifications.
 
+use std::collections::HashMap;
+
 use super::{
     ImpedanceRuleConfig, ImpedanceTargetMode, SpacingConfig, StackupLayer, StackupLayerRole,
     StackupPreset,
@@ -106,6 +108,7 @@ pub fn default_impedance_rules() -> Vec<ImpedanceRuleConfig> {
             spacing_ratio: None,
             coplanar_gap_mm: None,
             topology_override: None,
+            layer_overrides: HashMap::new(),
             enabled: true,
             create_spacing_cset: true,
             spacing_multiplier: 3.0,
@@ -120,6 +123,7 @@ pub fn default_impedance_rules() -> Vec<ImpedanceRuleConfig> {
             spacing_ratio: None,
             coplanar_gap_mm: None,
             topology_override: None,
+            layer_overrides: HashMap::new(),
             enabled: true,
             create_spacing_cset: true,
             spacing_multiplier: 3.0,
@@ -134,6 +138,7 @@ pub fn default_impedance_rules() -> Vec<ImpedanceRuleConfig> {
             spacing_ratio: None,
             coplanar_gap_mm: None,
             topology_override: None,
+            layer_overrides: HashMap::new(),
             enabled: true,
             create_spacing_cset: true,
             spacing_multiplier: 3.0,
@@ -148,6 +153,7 @@ pub fn default_impedance_rules() -> Vec<ImpedanceRuleConfig> {
             spacing_ratio: None,
             coplanar_gap_mm: None,
             topology_override: None,
+            layer_overrides: HashMap::new(),
             enabled: true,
             create_spacing_cset: true,
             spacing_multiplier: 3.0,
@@ -162,6 +168,7 @@ pub fn default_impedance_rules() -> Vec<ImpedanceRuleConfig> {
             spacing_ratio: None,
             coplanar_gap_mm: None,
             topology_override: None,
+            layer_overrides: HashMap::new(),
             enabled: false,
             create_spacing_cset: false,
             spacing_multiplier: 3.0,
@@ -176,6 +183,7 @@ pub fn default_impedance_rules() -> Vec<ImpedanceRuleConfig> {
             spacing_ratio: None,
             coplanar_gap_mm: None,
             topology_override: None,
+            layer_overrides: HashMap::new(),
             enabled: false,
             create_spacing_cset: false,
             spacing_multiplier: 3.0,
@@ -224,6 +232,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l4", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.020, 3.8),
             ],
+            ..Default::default()
         },
         // ── JLCPCB 4-Layer 1.6mm 7628 ──
         StackupPreset {
@@ -246,6 +255,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l4", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.020, 3.8),
             ],
+            ..Default::default()
         },
         // ── JLCPCB 4-Layer 1.6mm 2116 ──
         StackupPreset {
@@ -268,6 +278,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l4", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.020, 3.8),
             ],
+            ..Default::default()
         },
         // ── JLCPCB 4-Layer 1.2mm 3313 ──
         StackupPreset {
@@ -290,6 +301,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l4", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.020, 3.8),
             ],
+            ..Default::default()
         },
         // ── JLCPCB 6-Layer 1.6mm 3313 (Classic 6L Sig/GND/Sig/PWR/GND/Sig) ──
         StackupPreset {
@@ -316,6 +328,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l6", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.020, 3.8),
             ],
+            ..Default::default()
         },
         // ── JLCPCB 6-Layer 1.6mm 2116 (Dual inner signal Sig/GND/Sig/Sig/GND/Sig) ──
         StackupPreset {
@@ -342,6 +355,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l6", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.020, 3.8),
             ],
+            ..Default::default()
         },
         // ── JLCPCB 8-Layer 1.6mm 3313 (High-Speed SoC / DDR4 / PCIe) ──
         StackupPreset {
@@ -372,6 +386,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l8", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.020, 3.8),
             ],
+            ..Default::default()
         },
         // ── JLCPCB 10-Layer 1.6mm (RK3588 / FPGA / High-Density) ──
         StackupPreset {
@@ -406,6 +421,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l10", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.018, 3.8),
             ],
+            ..Default::default()
         },
         // ── 12-Layer 1.6mm / 2.0mm HDI SOM (RK3588S / High-Speed Module) ──
         StackupPreset {
@@ -444,6 +460,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l12", "BOTTOM", 0.7, 0.024),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.018, 3.8),
             ],
+            ..Default::default()
         },
         // ── HQPCB (华秋) 4-Layer 1.6mm ──
         StackupPreset {
@@ -466,6 +483,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l4", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.020, 3.8),
             ],
+            ..Default::default()
         },
         // ── HQPCB (华秋) 6-Layer 1.6mm ──
         StackupPreset {
@@ -492,6 +510,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l6", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.020, 3.8),
             ],
+            ..Default::default()
         },
         // ── High-Speed Megtron 6 8-Layer 1.6mm (PCIe Gen4/5, 25G SerDes) ──
         StackupPreset {
@@ -522,6 +541,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l8", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.018, 3.5),
             ],
+            ..Default::default()
         },
         // ── Standard 2-Layer 1.6mm ──
         StackupPreset {
@@ -540,6 +560,7 @@ pub fn get_builtin_presets() -> Vec<StackupPreset> {
                 sig("l2", "BOTTOM", 1.0, 0.035),
                 sm("sm_bot", "SOLDERMASK_BOTTOM", 0.020, 3.8),
             ],
+            ..Default::default()
         },
     ]
 }

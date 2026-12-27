@@ -73,7 +73,7 @@
     "stackupManager": {
       "title": "叠层与阻抗规则",
       "keyword": "叠层 · 阻抗 · 规则管理器",
-      "description": "一键导入板厂预设/Excel/CSV/TCF/AI 识图叠层，自动写入 Allegro Cross-Section，2D 电磁场引擎批量求解各层单端/差分阻抗线宽线距并填入规则管理器。"
+      "description": "一键导入板厂预设/Excel/CSV/TCF/XML 叠层，自动写入 Allegro Cross-Section，2D 电磁场引擎批量求解各层单端/差分阻抗线宽线距并填入规则管理器。"
     },
     "quickExport": {
       "title": "Gerber一键导出",

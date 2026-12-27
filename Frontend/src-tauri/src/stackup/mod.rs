@@ -3,9 +3,10 @@
 //! End-to-end PCB board setup pipeline:
 //!   1. Import stackup from built-in fab presets (JLCPCB / HQPCB / High-Speed),
 //!      Excel `.xlsx`, CSV/TSV/clipboard tables, Allegro `.tcf`/`.tcfx`/`.xml`,
-//!      KiCad `.kicad_pcb`, JSON profiles, AI Vision screenshots/PDFs, or live Allegro `.brd`.
+//!      KiCad `.kicad_pcb`, JSON profiles, or live Allegro `.brd`.
 //!   2. Solve exact single-ended & differential trace widths/spacings for every signal
-//!      layer using a 2D Non-Uniform Finite-Volume Electrostatic Field Solver (`solver.rs`).
+//!      layer using a Polar-Si9000-grade 2D Boundary Element Method (BEM / Method of Moments)
+//!      Electrostatic Field Solver (`solver.rs`).
 //!   3. Emit an atomic S-expression SKILL plan and execute via `Cadence/allegro/tools/stackup_manager.il`
 //!      to update Allegro Cross-Section AND populate Physical CSets, Spacing CSets,
 //!      optional Net Classes, and optional Electrical CSets — with 1-click Undo!
@@ -17,8 +18,11 @@ pub mod solver;
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    path::PathBuf,
-    sync::Mutex,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        LazyLock, Mutex,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -30,12 +34,17 @@ use tauri::AppHandle;
 use crate::{
     bridge,
     error::{CommandError, CommandResult},
+    portable,
+    settings,
     util::{ascii_temp_dir, parse_allegro_json_bytes, parse_skill_json_ok},
 };
 
 use self::solver::{extract_layer_geometry, solve_forward_2d, synthesize_rule_for_layer, MIL_PER_MM, MM_PER_MIL};
 
 const SKILL_TOOL_NAME: &str = "stackup_manager";
+const CUSTOM_TEMPLATES_FILE: &str = "stackup_templates.json";
+static TEMPLATES_IO_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static TEMPLATES_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
 pub struct StackupState {
@@ -80,10 +89,32 @@ pub enum ImpedanceTopology {
     Microstrip,
     CoatedMicrostrip,
     EmbeddedMicrostrip,
+    CoplanarWaveguide,
+    CoplanarMicrostrip,
+    EmbeddedCoplanar,
     Stripline,
     AsymmetricStripline,
-    CoplanarMicrostrip,
     CoplanarStripline,
+    BroadsideStripline,
+    BroadsideMicrostrip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum LayerPhysicalClass {
+    Outer,
+    InnerStripline,
+    InnerEmbedded,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct LayerTopologyOverride {
+    pub topology: ImpedanceTopology,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coplanar_gap_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,7 +147,7 @@ fn default_etch_factor() -> f64 {
     80.0
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StackupPreset {
@@ -129,6 +160,45 @@ pub struct StackupPreset {
     pub min_trace_mil: f64,
     pub min_space_mil: f64,
     pub layers: Vec<StackupLayer>,
+    #[serde(default)]
+    pub is_custom: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<ImpedanceRuleConfig>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solver_options: Option<SolverOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<SpacingConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StackupSaveTemplatePayload {
+    pub id: Option<String>,
+    pub name: String,
+    pub vendor: String,
+    #[serde(default)]
+    pub description: String,
+    pub layers: Vec<StackupLayer>,
+    pub min_trace_mil: f64,
+    pub min_space_mil: f64,
+    #[serde(default)]
+    pub include_rules: bool,
+    #[serde(default)]
+    pub rules: Option<Vec<ImpedanceRuleConfig>>,
+    #[serde(default)]
+    pub solver_options: Option<SolverOptions>,
+    #[serde(default)]
+    pub spacing: Option<SpacingConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StackupDeleteTemplatePayload {
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -142,7 +212,11 @@ pub struct ImpedanceRuleConfig {
     pub preferred_spacing_mm: Option<f64>,
     pub spacing_ratio: Option<f64>,
     pub coplanar_gap_mm: Option<f64>,
+    #[serde(default)]
     pub topology_override: Option<ImpedanceTopology>,
+    /// Per-signal-layer Polar Si9000 topology overrides (keyed by signal layer name).
+    #[serde(default)]
+    pub layer_overrides: HashMap<String, LayerTopologyOverride>,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
@@ -240,6 +314,8 @@ pub struct ImpedanceSolvedCell {
     pub rule_id: String,
     pub rule_name: String,
     pub layer_name: String,
+    pub layer_class: LayerPhysicalClass,
+    pub detected_topology: ImpedanceTopology,
     pub mode: ImpedanceTargetMode,
     pub topology: ImpedanceTopology,
     pub ref_plane_1: Option<String>,
@@ -400,21 +476,6 @@ pub struct StackupImportTextPayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct StackupImportAiImageItem {
-    pub base64: String,
-    pub mime_type: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct StackupImportAiPayload {
-    pub images: Vec<StackupImportAiImageItem>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
 pub struct StackupImportResult {
     pub source_format: String,
     pub profile_name: String,
@@ -557,12 +618,242 @@ pub struct StackupExportPayload {
 // Core Orchestration Functions
 // =============================================================================
 
-pub fn get_presets_bundle() -> StackupPresetsBundle {
+fn custom_templates_path(app: &AppHandle) -> CommandResult<PathBuf> {
+    Ok(portable::app_data_dir(app)?.join(CUSTOM_TEMPLATES_FILE))
+}
+
+fn load_custom_templates_from_path(path: &Path) -> Vec<StackupPreset> {
+    if !path.is_file() {
+        return Vec::new();
+    }
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<Vec<StackupPreset>>(&raw) {
+        Ok(mut items) => {
+            for item in &mut items {
+                item.is_custom = true;
+            }
+            items
+        }
+        Err(err) => {
+            log::warn!(
+                "[stackup] Failed to parse custom stackup templates at {}: {}",
+                path.display(),
+                err
+            );
+            Vec::new()
+        }
+    }
+}
+
+fn write_custom_templates_to_path(path: &Path, items: &[StackupPreset]) -> CommandResult<()> {
+    settings::ensure_parent_dir(path)?;
+    let json = serde_json::to_string_pretty(items).map_err(|err| {
+        CommandError::new(
+            "STACKUP_TEMPLATE_SERIALIZE_FAILED",
+            "Failed to serialize custom stackup templates.",
+            err.to_string(),
+        )
+    })?;
+    let seq = TEMPLATES_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = path.with_extension(format!("json.tmp.{}.{seq}", std::process::id()));
+    fs::write(&tmp_path, json).map_err(|err| {
+        CommandError::new(
+            "STACKUP_TEMPLATE_WRITE_FAILED",
+            "Failed to write custom stackup template file.",
+            err.to_string(),
+        )
+    })?;
+    if let Err(err) = settings::replace_file_atomic(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CommandError::new(
+            "STACKUP_TEMPLATE_WRITE_FAILED",
+            "Failed to finalize custom stackup template file.",
+            err.to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn merge_custom_and_builtin_presets(custom: Vec<StackupPreset>) -> Vec<StackupPreset> {
+    let mut merged = custom;
+    merged.extend(presets::get_builtin_presets());
+    merged
+}
+
+pub fn get_presets_bundle(app: Option<&AppHandle>) -> StackupPresetsBundle {
+    let custom = app
+        .and_then(|handle| custom_templates_path(handle).ok())
+        .map(|path| {
+            let _guard = TEMPLATES_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            load_custom_templates_from_path(&path)
+        })
+        .unwrap_or_default();
     StackupPresetsBundle {
-        presets: presets::get_builtin_presets(),
+        presets: merge_custom_and_builtin_presets(custom),
         default_rules: presets::default_impedance_rules(),
         default_spacing: presets::default_spacing_config(4.0),
     }
+}
+
+fn save_custom_template_at_path(
+    path: &Path,
+    payload: StackupSaveTemplatePayload,
+) -> CommandResult<Vec<StackupPreset>> {
+    let name = payload.name.trim().to_string();
+    if name.is_empty() {
+        return Err(CommandError::new(
+            "STACKUP_TEMPLATE_NAME_EMPTY",
+            "Template name cannot be empty.",
+            String::new(),
+        ));
+    }
+
+    let cond_count = payload
+        .layers
+        .iter()
+        .filter(|l| matches!(l.role, StackupLayerRole::Signal | StackupLayerRole::Plane))
+        .count();
+    if cond_count < 2 {
+        return Err(CommandError::new(
+            "STACKUP_TEMPLATE_INVALID",
+            "Stackup template must contain at least 2 conductive copper layers.",
+            String::new(),
+        ));
+    }
+
+    let sig_count = payload
+        .layers
+        .iter()
+        .filter(|l| l.role == StackupLayerRole::Signal)
+        .count();
+    let plane_count = cond_count.saturating_sub(sig_count);
+    let total_mm: f64 = payload
+        .layers
+        .iter()
+        .filter(|l| l.role != StackupLayerRole::SolderMask)
+        .map(|l| l.thickness_mm.max(0.0))
+        .sum();
+
+    let vendor = {
+        let v = payload.vendor.trim();
+        if v.is_empty() {
+            "Custom".to_string()
+        } else {
+            v.to_string()
+        }
+    };
+    let description = {
+        let d = payload.description.trim();
+        if d.is_empty() {
+            format!(
+                "{cond_count}L · {total_mm:.2}mm ({sig_count} Sig / {plane_count} Plane)"
+            )
+        } else {
+            d.to_string()
+        }
+    };
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+
+    let _guard = TEMPLATES_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut items = load_custom_templates_from_path(path);
+
+    let existing_idx = payload
+        .id
+        .as_deref()
+        .and_then(|id| items.iter().position(|t| t.id == id))
+        .or_else(|| {
+            items
+                .iter()
+                .position(|t| t.name.eq_ignore_ascii_case(&name))
+        });
+
+    let id = existing_idx
+        .map(|i| items[i].id.clone())
+        .or_else(|| payload.id.filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| {
+            let seq = TEMPLATES_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            format!("custom_{now_ms}_{seq}")
+        });
+
+    let entry = StackupPreset {
+        id,
+        vendor,
+        name,
+        description,
+        layer_count: cond_count,
+        nominal_thickness_mm: (total_mm * 1000.0).round() / 1000.0,
+        min_trace_mil: payload.min_trace_mil.clamp(1.0, 20.0),
+        min_space_mil: payload.min_space_mil.clamp(1.0, 20.0),
+        layers: payload.layers,
+        is_custom: true,
+        rules: if payload.include_rules {
+            payload.rules
+        } else {
+            None
+        },
+        solver_options: if payload.include_rules {
+            payload.solver_options
+        } else {
+            None
+        },
+        spacing: if payload.include_rules {
+            payload.spacing
+        } else {
+            None
+        },
+        created_at: Some(now_ms.to_string()),
+    };
+
+    if let Some(idx) = existing_idx {
+        items.remove(idx);
+    }
+    items.insert(0, entry);
+    write_custom_templates_to_path(path, &items)?;
+    Ok(merge_custom_and_builtin_presets(items))
+}
+
+fn delete_custom_template_at_path(
+    path: &Path,
+    template_id: &str,
+) -> CommandResult<Vec<StackupPreset>> {
+    let target = template_id.trim();
+    if target.is_empty() {
+        return Err(CommandError::new(
+            "STACKUP_TEMPLATE_ID_EMPTY",
+            "Template ID cannot be empty.",
+            String::new(),
+        ));
+    }
+    let _guard = TEMPLATES_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut items = load_custom_templates_from_path(path);
+    let before = items.len();
+    items.retain(|t| t.id != target);
+    if items.len() != before {
+        write_custom_templates_to_path(path, &items)?;
+    }
+    Ok(merge_custom_and_builtin_presets(items))
+}
+
+pub fn save_custom_template(
+    app: &AppHandle,
+    payload: StackupSaveTemplatePayload,
+) -> CommandResult<Vec<StackupPreset>> {
+    let path = custom_templates_path(app)?;
+    save_custom_template_at_path(&path, payload)
+}
+
+pub fn delete_custom_template(
+    app: &AppHandle,
+    payload: StackupDeleteTemplatePayload,
+) -> CommandResult<Vec<StackupPreset>> {
+    let path = custom_templates_path(app)?;
+    delete_custom_template_at_path(&path, &payload.id)
 }
 
 pub fn solve_matrix(payload: StackupSolveMatrixPayload) -> CommandResult<StackupSolveMatrixResult> {
@@ -658,7 +949,7 @@ pub fn solve_matrix(payload: StackupSolveMatrixPayload) -> CommandResult<Stackup
             let ov = override_map.get(&(rule.id.clone(), geom.layer_name.to_uppercase()));
             let manual_w = ov.and_then(|o| o.width_mm);
             let manual_s = ov.and_then(|o| o.spacing_mm);
-            synthesize_rule_for_layer(geom, rule, &payload.options, manual_w, manual_s)
+            synthesize_rule_for_layer(geom, rule, &payload.options, manual_w, manual_s, true)
         })
         .collect();
 
@@ -695,19 +986,59 @@ pub fn solve_single(payload: StackupSolveSinglePayload) -> CommandResult<Impedan
         )
     })?;
 
+    // Honor explicit Polar Si9000 topology override (or auto-detect from physical stackup).
+    let raw_topo = payload.topology_override.unwrap_or(geom.detected_topology);
+    let is_cpw_topo = matches!(
+        raw_topo,
+        ImpedanceTopology::CoplanarWaveguide
+            | ImpedanceTopology::CoplanarMicrostrip
+            | ImpedanceTopology::EmbeddedCoplanar
+            | ImpedanceTopology::CoplanarStripline
+    );
+    let eff_cpw_gap = if is_cpw_topo {
+        Some(
+            payload
+                .coplanar_gap_mm
+                .filter(|&g| g > 1e-4)
+                .unwrap_or_else(|| 6.0 * MM_PER_MIL),
+        )
+    } else {
+        payload.coplanar_gap_mm.filter(|&g| g > 1e-4)
+    };
+    let eff_topo = if eff_cpw_gap.is_some() && !is_cpw_topo {
+        if geom.has_upper_ref {
+            ImpedanceTopology::CoplanarStripline
+        } else if !geom.upper_slabs.is_empty() {
+            ImpedanceTopology::EmbeddedCoplanar
+        } else {
+            ImpedanceTopology::CoplanarMicrostrip
+        }
+    } else {
+        raw_topo
+    };
+    let eff_mode = if matches!(
+        eff_topo,
+        ImpedanceTopology::BroadsideStripline | ImpedanceTopology::BroadsideMicrostrip
+    ) {
+        ImpedanceTargetMode::Differential
+    } else {
+        payload.mode
+    };
+
     let rule = ImpedanceRuleConfig {
         id: "sandbox".into(),
         name: "SANDBOX".into(),
-        mode: payload.mode,
+        mode: eff_mode,
         target_ohm: payload.target_ohm,
-        preferred_spacing_mm: if payload.mode == ImpedanceTargetMode::Differential {
+        preferred_spacing_mm: if eff_mode == ImpedanceTargetMode::Differential {
             Some(payload.spacing_mm.max(0.025))
         } else {
             None
         },
         spacing_ratio: None,
-        coplanar_gap_mm: payload.coplanar_gap_mm,
-        topology_override: payload.topology_override,
+        coplanar_gap_mm: eff_cpw_gap,
+        topology_override: Some(eff_topo),
+        layer_overrides: HashMap::new(),
         enabled: true,
         create_spacing_cset: false,
         spacing_multiplier: 3.0,
@@ -720,50 +1051,68 @@ pub fn solve_single(payload: StackupSolveSinglePayload) -> CommandResult<Impedan
             &rule,
             &payload.options,
             None,
-            if payload.mode == ImpedanceTargetMode::Differential {
+            if eff_mode == ImpedanceTargetMode::Differential {
                 Some(payload.spacing_mm.max(0.025))
             } else {
                 None
             },
+            false,
         ))
     } else {
-        let eff_topo = payload.topology_override.unwrap_or(geom.detected_topology);
         let m = solve_forward_2d(
             &geom,
-            payload.mode,
+            eff_mode,
             payload.width_mm.max(0.01),
             payload.spacing_mm.max(0.01),
-            payload.coplanar_gap_mm,
+            eff_cpw_gap,
             Some(eff_topo),
         );
-        let achieved = if payload.mode == ImpedanceTargetMode::Differential {
+        let achieved = if eff_mode == ImpedanceTargetMode::Differential {
             m.zdiff_ohm
         } else {
             m.z0_ohm
         };
         let err_pct = ((achieved - payload.target_ohm) / payload.target_ohm.max(1.0)) * 100.0;
+        let layer_class = geom.layer_class();
+        let detected_topology = geom.detected_topology;
         Ok(ImpedanceSolvedCell {
             rule_id: "sandbox".into(),
             rule_name: "SANDBOX".into(),
             layer_name: geom.layer_name,
-            mode: payload.mode,
+            layer_class,
+            detected_topology,
+            mode: eff_mode,
             topology: eff_topo,
-            ref_plane_1: geom.ref_plane_1,
-            ref_plane_2: geom.ref_plane_2,
+            ref_plane_1: if eff_topo == ImpedanceTopology::CoplanarWaveguide {
+                None
+            } else {
+                geom.ref_plane_1
+            },
+            ref_plane_2: if matches!(
+                eff_topo,
+                ImpedanceTopology::Stripline
+                    | ImpedanceTopology::AsymmetricStripline
+                    | ImpedanceTopology::CoplanarStripline
+                    | ImpedanceTopology::BroadsideStripline
+            ) {
+                geom.ref_plane_2
+            } else {
+                None
+            },
             target_ohm: payload.target_ohm,
             width_mm: payload.width_mm,
             width_mil: payload.width_mm * MIL_PER_MM,
-            spacing_mm: if payload.mode == ImpedanceTargetMode::Differential {
+            spacing_mm: if eff_mode == ImpedanceTargetMode::Differential {
                 payload.spacing_mm
             } else {
                 0.0
             },
-            spacing_mil: if payload.mode == ImpedanceTargetMode::Differential {
+            spacing_mil: if eff_mode == ImpedanceTargetMode::Differential {
                 payload.spacing_mm * MIL_PER_MM
             } else {
                 0.0
             },
-            coplanar_gap_mm: payload.coplanar_gap_mm,
+            coplanar_gap_mm: eff_cpw_gap,
             achieved_ohm: achieved,
             error_pct: err_pct,
             z0_ohm: m.z0_ohm,
@@ -786,6 +1135,14 @@ pub fn solve_single(payload: StackupSolveSinglePayload) -> CommandResult<Impedan
     }
 }
 
+fn csv_escape(field: &str) -> String {
+    if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
+}
+
 pub fn export_profile(payload: StackupExportPayload) -> CommandResult<String> {
     let path = PathBuf::from(payload.path.trim());
     if payload.format.eq_ignore_ascii_case("csv") {
@@ -796,9 +1153,9 @@ pub fn export_profile(payload: StackupExportPayload) -> CommandResult<String> {
             csv.push_str(&format!(
                 "{},{},{:?},{},{:.4},{:.2},{:.3},{:.4},{},{}\n",
                 i + 1,
-                l.name,
+                csv_escape(&l.name),
                 l.role,
-                l.material,
+                csv_escape(&l.material),
                 l.thickness_mm,
                 l.thickness_mm * MIL_PER_MM,
                 l.dk,
@@ -813,12 +1170,12 @@ pub fn export_profile(payload: StackupExportPayload) -> CommandResult<String> {
             for c in &payload.solved_cells {
                 csv.push_str(&format!(
                     "{},{},{:?},{:?},{},{},{:.1},{:.2},{:.4},{:.2},{:.4},{:.2},{:+.2},{:.3},{:.1}\n",
-                    c.rule_name,
-                    c.layer_name,
+                    csv_escape(&c.rule_name),
+                    csv_escape(&c.layer_name),
                     c.mode,
                     c.topology,
-                    c.ref_plane_1.as_deref().unwrap_or(""),
-                    c.ref_plane_2.as_deref().unwrap_or(""),
+                    csv_escape(c.ref_plane_1.as_deref().unwrap_or("")),
+                    csv_escape(c.ref_plane_2.as_deref().unwrap_or("")),
                     c.target_ohm,
                     c.width_mil,
                     c.width_mm,
@@ -1541,4 +1898,80 @@ fn build_skill_plan_file(norm_layers: &[StackupLayer], payload: &StackupApplyPay
 
     s.push_str(")\n");
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_custom_stackup_template_save_overwrite_and_delete() {
+        let dir = ascii_temp_dir().join(format!("bf_tpl_test_{}", std::process::id()));
+        let path = dir.join("stackup_templates.json");
+        let _ = fs::remove_file(&path);
+
+        let builtin = presets::get_builtin_presets();
+        let builtin_cnt = builtin.len();
+        let sample_layers = builtin[0].layers.clone();
+        let sample_rules = presets::default_impedance_rules();
+
+        // 1. Save new template with impedance rules
+        let after_save = save_custom_template_at_path(
+            &path,
+            StackupSaveTemplatePayload {
+                id: None,
+                name: "RK3588 4L Custom".into(),
+                vendor: "我的模板".into(),
+                description: "Custom test stackup".into(),
+                layers: sample_layers.clone(),
+                min_trace_mil: 3.5,
+                min_space_mil: 3.5,
+                include_rules: true,
+                rules: Some(sample_rules.clone()),
+                solver_options: Some(SolverOptions::default()),
+                spacing: Some(SpacingConfig::default()),
+            },
+        )
+        .expect("save custom template");
+
+        assert_eq!(after_save.len(), builtin_cnt + 1);
+        assert!(after_save[0].is_custom);
+        assert_eq!(after_save[0].name, "RK3588 4L Custom");
+        assert!(after_save[0].rules.as_ref().map(|r| !r.is_empty()).unwrap_or(false));
+        let saved_id = after_save[0].id.clone();
+
+        // 2. Overwrite by same name (case-insensitive) preserves ID without duplicating
+        let after_overwrite = save_custom_template_at_path(
+            &path,
+            StackupSaveTemplatePayload {
+                id: None,
+                name: "rk3588 4l custom".into(),
+                vendor: "公司标准".into(),
+                description: String::new(),
+                layers: sample_layers,
+                min_trace_mil: 3.0,
+                min_space_mil: 3.0,
+                include_rules: false,
+                rules: None,
+                solver_options: None,
+                spacing: None,
+            },
+        )
+        .expect("overwrite custom template");
+
+        assert_eq!(after_overwrite.len(), builtin_cnt + 1);
+        assert_eq!(after_overwrite[0].id, saved_id);
+        assert_eq!(after_overwrite[0].vendor, "公司标准");
+        assert!(after_overwrite[0].rules.is_none());
+        assert!(after_overwrite[0].description.contains("4L"));
+
+        // 3. Delete custom template restores built-in only
+        let after_del =
+            delete_custom_template_at_path(&path, &saved_id).expect("delete custom template");
+        assert_eq!(after_del.len(), builtin_cnt);
+        assert!(!after_del.iter().any(|p| p.id == saved_id));
+
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir(&dir);
+    }
 }

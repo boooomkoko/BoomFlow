@@ -30,6 +30,8 @@ import {
 } from "@/features/boomflow/stores/stackup-store";
 import { cn } from "@/lib/utils";
 
+import { StackupNumericInput } from "./stackup-numeric-input";
+
 interface StackupLayersPanelProps {
   layers: StackupLayer[];
   unit: StackupDisplayUnit;
@@ -39,6 +41,7 @@ interface StackupLayersPanelProps {
   onSelectLayer: (id: string | null) => void;
   onUpdateLayer: (id: string, patch: Partial<StackupLayer>) => void;
   onSetLayers: (layers: StackupLayer[]) => void;
+  onSaveTemplate?: () => void;
 }
 
 const COPPER_OZ_PRESETS = [
@@ -53,6 +56,14 @@ const DIELECTRIC_PRESETS = [
   { label: "2116", mat: "2116", mm: 0.1188, dk: 4.16 },
   { label: "7628", mat: "7628", mm: 0.2104, dk: 4.4 }
 ];
+
+function isConductorRole(role: StackupLayerRole): boolean {
+  return role === "signal" || role === "plane";
+}
+
+function isDielectricRole(role: StackupLayerRole): boolean {
+  return role === "prepreg" || role === "core" || role === "dielectric";
+}
 
 function getBarStyle(role: StackupLayerRole): {
   barClass: string;
@@ -110,7 +121,8 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
   boardContext,
   onSelectLayer,
   onUpdateLayer,
-  onSetLayers
+  onSetLayers,
+  onSaveTemplate
 }: StackupLayersPanelProps) {
   const { t } = useTranslation("stackup-manager");
 
@@ -127,23 +139,45 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
     return map;
   }, [boardContext]);
 
-  const { rows, firstCondId, lastCondId, condCount, totalMm, copperMm, dielMm } = useMemo(() => {
+  const {
+    rows,
+    firstCondId,
+    lastCondId,
+    condIndices,
+    condCount,
+    sigCount,
+    planeCount,
+    isSymmetric,
+    duplicateCondNames,
+    totalMm,
+    copperMm,
+    dielMm
+  } = useMemo(() => {
     let cuIdx = 0;
+    let sigs = 0;
+    let planes = 0;
     let total = 0;
     let cuSum = 0;
     let dielSum = 0;
     let firstId: string | null = null;
     let lastId: string | null = null;
+    const cIndices: number[] = [];
+    const nameCounts = new Map<string, number>();
 
-    const out = layers.map((layer) => {
-      const isCond = layer.role === "signal" || layer.role === "plane";
+    const out = layers.map((layer, idx) => {
+      const isCond = isConductorRole(layer.role);
       const isMask = layer.role === "solder_mask";
       if (isCond) {
         cuIdx += 1;
+        cIndices.push(idx);
+        if (layer.role === "signal") sigs += 1;
+        else planes += 1;
         if (!firstId) firstId = layer.id;
         lastId = layer.id;
         cuSum += layer.thicknessMm;
         total += layer.thicknessMm;
+        const up = layer.name.trim().toUpperCase();
+        if (up) nameCounts.set(up, (nameCounts.get(up) ?? 0) + 1);
       } else if (!isMask) {
         dielSum += layer.thicknessMm;
         total += layer.thicknessMm;
@@ -167,37 +201,119 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
       };
     });
 
+    const dupNames = new Set<string>();
+    for (const [k, v] of nameCounts) {
+      if (v > 1) dupNames.add(k);
+    }
+
+    // Compute structural symmetry directly from live layers (instant feedback)
+    const coreLayers = layers.filter((l) => l.role !== "solder_mask");
+    let sym = true;
+    if (coreLayers.length >= 3) {
+      for (let i = 0; i < Math.floor(coreLayers.length / 2); i++) {
+        const a = coreLayers[i];
+        const b = coreLayers[coreLayers.length - 1 - i];
+        if (
+          isConductorRole(a.role) !== isConductorRole(b.role) ||
+          Math.abs(a.thicknessMm - b.thicknessMm) > 0.015
+        ) {
+          sym = false;
+          break;
+        }
+      }
+    }
+
     return {
       rows: out,
       firstCondId: firstId,
       lastCondId: lastId,
+      condIndices: cIndices,
       condCount: cuIdx,
+      sigCount: sigs,
+      planeCount: planes,
+      isSymmetric: sym,
+      duplicateCondNames: dupNames,
       totalMm: total,
       copperMm: cuSum,
       dielMm: dielSum
     };
   }, [layers]);
 
-  const hasSolderMask = useMemo(
-    () => layers.some((l) => l.role === "solder_mask"),
+  const hasTopMask = useMemo(() => {
+    const firstCondIdx = condIndices[0] ?? layers.length;
+    return layers.slice(0, firstCondIdx).some((l) => l.role === "solder_mask");
+  }, [condIndices, layers]);
+
+  const hasBotMask = useMemo(() => {
+    const lastCondIdx = condIndices[condIndices.length - 1] ?? -1;
+    return layers.slice(lastCondIdx + 1).some((l) => l.role === "solder_mask");
+  }, [condIndices, layers]);
+
+  const hasBothMasks = hasTopMask && hasBotMask;
+
+  // Checks if deleting dielectric at `idx` would leave two conductors directly adjacent (short circuit)
+  const isSoleDielectric = useCallback(
+    (idx: number): boolean => {
+      const target = layers[idx];
+      if (!target || !isDielectricRole(target.role)) return false;
+      const prev = layers[idx - 1];
+      const next = layers[idx + 1];
+      return Boolean(prev && next && isConductorRole(prev.role) && isConductorRole(next.role));
+    },
     [layers]
+  );
+
+  // Computes valid move up/down states so no button is ever dead or creates invalid short circuits
+  const getMoveCapabilities = useCallback(
+    (idx: number): { canUp: boolean; canDown: boolean } => {
+      const cur = layers[idx];
+      if (!cur || cur.role === "solder_mask") {
+        return { canUp: false, canDown: false };
+      }
+      if (cur.id === firstCondId || cur.id === lastCondId) {
+        return { canUp: false, canDown: false };
+      }
+      if (isConductorRole(cur.role)) {
+        // Inner conductor swaps directly with previous / next INNER conductor
+        const pos = condIndices.indexOf(idx);
+        return {
+          canUp: pos > 1,
+          canDown: pos >= 1 && pos < condIndices.length - 2
+        };
+      }
+      // Dielectric can only swap with an adjacent dielectric (multi-PP ordering)
+      const prev = layers[idx - 1];
+      const next = layers[idx + 1];
+      return {
+        canUp: Boolean(prev && isDielectricRole(prev.role)),
+        canDown: Boolean(next && isDielectricRole(next.role))
+      };
+    },
+    [condIndices, firstCondId, lastCondId, layers]
   );
 
   const handleAddInnerLayer = useCallback(
     (role: "signal" | "plane") => {
       const next = [...layers];
       const lastCondIdx = next.reduce(
-        (acc, l, idx) => (l.role === "signal" || l.role === "plane" ? idx : acc),
+        (acc, l, idx) => (isConductorRole(l.role) ? idx : acc),
         -1
       );
       if (lastCondIdx <= 0) return;
 
       const uid = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-      const existingCondCount = next.filter(
-        (l) => l.role === "signal" || l.role === "plane"
-      ).length;
-      const newName =
-        role === "plane" ? `GND_${existingCondCount}` : `SIG_${existingCondCount}`;
+      const usedNames = new Set(next.map((l) => l.name.trim().toUpperCase()));
+      const prefix = role === "plane" ? "GND" : "SIG";
+      let seq = 1;
+      while (usedNames.has(`${prefix}${seq}`)) {
+        seq += 1;
+      }
+      const newName = `${prefix}${seq}`;
+
+      let ppSeq = 1;
+      while (usedNames.has(`PP${ppSeq}`)) {
+        ppSeq += 1;
+      }
 
       const newCond: StackupLayer = {
         id: `ly_${uid}_c`,
@@ -215,7 +331,7 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
       };
       const newDiel: StackupLayer = {
         id: `ly_${uid}_d`,
-        name: `PP_${existingCondCount}`,
+        name: `PP${ppSeq}`,
         role: "prepreg",
         material: "3313",
         thicknessMm: 0.0994,
@@ -235,41 +351,68 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
     [layers, onSelectLayer, onSetLayers]
   );
 
+  const handleDuplicateDielectric = useCallback(
+    (idx: number) => {
+      const src = layers[idx];
+      if (!src || !isDielectricRole(src.role)) return;
+      const uid = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const copy: StackupLayer = {
+        ...src,
+        id: `ly_${uid}_pp`,
+        name: `${src.name}_2`,
+        role: "prepreg"
+      };
+      const next = [...layers];
+      next.splice(idx + 1, 0, copy);
+      onSetLayers(next);
+      onSelectLayer(copy.id);
+    },
+    [layers, onSelectLayer, onSetLayers]
+  );
+
   const handleToggleSolderMask = useCallback(() => {
-    if (hasSolderMask) {
+    if (hasBothMasks) {
       onSetLayers(layers.filter((l) => l.role !== "solder_mask"));
       return;
     }
-    const smTop: StackupLayer = {
-      id: `sm_top_${Date.now()}`,
-      name: "SOLDERMASK_TOP",
-      role: "solder_mask",
-      material: "SOLDERMASK",
-      thicknessMm: 0.02,
-      dk: 3.8,
-      df: 0.025,
-      copperOz: null,
-      isNegative: false,
-      conductivity: 0,
-      etchFactor: 90,
-      notes: "Green Solder Mask"
-    };
-    const smBot: StackupLayer = {
-      id: `sm_bot_${Date.now()}`,
-      name: "SOLDERMASK_BOTTOM",
-      role: "solder_mask",
-      material: "SOLDERMASK",
-      thicknessMm: 0.02,
-      dk: 3.8,
-      df: 0.025,
-      copperOz: null,
-      isNegative: false,
-      conductivity: 0,
-      etchFactor: 90,
-      notes: "Green Solder Mask"
-    };
-    onSetLayers([smTop, ...layers, smBot]);
-  }, [hasSolderMask, layers, onSetLayers]);
+    const existingMask = layers.find((l) => l.role === "solder_mask");
+    const dk = existingMask?.dk ?? 3.8;
+    const thk = existingMask?.thicknessMm ?? 0.02;
+    const next = [...layers];
+    if (!hasTopMask) {
+      next.unshift({
+        id: `sm_top_${Date.now()}`,
+        name: "SOLDERMASK_TOP",
+        role: "solder_mask",
+        material: "SOLDERMASK",
+        thicknessMm: thk,
+        dk,
+        df: 0.025,
+        copperOz: null,
+        isNegative: false,
+        conductivity: 0,
+        etchFactor: 90,
+        notes: "Green Solder Mask"
+      });
+    }
+    if (!hasBotMask) {
+      next.push({
+        id: `sm_bot_${Date.now() + 1}`,
+        name: "SOLDERMASK_BOTTOM",
+        role: "solder_mask",
+        material: "SOLDERMASK",
+        thicknessMm: thk,
+        dk,
+        df: 0.025,
+        copperOz: null,
+        isNegative: false,
+        conductivity: 0,
+        etchFactor: 90,
+        notes: "Green Solder Mask"
+      });
+    }
+    onSetLayers(next);
+  }, [hasBothMasks, hasBotMask, hasTopMask, layers, onSetLayers]);
 
   const handleDeleteLayer = useCallback(
     (idx: number) => {
@@ -278,16 +421,20 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
       if (target.id === firstCondId || target.id === lastCondId) {
         return;
       }
+      if (isSoleDielectric(idx)) {
+        return;
+      }
       const next = layers.filter((_, i) => i !== idx);
+      // When deleting an inner copper layer, collapse duplicate adjacent dielectric left behind
       const cleaned: StackupLayer[] = [];
       for (const item of next) {
         const prev = cleaned[cleaned.length - 1];
-        const prevDiel =
+        if (
+          isConductorRole(target.role) &&
           prev &&
-          (prev.role === "prepreg" || prev.role === "core" || prev.role === "dielectric");
-        const curDiel =
-          item.role === "prepreg" || item.role === "core" || item.role === "dielectric";
-        if (prevDiel && curDiel && (target.role === "signal" || target.role === "plane")) {
+          isDielectricRole(prev.role) &&
+          isDielectricRole(item.role)
+        ) {
           continue;
         }
         cleaned.push(item);
@@ -297,33 +444,41 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
       }
       onSetLayers(cleaned);
     },
-    [firstCondId, lastCondId, layers, onSelectLayer, onSetLayers, selectedLayerId]
+    [firstCondId, isSoleDielectric, lastCondId, layers, onSelectLayer, onSetLayers, selectedLayerId]
   );
 
   const handleMoveLayer = useCallback(
     (idx: number, dir: -1 | 1) => {
-      const targetIdx = idx + dir;
-      if (targetIdx < 0 || targetIdx >= layers.length) return;
       const cur = layers[idx];
-      const other = layers[targetIdx];
-      if (!cur || !other) return;
-      if (
-        cur.id === firstCondId ||
-        cur.id === lastCondId ||
-        other.id === firstCondId ||
-        other.id === lastCondId
-      ) {
+      if (!cur || cur.role === "solder_mask") return;
+      if (cur.id === firstCondId || cur.id === lastCondId) return;
+
+      if (isConductorRole(cur.role)) {
+        // Swap with adjacent inner conductor to always preserve valid dielectric isolation
+        const pos = condIndices.indexOf(idx);
+        const targetPos = pos + dir;
+        if (targetPos <= 0 || targetPos >= condIndices.length - 1) return;
+        const swapIdx = condIndices[targetPos];
+        const next = [...layers];
+        next[idx] = layers[swapIdx];
+        next[swapIdx] = cur;
+        onSetLayers(next);
         return;
       }
+
+      const targetIdx = idx + dir;
+      const other = layers[targetIdx];
+      if (!other || !isDielectricRole(other.role)) return;
       const next = [...layers];
       next[idx] = other;
       next[targetIdx] = cur;
       onSetLayers(next);
     },
-    [firstCondId, lastCondId, layers, onSetLayers]
+    [condIndices, firstCondId, lastCondId, layers, onSetLayers]
   );
 
   const altUnit: StackupDisplayUnit = unit === "mil" ? "mm" : "mil";
+  const effectiveSym = matrixResult ? matrixResult.isSymmetric : isSymmetric;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5">
@@ -331,18 +486,21 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="secondary">
-            {t("kpi.layers", { count: matrixResult?.copperLayerCount ?? condCount })}
+            {t("kpi.layers", { count: condCount })}
           </Badge>
           <Badge variant="outline">
             {t("kpi.sigPlane", {
-              sig: matrixResult?.signalLayerCount ?? 0,
-              plane: matrixResult?.planeLayerCount ?? 0
+              sig: sigCount,
+              plane: planeCount
             })}
           </Badge>
-          {matrixResult ? (
-            <Badge variant={matrixResult.isSymmetric ? "secondary" : "destructive"}>
-              {matrixResult.isSymmetric ? t("kpi.symmetric") : t("kpi.asymmetric")}
+          {condCount >= 2 ? (
+            <Badge variant={effectiveSym ? "secondary" : "destructive"}>
+              {effectiveSym ? t("kpi.symmetric") : t("kpi.asymmetric")}
             </Badge>
+          ) : null}
+          {duplicateCondNames.size > 0 ? (
+            <Badge variant="destructive">{t("stackup.duplicateNameWarn")}</Badge>
           ) : null}
         </div>
 
@@ -350,6 +508,7 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
           <Button
             variant="outline"
             size="sm"
+            disabled={condCount < 2}
             onClick={() => handleAddInnerLayer("signal")}
           >
             <IconPlaceholder lucide="Plus" hugeicons="PlusSignIcon" remixicon="RiAddLine" />
@@ -358,30 +517,46 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
           <Button
             variant="outline"
             size="sm"
+            disabled={condCount < 2}
             onClick={() => handleAddInnerLayer("plane")}
           >
             <IconPlaceholder lucide="Layers" hugeicons="Layers01Icon" remixicon="RiStackLine" />
             {t("stackup.addPlane")}
           </Button>
           <Button
-            variant={hasSolderMask ? "secondary" : "outline"}
+            variant={hasBothMasks ? "secondary" : "outline"}
             size="sm"
             onClick={handleToggleSolderMask}
           >
             {t("stackup.toggleMask")}
           </Button>
+          {onSaveTemplate ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={condCount < 2}
+              onClick={onSaveTemplate}
+            >
+              <IconPlaceholder
+                lucide="BookmarkIcon"
+                hugeicons="Bookmark01Icon"
+                remixicon="RiBookmarkLine"
+              />
+              {t("stackup.saveTemplate")}
+            </Button>
+          ) : null}
         </div>
       </div>
 
-      {/* Unified Direct-Edit Visual Stackup Container (full height, click any layer bar to edit in-place!) */}
-      <div
-        className={cn(
-          "flex min-h-0 flex-1 flex-col border border-border bg-muted/20",
-          SHADCN_ITEM_RADIUS
-        )}
-      >
-        {/* Prominent Total Thickness Dimension Header */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-2.5 py-1.5">
+      {/* Borderless Visual Stackup Area (eliminates double border inside Card) */}
+      <div className="flex min-h-0 flex-1 flex-col">
+        {/* Prominent Total Thickness Dimension Strip */}
+        <div
+          className={cn(
+            "flex shrink-0 flex-wrap items-center justify-between gap-2 bg-muted/35 px-2.5 py-1.5",
+            SHADCN_ITEM_RADIUS
+          )}
+        >
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5">
               <IconPlaceholder
@@ -410,31 +585,38 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
         {/* Full-Height Interactive Stackup Cross-Section with In-Place Accordion Editing */}
         <ScrollArea
           className="min-h-0 flex-1"
-          viewportClassName="[&>div]:!block"
+          viewportClassName="[&>div]:!block [&>div]:!min-w-0"
         >
-          <div className="flex items-stretch gap-2 p-2.5">
-            {/* Left Vertical Board-Thickness Dimension Bracket */}
-            <div
-              aria-hidden="true"
-              className="hidden w-5 shrink-0 flex-col items-center justify-between py-1 text-primary/80 sm:flex"
-            >
-              <div className="h-0.5 w-3 bg-primary/70" />
-              <div className="w-0.5 flex-1 bg-primary/40" />
-              <span className="my-1 -rotate-90 whitespace-nowrap font-mono text-[10px] font-semibold text-primary">
-                {totalMm.toFixed(2)}mm
-              </span>
-              <div className="w-0.5 flex-1 bg-primary/40" />
-              <div className="h-0.5 w-3 bg-primary/70" />
-            </div>
+          <div className="flex items-stretch gap-2 px-1 py-2">
+            {/* Left Vertical Board-Thickness Dimension Bracket (shown for >= 3 layers so label never overlaps caps) */}
+            {rows.length >= 3 ? (
+              <div
+                aria-hidden="true"
+                className="hidden w-5 shrink-0 flex-col items-center justify-between py-1 text-primary/80 sm:flex"
+              >
+                <div className="h-0.5 w-3 shrink-0 bg-primary/70" />
+                <div className="w-0.5 flex-1 bg-primary/40" />
+                <span className="my-1.5 shrink-0 rotate-180 whitespace-nowrap font-mono text-[10px] leading-none font-semibold text-primary [writing-mode:vertical-rl]">
+                  {totalMm.toFixed(2)}mm
+                </span>
+                <div className="w-0.5 flex-1 bg-primary/40" />
+                <div className="h-0.5 w-3 shrink-0 bg-primary/70" />
+              </div>
+            ) : null}
 
             {/* Interactive Layer Bars + In-Place Inline Editor */}
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
               {rows.map(({ layer, heightPx, copperIndex }, idx) => {
                 const style = getBarStyle(layer.role);
                 const isSelected = layer.id === selectedLayerId;
-                const isCond = layer.role === "signal" || layer.role === "plane";
+                const isCond = isConductorRole(layer.role);
                 const isMask = layer.role === "solder_mask";
+                const isDiel = isDielectricRole(layer.role);
                 const isOuter = layer.id === firstCondId || layer.id === lastCondId;
+                const soleDiel = isSoleDielectric(idx);
+                const { canUp, canDown } = getMoveCapabilities(idx);
+                const isDupName =
+                  isCond && duplicateCondNames.has(layer.name.trim().toUpperCase());
                 const liveEtchCount = isCond
                   ? liveEtchMap.get(layer.name.toUpperCase()) ?? 0
                   : 0;
@@ -455,7 +637,7 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                       type="button"
                       onClick={() => onSelectLayer(isSelected ? null : layer.id)}
                       className={cn(
-                        "group grid w-full grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "group grid w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[2.25rem_minmax(0,1fr)_auto] sm:gap-2",
                         SHADCN_ITEM_RADIUS,
                         isSelected && "p-1"
                       )}
@@ -475,11 +657,13 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                       {/* Proportional Physical Layer Bar */}
                       <div
                         style={{ height: `${heightPx}px`, ...style.barStyle }}
+                        title={layer.name}
                         className={cn(
-                          "relative flex min-w-0 items-center justify-between gap-2 border px-2.5 transition-shadow",
+                          "relative flex min-w-0 items-center justify-between gap-1.5 border px-2 transition-shadow sm:gap-2 sm:px-2.5",
                           SHADCN_ITEM_RADIUS,
                           style.barClass,
-                          isSelected && "ring-2 ring-primary/80"
+                          isSelected && "ring-2 ring-primary/80",
+                          isDupName && "ring-2 ring-destructive"
                         )}
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
@@ -513,7 +697,7 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                         </div>
 
                         {/* Inline oz / Dk + expand chevron */}
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex shrink-0 items-center gap-1">
                           <span
                             className={cn(
                               "font-mono text-[11px] font-medium",
@@ -541,11 +725,11 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                       </div>
 
                       {/* Crisp Dual-Unit Thickness Readout */}
-                      <div className="flex shrink-0 flex-col items-end pr-1 font-mono leading-tight sm:w-36 sm:flex-row sm:items-baseline sm:justify-end sm:gap-1.5">
-                        <span className="text-xs font-semibold text-foreground">
+                      <div className="flex w-20 shrink-0 flex-col items-end pr-1 font-mono leading-tight tabular-nums sm:w-32 sm:flex-row sm:items-baseline sm:justify-end sm:gap-1.5">
+                        <span className="whitespace-nowrap text-xs font-semibold text-foreground">
                           {primaryDim}
                         </span>
-                        <span className="text-[10px] text-muted-foreground sm:text-[11px]">
+                        <span className="whitespace-nowrap text-[10px] text-muted-foreground sm:text-[11px]">
                           {secondaryDim}
                         </span>
                       </div>
@@ -558,10 +742,20 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                         <div className="flex items-center gap-1.5">
                           <Input
                             value={layer.name}
-                            disabled={isOuter}
+                            disabled={isOuter || isMask}
                             onChange={(e) =>
                               onUpdateLayer(layer.id, { name: e.target.value })
                             }
+                            onBlur={(e) => {
+                              const cleaned = e.target.value.trim();
+                              if (!cleaned) {
+                                onUpdateLayer(layer.id, {
+                                  name: isCond
+                                    ? `L${copperIndex ?? idx + 1}`
+                                    : `DIEL_${idx + 1}`
+                                });
+                              }
+                            }}
                             aria-label={t("stackup.colName")}
                             className="min-w-0 flex-1 font-mono text-xs"
                           />
@@ -573,44 +767,51 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                               const nextRole = val as StackupLayerRole;
                               onUpdateLayer(layer.id, {
                                 role: nextRole,
-                                material:
-                                  nextRole === "signal" || nextRole === "plane"
-                                    ? "COPPER"
-                                    : layer.material === "COPPER"
-                                      ? "FR-4"
-                                      : layer.material
+                                material: isConductorRole(nextRole)
+                                  ? "COPPER"
+                                  : layer.material === "COPPER"
+                                    ? "FR-4"
+                                    : layer.material
                               });
                             }}
                           >
                             <SelectTrigger className="w-28 shrink-0 text-xs">
                               <SelectValue />
                             </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="signal">
-                                {t("stackup.roles.signal")}
-                              </SelectItem>
-                              <SelectItem value="plane">
-                                {t("stackup.roles.plane")}
-                              </SelectItem>
-                              <SelectItem value="prepreg">
-                                {t("stackup.roles.prepreg")}
-                              </SelectItem>
-                              <SelectItem value="core">
-                                {t("stackup.roles.core")}
-                              </SelectItem>
-                              <SelectItem value="dielectric">
-                                {t("stackup.roles.dielectric")}
-                              </SelectItem>
-                              <SelectItem value="solder_mask">
-                                {t("stackup.roles.solder_mask")}
-                              </SelectItem>
+                            <SelectContent position="popper">
+                              {isCond ? (
+                                <>
+                                  <SelectItem value="signal">
+                                    {t("stackup.roles.signal")}
+                                  </SelectItem>
+                                  <SelectItem value="plane">
+                                    {t("stackup.roles.plane")}
+                                  </SelectItem>
+                                </>
+                              ) : isMask ? (
+                                <SelectItem value="solder_mask">
+                                  {t("stackup.roles.solder_mask")}
+                                </SelectItem>
+                              ) : (
+                                <>
+                                  <SelectItem value="prepreg">
+                                    {t("stackup.roles.prepreg")}
+                                  </SelectItem>
+                                  <SelectItem value="core">
+                                    {t("stackup.roles.core")}
+                                  </SelectItem>
+                                  <SelectItem value="dielectric">
+                                    {t("stackup.roles.dielectric")}
+                                  </SelectItem>
+                                </>
+                              )}
                             </SelectContent>
                           </Select>
 
                           <Button
                             variant="ghost"
                             size="icon"
-                            disabled={isOuter || idx === 0}
+                            disabled={!canUp}
                             title={t("stackup.moveUp")}
                             onClick={() => handleMoveLayer(idx, -1)}
                           >
@@ -623,7 +824,7 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                           <Button
                             variant="ghost"
                             size="icon"
-                            disabled={isOuter || idx === layers.length - 1}
+                            disabled={!canDown}
                             title={t("stackup.moveDown")}
                             onClick={() => handleMoveLayer(idx, 1)}
                           >
@@ -636,11 +837,13 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                           <Button
                             variant="ghost"
                             size="icon"
-                            disabled={isOuter}
+                            disabled={isOuter || soleDiel}
                             title={
                               isOuter
                                 ? t("stackup.outerLocked")
-                                : t("stackup.deleteLayer")
+                                : soleDiel
+                                  ? t("stackup.soleDielLocked")
+                                  : t("stackup.deleteLayer")
                             }
                             onClick={() => handleDeleteLayer(idx)}
                           >
@@ -670,23 +873,22 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                             <span className="text-[10px] text-muted-foreground">
                               {t("stackup.colThickness")} ({unit})
                             </span>
-                            <Input
-                              key={`${layer.id}-${unit}-${layer.thicknessMm.toFixed(5)}`}
-                              defaultValue={formatDim(
+                            <StackupNumericInput
+                              value={formatDim(
                                 layer.thicknessMm,
                                 unit,
                                 unit === "mm" ? 4 : 2
                               )}
-                              onBlur={(e) => {
-                                const mm = parseDimToMm(e.target.value, unit);
-                                if (mm !== null && mm > 0) {
-                                  onUpdateLayer(layer.id, {
-                                    thicknessMm: mm,
-                                    copperOz: isCond
-                                      ? Number((mm / 0.035).toFixed(2))
-                                      : null
-                                  });
-                                }
+                              onCommit={(raw) => {
+                                const mm = parseDimToMm(raw, unit);
+                                if (mm === null || mm <= 0 || mm > 15) return false;
+                                onUpdateLayer(layer.id, {
+                                  thicknessMm: mm,
+                                  copperOz: isCond
+                                    ? Number((mm / 0.035).toFixed(2))
+                                    : null
+                                });
+                                return true;
                               }}
                               className="font-mono text-xs"
                             />
@@ -696,33 +898,35 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                               {isCond ? "oz" : t("stackup.colDk")}
                             </span>
                             {isCond ? (
-                              <Input
-                                key={`${layer.id}-oz-${layer.copperOz ?? ""}`}
-                                defaultValue={
+                              <StackupNumericInput
+                                value={
                                   layer.copperOz !== null
                                     ? String(layer.copperOz)
                                     : ""
                                 }
-                                onBlur={(e) => {
-                                  const oz = Number.parseFloat(e.target.value);
-                                  if (Number.isFinite(oz) && oz > 0) {
-                                    onUpdateLayer(layer.id, {
-                                      copperOz: oz,
-                                      thicknessMm: oz * 0.035
-                                    });
+                                onCommit={(raw) => {
+                                  const oz = Number.parseFloat(raw.trim());
+                                  if (!Number.isFinite(oz) || oz <= 0 || oz > 20) {
+                                    return false;
                                   }
+                                  onUpdateLayer(layer.id, {
+                                    copperOz: oz,
+                                    thicknessMm: oz * 0.035
+                                  });
+                                  return true;
                                 }}
                                 className="font-mono text-xs"
                               />
                             ) : (
-                              <Input
-                                key={`${layer.id}-dk-${layer.dk}`}
-                                defaultValue={String(Number(layer.dk.toFixed(3)))}
-                                onBlur={(e) => {
-                                  const dk = Number.parseFloat(e.target.value);
-                                  if (Number.isFinite(dk) && dk >= 1 && dk <= 20) {
-                                    onUpdateLayer(layer.id, { dk });
+                              <StackupNumericInput
+                                value={String(Number(layer.dk.toFixed(3)))}
+                                onCommit={(raw) => {
+                                  const dk = Number.parseFloat(raw.trim());
+                                  if (!Number.isFinite(dk) || dk < 1 || dk > 20) {
+                                    return false;
                                   }
+                                  onUpdateLayer(layer.id, { dk });
+                                  return true;
                                 }}
                                 className="font-mono text-xs"
                               />
@@ -747,14 +951,15 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                                 <span>NEG</span>
                               </label>
                             ) : (
-                              <Input
-                                key={`${layer.id}-df-${layer.df}`}
-                                defaultValue={String(Number(layer.df.toFixed(4)))}
-                                onBlur={(e) => {
-                                  const df = Number.parseFloat(e.target.value);
-                                  if (Number.isFinite(df) && df >= 0 && df <= 0.2) {
-                                    onUpdateLayer(layer.id, { df });
+                              <StackupNumericInput
+                                value={String(Number(layer.df.toFixed(4)))}
+                                onCommit={(raw) => {
+                                  const df = Number.parseFloat(raw.trim());
+                                  if (!Number.isFinite(df) || df < 0 || df > 0.2) {
+                                    return false;
                                   }
+                                  onUpdateLayer(layer.id, { df });
+                                  return true;
                                 }}
                                 className="font-mono text-xs"
                               />
@@ -762,7 +967,7 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                           </div>
                         </div>
 
-                        {/* Row 3: Quick Oz / Prepreg Presets + Live Etch Notice (uniform xs button strip) */}
+                        {/* Row 3: Quick Oz / Prepreg Presets + Stack PP + Live Etch Notice (uniform xs button strip) */}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1">
                             {isCond
@@ -781,23 +986,34 @@ export const StackupLayersPanel = memo(function StackupLayersPanel({
                                     {p.label}
                                   </Button>
                                 ))
-                              : !isMask
-                                ? DIELECTRIC_PRESETS.map((p) => (
-                                    <Button
-                                      key={p.label}
-                                      variant="outline"
-                                      size="xs"
-                                      onClick={() =>
-                                        onUpdateLayer(layer.id, {
-                                          material: p.mat,
-                                          thicknessMm: p.mm,
-                                          dk: p.dk
-                                        })
-                                      }
-                                    >
-                                      {p.label}
-                                    </Button>
-                                  ))
+                              : isDiel
+                                ? (
+                                    <>
+                                      {DIELECTRIC_PRESETS.map((p) => (
+                                        <Button
+                                          key={p.label}
+                                          variant="outline"
+                                          size="xs"
+                                          onClick={() =>
+                                            onUpdateLayer(layer.id, {
+                                              material: p.mat,
+                                              thicknessMm: p.mm,
+                                              dk: p.dk
+                                            })
+                                          }
+                                        >
+                                          {p.label}
+                                        </Button>
+                                      ))}
+                                      <Button
+                                        variant="secondary"
+                                        size="xs"
+                                        onClick={() => handleDuplicateDielectric(idx)}
+                                      >
+                                        {t("stackup.duplicateDiel")}
+                                      </Button>
+                                    </>
+                                  )
                                 : null}
                           </div>
 

@@ -1,28 +1,50 @@
-//! High-precision 2D Non-Uniform Finite-Volume Electrostatic Field Solver for PCB
-//! transmission lines (Quasi-TEM).
+//! High-precision 2D Boundary Element Method (BEM / Method of Moments) Electrostatic
+//! Field Solver for PCB transmission lines (Quasi-TEM), using the same mathematical
+//! formulation as Polar Si9000 (Wei-Harrington-Mautz-Sarkar equivalent-charge BEM).
 //!
-//! Solves Laplace's equation `div(eps(x, y) * grad(phi)) = 0` on a graded tensor
-//! grid using conservative finite-volume fluxes and Successive Over-Relaxation (SOR).
+//! Key numerical features:
+//! - Exact closed-form Green's functions for single ground plane (`y = 0`) and
+//!   dual parallel ground planes (`y = 0`, `y = B`) — zero far-field truncation walls!
+//! - Exact analytical line-panel integrals for direct and nearest image `ln(r)` / `atan`
+//!   singularities + 4-point Gauss-Legendre quadrature on smooth remainders.
+//! - Exact continuous polygonal geometry (zero staircase approximation on trapezoidal
+//!   etched copper or conformal `C1/C2/C3` solder mask shoulders).
+//! - Cosine-graded panel clustering near sharp conductor corners to resolve edge
+//!   field singularities to `< 0.1%` precision in ~1-3 ms per solve.
 //!
 //! Supported geometries (both Single-Ended and Edge-Coupled Differential):
-//! - Uncoated Microstrip
+//! - Uncoated Microstrip (arbitrary multi-slab lower dielectrics)
 //! - Solder-Mask Coated Microstrip (Polar Si9000 C1 / C2 / C3 conformal model)
-//! - Symmetric & Asymmetric Dual-Dielectric Stripline (arbitrary multi-layer H1/H2, Er1/Er2)
+//! - Symmetric & Asymmetric Multi-Dielectric Stripline (arbitrary H1/H2, Er1/Er2...)
 //! - Embedded Microstrip (dielectric cover above trace without upper reference plane)
-//! - Surface & Embedded Coplanar Waveguide with Ground (CPWG)
+//! - Surface & Stripline Coplanar Waveguide with Ground (CPWG)
 //! - Rectangular & Trapezoidal Etched Copper cross-sections
 
 use std::f64::consts::PI;
 
 use super::{
     ImpedanceRuleConfig, ImpedanceSolvedCell, ImpedanceTargetMode, ImpedanceTopology,
-    SolverOptions, StackupLayer, StackupLayerRole,
+    LayerPhysicalClass, LayerTopologyOverride, SolverOptions, StackupLayer, StackupLayerRole,
 };
 
 const EPS0: f64 = 8.854_187_817e-12; // F/m
 const C0: f64 = 2.997_924_58e8; // m/s
 pub const MM_PER_MIL: f64 = 0.0254;
 pub const MIL_PER_MM: f64 = 1.0 / MM_PER_MIL;
+
+// 4-point Gauss-Legendre nodes & weights on [-1, 1]
+const GL4_X: [f64; 4] = [
+    -0.861_136_311_594_052_6,
+    -0.339_981_043_584_856_3,
+    0.339_981_043_584_856_3,
+    0.861_136_311_594_052_6,
+];
+const GL4_W: [f64; 4] = [
+    0.347_854_845_137_453_85,
+    0.652_145_154_862_546_1,
+    0.652_145_154_862_546_1,
+    0.347_854_845_137_453_85,
+];
 
 /// Physical vertical dielectric slab between two coordinates (in mm).
 #[derive(Debug, Clone)]
@@ -48,7 +70,7 @@ pub struct LayerGeometry {
     /// Dielectrics between this trace and the primary (nearest/lower) reference plane,
     /// ordered from that reference plane up to the bottom of the trace.
     pub lower_slabs: Vec<DielectricSlab>,
-    /// Optional dielectrics from the bottom of the trace up to the upper reference plane
+    /// Optional dielectrics from the top of the trace up to the upper reference plane
     /// (for stripline) or cover dielectric thickness (for embedded microstrip).
     pub upper_slabs: Vec<DielectricSlab>,
     /// Whether an upper solid reference plane exists (true => Stripline, false => Microstrip / Embedded).
@@ -76,6 +98,61 @@ pub struct LayerGeometry {
     pub detected_topology: ImpedanceTopology,
 }
 
+impl LayerGeometry {
+    /// Classifies this signal layer's physical position in the stackup.
+    pub fn layer_class(&self) -> LayerPhysicalClass {
+        if self.is_outer_top || self.is_outer_bottom {
+            LayerPhysicalClass::Outer
+        } else if self.has_upper_ref && self.has_lower_ref {
+            LayerPhysicalClass::InnerStripline
+        } else {
+            LayerPhysicalClass::InnerEmbedded
+        }
+    }
+}
+
+/// Checks whether a Polar Si9000 transmission-line topology is physically realizable
+/// on a given PCB signal layer class and target mode (Single-Ended vs Differential).
+pub fn is_topology_compatible(
+    class: LayerPhysicalClass,
+    mode: ImpedanceTargetMode,
+    topo: ImpedanceTopology,
+) -> bool {
+    let is_broadside = matches!(
+        topo,
+        ImpedanceTopology::BroadsideStripline | ImpedanceTopology::BroadsideMicrostrip
+    );
+    if is_broadside && mode != ImpedanceTargetMode::Differential {
+        return false;
+    }
+    match class {
+        LayerPhysicalClass::Outer => matches!(
+            topo,
+            ImpedanceTopology::Microstrip
+                | ImpedanceTopology::CoatedMicrostrip
+                | ImpedanceTopology::CoplanarMicrostrip
+                | ImpedanceTopology::CoplanarWaveguide
+                | ImpedanceTopology::BroadsideMicrostrip
+        ),
+        LayerPhysicalClass::InnerStripline => matches!(
+            topo,
+            ImpedanceTopology::Stripline
+                | ImpedanceTopology::AsymmetricStripline
+                | ImpedanceTopology::CoplanarStripline
+                | ImpedanceTopology::EmbeddedMicrostrip
+                | ImpedanceTopology::EmbeddedCoplanar
+                | ImpedanceTopology::BroadsideStripline
+        ),
+        LayerPhysicalClass::InnerEmbedded => matches!(
+            topo,
+            ImpedanceTopology::EmbeddedMicrostrip
+                | ImpedanceTopology::EmbeddedCoplanar
+                | ImpedanceTopology::CoplanarWaveguide
+                | ImpedanceTopology::BroadsideMicrostrip
+        ),
+    }
+}
+
 /// Forward 2D field solver output.
 #[derive(Debug, Clone, Default)]
 pub struct EmSolveMetrics {
@@ -93,12 +170,6 @@ pub struct EmSolveMetrics {
     pub c_pf_per_in: f64,
     #[allow(dead_code)]
     pub converged: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LeftBoundary {
-    Neumann,
-    DirichletZero,
 }
 
 /// Inspects a full stackup and extracts the local EM geometry for a given conductive signal layer.
@@ -128,8 +199,6 @@ pub fn extract_layer_geometry(
     let is_outer_top = signal_layer_idx == first_cond;
     let is_outer_bottom = signal_layer_idx == last_cond;
 
-    // Find nearest reference plane ABOVE (smaller index) and BELOW (larger index).
-    // Prefer Plane layers; fall back to another conductor only if the board has no Plane (e.g. 2-layer board).
     let find_ref_up = |prefer_plane: bool| -> Option<usize> {
         for idx in (0..signal_layer_idx).rev() {
             let role = layers[idx].role;
@@ -167,7 +236,6 @@ pub fn extract_layer_geometry(
         ref_down = find_ref_down(false);
     }
 
-    // Helper: collect dielectric slabs strictly between two layer indices (ordered from `from_idx` toward `to_idx`).
     let collect_slabs_between = |start_idx: usize, end_idx: usize| -> Vec<DielectricSlab> {
         let mut slabs = Vec::new();
         let range: Vec<usize> = if start_idx < end_idx {
@@ -192,8 +260,6 @@ pub fn extract_layer_geometry(
                     });
                 }
                 StackupLayerRole::Signal => {
-                    // Intervening non-plane signal layer: resin fills the space between traces.
-                    // Use adjacent dielectric Dk or layer Dk if provided (> 1.1), else FR-4 4.2.
                     let resin_dk = if l.dk > 1.1 { l.dk } else { 4.2 };
                     slabs.push(DielectricSlab {
                         thickness_mm: thk,
@@ -214,7 +280,6 @@ pub fn extract_layer_geometry(
         slabs
     };
 
-    // Detect solder mask layer adjacent to top/bottom outer copper.
     let find_solder_mask = |above_top: bool| -> Option<&StackupLayer> {
         if above_top {
             layers[..signal_layer_idx]
@@ -234,140 +299,156 @@ pub fn extract_layer_geometry(
     let mut sm_dk = options.solder_mask_dk.clamp(1.0, 10.0);
 
     // Canonicalize vertical orientation so primary reference plane is ALWAYS at y = 0 ("lower"),
-    // and trace sits above y = h1. For BOTTOM outer layer, we simply mirror vertically!
-    let (lower_slabs, upper_slabs, has_lower_ref, has_upper_ref, ref_plane_1, ref_plane_2, detected_topology) =
-        if is_outer_top {
-            let down_idx = ref_down.or_else(|| find_ref_down(false))?;
-            // Slabs ordered from ref_down UP to TOP
-            let lower = collect_slabs_between(down_idx, signal_layer_idx);
-            if options.include_solder_mask {
-                let sm = find_solder_mask(true);
-                let base_c1 = sm.map(|l| l.thickness_mm).unwrap_or(options.solder_mask_c1_mm);
-                sm_c1 = base_c1.max(0.0);
-                sm_c2 = if sm.is_some() {
-                    (base_c1 * 0.72).max(options.solder_mask_c2_mm.min(base_c1))
-                } else {
-                    options.solder_mask_c2_mm.max(0.0)
-                };
-                sm_c3 = sm_c2;
-                if let Some(sm_layer) = sm {
-                    if sm_layer.dk > 1.1 {
-                        sm_dk = sm_layer.dk;
-                    }
+    // and trace sits above y = h1. For BOTTOM outer layer, mirror vertically.
+    let (
+        lower_slabs,
+        upper_slabs,
+        has_lower_ref,
+        has_upper_ref,
+        ref_plane_1,
+        ref_plane_2,
+        detected_topology,
+    ) = if is_outer_top {
+        let down_idx = ref_down.or_else(|| find_ref_down(false))?;
+        let lower = collect_slabs_between(down_idx, signal_layer_idx);
+        if options.include_solder_mask {
+            let sm = find_solder_mask(true);
+            let base_c1 = sm.map(|l| l.thickness_mm).unwrap_or(options.solder_mask_c1_mm);
+            sm_c1 = base_c1.max(0.0);
+            sm_c2 = if sm.is_some() {
+                (base_c1 * 0.72).max(options.solder_mask_c2_mm.min(base_c1))
+            } else {
+                options.solder_mask_c2_mm.max(0.0)
+            };
+            sm_c3 = sm_c2;
+            if let Some(sm_layer) = sm {
+                if sm_layer.dk > 1.1 {
+                    sm_dk = sm_layer.dk;
                 }
             }
-            let topo = if options.include_solder_mask && sm_c1 > 1e-5 {
-                ImpedanceTopology::CoatedMicrostrip
-            } else {
-                ImpedanceTopology::Microstrip
-            };
-            (
-                lower,
-                Vec::new(),
-                true,
-                false,
-                Some(layers[down_idx].name.clone()),
-                None,
-                topo,
-            )
-        } else if is_outer_bottom {
-            let up_idx = ref_up.or_else(|| find_ref_up(false))?;
-            // Mirror vertically: ref_up becomes lower ground at y = 0, slabs go from ref_up DOWN to BOTTOM
-            let lower = collect_slabs_between(up_idx, signal_layer_idx);
-            if options.include_solder_mask {
-                let sm = find_solder_mask(false);
-                let base_c1 = sm.map(|l| l.thickness_mm).unwrap_or(options.solder_mask_c1_mm);
-                sm_c1 = base_c1.max(0.0);
-                sm_c2 = if sm.is_some() {
-                    (base_c1 * 0.72).max(options.solder_mask_c2_mm.min(base_c1))
-                } else {
-                    options.solder_mask_c2_mm.max(0.0)
-                };
-                sm_c3 = sm_c2;
-                if let Some(sm_layer) = sm {
-                    if sm_layer.dk > 1.1 {
-                        sm_dk = sm_layer.dk;
-                    }
-                }
-            }
-            let topo = if options.include_solder_mask && sm_c1 > 1e-5 {
-                ImpedanceTopology::CoatedMicrostrip
-            } else {
-                ImpedanceTopology::Microstrip
-            };
-            (
-                lower,
-                Vec::new(),
-                true,
-                false,
-                Some(layers[up_idx].name.clone()),
-                None,
-                topo,
-            )
+        }
+        let topo = if options.include_solder_mask && sm_c1 > 1e-5 {
+            ImpedanceTopology::CoatedMicrostrip
         } else {
-            // Inner signal layer: check both upper and lower reference planes!
-            match (ref_up, ref_down) {
-                (Some(up_idx), Some(down_idx)) => {
-                    let lower = collect_slabs_between(down_idx, signal_layer_idx);
-                    let upper = collect_slabs_between(signal_layer_idx, up_idx);
-                    let h_low: f64 = lower.iter().map(|s| s.thickness_mm).sum();
-                    let h_up: f64 = upper.iter().map(|s| s.thickness_mm).sum();
-                    let sym = (h_low - h_up).abs() <= 0.05 * h_low.max(h_up).max(1e-6);
-                    let topo = if sym {
-                        ImpedanceTopology::Stripline
-                    } else {
-                        ImpedanceTopology::AsymmetricStripline
-                    };
-                    // Order ref_plane_1 as the closer reference plane for intuitive UI display.
-                    let (r1, r2) = if h_up <= h_low {
-                        (
-                            Some(layers[up_idx].name.clone()),
-                            Some(layers[down_idx].name.clone()),
-                        )
-                    } else {
-                        (
-                            Some(layers[down_idx].name.clone()),
-                            Some(layers[up_idx].name.clone()),
-                        )
-                    };
-                    (lower, upper, true, true, r1, r2, topo)
-                }
-                (Some(up_idx), None) => {
-                    // Reference plane only above: embedded microstrip (mirrored so ref is at y=0, cover dielectric above)
-                    let lower = collect_slabs_between(up_idx, signal_layer_idx);
-                    let cover = collect_slabs_between(signal_layer_idx, layers.len());
-                    (
-                        lower,
-                        cover,
-                        true,
-                        false,
-                        Some(layers[up_idx].name.clone()),
-                        None,
-                        ImpedanceTopology::EmbeddedMicrostrip,
-                    )
-                }
-                (None, Some(down_idx)) => {
-                    // Reference plane only below: embedded microstrip
-                    let lower = collect_slabs_between(down_idx, signal_layer_idx);
-                    let cover = collect_slabs_between(signal_layer_idx, 0);
-                    (
-                        lower,
-                        cover,
-                        true,
-                        false,
-                        Some(layers[down_idx].name.clone()),
-                        None,
-                        ImpedanceTopology::EmbeddedMicrostrip,
-                    )
-                }
-                (None, None) => return None,
-            }
+            ImpedanceTopology::Microstrip
         };
+        (
+            lower,
+            Vec::new(),
+            true,
+            false,
+            Some(layers[down_idx].name.clone()),
+            None,
+            topo,
+        )
+    } else if is_outer_bottom {
+        let up_idx = ref_up.or_else(|| find_ref_up(false))?;
+        let lower = collect_slabs_between(up_idx, signal_layer_idx);
+        if options.include_solder_mask {
+            let sm = find_solder_mask(false);
+            let base_c1 = sm.map(|l| l.thickness_mm).unwrap_or(options.solder_mask_c1_mm);
+            sm_c1 = base_c1.max(0.0);
+            sm_c2 = if sm.is_some() {
+                (base_c1 * 0.72).max(options.solder_mask_c2_mm.min(base_c1))
+            } else {
+                options.solder_mask_c2_mm.max(0.0)
+            };
+            sm_c3 = sm_c2;
+            if let Some(sm_layer) = sm {
+                if sm_layer.dk > 1.1 {
+                    sm_dk = sm_layer.dk;
+                }
+            }
+        }
+        let topo = if options.include_solder_mask && sm_c1 > 1e-5 {
+            ImpedanceTopology::CoatedMicrostrip
+        } else {
+            ImpedanceTopology::Microstrip
+        };
+        (
+            lower,
+            Vec::new(),
+            true,
+            false,
+            Some(layers[up_idx].name.clone()),
+            None,
+            topo,
+        )
+    } else {
+        match (ref_up, ref_down) {
+            (Some(up_idx), Some(down_idx)) => {
+                let slabs_down = collect_slabs_between(down_idx, signal_layer_idx);
+                let slabs_up = collect_slabs_between(signal_layer_idx, up_idx);
+                let h_down: f64 = slabs_down.iter().map(|s| s.thickness_mm).sum();
+                let h_up: f64 = slabs_up.iter().map(|s| s.thickness_mm).sum();
+                let sym = (h_down - h_up).abs() <= 0.05 * h_down.max(h_up).max(1e-6);
+                let topo = if sym {
+                    ImpedanceTopology::Stripline
+                } else {
+                    ImpedanceTopology::AsymmetricStripline
+                };
+                // Canonicalize so `lower_slabs` always faces the closer reference plane (`ref_plane_1`),
+                // keeping vertical mirror invariance for stripline AND ensuring upper-plane void overrides
+                // (`EmbeddedMicrostrip` / `EmbeddedCoplanar`) reference the primary closer plane.
+                if h_up < h_down {
+                    let lower_from_up: Vec<DielectricSlab> =
+                        slabs_up.into_iter().rev().collect();
+                    let upper_from_down: Vec<DielectricSlab> =
+                        slabs_down.into_iter().rev().collect();
+                    (
+                        lower_from_up,
+                        upper_from_down,
+                        true,
+                        true,
+                        Some(layers[up_idx].name.clone()),
+                        Some(layers[down_idx].name.clone()),
+                        topo,
+                    )
+                } else {
+                    (
+                        slabs_down,
+                        slabs_up,
+                        true,
+                        true,
+                        Some(layers[down_idx].name.clone()),
+                        Some(layers[up_idx].name.clone()),
+                        topo,
+                    )
+                }
+            }
+            (Some(up_idx), None) => {
+                let lower = collect_slabs_between(up_idx, signal_layer_idx);
+                let cover = collect_slabs_between(signal_layer_idx, layers.len());
+                (
+                    lower,
+                    cover,
+                    true,
+                    false,
+                    Some(layers[up_idx].name.clone()),
+                    None,
+                    ImpedanceTopology::EmbeddedMicrostrip,
+                )
+            }
+            (None, Some(down_idx)) => {
+                let lower = collect_slabs_between(down_idx, signal_layer_idx);
+                let cover = collect_slabs_between(signal_layer_idx, 0);
+                (
+                    lower,
+                    cover,
+                    true,
+                    false,
+                    Some(layers[down_idx].name.clone()),
+                    None,
+                    ImpedanceTopology::EmbeddedMicrostrip,
+                )
+            }
+            (None, None) => return None,
+        }
+    };
 
     let h1_mm: f64 = lower_slabs.iter().map(|s| s.thickness_mm).sum();
     let h2_mm: f64 = upper_slabs.iter().map(|s| s.thickness_mm).sum();
 
-    // Harmonic/thickness-weighted effective Dk for analytical initial guess.
     let total_d = h1_mm + if has_upper_ref { h2_mm } else { 0.0 };
     let nominal_dk = if total_d > 1e-9 {
         let mut inv_sum = 0.0;
@@ -408,237 +489,1159 @@ pub fn extract_layer_geometry(
     })
 }
 
-/// Generates a smoothly graded 1D coordinate array hitting exact landmark positions.
-fn build_graded_axis(
-    landmarks: &[f64],
-    fine_step: f64,
-    max_ratio: f64,
-    max_step: f64,
-) -> Vec<f64> {
-    let mut pts = landmarks.to_vec();
-    pts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    pts.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
+// =============================================================================
+// 2D Boundary Element Method (BEM / Method of Moments) Core Engine
+// =============================================================================
 
-    let mut out = Vec::with_capacity(96);
-    if pts.is_empty() {
-        return out;
-    }
-    out.push(pts[0]);
-
-    for seg in pts.windows(2) {
-        let a = seg[0];
-        let b = seg[1];
-        let span = b - a;
-        if span <= 1e-7 {
-            continue;
-        }
-        if span <= fine_step * 1.5 {
-            out.push(b);
-            continue;
-        }
-        // Check if this is an outer far-field segment (much larger than fine_step)
-        let n_uniform = (span / fine_step).ceil() as usize;
-        if n_uniform <= 18 {
-            for k in 1..=n_uniform {
-                out.push(a + span * (k as f64 / n_uniform as f64));
-            }
-        } else {
-            // Geometrically expand from fine_step at start (or symmetric from both ends if interior)
-            let is_far_tail = (b - *pts.last().unwrap()).abs() < 1e-7;
-            if is_far_tail {
-                let mut cur = a;
-                let mut step = fine_step;
-                while cur + step * 1.35 < b {
-                    cur += step;
-                    out.push(cur);
-                    step = (step * max_ratio).min(max_step);
-                }
-                let rem = b - cur;
-                if rem > step * 1.2 {
-                    out.push(cur + rem * 0.5);
-                }
-                out.push(b);
-            } else {
-                // Symmetric expansion from both landmarks toward midpoint
-                let mid = 0.5 * (a + b);
-                let mut left_pts = Vec::new();
-                let mut cur = a;
-                let mut step = fine_step;
-                while cur + step * 1.2 < mid {
-                    cur += step;
-                    left_pts.push(cur);
-                    step = (step * max_ratio).min(max_step);
-                }
-                for &p in &left_pts {
-                    out.push(p);
-                }
-                if (mid - *out.last().unwrap()) > fine_step * 0.4 {
-                    out.push(mid);
-                }
-                for &p in left_pts.iter().rev() {
-                    let sym = a + b - p;
-                    if sym > *out.last().unwrap() + 1e-7 && sym < b - 1e-7 {
-                        out.push(sym);
-                    }
-                }
-                out.push(b);
-            }
-        }
-    }
-    out
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum GroundConfig {
+    /// Free space with no ground planes (ungrounded Surface CPW).
+    None,
+    /// Single lower ground plane at `y = 0` (Microstrip / Coated / Embedded / CPWG / Broadside MS).
+    SinglePlane,
+    /// Dual parallel ground planes at `y = 0` and `y = B` (Stripline / Asym / CPWG SL / Broadside SL).
+    DualPlanes(f64),
 }
 
-/// Solves a single 2D Laplace boundary value problem and returns dimensionless flux integral `I = Q / (eps0 * V)`.
-/// Uses conservative finite-volume fluxes and SOR, computing capacitance via variational Dirichlet energy.
-fn solve_laplace_2d(
-    xs: &[f64],
-    ys: &[f64],
-    eps_cell: &[f64], // (ny - 1) * (nx - 1), indexed as j * (nx - 1) + i
-    fixed_mask: &[u8], // 0 = free, 1 = ground (phi=0), 2 = trace (phi=1)
-    left_bc: LeftBoundary,
-    warm_phi: Option<&[f64]>,
-) -> (f64, Vec<f64>, bool) {
-    let nx = xs.len();
-    let ny = ys.len();
-    let n = nx * ny;
-    let cnx = nx - 1;
+#[derive(Debug, Clone, Copy)]
+enum PanelKind {
+    Conductor {
+        voltage: f64,
+        eps_out: f64,
+        /// `0` = coplanar ground, `1` = primary signal trace, `2` = upper broadside trace.
+        group: u8,
+    },
+    /// Dielectric interface with unit normal pointing strictly from `eps1` into `eps2`.
+    Dielectric { eps1: f64, eps2: f64 },
+}
 
-    // Precompute cell sizes
-    let mut dx = vec![0.0; cnx];
-    for i in 0..cnx {
-        dx[i] = (xs[i + 1] - xs[i]).max(1e-9);
-    }
-    let mut dy = vec![0.0; ny - 1];
-    for j in 0..(ny - 1) {
-        dy[j] = (ys[j + 1] - ys[j]).max(1e-9);
-    }
+#[derive(Debug, Clone, Copy)]
+struct BemPanel {
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    mx: f64,
+    my: f64,
+    nx: f64,
+    ny: f64,
+    len: f64,
+    kind: PanelKind,
+}
 
-    // Precompute conservative finite-volume edge conductances for every node
-    let mut g_e = vec![0.0; n];
-    let mut g_w = vec![0.0; n];
-    let mut g_n = vec![0.0; n];
-    let mut g_s = vec![0.0; n];
-    let mut inv_g = vec![0.0; n];
-
-    for j in 1..(ny - 1) {
-        let dys = 0.5 * dy[j - 1];
-        let dyn_ = 0.5 * dy[j];
-        let i_start = if left_bc == LeftBoundary::Neumann { 0 } else { 1 };
-        for i in i_start..(nx - 1) {
-            let idx = j * nx + i;
-            let eps_se = eps_cell[(j - 1) * cnx + i];
-            let eps_ne = eps_cell[j * cnx + i];
-            let ge = (eps_se * dys + eps_ne * dyn_) / dx[i];
-
-            let (gw, dxw_half, eps_sw, eps_nw) = if i == 0 {
-                // Symmetry Neumann boundary at x = 0: only east half control volume exists.
-                (0.0, 0.0, 0.0, 0.0)
-            } else {
-                let sw = eps_cell[(j - 1) * cnx + (i - 1)];
-                let nw = eps_cell[j * cnx + (i - 1)];
-                ((sw * dys + nw * dyn_) / dx[i - 1], 0.5 * dx[i - 1], sw, nw)
-            };
-            let dxe_half = 0.5 * dx[i];
-            let gn = (eps_nw * dxw_half + eps_ne * dxe_half) / dy[j];
-            let gs = (eps_sw * dxw_half + eps_se * dxe_half) / dy[j - 1];
-
-            let sum = ge + gw + gn + gs;
-            g_e[idx] = ge;
-            g_w[idx] = gw;
-            g_n[idx] = gn;
-            g_s[idx] = gs;
-            inv_g[idx] = if sum > 0.0 { 1.0 / sum } else { 0.0 };
+impl BemPanel {
+    fn new(
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        nx_hint: f64,
+        ny_hint: f64,
+        kind: PanelKind,
+    ) -> Self {
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let len = dx.hypot(dy).max(1e-12);
+        let tx = dx / len;
+        let ty = dy / len;
+        let (mut nx, mut ny) = (-ty, tx);
+        if nx * nx_hint + ny * ny_hint < 0.0 {
+            nx = -nx;
+            ny = -ny;
+        }
+        Self {
+            x1,
+            y1,
+            x2,
+            y2,
+            mx: 0.5 * (x1 + x2),
+            my: 0.5 * (y1 + y2),
+            nx,
+            ny,
+            len,
+            kind,
         }
     }
+}
 
-    let mut phi = match warm_phi {
-        Some(prev) if prev.len() == n => prev.to_vec(),
-        _ => vec![0.0; n],
+/// Subdivides straight segment `(x1, y1) -> (x2, y2)` into `n` panels with optional
+/// cosine clustering near endpoints (accurately capturing corner charge singularities).
+#[allow(clippy::too_many_arguments)]
+fn push_graded_segment(
+    out: &mut Vec<BemPanel>,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    n: usize,
+    cluster_a: bool,
+    cluster_b: bool,
+    nx_hint: f64,
+    ny_hint: f64,
+    kind: PanelKind,
+) {
+    if n == 0 || (x2 - x1).hypot(y2 - y1) < 1e-8 {
+        return;
+    }
+    let mut prev_t = 0.0;
+    for k in 1..=n {
+        let u = k as f64 / n as f64;
+        let t = match (cluster_a, cluster_b) {
+            (true, true) => 0.5 * (1.0 - (PI * u).cos()),
+            (true, false) => 1.0 - (0.5 * PI * (1.0 - u)).sin(),
+            (false, true) => (0.5 * PI * u).sin(),
+            (false, false) => u,
+        };
+        let ax = x1 + (x2 - x1) * prev_t;
+        let ay = y1 + (y2 - y1) * prev_t;
+        let bx = x1 + (x2 - x1) * t;
+        let by = y1 + (y2 - y1) * t;
+        if (bx - ax).hypot(by - ay) > 1e-9 {
+            out.push(BemPanel::new(ax, ay, bx, by, nx_hint, ny_hint, kind));
+        }
+        prev_t = t;
+    }
+}
+
+/// Exact analytical integral of the 2D free-space Laplace kernel `G_free(r, r') = -1/(2pi) ln|r - r'|`
+/// and its normal electric field `(-grad_r G_free) . n` over straight segment `(ax, ay) -> (bx, by)`.
+#[inline]
+fn exact_log_panel_pot_and_en(
+    rx: f64,
+    ry: f64,
+    nx: f64,
+    ny: f64,
+    ax: f64,
+    ay: f64,
+    bx: f64,
+    by: f64,
+) -> (f64, f64) {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let l = dx.hypot(dy);
+    if l < 1e-13 {
+        return (0.0, 0.0);
+    }
+    let tx = dx / l;
+    let ty = dy / l;
+    let mx = -ty;
+    let my = tx;
+
+    let rxm = rx - 0.5 * (ax + bx);
+    let rym = ry - 0.5 * (ay + by);
+    let xi = rxm * tx + rym * ty;
+    let eta = rxm * mx + rym * my;
+
+    let half = 0.5 * l;
+    let a = xi - half;
+    let b = xi + half;
+    let inv_2pi = 1.0 / (2.0 * PI);
+
+    let (pot, e_t, e_m) = if eta.abs() < 1e-12 {
+        let term = |u: f64| {
+            if u.abs() < 1e-14 {
+                0.0
+            } else {
+                u * (u.abs().ln() - 1.0)
+            }
+        };
+        let p = -inv_2pi * (term(b) - term(a));
+        // Cauchy principal value for E when observation lies collinear with source panel: E_m = 0
+        let et = if a.abs() < 1e-14 || b.abs() < 1e-14 {
+            0.0
+        } else {
+            (0.5 * inv_2pi) * ((b * b) / (a * a)).ln()
+        };
+        (p, et, 0.0)
+    } else {
+        let eta2 = eta * eta;
+        let r2a = a * a + eta2;
+        let r2b = b * b + eta2;
+        // Exact integral_a^b eta / (u^2 + eta^2) du = atan(b / eta) - atan(a / eta)
+        // NOTE: Must use 1-arg atan(u / eta), NOT atan2(u, eta), to avoid +/-2pi jump when eta < 0!
+        let dtheta_signed = (b / eta).atan() - (a / eta).atan();
+        let int_ln = 0.5 * (b * r2b.ln() - a * r2a.ln()) - (b - a) + eta * dtheta_signed;
+        let p = -inv_2pi * int_ln;
+        let et = (0.5 * inv_2pi) * (r2b / r2a).ln();
+        let em = inv_2pi * dtheta_signed;
+        (p, et, em)
     };
 
-    // Enforce Dirichlet nodes
-    for idx in 0..n {
-        match fixed_mask[idx] {
-            1 => phi[idx] = 0.0,
-            2 => phi[idx] = 1.0,
-            _ => {}
-        }
-    }
-
-    // Optimal SOR relaxation factor for grid size
-    let max_dim = nx.max(ny) as f64;
-    let rho = (PI / max_dim).cos();
-    let omega = (2.0 / (1.0 + (1.0 - rho * rho).max(1e-6).sqrt())).clamp(1.70, 1.93);
-    let one_minus_omega = 1.0 - omega;
-
-    let max_iters = 1600;
-    let tol = 1e-6;
-    let mut converged = false;
-    let i_start = if left_bc == LeftBoundary::Neumann { 0 } else { 1 };
-
-    for iter in 0..max_iters {
-        let mut max_delta = 0.0_f64;
-        let check_err = (iter % 15) == 14 || iter == max_iters - 1;
-
-        for j in 1..(ny - 1) {
-            let row = j * nx;
-            for i in i_start..(nx - 1) {
-                let idx = row + i;
-                if fixed_mask[idx] != 0 {
-                    continue;
-                }
-                let pe = phi[idx + 1];
-                let pw = if i > 0 { phi[idx - 1] } else { 0.0 };
-                let pn = phi[idx + nx];
-                let ps = phi[idx - nx];
-                let target = (g_e[idx] * pe + g_w[idx] * pw + g_n[idx] * pn + g_s[idx] * ps)
-                    * inv_g[idx];
-                let next = one_minus_omega * phi[idx] + omega * target;
-                if check_err {
-                    let diff = (next - phi[idx]).abs();
-                    if diff > max_delta {
-                        max_delta = diff;
-                    }
-                }
-                phi[idx] = next;
-            }
-        }
-
-        if check_err && max_delta < tol {
-            converged = true;
-            break;
-        }
-    }
-
-    // Compute exact dimensionless capacitance integral via variational Dirichlet energy:
-    // I = integral_Omega eps * |grad phi|^2 dA
-    // Note: each cell (i, j) contributes:
-    //   horizontal edges: 0.5 * dy[j] / dx[i] * ((phi[i+1,j]-phi[i,j])^2 + (phi[i+1,j+1]-phi[i,j+1])^2)
-    //   vertical edges:   0.5 * dx[i] / dy[j] * ((phi[i,j+1]-phi[i,j])^2 + (phi[i+1,j+1]-phi[i+1,j])^2)
-    // This exact cell-wise energy is IDENTICAL to the discrete finite-volume flux integral around the trace
-    // and enjoys quadratic variational accuracy!
-    let mut energy = 0.0;
-    for j in 0..(ny - 1) {
-        let row0 = j * nx;
-        let row1 = (j + 1) * nx;
-        let dyj = dy[j];
-        for i in 0..cnx {
-            let eps = eps_cell[j * cnx + i];
-            let dxi = dx[i];
-            let p00 = phi[row0 + i];
-            let p10 = phi[row0 + i + 1];
-            let p01 = phi[row1 + i];
-            let p11 = phi[row1 + i + 1];
-            let ex = 0.5 * ((p10 - p00).powi(2) + (p11 - p01).powi(2)) * (dyj / dxi);
-            let ey = 0.5 * ((p01 - p00).powi(2) + (p11 - p10).powi(2)) * (dxi / dyj);
-            energy += eps * (ex + ey);
-        }
-    }
-
-    (energy, phi, converged)
+    let ex = e_t * tx + e_m * mx;
+    let ey = e_t * ty + e_m * my;
+    (pot, ex * nx + ey * ny)
 }
 
-/// Evaluates forward EM parameters for either Single-Ended or Differential Pair on a LayerGeometry.
+/// Smooth remainder of the exact dual-ground-plane stripline Green's function:
+///   `G_strip(x,y; x',y') = -1/(4pi) * ln[ (cosh(a*dx) - cos(a*(y-y'))) / (cosh(a*dx) - cos(a*(y+y'))) ]`
+/// where `a = pi / B`, with the 3 nearest image terms (`(sx, sy)` [+1], `(sx, -sy)` [-1],
+/// `(sx, 2B - sy)` [-1]) analytically subtracted so the remainder is C^infinity smooth across
+/// the entire domain `y in [0, B]` even for extreme `W / H` ratios!
+#[inline]
+fn green_strip_smooth_remainder(
+    rx: f64,
+    ry: f64,
+    sx: f64,
+    sy: f64,
+    b_height: f64,
+) -> (f64, f64, f64) {
+    let alpha = PI / b_height;
+    let dx = rx - sx;
+    let dy_m = ry - sy;
+    let dy_p = ry + sy;
+    let dy_top = ry - (2.0 * b_height - sy); // = dy_p - 2*B
+    let u = alpha * dx;
+    let abs_u = u.abs();
+    let vm = alpha * dy_m;
+    let vp = alpha * dy_p;
+
+    let inv_4pi = 1.0 / (4.0 * PI);
+    let inv_2pi = 1.0 / (2.0 * PI);
+
+    // Evaluate ln(cosh(u) - cos(v)) - |u| + ln(2) and its exact (d/du, d/dv) derivatives
+    let eval_strip_term = |v: f64| -> (f64, f64, f64) {
+        if abs_u > 25.0 {
+            let eu = (-abs_u).exp();
+            let cv = v.cos();
+            let sv = v.sin();
+            let sgn = if u >= 0.0 { 1.0 } else { -1.0 };
+            (-2.0 * eu * cv, sgn * (1.0 + 2.0 * eu * cv), 2.0 * eu * sv)
+        } else {
+            let su2 = (0.5 * abs_u).sinh();
+            let sv2 = (0.5 * v).sin();
+            let denom = (2.0 * (su2 * su2 + sv2 * sv2)).max(1e-30);
+            let ln_val = denom.ln() - abs_u + std::f64::consts::LN_2;
+            (ln_val, u.sinh() / denom, v.sin() / denom)
+        }
+    };
+
+    let r2_m = dx * dx + dy_m * dy_m;
+    let r2_p = dx * dx + dy_p * dy_p;
+    let r2_top = dx * dx + dy_top * dy_top;
+
+    // 1. Direct term: [-1/(4pi) ln(cosh(u) - cos(vm))] - [-1/(4pi) ln(r2_m)]
+    //    (Using exact analytical limit when r2_m -> 0: cosh(u)-cos(vm) = 0.5*a^2*r2_m*(1 + O(r^2)))
+    let (g_m_rem, ex_m_rem, ey_m_rem) = if r2_m < 1e-22 {
+        // Limit of ln((cosh(u)-cos(vm))/r2_m) - |u| + ln(2) = ln(0.5 * alpha^2) + ln(2) = ln(alpha^2)
+        // Wait: to keep the `-|u| + ln(2)` cancellation symmetric with the `vp` term, include `-|u| + ln(2)`:
+        // When r2_m -> 0, abs_u -> 0, so ln(cosh(u)-cos(vm)) - abs_u + ln(2) - ln(r2_m) -> ln(alpha^2).
+        (-inv_4pi * (alpha * alpha).ln(), 0.0, 0.0)
+    } else {
+        let (lm, dum, dvm) = eval_strip_term(vm);
+        let g = -inv_4pi * (lm - r2_m.ln());
+        let ex = inv_4pi * alpha * dum - inv_2pi * dx / r2_m;
+        let ey = inv_4pi * alpha * dvm - inv_2pi * dy_m / r2_m;
+        (g, ex, ey)
+    };
+
+    // 2. Ground images term: [+1/(4pi) ln(cosh(u) - cos(vp))] - [+1/(4pi) ln(r2_p)] - [+1/(4pi) ln(r2_top)]
+    //    Notice at ry=sy=0 -> r2_p->0; at ry=sy=B -> r2_top->0. Since conductors always have
+    //    0 < y < B, r2_p > 0 and r2_top > 0 strictly, so no singularity occurs!
+    let (lp, dup, dvp) = eval_strip_term(vp);
+    let g_p_rem = inv_4pi * (lp - r2_p.max(1e-28).ln() - r2_top.max(1e-28).ln());
+    let ex_p_rem = -inv_4pi * alpha * dup
+        + inv_2pi * dx / r2_p.max(1e-28)
+        + inv_2pi * dx / r2_top.max(1e-28);
+    let ey_p_rem = -inv_4pi * alpha * dvp
+        + inv_2pi * dy_p / r2_p.max(1e-28)
+        + inv_2pi * dy_top / r2_top.max(1e-28);
+
+    // Wait: we subtracted an EXTRA `-1/(4pi) * (-ln(r2_top))` which is `+1/(4pi)*ln(r2_top)` -> wait!
+    // Check sign carefully:
+    // G_strip = -1/(4pi)*lm + 1/(4pi)*lp.
+    // We handle analytically:
+    //   G_anal = G_free(sx, sy) - G_free(sx, -sy) - G_free(sx, 2B - sy)
+    //          = -1/(4pi)*ln(r2_m) + 1/(4pi)*ln(r2_p) + 1/(4pi)*ln(r2_top).
+    // Therefore:
+    //   G_rem = G_strip - G_anal
+    //         = -1/(4pi)*(lm - ln(r2_m)) + 1/(4pi)*(lp - ln(r2_p) - ln(r2_top)).
+    // Check derivative E = -grad_r(G_rem):
+    //   -grad_r(-1/(4pi)*lm) = +1/(4pi)*grad(lm)
+    //   -grad_r(+1/(4pi)*ln(r2_m)) = -1/(2pi)*r_m/r2_m   (matches ex_m_rem, ey_m_rem!)
+    //   -grad_r(+1/(4pi)*lp) = -1/(4pi)*grad(lp)
+    //   -grad_r(-1/(4pi)*ln(r2_p)) = +1/(2pi)*r_p/r2_p
+    //   -grad_r(-1/(4pi)*ln(r2_top)) = +1/(2pi)*r_top/r2_top  (matches ex_p_rem, ey_p_rem!)
+    // And note the `-|u| + ln(2)` constants in `lm` and `lp`:
+    //   -1/(4pi)*(-|u|+ln2) + 1/(4pi)*(-|u|+ln2) = 0 -> cancels identically!
+    (g_m_rem + g_p_rem, ex_m_rem + ex_p_rem, ey_m_rem + ey_p_rem)
+}
+
+/// Evaluates panel integral `(P_ij, K_ij)` between observation panel `obs` and source panel `src`
+/// including ground plane(s) and `x = 0` symmetry (`sym = +1.0` Neumann, `-1.0` Dirichlet).
+fn panel_interaction(obs: &BemPanel, src: &BemPanel, ground: GroundConfig, sym: f64) -> (f64, f64) {
+    // Direct free-space source + x = 0 symmetry image
+    let (p0, k0) = exact_log_panel_pot_and_en(
+        obs.mx, obs.my, obs.nx, obs.ny, src.x1, src.y1, src.x2, src.y2,
+    );
+    let (ps, ks) = exact_log_panel_pot_and_en(
+        obs.mx, obs.my, obs.nx, obs.ny, -src.x2, src.y2, -src.x1, src.y1,
+    );
+
+    if matches!(ground, GroundConfig::None) {
+        return (p0 + sym * ps, k0 + sym * ks);
+    }
+
+    // Subtract lower ground plane image (y = 0)
+    let (pi, ki) = exact_log_panel_pot_and_en(
+        obs.mx, obs.my, obs.nx, obs.ny, src.x1, -src.y1, src.x2, -src.y2,
+    );
+    let (psi, ksi) = exact_log_panel_pot_and_en(
+        obs.mx, obs.my, obs.nx, obs.ny, -src.x2, -src.y2, -src.x1, -src.y1,
+    );
+
+    let mut p = (p0 - pi) + sym * (ps - psi);
+    let mut k = (k0 - ki) + sym * (ks - ksi);
+
+    if let GroundConfig::DualPlanes(b_height) = ground {
+        // Also include upper ground plane image (y = 2B - y') analytically for both direct & x=0 symmetry
+        let two_b = 2.0 * b_height;
+        let (pt, kt) = exact_log_panel_pot_and_en(
+            obs.mx,
+            obs.my,
+            obs.nx,
+            obs.ny,
+            src.x1,
+            two_b - src.y1,
+            src.x2,
+            two_b - src.y2,
+        );
+        let (pst, kst) = exact_log_panel_pot_and_en(
+            obs.mx,
+            obs.my,
+            obs.nx,
+            obs.ny,
+            -src.x2,
+            two_b - src.y2,
+            -src.x1,
+            two_b - src.y1,
+        );
+        p -= pt + sym * pst;
+        k -= kt + sym * kst;
+
+        // Integrate the ultra-smooth periodic remainder with 4-point Gauss-Legendre
+        for q in 0..4 {
+            let s = 0.5 * (GL4_X[q] + 1.0);
+            let w = 0.5 * GL4_W[q] * src.len;
+            let sx = src.x1 + (src.x2 - src.x1) * s;
+            let sy = src.y1 + (src.y2 - src.y1) * s;
+
+            let (gd, exd, eyd) = green_strip_smooth_remainder(obs.mx, obs.my, sx, sy, b_height);
+            p += w * gd;
+            k += w * (exd * obs.nx + eyd * obs.ny);
+
+            let (gs, exs, eys) = green_strip_smooth_remainder(obs.mx, obs.my, -sx, sy, b_height);
+            p += sym * w * gs;
+            k += sym * w * (exs * obs.nx + eys * obs.ny);
+        }
+    }
+
+    (p, k)
+}
+
+/// Dense multi-RHS linear system solver via Gaussian elimination with partial pivoting.
+/// Factors `a` (`n x n`) in place and replaces every vector in `rhs_list` with its solution `x`.
+fn solve_dense_linear_multi(mut a: Vec<f64>, rhs_list: &mut [Vec<f64>], n: usize) -> Option<()> {
+    if n == 0 || rhs_list.is_empty() {
+        return None;
+    }
+    for col in 0..n {
+        let mut pivot_row = col;
+        let mut max_val = a[col * n + col].abs();
+        for row in (col + 1)..n {
+            let v = a[row * n + col].abs();
+            if v > max_val {
+                max_val = v;
+                pivot_row = row;
+            }
+        }
+        if !max_val.is_finite() || max_val < 1e-18 {
+            return None;
+        }
+        if pivot_row != col {
+            for k in col..n {
+                a.swap(col * n + k, pivot_row * n + k);
+            }
+            for b in rhs_list.iter_mut() {
+                b.swap(col, pivot_row);
+            }
+        }
+        let inv_piv = 1.0 / a[col * n + col];
+        let c_off = col * n;
+        for row in (col + 1)..n {
+            let r_off = row * n;
+            let factor = a[r_off + col] * inv_piv;
+            if factor == 0.0 {
+                continue;
+            }
+            for k in (col + 1)..n {
+                a[r_off + k] -= factor * a[c_off + k];
+            }
+            for b in rhs_list.iter_mut() {
+                b[row] -= factor * b[col];
+            }
+        }
+    }
+
+    for b in rhs_list.iter_mut() {
+        let mut x = vec![0.0; n];
+        for i in (0..n).rev() {
+            let r_off = i * n;
+            let mut sum = b[i];
+            for j in (i + 1)..n {
+                sum -= a[r_off + j] * x[j];
+            }
+            let val = sum / a[r_off + i];
+            if !val.is_finite() {
+                return None;
+            }
+            x[i] = val;
+        }
+        *b = x;
+    }
+    Some(())
+}
+
+/// Solves equivalent surface charge density and returns signal-trace half-domain capacitance (F/m).
+/// For ungrounded `GroundConfig::None` with `sym > 0`, enforces exact global charge neutrality
+/// (`sum sigma_j * len_j = 0`) via a floating potential gauge `phi_0` so the far-field `ln(r)`
+/// term vanishes identically.
+fn solve_bem_cap_half(panels: &[BemPanel], ground: GroundConfig, sym: f64) -> Option<f64> {
+    let n = panels.len();
+    let needs_gauge = matches!(ground, GroundConfig::None) && sym > 0.0;
+    let dim = if needs_gauge { n + 1 } else { n };
+    let mut a = vec![0.0; dim * dim];
+    let mut b = vec![0.0; dim];
+
+    for i in 0..n {
+        let obs = &panels[i];
+        let row_off = i * dim;
+        match obs.kind {
+            PanelKind::Conductor { voltage, .. } => {
+                b[i] = voltage;
+                for j in 0..n {
+                    let (pij, _) = panel_interaction(obs, &panels[j], ground, sym);
+                    a[row_off + j] = pij;
+                }
+                if needs_gauge {
+                    a[row_off + n] = 1.0;
+                }
+            }
+            PanelKind::Dielectric { eps1, eps2 } => {
+                b[i] = 0.0;
+                let avg_eps = 0.5 * (eps1 + eps2);
+                let diff_eps = eps2 - eps1;
+                for j in 0..n {
+                    let (_, kij) = panel_interaction(obs, &panels[j], ground, sym);
+                    a[row_off + j] = diff_eps * kij + if i == j { avg_eps } else { 0.0 };
+                }
+            }
+        }
+    }
+
+    if needs_gauge {
+        let total_len: f64 = panels.iter().map(|p| p.len).sum::<f64>().max(1e-9);
+        let scale = (n as f64) / total_len;
+        let last_off = n * dim;
+        for j in 0..n {
+            a[last_off + j] = panels[j].len * scale;
+        }
+        a[last_off + n] = 0.0;
+        b[n] = 0.0;
+    }
+
+    let mut rhs = [b];
+    solve_dense_linear_multi(a, &mut rhs, dim)?;
+    let sigma = &rhs[0];
+
+    let mut q_free_norm = 0.0;
+    for (i, p) in panels.iter().enumerate() {
+        if let PanelKind::Conductor {
+            eps_out,
+            group: 1,
+            ..
+        } = p.kind
+        {
+            q_free_norm += eps_out * sigma[i] * p.len;
+        }
+    }
+    if q_free_norm > 0.0 && q_free_norm.is_finite() {
+        Some(q_free_norm * EPS0)
+    } else {
+        None
+    }
+}
+
+/// Solves exact 2x2 Maxwell capacitance matrix `[[C11, C12], [C21, C22]]` for vertically stacked
+/// broadside-coupled differential pairs (group 1 = lower trace, group 2 = upper trace) in a single
+/// matrix factorization, returning `(C_diff, C_comm)` (F/m, full-domain including `x = 0` symmetry).
+fn solve_bem_broadside_2x2(panels: &[BemPanel], ground: GroundConfig) -> Option<(f64, f64)> {
+    let n = panels.len();
+    let mut a = vec![0.0; n * n];
+    let mut b1 = vec![0.0; n];
+    let mut b2 = vec![0.0; n];
+
+    for i in 0..n {
+        let obs = &panels[i];
+        let row_off = i * n;
+        match obs.kind {
+            PanelKind::Conductor { group, .. } => {
+                b1[i] = if group == 1 { 1.0 } else { 0.0 };
+                b2[i] = if group == 2 { 1.0 } else { 0.0 };
+                for j in 0..n {
+                    let (pij, _) = panel_interaction(obs, &panels[j], ground, 1.0);
+                    a[row_off + j] = pij;
+                }
+            }
+            PanelKind::Dielectric { eps1, eps2 } => {
+                let avg_eps = 0.5 * (eps1 + eps2);
+                let diff_eps = eps2 - eps1;
+                for j in 0..n {
+                    let (_, kij) = panel_interaction(obs, &panels[j], ground, 1.0);
+                    a[row_off + j] = diff_eps * kij + if i == j { avg_eps } else { 0.0 };
+                }
+            }
+        }
+    }
+
+    let mut rhs = [b1, b2];
+    solve_dense_linear_multi(a, &mut rhs, n)?;
+
+    let integrate_group = |sigma: &[f64], target_group: u8| -> f64 {
+        let mut q = 0.0;
+        for (i, p) in panels.iter().enumerate() {
+            if let PanelKind::Conductor { eps_out, group, .. } = p.kind {
+                if group == target_group {
+                    q += eps_out * sigma[i] * p.len;
+                }
+            }
+        }
+        2.0 * q * EPS0 // Full domain (symmetric across x = 0)
+    };
+
+    let c11 = integrate_group(&rhs[0], 1);
+    let c21 = integrate_group(&rhs[0], 2);
+    let c12 = integrate_group(&rhs[1], 1);
+    let c22 = integrate_group(&rhs[1], 2);
+    let cm = 0.5 * (c12 + c21);
+
+    let c_comm = c11 + c22 + 2.0 * cm;
+    let det = c11 * c22 - cm * cm;
+    if c11 <= 0.0 || c22 <= 0.0 || c_comm <= 0.0 || det <= 0.0 {
+        return None;
+    }
+    let c_diff = det / c_comm;
+    if c_diff > 0.0 && c_diff.is_finite() && c_comm.is_finite() {
+        Some((c_diff, c_comm))
+    } else {
+        None
+    }
+}
+
+/// Helper: adds a horizontal dielectric interface along `y = y_level` over `[0, far_x]`,
+/// graded finely near trace/CPWG horizontal landmarks.
+#[allow(clippy::too_many_arguments)]
+fn push_horizontal_interface_full(
+    out: &mut Vec<BemPanel>,
+    y_level: f64,
+    x_break: f64,
+    char_scale: f64,
+    far_x: f64,
+    eps_below: f64,
+    eps_above: f64,
+) {
+    if (eps_below - eps_above).abs() <= 1e-4 {
+        return;
+    }
+    let kind = PanelKind::Dielectric {
+        eps1: eps_below,
+        eps2: eps_above,
+    };
+    let mid_x = (x_break + 1.8 * char_scale).min(far_x);
+    if x_break > 1e-6 {
+        push_graded_segment(out, 0.0, y_level, x_break, y_level, 8, false, true, 0.0, 1.0, kind);
+    }
+    if mid_x > x_break + 1e-6 {
+        push_graded_segment(
+            out, x_break, y_level, mid_x, y_level, 12, true, false, 0.0, 1.0, kind,
+        );
+    }
+    if far_x > mid_x + 1e-6 {
+        push_graded_segment(
+            out, mid_x, y_level, far_x, y_level, 12, true, false, 0.0, 1.0, kind,
+        );
+    }
+}
+
+/// Builds exact continuous boundary panels for both real multi-dielectric geometry (`panels_real`)
+/// and vacuum reference geometry (`panels_vac`, conductors only) for all planar Polar Si9000 models
+/// (Microstrip, Coated, Embedded, CPW without ground, CPWG, Embedded CPWG, Stripline, Asym Stripline, CPWG Stripline).
+#[allow(clippy::too_many_arguments)]
+fn build_bem_panels(
+    geom: &LayerGeometry,
+    topo: ImpedanceTopology,
+    is_diff: bool,
+    w_bot: f64,
+    w_top: f64,
+    s: f64,
+    use_cpwg: bool,
+    cpw_gap: f64,
+    use_solder_mask: bool,
+) -> (Vec<BemPanel>, Vec<BemPanel>, GroundConfig) {
+    let lower_last_dk = geom.lower_slabs.last().map(|sl| sl.dk).unwrap_or(4.2);
+    let lower_first_dk = geom.lower_slabs.first().map(|sl| sl.dk).unwrap_or(lower_last_dk);
+
+    let is_stripline_topo = matches!(
+        topo,
+        ImpedanceTopology::Stripline
+            | ImpedanceTopology::AsymmetricStripline
+            | ImpedanceTopology::CoplanarStripline
+    );
+    let is_embedded_topo = matches!(
+        topo,
+        ImpedanceTopology::EmbeddedMicrostrip | ImpedanceTopology::EmbeddedCoplanar
+    );
+    let is_ungrounded_cpw = topo == ImpedanceTopology::CoplanarWaveguide;
+
+    // Synthesize effective upper slabs when user explicitly picks Stripline/Embedded on an outer layer
+    let eff_upper_slabs: Vec<DielectricSlab> = if is_stripline_topo {
+        if !geom.upper_slabs.is_empty() {
+            geom.upper_slabs.clone()
+        } else {
+            let h2_fallback = if topo == ImpedanceTopology::AsymmetricStripline {
+                (geom.h1_mm * 1.6).max(0.02)
+            } else {
+                geom.h1_mm.max(0.01)
+            };
+            vec![DielectricSlab {
+                thickness_mm: h2_fallback,
+                dk: lower_last_dk,
+                df: 0.02,
+            }]
+        }
+    } else if is_embedded_topo {
+        if !geom.upper_slabs.is_empty() {
+            geom.upper_slabs.clone()
+        } else {
+            vec![DielectricSlab {
+                thickness_mm: geom.h1_mm.min(0.10).max(0.03),
+                dk: lower_last_dk,
+                df: 0.02,
+            }]
+        }
+    } else {
+        Vec::new()
+    };
+
+    let upper_side_dk = if is_stripline_topo || is_embedded_topo {
+        eff_upper_slabs
+            .first()
+            .map(|sl| sl.dk)
+            .unwrap_or(lower_last_dk)
+    } else if use_solder_mask {
+        geom.solder_mask_dk
+    } else {
+        1.0
+    };
+
+    let is_zero_thick =
+        geom.trace_thickness_mm < 1e-6 && (lower_last_dk - upper_side_dk).abs() < 1e-4;
+    let t = if is_zero_thick {
+        0.0
+    } else {
+        geom.trace_thickness_mm.max(0.0002)
+    };
+    let h1 = geom.h1_mm.max(0.01);
+    let y_bot = h1;
+    let y_top = y_bot + t;
+    let h2_eff: f64 = eff_upper_slabs.iter().map(|sl| sl.thickness_mm).sum();
+
+    let ground = if is_ungrounded_cpw {
+        GroundConfig::None
+    } else if is_stripline_topo {
+        GroundConfig::DualPlanes(y_top + h2_eff.max(0.01))
+    } else {
+        GroundConfig::SinglePlane
+    };
+
+    let (xl_b, xr_b, xl_t, xr_t) = if is_diff {
+        let d = 0.5 * (w_bot - w_top);
+        (0.5 * s, 0.5 * s + w_bot, 0.5 * s + d, 0.5 * s + w_bot - d)
+    } else {
+        (0.0, 0.5 * w_bot, 0.0, 0.5 * w_top)
+    };
+
+    let char_scale = h1
+        .max(w_bot)
+        .max(if is_stripline_topo { h2_eff } else { 0.0 })
+        .max(if is_ungrounded_cpw { cpw_gap * 2.5 } else { 0.0 });
+    let x_cpw_start = xr_b + cpw_gap;
+    let x_cpw_end = if is_ungrounded_cpw {
+        x_cpw_start + (8.0 * w_bot.max(cpw_gap)).max(3.5 * char_scale).max(2.5)
+    } else {
+        x_cpw_start + (6.0 * char_scale).max(1.5)
+    };
+    let far_x = if use_cpwg {
+        x_cpw_end + (6.0 * char_scale).max(1.5)
+    } else if let GroundConfig::DualPlanes(b_h) = ground {
+        xr_b + (7.0 * b_h).max(2.0)
+    } else {
+        xr_b + (12.0 * char_scale).max(2.5)
+    };
+
+    // Adaptive panel density on conductor faces so even wide traces (W >> H) stay accurate to < 0.1%
+    let h_min = if is_stripline_topo {
+        h1.min(h2_eff.max(0.01))
+    } else if is_ungrounded_cpw {
+        cpw_gap.max(0.025)
+    } else {
+        h1
+    };
+    let trace_span = xr_b - xl_b;
+    let n_horiz = ((trace_span / (0.35 * h_min)).ceil() as usize).clamp(12, 24);
+    let n_side = ((t / (0.25 * h_min)).ceil() as usize).clamp(5, 10);
+
+    let mut panels_real = Vec::with_capacity(160);
+    let mut panels_vac = Vec::with_capacity(80);
+
+    // 1. Signal trace conductor polygon (trapezoidal, rectangular, or zero-thickness strip limit)
+    let add_signal_trace = |out: &mut Vec<BemPanel>, eps_bot: f64, eps_side_top: f64| {
+        if is_zero_thick {
+            let cs = PanelKind::Conductor {
+                voltage: 1.0,
+                eps_out: eps_bot,
+                group: 1,
+            };
+            push_graded_segment(
+                out, xl_b, y_bot, xr_b, y_bot, n_horiz.max(16), is_diff, true, 0.0, 1.0, cs,
+            );
+            return;
+        }
+        let cb = PanelKind::Conductor {
+            voltage: 1.0,
+            eps_out: eps_bot,
+            group: 1,
+        };
+        let ct = PanelKind::Conductor {
+            voltage: 1.0,
+            eps_out: eps_side_top,
+            group: 1,
+        };
+        // Bottom face (normal -y)
+        push_graded_segment(out, xl_b, y_bot, xr_b, y_bot, n_horiz, is_diff, true, 0.0, -1.0, cb);
+        // Right sidewall (normal outward right/+y for undercut trapezoid)
+        push_graded_segment(out, xr_b, y_bot, xr_t, y_top, n_side, true, true, 1.0, 0.0, ct);
+        // Top face (normal +y)
+        push_graded_segment(out, xr_t, y_top, xl_t, y_top, n_horiz, true, is_diff, 0.0, 1.0, ct);
+        // Left sidewall (only for differential pair where trace does not cross x = 0)
+        if is_diff {
+            push_graded_segment(out, xl_t, y_top, xl_b, y_bot, n_side, true, true, -1.0, 0.0, ct);
+        }
+    };
+    add_signal_trace(&mut panels_real, lower_last_dk, upper_side_dk);
+    add_signal_trace(&mut panels_vac, 1.0, 1.0);
+
+    // 2. Optional Coplanar Ground (CPW / CPWG) conductor polygon at voltage = 0
+    if use_cpwg {
+        let add_cpw_gnd = |out: &mut Vec<BemPanel>, eps_bot: f64, eps_side_top: f64| {
+            let gb = PanelKind::Conductor {
+                voltage: 0.0,
+                eps_out: eps_bot,
+                group: 0,
+            };
+            let gt = PanelKind::Conductor {
+                voltage: 0.0,
+                eps_out: eps_side_top,
+                group: 0,
+            };
+            let x_mid = (x_cpw_start + 1.5 * char_scale).min(x_cpw_end);
+            // Left wall facing signal trace (highest current density!)
+            push_graded_segment(
+                out, x_cpw_start, y_bot, x_cpw_start, y_top, n_side, true, true, -1.0, 0.0, gt,
+            );
+            // Bottom & top faces clustered near gap edge
+            push_graded_segment(
+                out, x_cpw_start, y_bot, x_mid, y_bot, 12, true, false, 0.0, -1.0, gb,
+            );
+            push_graded_segment(
+                out, x_cpw_start, y_top, x_mid, y_top, 12, true, false, 0.0, 1.0, gt,
+            );
+            if x_cpw_end > x_mid + 1e-6 {
+                push_graded_segment(
+                    out, x_mid, y_bot, x_cpw_end, y_bot, 10, true, false, 0.0, -1.0, gb,
+                );
+                push_graded_segment(
+                    out, x_mid, y_top, x_cpw_end, y_top, 10, true, false, 0.0, 1.0, gt,
+                );
+            }
+            push_graded_segment(
+                out, x_cpw_end, y_bot, x_cpw_end, y_top, 2, false, false, 1.0, 0.0, gt,
+            );
+        };
+        add_cpw_gnd(&mut panels_real, lower_last_dk, upper_side_dk);
+        add_cpw_gnd(&mut panels_vac, 1.0, 1.0);
+    }
+
+    // 2b. For ungrounded Surface CPW (no lower ground plane), y = 0 is the substrate-to-air boundary!
+    if is_ungrounded_cpw && (lower_first_dk - 1.0).abs() > 1e-4 {
+        push_horizontal_interface_full(
+            &mut panels_real,
+            0.0,
+            x_cpw_start,
+            char_scale,
+            far_x,
+            1.0,
+            lower_first_dk,
+        );
+    }
+
+    // 3. Lower multi-slab internal dielectric interfaces (strictly below y_bot)
+    let mut y_acc = 0.0;
+    for pair in geom.lower_slabs.windows(2) {
+        y_acc += pair[0].thickness_mm;
+        push_horizontal_interface_full(
+            &mut panels_real,
+            y_acc,
+            xr_b,
+            char_scale,
+            far_x,
+            pair[0].dk,
+            pair[1].dk,
+        );
+    }
+
+    // 4. Primary substrate interface at y = y_bot (outside signal trace & outside CPW ground)
+    if (lower_last_dk - upper_side_dk).abs() > 1e-4 {
+        let iface = PanelKind::Dielectric {
+            eps1: lower_last_dk,
+            eps2: upper_side_dk,
+        };
+        if is_diff && xl_b > 1e-6 {
+            push_graded_segment(&mut panels_real, 0.0, y_bot, xl_b, y_bot, 8, false, true, 0.0, 1.0, iface);
+        }
+        if use_cpwg {
+            // Gap between signal trace right edge and coplanar ground left edge
+            push_graded_segment(
+                &mut panels_real, xr_b, y_bot, x_cpw_start, y_bot, 12, true, true, 0.0, 1.0, iface,
+            );
+            // Far field beyond CPW ground outer edge
+            if far_x > x_cpw_end + 1e-6 {
+                push_graded_segment(
+                    &mut panels_real, x_cpw_end, y_bot, far_x, y_bot, 10, true, false, 0.0, 1.0, iface,
+                );
+            }
+        } else {
+            let mid_x = (xr_b + 1.5 * char_scale).min(far_x);
+            push_graded_segment(
+                &mut panels_real, xr_b, y_bot, mid_x, y_bot, 14, true, false, 0.0, 1.0, iface,
+            );
+            if far_x > mid_x + 1e-6 {
+                push_graded_segment(
+                    &mut panels_real, mid_x, y_bot, far_x, y_bot, 14, true, false, 0.0, 1.0, iface,
+                );
+            }
+        }
+    }
+
+    // 5. Upper region interfaces: Stripline / Embedded slabs OR Conformal Solder Mask
+    if is_stripline_topo || is_embedded_topo {
+        let mut yu = y_top;
+        for (idx, slab) in eff_upper_slabs.iter().enumerate() {
+            yu += slab.thickness_mm;
+            let next_dk = if idx + 1 < eff_upper_slabs.len() {
+                eff_upper_slabs[idx + 1].dk
+            } else if !is_stripline_topo {
+                1.0 // Embedded microstrip / embedded CPWG top boundary to air
+            } else {
+                continue; // Upper reference ground plane at y = B is handled by exact Green's function!
+            };
+            push_horizontal_interface_full(
+                &mut panels_real,
+                yu,
+                xr_b,
+                char_scale,
+                far_x,
+                slab.dk,
+                next_dk,
+            );
+        }
+    } else if use_solder_mask && (geom.solder_mask_dk - 1.0).abs() > 1e-4 {
+        // Polar Si9000 conformal C1 / C2 / C3 solder mask contour (eps1 = sm_dk -> eps2 = 1.0 air)
+        let sm_air = PanelKind::Dielectric {
+            eps1: geom.solder_mask_dk,
+            eps2: 1.0,
+        };
+        let c1 = geom.solder_mask_c1_mm.max(0.002);
+        let c2 = geom.solder_mask_c2_mm.max(0.002);
+        let c3 = geom.solder_mask_c3_mm.max(0.004);
+        let y_sub = y_bot + c1;
+        let y_cap = (y_top + c2).max(y_sub);
+
+        if (y_cap - y_sub).abs() < 1e-5 {
+            // Flat thick solder mask burying trace completely
+            push_horizontal_interface_full(
+                &mut panels_real,
+                y_cap,
+                xr_b,
+                char_scale,
+                far_x,
+                geom.solder_mask_dk,
+                1.0,
+            );
+        } else {
+            // Build piecewise-linear conformal mask contour from x = 0 to far_x
+            let mut contour: Vec<(f64, f64)> = Vec::with_capacity(10);
+            if !is_diff {
+                contour.push((0.0, y_cap));
+                contour.push((xr_t, y_cap));
+            } else {
+                let x_in_foot = xl_b - c3;
+                if x_in_foot > 1e-5 {
+                    contour.push((0.0, y_sub));
+                    contour.push((x_in_foot, y_sub));
+                    contour.push((xl_t, y_cap));
+                } else {
+                    // Tight differential pair: solder mask bridges across the gap at x = 0
+                    let span = (xl_t).max(1e-5);
+                    let frac = (span / (c3 + (xl_t - xl_b).max(0.0)).max(1e-5)).clamp(0.0, 1.0);
+                    let y_mid = y_cap + frac * (y_sub - y_cap);
+                    contour.push((0.0, y_mid));
+                    contour.push((xl_t, y_cap));
+                }
+                contour.push((xr_t, y_cap));
+            }
+
+            if use_cpwg {
+                let x_out_foot = xr_b + c3;
+                let x_cpw_foot = x_cpw_start - c3;
+                if x_cpw_foot > x_out_foot + 1e-5 {
+                    contour.push((x_out_foot, y_sub));
+                    contour.push((x_cpw_foot, y_sub));
+                } else {
+                    // Tight CPWG gap: mask bridges partially between trace and coplanar ground
+                    let mid_gap = 0.5 * (xr_t + x_cpw_start);
+                    let half_gap = (mid_gap - xr_t).max(0.0);
+                    let frac = (half_gap / c3).clamp(0.0, 1.0);
+                    let y_valley = y_cap + frac * (y_sub - y_cap);
+                    contour.push((mid_gap, y_valley));
+                }
+                contour.push((x_cpw_start, y_cap));
+                contour.push((x_cpw_end, y_cap));
+                contour.push((x_cpw_end + c3, y_sub));
+                contour.push((far_x, y_sub));
+            } else {
+                let x_out_foot = xr_b + c3;
+                contour.push((x_out_foot, y_sub));
+                let mid_x = (x_out_foot + 1.5 * char_scale).min(far_x);
+                if mid_x > x_out_foot + 1e-5 {
+                    contour.push((mid_x, y_sub));
+                }
+                if far_x > mid_x + 1e-5 {
+                    contour.push((far_x, y_sub));
+                }
+            }
+
+            for (seg_idx, w) in contour.windows(2).enumerate() {
+                let ((ax, ay), (bx, by)) = (w[0], w[1]);
+                let seg_len = (bx - ax).hypot(by - ay);
+                if seg_len < 1e-7 {
+                    continue;
+                }
+                let is_far_seg = seg_idx + 2 >= contour.len();
+                let is_sloped = (by - ay).abs() > 1e-6;
+                let n_seg = if is_sloped {
+                    7
+                } else if is_far_seg {
+                    12
+                } else {
+                    9
+                };
+                // Outward normal into air always has ny > 0 (and for slanted ramp, points outward & up)
+                let nx_h = if (by - ay) < -1e-6 {
+                    1.0
+                } else if (by - ay) > 1e-6 {
+                    -1.0
+                } else {
+                    0.0
+                };
+                push_graded_segment(
+                    &mut panels_real,
+                    ax,
+                    ay,
+                    bx,
+                    by,
+                    n_seg,
+                    seg_idx > 0,
+                    !is_far_seg,
+                    nx_h,
+                    1.0,
+                    sm_air,
+                );
+            }
+        }
+    }
+
+    (panels_real, panels_vac, ground)
+}
+
+/// Builds exact 2D BEM panels for vertically stacked Broadside-Coupled differential pairs
+/// (Polar Si9000 `Broadside-Coupled Stripline` & `Broadside-Coupled Microstrip`).
+/// Trace 1 (`group = 1`) sits at `y in [h1, h1 + t]`; Trace 2 (`group = 2`) sits vertically
+/// above at `y in [h1 + t + s_v, h1 + 2t + s_v]`, both centered at `x = 0`.
+fn build_broadside_panels(
+    geom: &LayerGeometry,
+    is_stripline: bool,
+    w_bot: f64,
+    w_top: f64,
+    s_v: f64,
+    use_solder_mask: bool,
+) -> (Vec<BemPanel>, Vec<BemPanel>, GroundConfig) {
+    let lower_last_dk = geom.lower_slabs.last().map(|sl| sl.dk).unwrap_or(4.2);
+    let mid_dk = geom
+        .upper_slabs
+        .first()
+        .map(|sl| sl.dk)
+        .unwrap_or(lower_last_dk);
+    let upper_dk = if is_stripline {
+        geom.upper_slabs.last().map(|sl| sl.dk).unwrap_or(mid_dk)
+    } else if use_solder_mask {
+        geom.solder_mask_dk
+    } else {
+        1.0
+    };
+
+    let t = geom.trace_thickness_mm.max(0.0002);
+    let h1 = geom.h1_mm.max(0.01);
+    let sv = s_v.max(0.01);
+    let y1_bot = h1;
+    let y1_top = y1_bot + t;
+    let y2_bot = y1_top + sv;
+    let y2_top = y2_bot + t;
+
+    let h2_eff = if is_stripline {
+        if geom.has_upper_ref {
+            geom.h2_mm.max(0.01)
+        } else {
+            h1
+        }
+    } else {
+        0.0
+    };
+    let ground = if is_stripline {
+        GroundConfig::DualPlanes(y2_top + h2_eff)
+    } else {
+        GroundConfig::SinglePlane
+    };
+
+    let xr_b = 0.5 * w_bot;
+    let xr_t = 0.5 * w_top;
+    let char_scale = h1.max(sv).max(w_bot).max(h2_eff);
+    let far_x = if let GroundConfig::DualPlanes(b_h) = ground {
+        xr_b + (7.0 * b_h).max(2.0)
+    } else {
+        xr_b + (12.0 * char_scale).max(2.5)
+    };
+
+    let h_min = h1.min(sv).min(if is_stripline { h2_eff } else { h1 });
+    let n_horiz = ((xr_b / (0.35 * h_min)).ceil() as usize).clamp(12, 22);
+    let n_side = ((t / (0.25 * h_min)).ceil() as usize).clamp(5, 8);
+
+    let mut panels_real = Vec::with_capacity(140);
+    let mut panels_vac = Vec::with_capacity(80);
+
+    let add_centered_trace = |out: &mut Vec<BemPanel>,
+                              yb: f64,
+                              yt: f64,
+                              eps_bot: f64,
+                              eps_side_top: f64,
+                              group: u8| {
+        let cb = PanelKind::Conductor {
+            voltage: 0.0,
+            eps_out: eps_bot,
+            group,
+        };
+        let ct = PanelKind::Conductor {
+            voltage: 0.0,
+            eps_out: eps_side_top,
+            group,
+        };
+        push_graded_segment(out, 0.0, yb, xr_b, yb, n_horiz, false, true, 0.0, -1.0, cb);
+        push_graded_segment(out, xr_b, yb, xr_t, yt, n_side, true, true, 1.0, 0.0, ct);
+        push_graded_segment(out, xr_t, yt, 0.0, yt, n_horiz, true, false, 0.0, 1.0, ct);
+    };
+
+    // Lower trace (group 1) & Upper trace (group 2)
+    add_centered_trace(&mut panels_real, y1_bot, y1_top, lower_last_dk, mid_dk, 1);
+    add_centered_trace(&mut panels_real, y2_bot, y2_top, mid_dk, upper_dk, 2);
+    add_centered_trace(&mut panels_vac, y1_bot, y1_top, 1.0, 1.0, 1);
+    add_centered_trace(&mut panels_vac, y2_bot, y2_top, 1.0, 1.0, 2);
+
+    // Lower internal slab interfaces
+    let mut y_acc = 0.0;
+    for pair in geom.lower_slabs.windows(2) {
+        y_acc += pair[0].thickness_mm;
+        push_horizontal_interface_full(
+            &mut panels_real,
+            y_acc,
+            xr_b,
+            char_scale,
+            far_x,
+            pair[0].dk,
+            pair[1].dk,
+        );
+    }
+
+    // Interface at y = y1_bot (outside Trace 1)
+    if (lower_last_dk - mid_dk).abs() > 1e-4 {
+        let iface = PanelKind::Dielectric {
+            eps1: lower_last_dk,
+            eps2: mid_dk,
+        };
+        let mid_x = (xr_b + 1.5 * char_scale).min(far_x);
+        push_graded_segment(&mut panels_real, xr_b, y1_bot, mid_x, y1_bot, 12, true, false, 0.0, 1.0, iface);
+        if far_x > mid_x + 1e-6 {
+            push_graded_segment(&mut panels_real, mid_x, y1_bot, far_x, y1_bot, 12, true, false, 0.0, 1.0, iface);
+        }
+    }
+
+    // Interface at y = y2_bot (outside Trace 2)
+    if (mid_dk - upper_dk).abs() > 1e-4 {
+        let iface = PanelKind::Dielectric {
+            eps1: mid_dk,
+            eps2: upper_dk,
+        };
+        let mid_x = (xr_b + 1.5 * char_scale).min(far_x);
+        push_graded_segment(&mut panels_real, xr_b, y2_bot, mid_x, y2_bot, 14, true, false, 0.0, 1.0, iface);
+        if far_x > mid_x + 1e-6 {
+            push_graded_segment(&mut panels_real, mid_x, y2_bot, far_x, y2_bot, 12, true, false, 0.0, 1.0, iface);
+        }
+    }
+
+    // Optional conformal solder mask over upper trace in Broadside Microstrip
+    if !is_stripline && use_solder_mask && (geom.solder_mask_dk - 1.0).abs() > 1e-4 {
+        let sm_air = PanelKind::Dielectric {
+            eps1: geom.solder_mask_dk,
+            eps2: 1.0,
+        };
+        let c1 = geom.solder_mask_c1_mm.max(0.002);
+        let c2 = geom.solder_mask_c2_mm.max(0.002);
+        let c3 = geom.solder_mask_c3_mm.max(0.004);
+        let y_sub = y2_bot + c1;
+        let y_cap = (y2_top + c2).max(y_sub);
+        let x_out_foot = xr_b + c3;
+        let mid_x = (x_out_foot + 1.5 * char_scale).min(far_x);
+        push_graded_segment(&mut panels_real, 0.0, y_cap, xr_t, y_cap, 9, false, true, 0.0, 1.0, sm_air);
+        push_graded_segment(&mut panels_real, xr_t, y_cap, x_out_foot, y_sub, 7, true, true, 1.0, 1.0, sm_air);
+        push_graded_segment(&mut panels_real, x_out_foot, y_sub, mid_x, y_sub, 10, true, false, 0.0, 1.0, sm_air);
+        if far_x > mid_x + 1e-6 {
+            push_graded_segment(&mut panels_real, mid_x, y_sub, far_x, y_sub, 10, true, false, 0.0, 1.0, sm_air);
+        }
+    }
+
+    (panels_real, panels_vac, ground)
+}
+
+/// Evaluates forward EM parameters for any Polar Si9000 structure (Single-Ended, Edge-Coupled Diff,
+/// Coplanar CPW / CPWG, Embedded, or Broadside-Coupled 2-Layer Diff) using the 2D BEM engine.
 pub fn solve_forward_2d(
     geom: &LayerGeometry,
     mode: ImpedanceTargetMode,
@@ -648,8 +1651,13 @@ pub fn solve_forward_2d(
     override_topology: Option<ImpedanceTopology>,
 ) -> EmSolveMetrics {
     let w_bot = width_mm.max(0.01);
-    let t = geom.trace_thickness_mm.max(0.005);
-    let is_diff = mode == ImpedanceTargetMode::Differential;
+    let t = geom.trace_thickness_mm.max(0.0002);
+    let topo = override_topology.unwrap_or(geom.detected_topology);
+    let is_broadside = matches!(
+        topo,
+        ImpedanceTopology::BroadsideStripline | ImpedanceTopology::BroadsideMicrostrip
+    );
+    let is_diff = is_broadside || mode == ImpedanceTargetMode::Differential;
     let s = if is_diff { spacing_mm.max(0.01) } else { 0.0 };
 
     // Compute trapezoidal top width from etch angle.
@@ -661,379 +1669,179 @@ pub fn solve_forward_2d(
     };
     let w_top = (w_bot - 2.0 * undercut_per_side).max(0.25 * w_bot);
 
-    // Effective topology choice (allow user override to CPWG or uncoated microstrip if requested)
-    let topo = override_topology.unwrap_or(geom.detected_topology);
+    // Broadside-Coupled 2-Layer Differential Pair (exact 2x2 Maxwell capacitance matrix)
+    if is_broadside {
+        let is_sl = topo == ImpedanceTopology::BroadsideStripline;
+        let use_sm = !is_sl && geom.solder_mask_c1_mm > 1e-5;
+        let (panels_real, panels_vac, ground) =
+            build_broadside_panels(geom, is_sl, w_bot, w_top, s, use_sm);
+        if let (Some((c_diff_real, c_comm_real)), Some((c_diff_vac, c_comm_vac))) = (
+            solve_bem_broadside_2x2(&panels_real, ground),
+            solve_bem_broadside_2x2(&panels_vac, ground),
+        ) {
+            let er_odd = (c_diff_real / c_diff_vac).max(1.0);
+            let er_even = (c_comm_real / c_comm_vac).max(1.0);
+            let z_diff = 1.0 / (C0 * (c_diff_real * c_diff_vac).sqrt());
+            let z_odd = 0.5 * z_diff;
+            let z_comm = 1.0 / (C0 * (c_comm_real * c_comm_vac).sqrt());
+            let z_even = 2.0 * z_comm;
+            let z0_est = (z_odd * z_even).sqrt();
+            let coupling =
+                ((z_even - z_odd) / (z_even + z_odd).max(1e-9)).clamp(0.0, 1.0) * 100.0;
+            let c_odd_per_line = 2.0 * c_diff_real;
+            let c_odd_vac_per_line = 2.0 * c_diff_vac;
+            let l_odd = 1.0 / (C0 * C0 * c_odd_vac_per_line);
+            let delay_odd = er_odd.sqrt() / C0;
+
+            return EmSolveMetrics {
+                z0_ohm: z0_est,
+                zdiff_ohm: z_diff,
+                zodd_ohm: z_odd,
+                zeven_ohm: z_even,
+                zcomm_ohm: z_comm,
+                coupling_pct: coupling,
+                er_eff: 0.5 * (er_odd + er_even),
+                er_eff_odd: er_odd,
+                delay_ps_per_mm: delay_odd * 1e9,
+                delay_ps_per_in: delay_odd * 0.0254 * 1e12,
+                l_nh_per_in: l_odd * 0.0254 * 1e9,
+                c_pf_per_in: c_odd_per_line * 0.0254 * 1e12,
+                converged: true,
+            };
+        }
+    }
+
     let use_cpwg = matches!(
         topo,
-        ImpedanceTopology::CoplanarMicrostrip | ImpedanceTopology::CoplanarStripline
+        ImpedanceTopology::CoplanarWaveguide
+            | ImpedanceTopology::CoplanarMicrostrip
+            | ImpedanceTopology::EmbeddedCoplanar
+            | ImpedanceTopology::CoplanarStripline
     ) || coplanar_gap_mm.map(|g| g > 1e-4).unwrap_or(false);
     let cpw_gap = if use_cpwg {
-        coplanar_gap_mm.unwrap_or(0.2).max(0.025)
+        coplanar_gap_mm.unwrap_or(6.0 * MM_PER_MIL).max(0.025)
     } else {
         0.0
     };
-    let use_solder_mask = !geom.has_upper_ref
-        && geom.upper_slabs.is_empty()
-        && geom.solder_mask_c1_mm > 1e-5
-        && topo != ImpedanceTopology::Microstrip;
+    let use_solder_mask = matches!(
+        topo,
+        ImpedanceTopology::CoatedMicrostrip
+            | ImpedanceTopology::CoplanarMicrostrip
+            | ImpedanceTopology::CoplanarWaveguide
+    ) && geom.solder_mask_c1_mm > 1e-5;
 
-    let sm_c1 = if use_solder_mask { geom.solder_mask_c1_mm } else { 0.0 };
-    let sm_c2 = if use_solder_mask { geom.solder_mask_c2_mm } else { 0.0 };
-    let sm_c3 = if use_solder_mask { geom.solder_mask_c3_mm } else { 0.0 };
-
-    // Build vertical (y) coordinate landmarks.
-    // y = 0 is lower reference plane.
-    let mut y_marks = vec![0.0];
-    let mut y_cur = 0.0;
-    let mut lower_bounds = Vec::new();
-    for slab in &geom.lower_slabs {
-        let next = y_cur + slab.thickness_mm;
-        lower_bounds.push((y_cur, next, slab.dk));
-        y_marks.push(next);
-        y_cur = next;
-    }
-    let y_trace_bot = y_cur;
-    let y_trace_top = y_trace_bot + t;
-    // Place 4 internal y-slices across copper thickness so trapezoid & side-wall fringing are well resolved.
-    let copper_slices = if (w_bot - w_top).abs() > 1e-5 { 5 } else { 3 };
-    for k in 1..=copper_slices {
-        y_marks.push(y_trace_bot + t * (k as f64 / copper_slices as f64));
-    }
-
-    let mut upper_bounds = Vec::new();
-    if geom.has_upper_ref {
-        // Upper slabs start at y_trace_bot (resin fills beside trace too!) or y_trace_top.
-        // In PCB fabrication (Allegro / Polar Si9000 convention), the dielectric thickness H2
-        // listed between a signal layer and the next plane is the clear dielectric thickness
-        // between copper surfaces (above trace top to bottom of upper plane), while the dielectric
-        // surrounding the trace itself has the upper prepreg's Dk!
-        let mut yu = y_trace_top;
-        for slab in &geom.upper_slabs {
-            let next = yu + slab.thickness_mm;
-            upper_bounds.push((yu, next, slab.dk));
-            y_marks.push(next);
-            yu = next;
-        }
-    } else if !geom.upper_slabs.is_empty() {
-        // Embedded microstrip: dielectric cover above trace, then air far-field
-        let mut yu = y_trace_top;
-        for slab in &geom.upper_slabs {
-            let next = yu + slab.thickness_mm;
-            upper_bounds.push((yu, next, slab.dk));
-            y_marks.push(next);
-            yu = next;
-        }
-        let air_h = (16.0 * geom.h1_mm.max(w_bot)).max(3.0);
-        y_marks.push(yu + air_h);
-    } else {
-        // Surface microstrip: optional solder mask then open-space air far-field
-        if use_solder_mask {
-            let y_sm_sub = y_trace_bot + sm_c1;
-            let y_sm_top = y_trace_top + sm_c2;
-            y_marks.push(y_sm_sub);
-            y_marks.push(y_sm_top);
-        }
-        let air_h = (16.0 * geom.h1_mm.max(w_bot).max(s)).max(3.0);
-        y_marks.push(y_trace_top + sm_c2 + air_h);
-    }
-
-    // Build horizontal (x) coordinate landmarks.
-    // Right half-domain x >= 0.
-    let (trace_x_left, trace_x_right, trace_x_center) = if is_diff {
-        let xl = 0.5 * s;
-        let xr = xl + w_bot;
-        (xl, xr, 0.5 * (xl + xr))
-    } else {
-        (0.0, 0.5 * w_bot, 0.0)
-    };
-
-    let char_scale = geom.h1_mm.max(w_bot).max(if geom.has_upper_ref { geom.h2_mm } else { 0.0 });
-    let x_cpw_start = trace_x_right + cpw_gap;
-    let x_max = if use_cpwg {
-        x_cpw_start + (5.0 * char_scale).max(1.2)
-    } else {
-        trace_x_right + (14.0 * char_scale).max(3.0)
-    };
-
-    let mut x_marks = vec![0.0];
-    if is_diff {
-        x_marks.push(trace_x_left);
-        if undercut_per_side > 1e-5 {
-            x_marks.push(trace_x_left + undercut_per_side);
-            x_marks.push(trace_x_right - undercut_per_side);
-        }
-    } else if undercut_per_side > 1e-5 {
-        x_marks.push((0.5 * w_top).max(1e-4));
-    }
-    x_marks.push(trace_x_right);
-    if use_solder_mask && sm_c3 > 1e-5 {
-        if is_diff && trace_x_left > sm_c3 + 1e-5 {
-            x_marks.push(trace_x_left - sm_c3);
-        }
-        x_marks.push(trace_x_right + sm_c3);
-    }
-    if use_cpwg {
-        x_marks.push(x_cpw_start);
-    }
-    x_marks.push(x_max);
-
-    let fine_x = (w_bot / 16.0)
-        .min(if is_diff { s / 8.0 } else { w_bot / 16.0 })
-        .min(geom.h1_mm / 10.0)
-        .max(w_bot / 28.0)
-        .max(0.0025);
-    let fine_y = (t / 4.0)
-        .min(geom.h1_mm / 10.0)
-        .min(if geom.has_upper_ref && geom.h2_mm > 1e-4 {
-            geom.h2_mm / 10.0
-        } else {
-            1e9
-        })
-        .max(t / 7.0)
-        .max(0.002);
-
-    let xs = build_graded_axis(&x_marks, fine_x, 1.28, char_scale * 1.1);
-    let ys = build_graded_axis(&y_marks, fine_y, 1.28, char_scale * 1.1);
-
-    let nx = xs.len();
-    let ny = ys.len();
-    let cnx = nx - 1;
-    let cny = ny - 1;
-
-    // Assign dielectric constant to every cell center (xc, yc).
-    let resin_fill_dk = if !upper_bounds.is_empty() {
-        upper_bounds[0].2
-    } else if !lower_bounds.is_empty() {
-        lower_bounds.last().unwrap().2
-    } else {
-        4.2
-    };
-
-    let mut eps_real = vec![1.0; cnx * cny];
-    let eps_vac = vec![1.0; cnx * cny];
-
-    for j in 0..cny {
-        let yc = 0.5 * (ys[j] + ys[j + 1]);
-        for i in 0..cnx {
-            let xc = 0.5 * (xs[i] + xs[i + 1]);
-            let dk = if yc < y_trace_bot {
-                // Inside lower dielectric stack
-                lower_bounds
-                    .iter()
-                    .find(|&&(y0, y1, _)| yc >= y0 - 1e-9 && yc <= y1 + 1e-9)
-                    .map(|&(_, _, d)| d)
-                    .unwrap_or(resin_fill_dk)
-            } else if geom.has_upper_ref || !geom.upper_slabs.is_empty() {
-                // Stripline or embedded microstrip: resin fills trace height, then upper slabs, then air
-                if yc <= y_trace_top {
-                    resin_fill_dk
-                } else {
-                    upper_bounds
-                        .iter()
-                        .find(|&&(y0, y1, _)| yc >= y0 - 1e-9 && yc <= y1 + 1e-9)
-                        .map(|&(_, _, d)| d)
-                        .unwrap_or(1.0)
-                }
-            } else if use_solder_mask {
-                // Polar Si9000 conformal solder mask C1/C2/C3 profile over surface microstrip
-                let dist_to_trace_x = if is_diff {
-                    if xc < trace_x_left {
-                        trace_x_left - xc
-                    } else if xc > trace_x_right {
-                        xc - trace_x_right
-                    } else {
-                        0.0
-                    }
-                } else if xc > trace_x_right {
-                    xc - trace_x_right
-                } else {
-                    0.0
-                };
-
-                // Local solder mask top surface height above y_trace_bot:
-                // - Over trace: t + C2
-                // - Within sidewall margin C3: linear ramp down to C1
-                // - In tight differential gap (S < 2*C3): ink bridges slightly higher
-                let mask_top = if dist_to_trace_x <= 1e-9 {
-                    y_trace_top + sm_c2
-                } else if dist_to_trace_x < sm_c3 {
-                    let frac = dist_to_trace_x / sm_c3;
-                    let shoulder_end = y_trace_bot + sm_c1;
-                    let shoulder_start = y_trace_top + sm_c2;
-                    shoulder_start + frac * (shoulder_end - shoulder_start)
-                } else {
-                    y_trace_bot + sm_c1
-                };
-                if yc <= mask_top {
-                    geom.solder_mask_dk
-                } else {
-                    1.0
-                }
-            } else {
-                // Uncoated microstrip: air above substrate
-                1.0
-            };
-            eps_real[j * cnx + i] = dk;
-        }
-    }
-
-    // Build Dirichlet boundary & conductor node mask (0=free, 1=ground, 2=trace)
-    let mut fixed = vec![0u8; nx * ny];
-    // Bottom reference plane (j = 0)
-    for i in 0..nx {
-        fixed[i] = 1;
-    }
-    // Top boundary (j = ny - 1): upper reference plane for stripline, or far-field ground box
-    for i in 0..nx {
-        fixed[(ny - 1) * nx + i] = 1;
-    }
-    // Right far-field wall (i = nx - 1)
-    for j in 0..ny {
-        fixed[j * nx + (nx - 1)] = 1;
-    }
-
-    // Mark trace conductor nodes (trapezoidal cross section) and optional coplanar ground
-    let eps_tol = 1e-7;
-    for j in 1..(ny - 1) {
-        let y = ys[j];
-        if y < y_trace_bot - eps_tol || y > y_trace_top + eps_tol {
-            continue;
-        }
-        let frac = ((y - y_trace_bot) / t).clamp(0.0, 1.0);
-        let half_w_at_y = 0.5 * (w_bot + frac * (w_top - w_bot));
-        for i in 0..(nx - 1) {
-            let x = xs[i];
-            let on_trace = if is_diff {
-                (x - trace_x_center).abs() <= half_w_at_y + eps_tol
-            } else {
-                x <= half_w_at_y + eps_tol
-            };
-            if on_trace {
-                fixed[j * nx + i] = 2;
-            } else if use_cpwg && x >= x_cpw_start - eps_tol {
-                fixed[j * nx + i] = 1;
-            }
-        }
-    }
+    let (panels_real, panels_vac, ground) = build_bem_panels(
+        geom,
+        topo,
+        is_diff,
+        w_bot,
+        w_top,
+        s,
+        use_cpwg,
+        cpw_gap,
+        use_solder_mask,
+    );
 
     if !is_diff {
-        // Single-ended: symmetry Neumann at x = 0; double the half-domain flux integral.
-        let (i_real_half, phi_real, conv1) =
-            solve_laplace_2d(&xs, &ys, &eps_real, &fixed, LeftBoundary::Neumann, None);
-        let (i_vac_half, _, conv2) = solve_laplace_2d(
-            &xs,
-            &ys,
-            &eps_vac,
-            &fixed,
-            LeftBoundary::Neumann,
-            Some(&phi_real),
-        );
+        let cap_r = solve_bem_cap_half(&panels_real, ground, 1.0);
+        let cap_v = solve_bem_cap_half(&panels_vac, ground, 1.0);
+        if let (Some(cr_h), Some(cv_h)) = (cap_r, cap_v) {
+            let c_real = (2.0 * cr_h).max(1e-18);
+            let c_vac = (2.0 * cv_h).max(1e-18);
+            let er_eff = (c_real / c_vac).max(1.0);
+            let z0 = 1.0 / (C0 * (c_real * c_vac).sqrt());
+            let l_h_per_m = 1.0 / (C0 * C0 * c_vac);
+            let delay_s_per_m = er_eff.sqrt() / C0;
 
-        let c_real = (2.0 * i_real_half * EPS0).max(1e-18);
-        let c_vac = (2.0 * i_vac_half * EPS0).max(1e-18);
-        let er_eff = (c_real / c_vac).max(1.0);
-        let z0 = 1.0 / (C0 * (c_real * c_vac).sqrt());
-        let l_h_per_m = 1.0 / (C0 * C0 * c_vac);
-        let delay_s_per_m = er_eff.sqrt() / C0;
-
-        EmSolveMetrics {
-            z0_ohm: z0,
-            zdiff_ohm: 2.0 * z0,
-            zodd_ohm: z0,
-            zeven_ohm: z0,
-            zcomm_ohm: 0.5 * z0,
-            coupling_pct: 0.0,
-            er_eff,
-            er_eff_odd: er_eff,
-            delay_ps_per_mm: delay_s_per_m * 1e9,
-            delay_ps_per_in: delay_s_per_m * 0.0254 * 1e12,
-            l_nh_per_in: l_h_per_m * 0.0254 * 1e9,
-            c_pf_per_in: c_real * 0.0254 * 1e12,
-            converged: conv1 && conv2,
+            return EmSolveMetrics {
+                z0_ohm: z0,
+                zdiff_ohm: 2.0 * z0,
+                zodd_ohm: z0,
+                zeven_ohm: z0,
+                zcomm_ohm: 0.5 * z0,
+                coupling_pct: 0.0,
+                er_eff,
+                er_eff_odd: er_eff,
+                delay_ps_per_mm: delay_s_per_m * 1e9,
+                delay_ps_per_in: delay_s_per_m * 0.0254 * 1e12,
+                l_nh_per_in: l_h_per_m * 0.0254 * 1e9,
+                c_pf_per_in: c_real * 0.0254 * 1e12,
+                converged: true,
+            };
         }
     } else {
-        // Differential pair: solve Odd mode (x=0 Dirichlet 0) AND Even mode (x=0 Neumann).
-        let mut fixed_odd = fixed.clone();
-        for j in 0..ny {
-            fixed_odd[j * nx] = 1;
+        let c_or = solve_bem_cap_half(&panels_real, ground, -1.0);
+        let c_ov = solve_bem_cap_half(&panels_vac, ground, -1.0);
+        let c_er = solve_bem_cap_half(&panels_real, ground, 1.0);
+        let c_ev = solve_bem_cap_half(&panels_vac, ground, 1.0);
+        if let (Some(c_odd_real), Some(c_odd_vac), Some(c_even_real), Some(c_even_vac)) =
+            (c_or, c_ov, c_er, c_ev)
+        {
+            let c_odd_real = c_odd_real.max(1e-18);
+            let c_odd_vac = c_odd_vac.max(1e-18);
+            let c_even_real = c_even_real.max(1e-18);
+            let c_even_vac = c_even_vac.max(1e-18);
+
+            let er_odd = (c_odd_real / c_odd_vac).max(1.0);
+            let er_even = (c_even_real / c_even_vac).max(1.0);
+            let z_odd = 1.0 / (C0 * (c_odd_real * c_odd_vac).sqrt());
+            let z_even = 1.0 / (C0 * (c_even_real * c_even_vac).sqrt());
+            let z_diff = 2.0 * z_odd;
+            let z_comm = 0.5 * z_even;
+            let z0_est = (z_odd * z_even).sqrt();
+            let coupling =
+                ((z_even - z_odd) / (z_even + z_odd).max(1e-9)).clamp(0.0, 1.0) * 100.0;
+
+            let l_odd = 1.0 / (C0 * C0 * c_odd_vac);
+            let delay_odd = er_odd.sqrt() / C0;
+
+            return EmSolveMetrics {
+                z0_ohm: z0_est,
+                zdiff_ohm: z_diff,
+                zodd_ohm: z_odd,
+                zeven_ohm: z_even,
+                zcomm_ohm: z_comm,
+                coupling_pct: coupling,
+                er_eff: 0.5 * (er_odd + er_even),
+                er_eff_odd: er_odd,
+                delay_ps_per_mm: delay_odd * 1e9,
+                delay_ps_per_in: delay_odd * 0.0254 * 1e12,
+                l_nh_per_in: l_odd * 0.0254 * 1e9,
+                c_pf_per_in: c_odd_real * 0.0254 * 1e12,
+                converged: true,
+            };
         }
+    }
 
-        let (i_odd_real, phi_odd, conv_or) = solve_laplace_2d(
-            &xs,
-            &ys,
-            &eps_real,
-            &fixed_odd,
-            LeftBoundary::DirichletZero,
-            None,
-        );
-        let (i_odd_vac, _, conv_ov) = solve_laplace_2d(
-            &xs,
-            &ys,
-            &eps_vac,
-            &fixed_odd,
-            LeftBoundary::DirichletZero,
-            Some(&phi_odd),
-        );
-
-        let (i_even_real, phi_even, conv_er) =
-            solve_laplace_2d(&xs, &ys, &eps_real, &fixed, LeftBoundary::Neumann, Some(&phi_odd));
-        let (i_even_vac, _, conv_ev) =
-            solve_laplace_2d(&xs, &ys, &eps_vac, &fixed, LeftBoundary::Neumann, Some(&phi_even));
-
-        let c_odd_real = (i_odd_real * EPS0).max(1e-18);
-        let c_odd_vac = (i_odd_vac * EPS0).max(1e-18);
-        let c_even_real = (i_even_real * EPS0).max(1e-18);
-        let c_even_vac = (i_even_vac * EPS0).max(1e-18);
-
-        let er_odd = (c_odd_real / c_odd_vac).max(1.0);
-        let er_even = (c_even_real / c_even_vac).max(1.0);
-        let z_odd = 1.0 / (C0 * (c_odd_real * c_odd_vac).sqrt());
-        let z_even = 1.0 / (C0 * (c_even_real * c_even_vac).sqrt());
-        let z_diff = 2.0 * z_odd;
-        let z_comm = 0.5 * z_even;
-        let z0_est = (z_odd * z_even).sqrt();
-        let coupling = ((z_even - z_odd) / (z_even + z_odd).max(1e-9)).clamp(0.0, 1.0) * 100.0;
-
-        let l_odd = 1.0 / (C0 * C0 * c_odd_vac);
-        let delay_odd = er_odd.sqrt() / C0;
-
-        EmSolveMetrics {
-            z0_ohm: z0_est,
-            zdiff_ohm: z_diff,
-            zodd_ohm: z_odd,
-            zeven_ohm: z_even,
-            zcomm_ohm: z_comm,
-            coupling_pct: coupling,
-            er_eff: 0.5 * (er_odd + er_even),
-            er_eff_odd: er_odd,
-            delay_ps_per_mm: delay_odd * 1e9,
-            delay_ps_per_in: delay_odd * 0.0254 * 1e12,
-            l_nh_per_in: l_odd * 0.0254 * 1e9,
-            c_pf_per_in: c_odd_real * 0.0254 * 1e12,
-            converged: conv_or && conv_ov && conv_er && conv_ev,
-        }
+    // Degenerate safety fallback (should never be reached for valid PCB geometries)
+    EmSolveMetrics {
+        z0_ohm: 50.0,
+        zdiff_ohm: 100.0,
+        zodd_ohm: 50.0,
+        zeven_ohm: 50.0,
+        zcomm_ohm: 25.0,
+        er_eff: geom.nominal_dk,
+        er_eff_odd: geom.nominal_dk,
+        converged: false,
+        ..Default::default()
     }
 }
 
-/// Fast analytical initial guess for trace width `W` (mm) to seed the 2D field solver.
+/// Fast analytical initial guess for trace width `W` (mm) to seed the 2D BEM solver.
 fn analytical_width_seed_mm(geom: &LayerGeometry, target_z0_single: f64) -> f64 {
     let er = geom.nominal_dk.max(1.0);
     let h = geom.h1_mm.max(0.02);
-    let t = geom.trace_thickness_mm.max(0.005);
+    let t = geom.trace_thickness_mm.max(0.0002);
 
     let est = if geom.has_upper_ref {
-        // Stripline approximate seed: Z0 ≈ (60 / sqrt(er)) * ln(4*b / (0.67*pi*(0.8*W + T)))
         let b = (geom.h1_mm + geom.h2_mm + t).max(2.0 * h);
         let arg = (target_z0_single * er.sqrt() / 60.0).clamp(0.2, 5.0);
         let denom = 0.67 * PI * arg.exp();
-        let w = ((4.0 * b / denom) - t) / 0.8;
-        w
+        ((4.0 * b / denom) - t) / 0.8
     } else {
-        // Microstrip Wheeler/IPC seed
         let er_eff = 0.5 * (er + 1.0) + 0.5 * (er - 1.0) * 0.5;
         let a = (target_z0_single / 60.0) * er_eff.sqrt();
         let w_over_h = if a < 1.52 {
-            // wide trace
             let b_val = 377.0 * PI / (2.0 * target_z0_single * er.sqrt());
             (2.0 / PI) * (b_val - 1.0 - (2.0 * b_val - 1.0).max(1.0).ln())
         } else {
@@ -1060,31 +1868,85 @@ pub fn snap_to_grid_mm(val_mm: f64, grid_step_mil: f64, unit_is_mm: bool) -> f64
     }
 }
 
+fn find_layer_override<'a>(
+    rule: &'a ImpedanceRuleConfig,
+    layer_name: &str,
+) -> Option<&'a LayerTopologyOverride> {
+    rule.layer_overrides.get(layer_name).or_else(|| {
+        rule.layer_overrides
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(layer_name))
+            .map(|(_, v)| v)
+    })
+}
+
 /// Automatically solves the trace width `W` (and spacing `S` if auto-coupled) for a target impedance rule
 /// on a specific signal layer, respecting fab minimum trace width / spacing & grid snapping.
+///
+/// When `enforce_layer_compat` is `true` (Impedance Matrix mode), any topology override is checked
+/// against the layer's physical stackup class (`Outer` / `InnerStripline` / `InnerEmbedded`) so an
+/// outer layer is never forced into a stripline and an inner layer is never forced into a bare
+/// surface microstrip. In Sandbox what-if mode (`false`), any Polar Si9000 model may be evaluated.
 pub fn synthesize_rule_for_layer(
     geom: &LayerGeometry,
     rule: &ImpedanceRuleConfig,
     options: &SolverOptions,
     manual_w_mm: Option<f64>,
     manual_s_mm: Option<f64>,
+    enforce_layer_compat: bool,
 ) -> ImpedanceSolvedCell {
     let min_w = options.min_trace_width_mm.max(0.025);
     let min_s = options.min_trace_space_mm.max(0.025);
     let max_w = (geom.h1_mm * 12.0).max(3.5).min(6.0);
-    let is_diff = rule.mode == ImpedanceTargetMode::Differential;
+    let layer_class = geom.layer_class();
 
-    let eff_topology = rule.topology_override.unwrap_or(geom.detected_topology);
-    let cpw_gap = if matches!(
-        eff_topology,
-        ImpedanceTopology::CoplanarMicrostrip | ImpedanceTopology::CoplanarStripline
-    ) {
-        Some(rule.coplanar_gap_mm.unwrap_or(0.20).max(min_s))
-    } else {
-        rule.coplanar_gap_mm.filter(|&g| g > 1e-4)
+    // Per-layer override takes precedence over legacy rule-wide override
+    let layer_ov = find_layer_override(rule, &geom.layer_name);
+    let requested_topo = layer_ov.map(|o| o.topology).or(rule.topology_override);
+    let raw_topo = match requested_topo {
+        Some(t) if !enforce_layer_compat || is_topology_compatible(layer_class, rule.mode, t) => t,
+        _ => geom.detected_topology,
     };
 
-    // Determine differential spacing S: manual override > rule preferred spacing > ratio/default
+    let is_cpw_topo = matches!(
+        raw_topo,
+        ImpedanceTopology::CoplanarWaveguide
+            | ImpedanceTopology::CoplanarMicrostrip
+            | ImpedanceTopology::EmbeddedCoplanar
+            | ImpedanceTopology::CoplanarStripline
+    );
+    let requested_cpw_gap = layer_ov
+        .and_then(|o| o.coplanar_gap_mm)
+        .or(rule.coplanar_gap_mm);
+    let cpw_gap = if is_cpw_topo {
+        Some(requested_cpw_gap.unwrap_or(6.0 * MM_PER_MIL).max(min_s))
+    } else if !enforce_layer_compat {
+        requested_cpw_gap.filter(|&g| g > 1e-4)
+    } else {
+        None
+    };
+    let eff_topology = if cpw_gap.is_some() && !is_cpw_topo {
+        if geom.has_upper_ref {
+            ImpedanceTopology::CoplanarStripline
+        } else if !geom.upper_slabs.is_empty() {
+            ImpedanceTopology::EmbeddedCoplanar
+        } else {
+            ImpedanceTopology::CoplanarMicrostrip
+        }
+    } else {
+        raw_topo
+    };
+    let is_broadside = matches!(
+        eff_topology,
+        ImpedanceTopology::BroadsideStripline | ImpedanceTopology::BroadsideMicrostrip
+    );
+    let eff_mode = if is_broadside {
+        ImpedanceTargetMode::Differential
+    } else {
+        rule.mode
+    };
+    let is_diff = eff_mode == ImpedanceTargetMode::Differential;
+
     let mut solved_s = if is_diff {
         manual_s_mm
             .or(rule.preferred_spacing_mm)
@@ -1096,13 +1958,20 @@ pub fn synthesize_rule_for_layer(
 
     let target_z = rule.target_ohm.clamp(10.0, 250.0);
 
-    // If user manually locked/overrode width, just run forward solver directly!
     if let Some(w_override) = manual_w_mm {
         let w = w_override.max(0.01);
-        let m = solve_forward_2d(geom, rule.mode, w, solved_s, cpw_gap, Some(eff_topology));
+        let m = solve_forward_2d(geom, eff_mode, w, solved_s, cpw_gap, Some(eff_topology));
         let achieved = if is_diff { m.zdiff_ohm } else { m.z0_ohm };
         let err_pct = ((achieved - target_z) / target_z) * 100.0;
-        let warning = build_cell_warning(w, solved_s, is_diff, min_w, min_s, err_pct, options.tolerance_pct);
+        let warning = build_cell_warning(
+            w,
+            solved_s,
+            is_diff,
+            min_w,
+            min_s,
+            err_pct,
+            options.tolerance_pct,
+        );
         return build_solved_cell(
             geom,
             rule,
@@ -1118,18 +1987,15 @@ pub fn synthesize_rule_for_layer(
         );
     }
 
-    // Helper: evaluate target impedance minus goal at width `w` (monotonically decreasing with `w`)
     let eval_f = |w: f64, s: f64| -> (f64, EmSolveMetrics) {
-        let m = solve_forward_2d(geom, rule.mode, w, s, cpw_gap, Some(eff_topology));
+        let m = solve_forward_2d(geom, eff_mode, w, s, cpw_gap, Some(eff_topology));
         let z = if is_diff { m.zdiff_ohm } else { m.z0_ohm };
         (z - target_z, m)
     };
 
-    // Initial seed
     let single_equiv = if is_diff { target_z * 0.55 } else { target_z };
     let w_seed = analytical_width_seed_mm(geom, single_equiv).clamp(min_w, max_w);
 
-    // If diff rule uses spacing-to-width ratio (when preferred_spacing_mm is None and spacing_ratio > 0)
     let use_ratio = is_diff
         && rule.preferred_spacing_mm.is_none()
         && rule.spacing_ratio.unwrap_or(0.0) > 0.1;
@@ -1145,21 +2011,16 @@ pub fn synthesize_rule_for_layer(
         }
     };
 
-    // Bracket root [w_lo, w_hi] where f(w_lo) >= 0 >= f(w_hi) (since Z decreases as W increases)
     let (mut f_lo, mut m_lo) = eval_f(min_w, s_for_w(min_w));
     if f_lo <= 0.0 {
-        // Even at minimum fab trace width, impedance is already <= target!
-        // For differential pairs without manual spacing, try increasing S to raise Zdiff toward target!
         let mut best_w = min_w;
         let mut best_s = s_for_w(min_w);
         let mut best_m = m_lo;
         if is_diff && manual_s_mm.is_none() {
-            // Try widening gap S up to 4 * h1 (capped at 0.65 mm) to reach target Zdiff at min_w
             let s_hi_limit = (geom.h1_mm * 4.5).max(0.40).min(0.75);
             if best_s < s_hi_limit {
                 let (f_s_hi, m_s_hi) = eval_f(min_w, s_hi_limit);
                 if f_s_hi >= 0.0 {
-                    // Root exists in [best_s, s_hi_limit]!
                     let mut sa = best_s;
                     let mut sb = s_hi_limit;
                     for _ in 0..9 {
@@ -1167,7 +2028,7 @@ pub fn synthesize_rule_for_layer(
                         let (fm, mm) = eval_f(min_w, sm);
                         best_s = sm;
                         best_m = mm;
-                        if fm.abs() < 0.15 {
+                        if fm.abs() < 0.10 {
                             break;
                         }
                         if fm < 0.0 {
@@ -1177,7 +2038,6 @@ pub fn synthesize_rule_for_layer(
                         }
                     }
                 } else {
-                    // Still below target even at wide gap; use s_hi_limit if closer
                     best_s = s_hi_limit;
                     best_m = m_s_hi;
                 }
@@ -1187,8 +2047,12 @@ pub fn synthesize_rule_for_layer(
         if is_diff {
             best_s = snap_to_grid_mm(best_s, options.grid_step_mil, false).max(min_s);
         }
-        let m_final = solve_forward_2d(geom, rule.mode, best_w, best_s, cpw_gap, Some(eff_topology));
-        let achieved = if is_diff { m_final.zdiff_ohm } else { m_final.z0_ohm };
+        let m_final = solve_forward_2d(geom, eff_mode, best_w, best_s, cpw_gap, Some(eff_topology));
+        let achieved = if is_diff {
+            m_final.zdiff_ohm
+        } else {
+            m_final.z0_ohm
+        };
         let err_pct = ((achieved - target_z) / target_z) * 100.0;
         let warning = build_cell_warning(
             best_w,
@@ -1215,7 +2079,6 @@ pub fn synthesize_rule_for_layer(
         );
     }
 
-    // Search upper bracket starting near w_seed
     let mut w_lo = min_w;
     let mut w_hi = (w_seed * 1.45).clamp(min_w * 1.25, max_w);
     let (mut f_hi, mut m_hi) = eval_f(w_hi, s_for_w(w_hi));
@@ -1230,7 +2093,6 @@ pub fn synthesize_rule_for_layer(
     }
 
     if f_hi > 0.0 {
-        // Still above target at max_w
         let w_snapped = snap_to_grid_mm(w_hi, options.grid_step_mil, false);
         let s_snapped = if is_diff {
             snap_to_grid_mm(s_for_w(w_snapped), options.grid_step_mil, false).max(min_s)
@@ -1238,8 +2100,12 @@ pub fn synthesize_rule_for_layer(
             0.0
         };
         let m_final =
-            solve_forward_2d(geom, rule.mode, w_snapped, s_snapped, cpw_gap, Some(eff_topology));
-        let achieved = if is_diff { m_final.zdiff_ohm } else { m_final.z0_ohm };
+            solve_forward_2d(geom, eff_mode, w_snapped, s_snapped, cpw_gap, Some(eff_topology));
+        let achieved = if is_diff {
+            m_final.zdiff_ohm
+        } else {
+            m_final.z0_ohm
+        };
         let err_pct = ((achieved - target_z) / target_z) * 100.0;
         let warning = build_cell_warning(
             w_snapped,
@@ -1266,13 +2132,11 @@ pub fn synthesize_rule_for_layer(
         );
     }
 
-    // Refine root in [w_lo, w_hi] using Illinois/Regula-Falsi + Bisection hybrid
+    // Refine root in [w_lo, w_hi] using hybrid Secant / Bisection
     let mut best_w = w_seed.clamp(w_lo, w_hi);
     for iter in 0..10 {
-        // Secant / Illinois interpolation inside bracket, fallback to midpoint if skewed
         let interp = if (f_lo - f_hi).abs() > 1e-9 && iter % 3 != 2 {
             let candidate = w_lo + (w_hi - w_lo) * (f_lo / (f_lo - f_hi));
-            // Keep comfortably inside bracket to guarantee convergence
             let margin = 0.1 * (w_hi - w_lo);
             candidate.clamp(w_lo + margin, w_hi - margin)
         } else {
@@ -1281,7 +2145,7 @@ pub fn synthesize_rule_for_layer(
 
         let (fm, _) = eval_f(interp, s_for_w(interp));
         best_w = interp;
-        if fm.abs() < 0.08 || (w_hi - w_lo) < 0.0008 {
+        if fm.abs() < 0.05 || (w_hi - w_lo) < 0.0005 {
             break;
         }
         if fm > 0.0 {
@@ -1300,10 +2164,13 @@ pub fn synthesize_rule_for_layer(
         0.0
     };
 
-    // Final exact verification at snapped manufacturing width/spacing
     let m_final =
-        solve_forward_2d(geom, rule.mode, w_snapped, solved_s, cpw_gap, Some(eff_topology));
-    let achieved = if is_diff { m_final.zdiff_ohm } else { m_final.z0_ohm };
+        solve_forward_2d(geom, eff_mode, w_snapped, solved_s, cpw_gap, Some(eff_topology));
+    let achieved = if is_diff {
+        m_final.zdiff_ohm
+    } else {
+        m_final.z0_ohm
+    };
     let err_pct = ((achieved - target_z) / target_z) * 100.0;
     let warning = build_cell_warning(
         w_snapped,
@@ -1383,14 +2250,42 @@ fn build_solved_cell(
     is_manual_override: bool,
     warning: Option<String>,
 ) -> ImpedanceSolvedCell {
+    let is_broadside = matches!(
+        topology,
+        ImpedanceTopology::BroadsideStripline | ImpedanceTopology::BroadsideMicrostrip
+    );
+    let eff_mode = if is_broadside {
+        ImpedanceTargetMode::Differential
+    } else {
+        rule.mode
+    };
+    let ref_plane_1 = if topology == ImpedanceTopology::CoplanarWaveguide {
+        None
+    } else {
+        geom.ref_plane_1.clone()
+    };
+    let ref_plane_2 = if matches!(
+        topology,
+        ImpedanceTopology::Stripline
+            | ImpedanceTopology::AsymmetricStripline
+            | ImpedanceTopology::CoplanarStripline
+            | ImpedanceTopology::BroadsideStripline
+    ) {
+        geom.ref_plane_2.clone()
+    } else {
+        None
+    };
+
     ImpedanceSolvedCell {
         rule_id: rule.id.clone(),
         rule_name: rule.name.clone(),
         layer_name: geom.layer_name.clone(),
-        mode: rule.mode,
+        layer_class: geom.layer_class(),
+        detected_topology: geom.detected_topology,
+        mode: eff_mode,
         topology,
-        ref_plane_1: geom.ref_plane_1.clone(),
-        ref_plane_2: geom.ref_plane_2.clone(),
+        ref_plane_1,
+        ref_plane_2,
         target_ohm: rule.target_ohm,
         width_mm,
         width_mil: width_mm * MIL_PER_MM,
@@ -1404,7 +2299,7 @@ fn build_solved_cell(
         zeven_ohm: m.zeven_ohm,
         zcomm_ohm: m.zcomm_ohm,
         coupling_pct: m.coupling_pct,
-        er_eff: if rule.mode == ImpedanceTargetMode::Differential {
+        er_eff: if eff_mode == ImpedanceTargetMode::Differential {
             m.er_eff_odd
         } else {
             m.er_eff
@@ -1423,10 +2318,218 @@ mod tests {
     use super::*;
     use crate::stackup::presets::get_builtin_presets;
 
+    /// Exact complete elliptic integral K(k) via AGM (15-digit precision) for Cohn benchmarks.
+    fn elliptic_k(k: f64) -> f64 {
+        let mut a = 1.0;
+        let mut b = (1.0 - k * k).max(0.0).sqrt();
+        for _ in 0..25 {
+            let an = 0.5 * (a + b);
+            let bn = (a * b).sqrt();
+            if (an - bn).abs() < 1e-15 {
+                return PI / (2.0 * an);
+            }
+            a = an;
+            b = bn;
+        }
+        PI / (2.0 * a)
+    }
+
+    #[test]
+    fn test_exact_cohn_symmetric_stripline_se_and_diff() {
+        // Exact Cohn (1955) elliptic-integral verification for symmetric stripline (t -> 0):
+        // B = 10 mil, W = 4 mil, S = 4 mil, Er = 4.2
+        let b_mm = 10.0 * MM_PER_MIL;
+        let w_mm = 4.0 * MM_PER_MIL;
+        let s_mm = 4.0 * MM_PER_MIL;
+        let er: f64 = 4.2;
+
+        let k_se = (PI * w_mm / (2.0 * b_mm)).tanh();
+        let exact_se = (30.0 * PI / er.sqrt())
+            * (elliptic_k((1.0 - k_se * k_se).sqrt()) / elliptic_k(k_se));
+
+        let th_w = (PI * w_mm / (2.0 * b_mm)).tanh();
+        let th_ws = (PI * (w_mm + s_mm) / (2.0 * b_mm)).tanh();
+        let ke = th_w * th_ws;
+        let ko = th_w / th_ws;
+        let exact_zeven =
+            (30.0 * PI / er.sqrt()) * (elliptic_k((1.0 - ke * ke).sqrt()) / elliptic_k(ke));
+        let exact_zdiff =
+            2.0 * (30.0 * PI / er.sqrt()) * (elliptic_k((1.0 - ko * ko).sqrt()) / elliptic_k(ko));
+
+        // Exact zero-thickness (t = 0) homogeneous stripline verification against 15-digit Cohn elliptic formula
+        let geom = LayerGeometry {
+            layer_index: 2,
+            layer_name: "L3".into(),
+            is_outer_top: false,
+            is_outer_bottom: false,
+            trace_thickness_mm: 0.0,
+            lower_slabs: vec![DielectricSlab {
+                thickness_mm: 0.5 * b_mm,
+                dk: er,
+                df: 0.02,
+            }],
+            upper_slabs: vec![DielectricSlab {
+                thickness_mm: 0.5 * b_mm,
+                dk: er,
+                df: 0.02,
+            }],
+            has_upper_ref: true,
+            has_lower_ref: true,
+            ref_plane_1: Some("GND1".into()),
+            ref_plane_2: Some("GND2".into()),
+            solder_mask_c1_mm: 0.0,
+            solder_mask_c2_mm: 0.0,
+            solder_mask_c3_mm: 0.0,
+            solder_mask_dk: 3.8,
+            etch_angle_deg: 90.0,
+            nominal_dk: er,
+            h1_mm: 0.5 * b_mm,
+            h2_mm: 0.5 * b_mm,
+            detected_topology: ImpedanceTopology::Stripline,
+        };
+        let m_se = solve_forward_2d(&geom, ImpedanceTargetMode::SingleEnded, w_mm, 0.0, None, None);
+        let m_diff =
+            solve_forward_2d(&geom, ImpedanceTargetMode::Differential, w_mm, s_mm, None, None);
+        println!(
+            "[BEM Cohn Exact] SE: {:.4} vs {:.4} ({:+.4}%) | Zdiff: {:.4} vs {:.4} ({:+.4}%) | Zeven: {:.4} vs {:.4} ({:+.4}%)",
+            m_se.z0_ohm,
+            exact_se,
+            (m_se.z0_ohm - exact_se) / exact_se * 100.0,
+            m_diff.zdiff_ohm,
+            exact_zdiff,
+            (m_diff.zdiff_ohm - exact_zdiff) / exact_zdiff * 100.0,
+            m_diff.zeven_ohm,
+            exact_zeven,
+            (m_diff.zeven_ohm - exact_zeven) / exact_zeven * 100.0,
+        );
+
+        assert!(
+            ((m_se.z0_ohm - exact_se) / exact_se).abs() < 0.001,
+            "Exact Cohn stripline SE: expected {:.4}, got {:.4}",
+            exact_se,
+            m_se.z0_ohm
+        );
+        assert!(
+            ((m_diff.zdiff_ohm - exact_zdiff) / exact_zdiff).abs() < 0.0025,
+            "Exact Cohn stripline Zdiff: expected {:.4}, got {:.4}",
+            exact_zdiff,
+            m_diff.zdiff_ohm
+        );
+        assert!(
+            ((m_diff.zeven_ohm - exact_zeven) / exact_zeven).abs() < 0.0025,
+            "Exact Cohn stripline Zeven: expected {:.4}, got {:.4}",
+            exact_zeven,
+            m_diff.zeven_ohm
+        );
+        assert!(m_se.converged && m_diff.converged);
+    }
+
+    #[test]
+    fn test_wide_trace_stripline_cohn_and_cpwg_stripline() {
+        // Extreme wide-trace stripline (W/B = 2.0, i.e., W = 20 mil, B = 10 mil -> W/H = 4.0)
+        // Stress-tests dual-plane Green's function remainder and adaptive horizontal panel density.
+        let b_mm = 10.0 * MM_PER_MIL;
+        let w_wide = 20.0 * MM_PER_MIL;
+        let er: f64 = 3.8;
+        let k_wide = (PI * w_wide / (2.0 * b_mm)).tanh();
+        let exact_wide = (30.0 * PI / er.sqrt())
+            * (elliptic_k((1.0 - k_wide * k_wide).sqrt()) / elliptic_k(k_wide));
+
+        let geom_thin = LayerGeometry {
+            layer_index: 2,
+            layer_name: "L3".into(),
+            is_outer_top: false,
+            is_outer_bottom: false,
+            trace_thickness_mm: 0.0,
+            lower_slabs: vec![DielectricSlab {
+                thickness_mm: 0.5 * b_mm,
+                dk: er,
+                df: 0.02,
+            }],
+            upper_slabs: vec![DielectricSlab {
+                thickness_mm: 0.5 * b_mm,
+                dk: er,
+                df: 0.02,
+            }],
+            has_upper_ref: true,
+            has_lower_ref: true,
+            ref_plane_1: Some("GND1".into()),
+            ref_plane_2: Some("GND2".into()),
+            solder_mask_c1_mm: 0.0,
+            solder_mask_c2_mm: 0.0,
+            solder_mask_c3_mm: 0.0,
+            solder_mask_dk: 3.8,
+            etch_angle_deg: 90.0,
+            nominal_dk: er,
+            h1_mm: 0.5 * b_mm,
+            h2_mm: 0.5 * b_mm,
+            detected_topology: ImpedanceTopology::Stripline,
+        };
+        let m_wide = solve_forward_2d(
+            &geom_thin,
+            ImpedanceTargetMode::SingleEnded,
+            w_wide,
+            0.0,
+            None,
+            None,
+        );
+        println!(
+            "[BEM Cohn Wide W/B=2] {:.4} vs {:.4} ({:+.4}%)",
+            m_wide.z0_ohm,
+            exact_wide,
+            (m_wide.z0_ohm - exact_wide) / exact_wide * 100.0
+        );
+        assert!(
+            ((m_wide.z0_ohm - exact_wide) / exact_wide).abs() < 0.001,
+            "Wide stripline (W/B=2) Cohn check: expected {:.4} ohm, got {:.4} ohm ({:+.4}%)",
+            exact_wide,
+            m_wide.z0_ohm,
+            (m_wide.z0_ohm - exact_wide) / exact_wide * 100.0
+        );
+
+        // Coplanar Stripline (CPWG Stripline) check with realistic 0.5 oz copper
+        let mut geom_sl = geom_thin;
+        geom_sl.trace_thickness_mm = 0.7 * MM_PER_MIL;
+        geom_sl.h1_mm = 5.0 * MM_PER_MIL;
+        geom_sl.h2_mm = 5.0 * MM_PER_MIL;
+        geom_sl.lower_slabs[0].thickness_mm = 5.0 * MM_PER_MIL;
+        geom_sl.upper_slabs[0].thickness_mm = 5.0 * MM_PER_MIL;
+        let w = 4.5 * MM_PER_MIL;
+        let m_sl = solve_forward_2d(&geom_sl, ImpedanceTargetMode::SingleEnded, w, 0.0, None, None);
+        let m_cpw_tight = solve_forward_2d(
+            &geom_sl,
+            ImpedanceTargetMode::SingleEnded,
+            w,
+            0.0,
+            Some(3.5 * MM_PER_MIL),
+            Some(ImpedanceTopology::CoplanarStripline),
+        );
+        let m_cpw_wide = solve_forward_2d(
+            &geom_sl,
+            ImpedanceTargetMode::SingleEnded,
+            w,
+            0.0,
+            Some(35.0 * MM_PER_MIL),
+            Some(ImpedanceTopology::CoplanarStripline),
+        );
+        assert!(
+            m_cpw_tight.z0_ohm < m_sl.z0_ohm - 2.0,
+            "Tight CPWG stripline must lower Z0: sl={:.3}, cpw_tight={:.3}",
+            m_sl.z0_ohm,
+            m_cpw_tight.z0_ohm
+        );
+        assert!(
+            (m_cpw_wide.z0_ohm - m_sl.z0_ohm).abs() < 0.3,
+            "Wide CPWG stripline must converge to stripline: sl={:.3}, cpw_wide={:.3}",
+            m_sl.z0_ohm,
+            m_cpw_wide.z0_ohm
+        );
+    }
+
     #[test]
     fn test_uncoated_microstrip_50ohm_reference() {
-        // Classic Polar Si9000 / Hammerstad benchmark:
-        // H = 4.0 mil (0.1016 mm), Er = 4.2, T = 1.4 mil (0.03556 mm, 1oz), W = 7.4 mil -> Z0 ≈ 50.0 ohm
+        // Hammerstad-Jensen / Polar Si9000 thick 1oz microstrip reference:
+        // H = 4.0 mil, Er = 4.2, T = 1.4 mil, W = 7.4 mil (rect) -> Z0 ≈ 48.0 - 48.2 ohm
         let geom = LayerGeometry {
             layer_index: 0,
             layer_name: "TOP".into(),
@@ -1461,11 +2564,9 @@ mod tests {
             None,
             Some(ImpedanceTopology::Microstrip),
         );
-        // Exact Hammerstad-Jensen (1980) benchmark for thick 1oz microstrip:
-        // H = 4.0 mil, Er = 4.2, T = 1.4 mil (t/h = 0.35), W = 7.4 mil -> Z0 = 47.98 ohm
         assert!(
-            (m.z0_ohm - 47.98).abs() < 1.0,
-            "Expected ~47.98 ohm uncoated microstrip (Hammerstad-Jensen), got {:.2} ohm (er_eff={:.3})",
+            (m.z0_ohm - 48.10).abs() < 0.4,
+            "Expected ~48.10 ohm uncoated microstrip (Polar Si9000 BEM), got {:.3} ohm (er_eff={:.4})",
             m.z0_ohm,
             m.er_eff
         );
@@ -1473,10 +2574,71 @@ mod tests {
     }
 
     #[test]
+    fn test_solder_mask_unity_and_dielectric_invariance() {
+        // Coated microstrip with solder_mask_dk == 1.0 MUST match uncoated microstrip to < 0.05%!
+        let base = LayerGeometry {
+            layer_index: 1,
+            layer_name: "TOP".into(),
+            is_outer_top: true,
+            is_outer_bottom: false,
+            trace_thickness_mm: 0.035,
+            lower_slabs: vec![DielectricSlab {
+                thickness_mm: 0.0994,
+                dk: 4.05,
+                df: 0.02,
+            }],
+            upper_slabs: vec![],
+            has_upper_ref: false,
+            has_lower_ref: true,
+            ref_plane_1: Some("GND".into()),
+            ref_plane_2: None,
+            solder_mask_c1_mm: 0.020,
+            solder_mask_c2_mm: 0.015,
+            solder_mask_c3_mm: 0.015,
+            solder_mask_dk: 1.0,
+            etch_angle_deg: 80.0,
+            nominal_dk: 4.05,
+            h1_mm: 0.0994,
+            h2_mm: 0.0,
+            detected_topology: ImpedanceTopology::CoatedMicrostrip,
+        };
+        let w = 6.0 * MM_PER_MIL;
+        let m_unc = solve_forward_2d(
+            &base,
+            ImpedanceTargetMode::SingleEnded,
+            w,
+            0.0,
+            None,
+            Some(ImpedanceTopology::Microstrip),
+        );
+        let m_c1 = solve_forward_2d(
+            &base,
+            ImpedanceTargetMode::SingleEnded,
+            w,
+            0.0,
+            None,
+            Some(ImpedanceTopology::CoatedMicrostrip),
+        );
+        assert!(
+            ((m_c1.z0_ohm - m_unc.z0_ohm) / m_unc.z0_ohm).abs() < 0.001,
+            "Coated(Dk=1) must match Uncoated: {:.4} vs {:.4}",
+            m_c1.z0_ohm,
+            m_unc.z0_ohm
+        );
+
+        let mut coated = base.clone();
+        coated.solder_mask_dk = 3.8;
+        let m_coated = solve_forward_2d(&coated, ImpedanceTargetMode::SingleEnded, w, 0.0, None, None);
+        assert!(
+            m_coated.z0_ohm < m_unc.z0_ohm - 1.5 && m_coated.z0_ohm > m_unc.z0_ohm - 4.5,
+            "Solder mask (Dk=3.8) should reduce Z0 by ~2-3.5 ohm: unc={:.3}, coated={:.3}",
+            m_unc.z0_ohm,
+            m_coated.z0_ohm
+        );
+    }
+
+    #[test]
     fn test_coated_microstrip_rk3588s_real_board_benchmark() {
-        // Real RK3588S board observed in live Allegro 17.2:
-        // TOP: T = 0.94 mil, H1 = 2.93 mil, Er = 4.0, solder mask ~0.6 mil Er=3.8
-        // Board CM values: 50OHM W=3.9mil, 85OHM W=3.2 S=5.1mil, 100OHM W=3.0 S=6.0mil
         let geom = LayerGeometry {
             layer_index: 1,
             layer_name: "TOP".into(),
@@ -1547,10 +2709,6 @@ mod tests {
 
     #[test]
     fn test_asymmetric_stripline_cohn_exact_benchmark() {
-        // Exact analytical Cohn / Wadell asymmetric stripline verification:
-        // H1 = 3.94 mil (Er=4.5), H2 = 3.06 mil (Er=4.0), T = 0.63 mil, W = 3.5 mil (rect)
-        // Exact Cohn formula yields Z0 ≈ 43.2 ohm!
-        // With narrower W = 2.6 mil -> Z0 ≈ 50.0 ohm; Diff W=2.6 S=6.0 -> Zdiff ≈ 90 ohm.
         let geom = LayerGeometry {
             layer_index: 5,
             layer_name: "L3-SIG1".into(),
@@ -1589,10 +2747,9 @@ mod tests {
             None,
             None,
         );
-        // Exact Cohn theoretical benchmark = 43.2 ohm
         assert!(
-            (m_cohn.z0_ohm - 43.2).abs() < 1.5,
-            "Asymmetric stripline Cohn exact check (expected ~43.2 ohm): got {:.2} ohm",
+            (m_cohn.z0_ohm - 43.0).abs() < 0.8,
+            "Asymmetric stripline Cohn check (expected ~43.0 ohm): got {:.3} ohm",
             m_cohn.z0_ohm
         );
         let m_diff_tight = solve_forward_2d(
@@ -1626,6 +2783,92 @@ mod tests {
     }
 
     #[test]
+    fn test_cpwg_and_embedded_microstrip_physics() {
+        let geom = LayerGeometry {
+            layer_index: 1,
+            layer_name: "TOP".into(),
+            is_outer_top: true,
+            is_outer_bottom: false,
+            trace_thickness_mm: 0.035,
+            lower_slabs: vec![DielectricSlab {
+                thickness_mm: 0.15,
+                dk: 4.2,
+                df: 0.02,
+            }],
+            upper_slabs: vec![],
+            has_upper_ref: false,
+            has_lower_ref: true,
+            ref_plane_1: Some("GND".into()),
+            ref_plane_2: None,
+            solder_mask_c1_mm: 0.020,
+            solder_mask_c2_mm: 0.015,
+            solder_mask_c3_mm: 0.015,
+            solder_mask_dk: 3.8,
+            etch_angle_deg: 80.0,
+            nominal_dk: 4.2,
+            h1_mm: 0.15,
+            h2_mm: 0.0,
+            detected_topology: ImpedanceTopology::CoatedMicrostrip,
+        };
+        let w = 8.0 * MM_PER_MIL;
+        let m_ms = solve_forward_2d(&geom, ImpedanceTargetMode::SingleEnded, w, 0.0, None, None);
+        let m_cpw_tight = solve_forward_2d(
+            &geom,
+            ImpedanceTargetMode::SingleEnded,
+            w,
+            0.0,
+            Some(4.0 * MM_PER_MIL),
+            Some(ImpedanceTopology::CoplanarMicrostrip),
+        );
+        let m_cpw_wide = solve_forward_2d(
+            &geom,
+            ImpedanceTargetMode::SingleEnded,
+            w,
+            0.0,
+            Some(40.0 * MM_PER_MIL),
+            Some(ImpedanceTopology::CoplanarMicrostrip),
+        );
+        assert!(
+            m_cpw_tight.z0_ohm < m_ms.z0_ohm - 2.0,
+            "Tight CPWG must reduce Z0 significantly: ms={:.2}, cpw_4mil={:.2}",
+            m_ms.z0_ohm,
+            m_cpw_tight.z0_ohm
+        );
+        assert!(
+            (m_cpw_wide.z0_ohm - m_ms.z0_ohm).abs() < 1.0,
+            "Wide CPWG (40mil gap) must converge toward microstrip: ms={:.2}, cpw_40mil={:.2}",
+            m_ms.z0_ohm,
+            m_cpw_wide.z0_ohm
+        );
+
+        // Embedded microstrip check: adding FR-4 cover lowers Z0 relative to uncoated microstrip
+        let mut emb = geom.clone();
+        emb.upper_slabs = vec![DielectricSlab {
+            thickness_mm: 0.12,
+            dk: 4.2,
+            df: 0.02,
+        }];
+        emb.detected_topology = ImpedanceTopology::EmbeddedMicrostrip;
+        let m_unc = solve_forward_2d(
+            &geom,
+            ImpedanceTargetMode::SingleEnded,
+            w,
+            0.0,
+            None,
+            Some(ImpedanceTopology::Microstrip),
+        );
+        let m_emb = solve_forward_2d(&emb, ImpedanceTargetMode::SingleEnded, w, 0.0, None, None);
+        assert!(
+            m_emb.z0_ohm < m_unc.z0_ohm - 4.0 && m_emb.er_eff > m_unc.er_eff + 0.5,
+            "Embedded microstrip must have higher er_eff & lower Z0: unc={:.2} (er={:.2}), emb={:.2} (er={:.2})",
+            m_unc.z0_ohm,
+            m_unc.er_eff,
+            m_emb.z0_ohm,
+            m_emb.er_eff
+        );
+    }
+
+    #[test]
     fn test_inverse_synthesis_jlc_4l_3313() {
         let presets = get_builtin_presets();
         let p = presets
@@ -1644,23 +2887,23 @@ mod tests {
             spacing_ratio: None,
             coplanar_gap_mm: None,
             topology_override: None,
+            layer_overrides: std::collections::HashMap::new(),
             enabled: true,
             create_spacing_cset: false,
             spacing_multiplier: 3.0,
             description: String::new(),
         };
-        let cell50 = synthesize_rule_for_layer(&geom, &rule_50, &opts, None, None);
+        let cell50 = synthesize_rule_for_layer(&geom, &rule_50, &opts, None, None, true);
         assert!(
-            cell50.error_pct.abs() < 1.5,
+            cell50.error_pct.abs() < 1.0,
             "JLC 4L-3313 TOP 50ohm synthesis error too high: W={:.2} mil, Z={:.2} ohm ({:+.2}%)",
             cell50.width_mil,
             cell50.achieved_ohm,
             cell50.error_pct
         );
-        // JLCPCB official JLC04161H-3313 TOP 50ohm is ~6.3-6.8 mil (0.16-0.17 mm)!
         assert!(
-            cell50.width_mil > 5.0 && cell50.width_mil < 8.5,
-            "JLC 4L-3313 TOP 50ohm width expected ~6.3 mil, got {:.2} mil",
+            cell50.width_mil > 5.5 && cell50.width_mil < 7.5,
+            "JLC 4L-3313 TOP 50ohm width expected ~6.4 mil, got {:.2} mil",
             cell50.width_mil
         );
 
@@ -1673,19 +2916,332 @@ mod tests {
             spacing_ratio: None,
             coplanar_gap_mm: None,
             topology_override: None,
+            layer_overrides: std::collections::HashMap::new(),
             enabled: true,
             create_spacing_cset: false,
             spacing_multiplier: 3.0,
             description: String::new(),
         };
-        let cell90 = synthesize_rule_for_layer(&geom, &rule_90, &opts, None, None);
+        let cell90 = synthesize_rule_for_layer(&geom, &rule_90, &opts, None, None, true);
         assert!(
-            cell90.error_pct.abs() < 2.0,
+            cell90.error_pct.abs() < 1.5,
             "JLC 4L-3313 TOP 90ohm diff synthesis: W={:.2}, S={:.2}, Z={:.2} ({:+.2}%)",
             cell90.width_mil,
             cell90.spacing_mil,
             cell90.achieved_ohm,
             cell90.error_pct
+        );
+
+        // Multi-PP stacked dielectric test (stacking 2x 3313 between TOP and GND):
+        // Reference plane MUST stay GND (not the second PP!) and 50ohm width MUST increase significantly!
+        let mut stacked_layers = p.layers.clone();
+        let pp2_extra = stacked_layers[2].clone();
+        stacked_layers.insert(3, pp2_extra);
+        let geom_2pp = extract_layer_geometry(&stacked_layers, 1, &opts).expect("2xPP TOP geom");
+        assert_eq!(geom_2pp.ref_plane_1.as_deref(), Some("GND"));
+        assert_eq!(geom_2pp.lower_slabs.len(), 2);
+        let cell50_2pp = synthesize_rule_for_layer(&geom_2pp, &rule_50, &opts, None, None, true);
+        assert!(
+            cell50_2pp.width_mil > cell50.width_mil + 4.0,
+            "Doubling PP thickness must significantly widen 50ohm trace: 1xPP={:.2} mil, 2xPP={:.2} mil",
+            cell50.width_mil,
+            cell50_2pp.width_mil
+        );
+    }
+
+    #[test]
+    fn test_si9000_cpw_no_ground_embedded_cpwg_and_broadside_models() {
+        // 1. Ungrounded Surface Coplanar Waveguide (CPW, no lower ground plane) vs Wen (1969) elliptic exact
+        // Thick substrate H = 100 mil, W = 10 mil, G = 5 mil, Er = 4.2, thin copper T = 0.02 mil
+        let w = 10.0 * MM_PER_MIL;
+        let g = 5.0 * MM_PER_MIL;
+        let er: f64 = 4.2;
+        let k = w / (w + 2.0 * g);
+        let er_eff_wen = 0.5 * (er + 1.0);
+        let exact_cpw = (30.0 * PI / er_eff_wen.sqrt())
+            * (elliptic_k((1.0 - k * k).sqrt()) / elliptic_k(k));
+
+        let geom_cpw = LayerGeometry {
+            layer_index: 1,
+            layer_name: "TOP".into(),
+            is_outer_top: true,
+            is_outer_bottom: false,
+            trace_thickness_mm: 0.0005,
+            lower_slabs: vec![DielectricSlab {
+                thickness_mm: 100.0 * MM_PER_MIL,
+                dk: er,
+                df: 0.02,
+            }],
+            upper_slabs: vec![],
+            has_upper_ref: false,
+            has_lower_ref: false,
+            ref_plane_1: None,
+            ref_plane_2: None,
+            solder_mask_c1_mm: 0.0,
+            solder_mask_c2_mm: 0.0,
+            solder_mask_c3_mm: 0.0,
+            solder_mask_dk: 3.8,
+            etch_angle_deg: 90.0,
+            nominal_dk: er,
+            h1_mm: 100.0 * MM_PER_MIL,
+            h2_mm: 0.0,
+            detected_topology: ImpedanceTopology::CoplanarWaveguide,
+        };
+        let m_cpw = solve_forward_2d(
+            &geom_cpw,
+            ImpedanceTargetMode::SingleEnded,
+            w,
+            0.0,
+            Some(g),
+            Some(ImpedanceTopology::CoplanarWaveguide),
+        );
+        println!(
+            "[BEM Wen Exact CPW (No GND)] {:.4} vs {:.4} ({:+.3}%)",
+            m_cpw.z0_ohm,
+            exact_cpw,
+            (m_cpw.z0_ohm - exact_cpw) / exact_cpw * 100.0
+        );
+        assert!(
+            ((m_cpw.z0_ohm - exact_cpw) / exact_cpw).abs() < 0.015,
+            "Ungrounded CPW vs Wen exact: expected {:.4}, got {:.4}",
+            exact_cpw,
+            m_cpw.z0_ohm
+        );
+
+        let m_cpw_diff = solve_forward_2d(
+            &geom_cpw,
+            ImpedanceTargetMode::Differential,
+            6.0 * MM_PER_MIL,
+            5.0 * MM_PER_MIL,
+            Some(6.0 * MM_PER_MIL),
+            Some(ImpedanceTopology::CoplanarWaveguide),
+        );
+        assert!(
+            m_cpw_diff.converged && m_cpw_diff.zdiff_ohm > 60.0 && m_cpw_diff.zdiff_ohm < 220.0,
+            "Ungrounded Diff CPW sanity: got {:.2} ohm",
+            m_cpw_diff.zdiff_ohm
+        );
+
+        // 2. Embedded Coplanar Waveguide with Ground (Embedded CPWG)
+        let geom_emb = LayerGeometry {
+            layer_index: 1,
+            layer_name: "SIG1".into(),
+            is_outer_top: false,
+            is_outer_bottom: false,
+            trace_thickness_mm: 0.035,
+            lower_slabs: vec![DielectricSlab {
+                thickness_mm: 0.15,
+                dk: 4.2,
+                df: 0.02,
+            }],
+            upper_slabs: vec![DielectricSlab {
+                thickness_mm: 0.12,
+                dk: 4.2,
+                df: 0.02,
+            }],
+            has_upper_ref: false,
+            has_lower_ref: true,
+            ref_plane_1: Some("GND".into()),
+            ref_plane_2: None,
+            solder_mask_c1_mm: 0.0,
+            solder_mask_c2_mm: 0.0,
+            solder_mask_c3_mm: 0.0,
+            solder_mask_dk: 3.8,
+            etch_angle_deg: 80.0,
+            nominal_dk: 4.2,
+            h1_mm: 0.15,
+            h2_mm: 0.0,
+            detected_topology: ImpedanceTopology::EmbeddedMicrostrip,
+        };
+        let m_emb = solve_forward_2d(
+            &geom_emb,
+            ImpedanceTargetMode::SingleEnded,
+            6.0 * MM_PER_MIL,
+            0.0,
+            None,
+            Some(ImpedanceTopology::EmbeddedMicrostrip),
+        );
+        let m_emb_cpw = solve_forward_2d(
+            &geom_emb,
+            ImpedanceTargetMode::SingleEnded,
+            6.0 * MM_PER_MIL,
+            0.0,
+            Some(4.0 * MM_PER_MIL),
+            Some(ImpedanceTopology::EmbeddedCoplanar),
+        );
+        assert!(
+            m_emb_cpw.converged && m_emb_cpw.z0_ohm < m_emb.z0_ohm - 1.5,
+            "Embedded CPWG must lower Z0 relative to Embedded MS: emb={:.2}, emb_cpw={:.2}",
+            m_emb.z0_ohm,
+            m_emb_cpw.z0_ohm
+        );
+
+        // 3. Broadside-Coupled Stripline & Broadside-Coupled Microstrip (exact 2x2 Maxwell matrix)
+        let geom_bs = LayerGeometry {
+            layer_index: 2,
+            layer_name: "SIG1".into(),
+            is_outer_top: false,
+            is_outer_bottom: false,
+            trace_thickness_mm: 0.7 * MM_PER_MIL,
+            lower_slabs: vec![DielectricSlab {
+                thickness_mm: 5.0 * MM_PER_MIL,
+                dk: 4.2,
+                df: 0.02,
+            }],
+            upper_slabs: vec![DielectricSlab {
+                thickness_mm: 5.0 * MM_PER_MIL,
+                dk: 4.2,
+                df: 0.02,
+            }],
+            has_upper_ref: true,
+            has_lower_ref: true,
+            ref_plane_1: Some("GND1".into()),
+            ref_plane_2: Some("GND2".into()),
+            solder_mask_c1_mm: 0.02,
+            solder_mask_c2_mm: 0.015,
+            solder_mask_c3_mm: 0.015,
+            solder_mask_dk: 3.8,
+            etch_angle_deg: 80.0,
+            nominal_dk: 4.2,
+            h1_mm: 5.0 * MM_PER_MIL,
+            h2_mm: 5.0 * MM_PER_MIL,
+            detected_topology: ImpedanceTopology::Stripline,
+        };
+        let bs_tight = solve_forward_2d(
+            &geom_bs,
+            ImpedanceTargetMode::Differential,
+            5.0 * MM_PER_MIL,
+            3.0 * MM_PER_MIL,
+            None,
+            Some(ImpedanceTopology::BroadsideStripline),
+        );
+        let bs_loose = solve_forward_2d(
+            &geom_bs,
+            ImpedanceTargetMode::Differential,
+            5.0 * MM_PER_MIL,
+            7.0 * MM_PER_MIL,
+            None,
+            Some(ImpedanceTopology::BroadsideStripline),
+        );
+        println!(
+            "[BEM Broadside Stripline] tight(Sv=3mil): Zdiff={:.2} ohm (k={:.1}%) | loose(Sv=7mil): Zdiff={:.2} ohm (k={:.1}%)",
+            bs_tight.zdiff_ohm, bs_tight.coupling_pct, bs_loose.zdiff_ohm, bs_loose.coupling_pct
+        );
+        assert!(
+            bs_tight.converged && bs_loose.converged && bs_loose.zdiff_ohm > bs_tight.zdiff_ohm + 15.0,
+            "Broadside stripline Zdiff must increase strongly with vertical separation: tight={:.2}, loose={:.2}",
+            bs_tight.zdiff_ohm,
+            bs_loose.zdiff_ohm
+        );
+        assert!(
+            bs_tight.coupling_pct > 25.0 && bs_tight.coupling_pct > bs_loose.coupling_pct,
+            "Broadside stripline must have strong vertical coupling: tight={:.1}%, loose={:.1}%",
+            bs_tight.coupling_pct,
+            bs_loose.coupling_pct
+        );
+
+        let bs_ms = solve_forward_2d(
+            &geom_bs,
+            ImpedanceTargetMode::Differential,
+            5.0 * MM_PER_MIL,
+            4.0 * MM_PER_MIL,
+            None,
+            Some(ImpedanceTopology::BroadsideMicrostrip),
+        );
+        println!(
+            "[BEM Broadside Microstrip] Zdiff={:.2} ohm, Zcomm={:.2} ohm, k={:.1}%, Er={:.3}",
+            bs_ms.zdiff_ohm, bs_ms.zcomm_ohm, bs_ms.coupling_pct, bs_ms.er_eff
+        );
+        assert!(
+            bs_ms.converged && bs_ms.zdiff_ohm > bs_tight.zdiff_ohm && bs_ms.zcomm_ohm > 20.0,
+            "Broadside microstrip sanity: Zdiff={:.2}, Zcomm={:.2}",
+            bs_ms.zdiff_ohm,
+            bs_ms.zcomm_ohm
+        );
+    }
+
+    #[test]
+    fn test_per_layer_overrides_and_physical_compatibility() {
+        let presets = get_builtin_presets();
+        let p6 = presets
+            .iter()
+            .find(|p| p.layer_count == 6)
+            .expect("6-layer preset exists");
+        let opts = SolverOptions::default();
+
+        // Collect all signal layer geometries on the 6-layer board (TOP, SIG1/L3, BOTTOM)
+        let sig_geoms: Vec<LayerGeometry> = p6
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.role == StackupLayerRole::Signal)
+            .filter_map(|(i, _)| extract_layer_geometry(&p6.layers, i, &opts))
+            .collect();
+        assert!(sig_geoms.len() >= 3, "6L preset must have >= 3 signal layers");
+
+        let top_g = &sig_geoms[0];
+        let inner_g = sig_geoms
+            .iter()
+            .find(|g| g.layer_class() == LayerPhysicalClass::InnerStripline)
+            .expect("6L preset must have an inner stripline layer");
+        let bot_g = sig_geoms.last().unwrap();
+
+        assert_eq!(top_g.layer_class(), LayerPhysicalClass::Outer);
+        assert_eq!(bot_g.layer_class(), LayerPhysicalClass::Outer);
+
+        // 1. Per-layer overrides: TOP = Uncoated Microstrip, Inner = Coplanar Stripline (G=5mil), BOTTOM = Auto (Coated Microstrip)
+        let mut overrides = std::collections::HashMap::new();
+        overrides.insert(
+            top_g.layer_name.clone(),
+            LayerTopologyOverride {
+                topology: ImpedanceTopology::Microstrip,
+                coplanar_gap_mm: None,
+            },
+        );
+        overrides.insert(
+            inner_g.layer_name.clone(),
+            LayerTopologyOverride {
+                topology: ImpedanceTopology::CoplanarStripline,
+                coplanar_gap_mm: Some(5.0 * MM_PER_MIL),
+            },
+        );
+
+        let rule = ImpedanceRuleConfig {
+            id: "r50".into(),
+            name: "50OHM".into(),
+            mode: ImpedanceTargetMode::SingleEnded,
+            target_ohm: 50.0,
+            preferred_spacing_mm: None,
+            spacing_ratio: None,
+            coplanar_gap_mm: None,
+            topology_override: None,
+            layer_overrides: overrides,
+            enabled: true,
+            create_spacing_cset: false,
+            spacing_multiplier: 3.0,
+            description: String::new(),
+        };
+
+        let c_top = synthesize_rule_for_layer(top_g, &rule, &opts, None, None, true);
+        let c_inner = synthesize_rule_for_layer(inner_g, &rule, &opts, None, None, true);
+        let c_bot = synthesize_rule_for_layer(bot_g, &rule, &opts, None, None, true);
+
+        assert_eq!(c_top.topology, ImpedanceTopology::Microstrip);
+        assert_eq!(c_inner.topology, ImpedanceTopology::CoplanarStripline);
+        assert!(c_inner.coplanar_gap_mm.is_some());
+        assert_eq!(c_bot.topology, ImpedanceTopology::CoatedMicrostrip);
+        assert!(c_bot.coplanar_gap_mm.is_none());
+
+        // 2. Physical compatibility guard: forcing bare Microstrip rule-wide must NOT corrupt inner stripline layers!
+        let mut bad_rule = rule.clone();
+        bad_rule.layer_overrides.clear();
+        bad_rule.topology_override = Some(ImpedanceTopology::Microstrip);
+        let c_top_bad = synthesize_rule_for_layer(top_g, &bad_rule, &opts, None, None, true);
+        let c_inner_bad = synthesize_rule_for_layer(inner_g, &bad_rule, &opts, None, None, true);
+        assert_eq!(c_top_bad.topology, ImpedanceTopology::Microstrip);
+        assert_eq!(
+            c_inner_bad.topology, inner_g.detected_topology,
+            "Inner layer must ignore incompatible outer Microstrip override"
         );
     }
 }

@@ -932,6 +932,9 @@ prog((modern topMasks botMasks condSpecs dielGroups curGroup sawFirstCond
 							lxc->thickness = thkUu
 							lxc->dielectricConst = sprintf(nil "%.4f" float(dk))
 							lxc->lossTangent = sprintf(nil "%.5f" float(df))
+							lxc->conductivity = "0"
+							lxc->negativeArtwork = nil
+							lxc->etchFactor = 90.0
 							when(car(errset(axlXSectionCreate(nil 'top lxc) nil))
 								layersCreated = layersCreated + 1
 							)
@@ -961,6 +964,9 @@ prog((modern topMasks botMasks condSpecs dielGroups curGroup sawFirstCond
 							lxc->thickness = thkUu
 							lxc->dielectricConst = sprintf(nil "%.4f" float(dk))
 							lxc->lossTangent = sprintf(nil "%.5f" float(df))
+							lxc->conductivity = "0"
+							lxc->negativeArtwork = nil
+							lxc->etchFactor = 90.0
 							when(car(errset(axlXSectionCreate(nil 'afterBottom lxc) nil))
 								layersCreated = layersCreated + 1
 							)
@@ -983,6 +989,18 @@ prog((up)
 	foreach(rl routeLayers
 		when(upperCase(rl) == up
 			return(rl)
+		)
+	)
+	return(nil)
+)
+)
+
+procedure( boomflow_sm_find_named(targetName items)
+prog((up)
+	up = upperCase(targetName)
+	foreach(it or(items nil)
+		when(stringp(it) && upperCase(it) == up
+			return(it)
 		)
 	)
 	return(nil)
@@ -1064,7 +1082,7 @@ let((ctx uInfo d applyPhysical updateDefPhys applySpacing createNetClasses
 
 		; 2c. Per-Impedance Physical CSets, optional Spacing CSets, NetClasses, Electrical CSets
 		foreach(csetSpec or(physCsets nil)
-			let((cname isDiff targetOhm createScs layerSpecs cUp wasLocked existed createdScsNow)
+			let((cname isDiff targetOhm createScs layerSpecs cUp wasLocked existed actualPcsName actualScsName actualEcsName createdScsNow)
 				cname = nth(0 csetSpec)
 				isDiff = nth(1 csetSpec)
 				targetOhm = nth(2 csetSpec)
@@ -1072,24 +1090,29 @@ let((ctx uInfo d applyPhysical updateDefPhys applySpacing createNetClasses
 				layerSpecs = nth(5 csetSpec)
 				cUp = upperCase(cname)
 				createdScsNow = nil
+				actualPcsName = nil
+				actualScsName = nil
+				actualEcsName = nil
 
 				when(applyPhysical && cname != ""
-					existed = member(cUp existingPcs)
+					actualPcsName = boomflow_sm_find_named(cname existingPcs)
+					existed = (actualPcsName != nil)
 					unless(existed
 						if(car(errset(axlCNSCreate('physical cname nil) nil)) then
 							ctx->pcsCreated = ctx->pcsCreated + 1
-							existingPcs = cons(cUp existingPcs)
+							existingPcs = cons(cname existingPcs)
+							actualPcsName = cname
 						else
 							ctx->warnings = append1(ctx->warnings sprintf(nil "Could not create Physical CSet %s." cname))
 						)
 					)
-					when(member(cUp existingPcs)
-						wasLocked = if(boomflow_sm_fn_p('axlCNSIsCsetLocked) then car(errset(axlCNSIsCsetLocked('physical cname) nil)) else nil)
+					when(actualPcsName
+						wasLocked = if(boomflow_sm_fn_p('axlCNSIsCsetLocked) then car(errset(axlCNSIsCsetLocked('physical actualPcsName) nil)) else nil)
 						if(wasLocked && !unlockLocked then
-							ctx->warnings = append1(ctx->warnings sprintf(nil "Skipped locked Physical CSet %s." cname))
+							ctx->warnings = append1(ctx->warnings sprintf(nil "Skipped locked Physical CSet %s." actualPcsName))
 						else
 							when(wasLocked && boomflow_sm_fn_p('axlCNSCsetLock)
-								errset(axlCNSCsetLock('physical cname nil) nil)
+								errset(axlCNSCsetLock('physical actualPcsName nil) nil)
 							)
 							foreach(lySpec or(layerSpecs nil)
 								let((targetLy actualLy wUu nwUu gapUu minGapUu neckGapUu tolUu pairs)
@@ -1115,9 +1138,9 @@ let((ctx uInfo d applyPhysical updateDefPhys applySpacing createNetClasses
 												list('dp_coupled_minus tolUu)
 											))
 										)
-										errset(axlCNSSetPhysical(cname actualLy pairs nil) nil)
+										errset(axlCNSSetPhysical(actualPcsName actualLy pairs nil) nil)
 									else
-										ctx->warnings = append1(ctx->warnings sprintf(nil "Layer %s not found in Allegro route subclasses for PCS %s." targetLy cname))
+										ctx->warnings = append1(ctx->warnings sprintf(nil "Layer %s not found in Allegro route subclasses for PCS %s." targetLy actualPcsName))
 									)
 								)
 							)
@@ -1125,7 +1148,7 @@ let((ctx uInfo d applyPhysical updateDefPhys applySpacing createNetClasses
 								ctx->pcsUpdated = ctx->pcsUpdated + 1
 							)
 							when(wasLocked && boomflow_sm_fn_p('axlCNSCsetLock)
-								errset(axlCNSCsetLock('physical cname t) nil)
+								errset(axlCNSCsetLock('physical actualPcsName t) nil)
 							)
 						)
 					)
@@ -1134,19 +1157,21 @@ let((ctx uInfo d applyPhysical updateDefPhys applySpacing createNetClasses
 				; Per-impedance Spacing CSet (e.g. 3W rule matching PCS name)
 				when(applySpacing && createScs && cname != ""
 					let((sExisted sLocked)
-						sExisted = member(cUp existingScs)
+						actualScsName = boomflow_sm_find_named(cname existingScs)
+						sExisted = (actualScsName != nil)
 						unless(sExisted
 							when(car(errset(axlCNSCreate('spacing cname nil) nil))
 								ctx->scsCreated = ctx->scsCreated + 1
-								existingScs = cons(cUp existingScs)
+								existingScs = cons(cname existingScs)
+								actualScsName = cname
 							)
 						)
-						when(member(cUp existingScs)
+						when(actualScsName
 							createdScsNow = t
-							sLocked = if(boomflow_sm_fn_p('axlCNSIsCsetLocked) then car(errset(axlCNSIsCsetLocked('spacing cname) nil)) else nil)
+							sLocked = if(boomflow_sm_fn_p('axlCNSIsCsetLocked) then car(errset(axlCNSIsCsetLocked('spacing actualScsName) nil)) else nil)
 							unless(sLocked && !unlockLocked
 								when(sLocked && boomflow_sm_fn_p('axlCNSCsetLock)
-									errset(axlCNSCsetLock('spacing cname nil) nil)
+									errset(axlCNSCsetLock('spacing actualScsName nil) nil)
 								)
 								foreach(lySpec or(layerSpecs nil)
 									let((actualLy llUu lsUu)
@@ -1154,7 +1179,7 @@ let((ctx uInfo d applyPhysical updateDefPhys applySpacing createNetClasses
 										when(actualLy
 											llUu = boomflow_sm_mm_to_uu(nth(7 lySpec) uInfo)
 											lsUu = boomflow_sm_mm_to_uu(nth(8 lySpec) uInfo)
-											errset(axlCNSSetSpacing(cname actualLy list(list('line_line llUu) list('line_shape lsUu)) nil) nil)
+											errset(axlCNSSetSpacing(actualScsName actualLy list(list('line_line llUu) list('line_shape lsUu)) nil) nil)
 										)
 									)
 								)
@@ -1162,7 +1187,7 @@ let((ctx uInfo d applyPhysical updateDefPhys applySpacing createNetClasses
 									ctx->scsUpdated = ctx->scsUpdated + 1
 								)
 								when(sLocked && boomflow_sm_fn_p('axlCNSCsetLock)
-									errset(axlCNSCsetLock('spacing cname t) nil)
+									errset(axlCNSCsetLock('spacing actualScsName t) nil)
 								)
 							)
 						)
@@ -1172,20 +1197,20 @@ let((ctx uInfo d applyPhysical updateDefPhys applySpacing createNetClasses
 				; Optional NetClass creation & CSet binding
 				when(createNetClasses && cname != "" && boomflow_sm_fn_p('axlNetClassCreate)
 					let((ncObj)
-						unless(member(cUp existingNcs)
+						unless(boomflow_sm_find_named(cname existingNcs)
 							ncObj = car(errset(axlNetClassCreate(cname '(physical spacing)) nil))
 							when(ncObj
 								ctx->netClassesCreated = ctx->netClassesCreated + 1
-								existingNcs = cons(cUp existingNcs)
+								existingNcs = cons(cname existingNcs)
 							)
 						)
 						foreach(nc or(d->netclass nil)
 							when(upperCase(or(nc->name "")) == cUp
-								when(applyPhysical
-									errset(axlDBAddProp(nc list("PHYSICAL_CONSTRAINT_SET" cname)) nil)
+								when(applyPhysical && actualPcsName
+									errset(axlDBAddProp(nc list("PHYSICAL_CONSTRAINT_SET" actualPcsName)) nil)
 								)
-								when(createdScsNow
-									errset(axlDBAddProp(nc list("SPACING_CONSTRAINT_SET" cname)) nil)
+								when(createdScsNow && actualScsName
+									errset(axlDBAddProp(nc list("SPACING_CONSTRAINT_SET" actualScsName)) nil)
 								)
 							)
 						)
@@ -1195,17 +1220,19 @@ let((ctx uInfo d applyPhysical updateDefPhys applySpacing createNetClasses
 				; Optional Electrical CSet Impedance target (Performance / XL / High-Speed Option)
 				when(applyElectrical && cname != "" && boomflow_sm_fn_p('axlCNSEcsetCreate)
 					let((ecObj impStr)
-						unless(member(cUp existingEcs)
+						actualEcsName = boomflow_sm_find_named(cname existingEcs)
+						unless(actualEcsName
 							ecObj = car(errset(axlCNSEcsetCreate(cname nil) nil))
 							if(ecObj then
-								existingEcs = cons(cUp existingEcs)
+								existingEcs = cons(cname existingEcs)
+								actualEcsName = cname
 							else
 								ctx->warnings = append1(ctx->warnings sprintf(nil "Electrical CSet %s skipped (requires Allegro High-Speed / Performance license)." cname))
 							)
 						)
-						when(member(cUp existingEcs) && boomflow_sm_fn_p('axlCNSEcsetValueSet)
+						when(actualEcsName && boomflow_sm_fn_p('axlCNSEcsetValueSet)
 							impStr = sprintf(nil "ALL:ALL:%.1f ohm:%.1f ohm" float(targetOhm) float(targetOhm))
-							when(car(errset(axlCNSEcsetValueSet(cname 'Impedance impStr) nil))
+							when(car(errset(axlCNSEcsetValueSet(actualEcsName 'Impedance impStr) nil))
 								ctx->ecsUpdated = ctx->ecsUpdated + 1
 							)
 						)
@@ -1322,66 +1349,81 @@ prog((uInfo plan applyStackup includeMask applyPhysical updateDefPhys applySpaci
 	warnings = nil
 	errors = nil
 
-	; Capture undo snapshot before mutating anything
-	boomflow_sm_state->undoDesignKey = boomflow_sm_design_key()
-	boomflow_sm_state->undoSnap = boomflow_sm_capture_snapshot()
+	; Capture undo snapshot into local var first; only commit if mutation succeeded
+	let((prevSnap mutated)
+		prevSnap = boomflow_sm_capture_snapshot()
 
-	; Phase 1: Cross-Section Stackup
-	when(applyStackup && planLayers
-		let((xsRes)
-			xsRes = boomflow_sm_apply_xsection_layers(planLayers includeMask uInfo)
-			stackupApplied = nth(0 xsRes)
-			layersCreated = nth(1 xsRes)
-			layersUpdated = nth(2 xsRes)
-			layersDeleted = nth(3 xsRes)
-			warnings = append(warnings nth(4 xsRes))
-			errors = append(errors nth(5 xsRes))
+		; Phase 1: Cross-Section Stackup
+		when(applyStackup && planLayers
+			let((xsRes)
+				xsRes = boomflow_sm_apply_xsection_layers(planLayers includeMask uInfo)
+				stackupApplied = nth(0 xsRes)
+				layersCreated = nth(1 xsRes)
+				layersUpdated = nth(2 xsRes)
+				layersDeleted = nth(3 xsRes)
+				warnings = append(warnings nth(4 xsRes))
+				errors = append(errors nth(5 xsRes))
+			)
 		)
-	)
 
-	; Phase 2: Constraint Manager (wrapped in dedicated axlDBCloak runner + axlCNSMapClear/Update)
-	when(!errors && (applyPhysical || applySpacing || createNetClasses || applyElectrical)
-		ctx = ncons(nil)
-		ctx->uInfo = uInfo
-		ctx->d = d
-		ctx->applyPhysical = applyPhysical
-		ctx->updateDefPhys = updateDefPhys
-		ctx->applySpacing = applySpacing
-		ctx->createNetClasses = createNetClasses
-		ctx->applyElectrical = applyElectrical
-		ctx->unlockLocked = unlockLocked
-		ctx->defMinWMm = defMinWMm
-		ctx->defNeckWMm = defNeckWMm
-		ctx->physCsets = physCsets
-		ctx->defSpacing = defSpacing
-		ctx->routeLayers = or(car(errset(axlSubclassRoute() nil)) list("TOP" "BOTTOM"))
-		ctx->existingPcs = mapcar('upperCase or(car(errset(axlCnsList('physical) nil)) nil))
-		ctx->existingScs = mapcar('upperCase or(car(errset(axlCnsList('spacing) nil)) nil))
-		ctx->existingEcs = mapcar('upperCase or(car(errset(axlCnsList('electrical) nil)) nil))
-		ctx->existingNcs = mapcar(lambda((nc) upperCase(or(nc->name ""))) or(d->netclass nil))
-		ctx->pcsCreated = 0
-		ctx->pcsUpdated = 0
-		ctx->scsCreated = 0
-		ctx->scsUpdated = 0
-		ctx->netClassesCreated = 0
-		ctx->ecsUpdated = 0
-		ctx->warnings = nil
+		; Phase 2: Constraint Manager (wrapped in dedicated axlDBCloak runner + axlCNSMapClear/Update)
+		when(!errors && (applyPhysical || applySpacing || createNetClasses || applyElectrical)
+			ctx = ncons(nil)
+			ctx->uInfo = uInfo
+			ctx->d = d
+			ctx->applyPhysical = applyPhysical
+			ctx->updateDefPhys = updateDefPhys
+			ctx->applySpacing = applySpacing
+			ctx->createNetClasses = createNetClasses
+			ctx->applyElectrical = applyElectrical
+			ctx->unlockLocked = unlockLocked
+			ctx->defMinWMm = defMinWMm
+			ctx->defNeckWMm = defNeckWMm
+			ctx->physCsets = physCsets
+			ctx->defSpacing = defSpacing
+			ctx->routeLayers = or(car(errset(axlSubclassRoute() nil)) list("TOP" "BOTTOM"))
+			ctx->existingPcs = or(car(errset(axlCnsList('physical) nil)) nil)
+			ctx->existingScs = or(car(errset(axlCnsList('spacing) nil)) nil)
+			ctx->existingEcs = or(car(errset(axlCnsList('electrical) nil)) nil)
+			ctx->existingNcs = mapcar(lambda((nc) or(nc->name "")) or(d->netclass nil))
+			ctx->pcsCreated = 0
+			ctx->pcsUpdated = 0
+			ctx->scsCreated = 0
+			ctx->scsUpdated = 0
+			ctx->netClassesCreated = 0
+			ctx->ecsUpdated = 0
+			ctx->warnings = nil
 
-		boomflow_sm_state->cloakCtx = ctx
-		if(boomflow_sm_fn_p('axlDBCloak) then
-			errset(axlDBCloak('boomflow_sm_cloak_cm_runner() '(shape)) nil)
-		else
-			boomflow_sm_cloak_cm_runner()
+			boomflow_sm_state->cloakCtx = ctx
+			if(boomflow_sm_fn_p('axlDBCloak) then
+				errset(axlDBCloak('boomflow_sm_cloak_cm_runner() '(shape)) nil)
+			else
+				boomflow_sm_cloak_cm_runner()
+			)
+			boomflow_sm_state->cloakCtx = nil
+
+			pcsCreated = ctx->pcsCreated
+			pcsUpdated = ctx->pcsUpdated
+			scsCreated = ctx->scsCreated
+			scsUpdated = ctx->scsUpdated
+			netClassesCreated = ctx->netClassesCreated
+			ecsUpdated = ctx->ecsUpdated
+			warnings = append(warnings ctx->warnings)
 		)
-		boomflow_sm_state->cloakCtx = nil
 
-		pcsCreated = ctx->pcsCreated
-		pcsUpdated = ctx->pcsUpdated
-		scsCreated = ctx->scsCreated
-		scsUpdated = ctx->scsUpdated
-		netClassesCreated = ctx->netClassesCreated
-		ecsUpdated = ctx->ecsUpdated
-		warnings = append(warnings ctx->warnings)
+		mutated = or(
+			stackupApplied
+			pcsCreated > 0
+			pcsUpdated > 0
+			scsCreated > 0
+			scsUpdated > 0
+			netClassesCreated > 0
+			ecsUpdated > 0
+		)
+		when(mutated
+			boomflow_sm_state->undoDesignKey = boomflow_sm_design_key()
+			boomflow_sm_state->undoSnap = prevSnap
+		)
 	)
 
 	errset(axlVisibleUpdate(t) nil)
@@ -1407,7 +1449,7 @@ prog((uInfo plan applyStackup includeMask applyPhysical updateDefPhys applySpaci
 	fprintf(port ",\"scsUpdated\":%d" scsUpdated)
 	fprintf(port ",\"netClassesCreated\":%d" netClassesCreated)
 	fprintf(port ",\"ecsUpdated\":%d" ecsUpdated)
-	fprintf(port ",\"hasUndo\":true")
+	fprintf(port ",\"hasUndo\":%s" boomflow_sm_jbool(and(boomflow_sm_state->undoSnap != nil boomflow_sm_state->undoDesignKey == boomflow_sm_design_key())))
 	fprintf(port ",\"warnings\":%s" boomflow_sm_jstr_list(warnings))
 	fprintf(port ",\"errors\":%s" boomflow_sm_jstr_list(errors))
 	fprintf(port ",\"summary\":%s" boomflow_sm_jstr(summary))

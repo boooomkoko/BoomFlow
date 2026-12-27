@@ -1,4 +1,4 @@
-//! Multi-format 1-click PCB Stackup Importer (pure Rust + AI Vision fallback).
+//! Multi-format 1-click PCB Stackup Importer (pure Rust).
 //!
 //! Supported sources:
 //! 1. Excel `.xlsx` (OOXML zip + XML sharedStrings/worksheets, auto-detects stackup sheet)
@@ -6,68 +6,25 @@
 //! 3. Cadence Allegro `.tcfx` / Cross-Section `.xml` / IPC-2581 `.xml` / legacy `.tcf`
 //! 4. KiCad `.kicad_pcb` `(stackup ...)`
 //! 5. BoomFlow `.json` / `.bfstack.json` stackup profile
-//! 6. AI Vision recognition for fab stackup screenshots (PNG/JPG/WebP) & PDFs
 
 use std::{
     collections::HashMap,
     fs,
     io::{Cursor, Read},
     path::Path,
-    time::Duration,
 };
 
 use regex::Regex;
-use reqwest::blocking::Client;
-use serde_json::{json, Value};
+use serde_json::Value;
 use zip::ZipArchive;
 
-use crate::{
-    error::{CommandError, CommandResult},
-    models::SettingsState,
-};
+use crate::error::{CommandError, CommandResult};
 
 use super::{
     ImpedanceRuleConfig, ImpedanceTargetMode, StackupImportResult, StackupLayer, StackupLayerRole,
     StackupProfileExport,
 };
 use crate::stackup::solver::MM_PER_MIL;
-
-const AI_STACKUP_PROMPT: &str = r#"You are an expert PCB CAM / SI engineer reading a PCB fabricator stackup sheet (e.g., JLCPCB, HQPCB, Shennan, Fastprint, Polar Si9000, or Allegro Cross-Section).
-Extract ALL layers from TOP to BOTTOM and any target impedance specs visible, and return ONLY valid JSON (no markdown, no commentary):
-
-{
-  "name": "string - stackup title or code if shown",
-  "vendor": "string or null - e.g. JLCPCB, HQPCB, Custom",
-  "layers": [
-    {
-      "name": "string - e.g. SOLDERMASK_TOP, TOP, PP1, L2_GND, CORE1, L3_SIG, BOTTOM, SOLDERMASK_BOTTOM",
-      "role": "one of: solder_mask, signal, plane, prepreg, core, dielectric",
-      "material": "string - e.g. SOLDERMASK, COPPER, 3313, 2116, 7628, 1080, FR-4, S1000-2M, MEGTRON6",
-      "thicknessMm": number,
-      "dk": number,
-      "df": number,
-      "copperOz": number or null,
-      "notes": "string"
-    }
-  ],
-  "impedanceRules": [
-    {
-      "name": "string - e.g. 50OHM, 85OHM, 90OHM, 100OHM",
-      "mode": "single_ended or differential",
-      "targetOhm": number,
-      "preferredSpacingMm": number or null
-    }
-  ]
-}
-
-Rules:
-- Convert EVERY thickness strictly to millimeters (mm): 1 mil = 0.0254 mm, 1 um = 0.001 mm, 1 oz copper = 0.035 mm, 0.5 oz = 0.0175 mm (or exact finished thickness shown in sheet).
-- Always order layers strictly from TOP (first) to BOTTOM (last).
-- First conductive copper layer should be named "TOP" (role "signal"), last conductive copper layer "BOTTOM" (role "signal").
-- Inner ground/power layers (GND, VCC, PWR, AGND, PGND) use role "plane"; inner signal layers use role "signal".
-- Use dielectric role "prepreg" for PP/半固化片 (1080/2116/3313/7628), "core" for Core/芯板, and "solder_mask" for 阻焊/油墨.
-- If Dk/Er is not shown on a dielectric row, estimate 4.2 for FR-4/Core, 4.05 for 3313, 4.16 for 2116, 4.4 for 7628, 3.8 for SolderMask.
-- Return ONLY the JSON object."#;
 
 /// Decodes arbitrary bytes (UTF-8 with/without BOM, or GBK/GB18030 on Chinese Windows).
 fn decode_text_auto(bytes: &[u8]) -> String {
@@ -179,208 +136,6 @@ pub fn import_from_text(
     }
 
     parse_delimited_table(trimmed, name_hint)
-}
-
-/// Imports a stackup from one or more screenshots/PDFs via BoomFlow's configured AI Vision provider.
-pub fn import_from_ai_image(
-    settings: &SettingsState,
-    images: &[(String, String)], // (base64, mime_type)
-) -> CommandResult<StackupImportResult> {
-    if images.is_empty() {
-        return Err(CommandError::new(
-            "INVALID_PARAM",
-            "Please select or paste at least one stackup image or PDF.",
-            String::new(),
-        ));
-    }
-    let api_key = settings.ai_api_key.trim().to_string();
-    if api_key.is_empty() {
-        return Err(CommandError::new(
-            "AI_NOT_CONFIGURED",
-            "AI API key is not configured. Open Settings to configure your AI provider first.",
-            String::new(),
-        ));
-    }
-
-    let provider = {
-        let p = settings.ai_provider.trim().to_lowercase();
-        if p.is_empty() { "claude".to_string() } else { p }
-    };
-
-    let (default_url, default_model, is_claude) = match provider.as_str() {
-        "claude" => (
-            "https://api.anthropic.com/v1/messages",
-            "claude-sonnet-4-20250514",
-            true,
-        ),
-        "openai" => ("https://api.openai.com/v1/chat/completions", "gpt-4o", false),
-        "doubao" => (
-            "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
-            "doubao-1.5-thinking-pro-vision",
-            false,
-        ),
-        "qwen" => (
-            "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-            "qwen-vl-max",
-            false,
-        ),
-        "zhipu" => (
-            "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-            "glm-4v-flash",
-            false,
-        ),
-        _ => ("", "", false),
-    };
-
-    let api_url = if settings.ai_base_url.trim().is_empty() {
-        default_url.to_string()
-    } else {
-        settings.ai_base_url.trim().to_string()
-    };
-    let model = if settings.ai_model.trim().is_empty() {
-        default_model.to_string()
-    } else {
-        settings.ai_model.trim().to_string()
-    };
-    if api_url.is_empty() || model.is_empty() {
-        return Err(CommandError::new(
-            "AI_PROVIDER_CONFIG_INVALID",
-            "AI provider URL or model is missing in Settings.",
-            provider,
-        ));
-    }
-
-    let client = Client::builder()
-        .timeout(Duration::from_secs(120))
-        .user_agent("BoomFlow/1.0")
-        .build()
-        .map_err(|err| {
-            CommandError::new(
-                "AI_CLIENT_INIT_FAILED",
-                "Failed to initialize HTTP client for AI stackup recognition.",
-                err.to_string(),
-            )
-        })?;
-
-    let raw_text = if is_claude {
-        let mut content = Vec::new();
-        for (b64, mime) in images {
-            if mime.contains("pdf") {
-                content.push(json!({
-                    "type": "document",
-                    "source": { "type": "base64", "media_type": "application/pdf", "data": b64 }
-                }));
-            } else {
-                content.push(json!({
-                    "type": "image",
-                    "source": { "type": "base64", "media_type": mime, "data": b64 }
-                }));
-            }
-        }
-        content.push(json!({
-            "type": "text",
-            "text": format!("{AI_STACKUP_PROMPT}\n\nExtract the complete PCB stackup and impedance table from this fab sheet.")
-        }));
-        let body = json!({
-            "model": model,
-            "max_tokens": 4096,
-            "messages": [{ "role": "user", "content": content }]
-        });
-        let resp = client
-            .post(&api_url)
-            .header("x-api-key", &api_key)
-            .header("anthropic-version", "2023-06-01")
-            .json(&body)
-            .send()
-            .map_err(|err| {
-                CommandError::new("AI_REQUEST_FAILED", "AI vision request failed.", err.to_string())
-            })?;
-        let status = resp.status();
-        let text = resp.text().unwrap_or_default();
-        if !status.is_success() {
-            return Err(CommandError::new(
-                "AI_REQUEST_FAILED",
-                format!("AI provider returned HTTP {}", status.as_u16()),
-                text.chars().take(400).collect::<String>(),
-            ));
-        }
-        let parsed: Value = serde_json::from_str(&text).map_err(|err| {
-            CommandError::new("AI_PARSE_FAILED", "Invalid JSON from AI provider.", err.to_string())
-        })?;
-        parsed
-            .get("content")
-            .and_then(Value::as_array)
-            .and_then(|arr| {
-                arr.iter()
-                    .find(|v| v.get("type").and_then(Value::as_str) == Some("text"))
-                    .and_then(|v| v.get("text").and_then(Value::as_str))
-            })
-            .unwrap_or("")
-            .to_string()
-    } else {
-        let mut content = Vec::new();
-        for (b64, mime) in images {
-            content.push(json!({
-                "type": "image_url",
-                "image_url": { "url": format!("data:{mime};base64,{b64}") }
-            }));
-        }
-        content.push(json!({
-            "type": "text",
-            "text": "Extract the complete PCB stackup and impedance specs from this fab sheet."
-        }));
-        let body = json!({
-            "model": model,
-            "max_tokens": 4096,
-            "messages": [
-                { "role": "system", "content": AI_STACKUP_PROMPT },
-                { "role": "user", "content": content }
-            ]
-        });
-        let resp = client
-            .post(&api_url)
-            .header("Authorization", format!("Bearer {api_key}"))
-            .json(&body)
-            .send()
-            .map_err(|err| {
-                CommandError::new("AI_REQUEST_FAILED", "AI vision request failed.", err.to_string())
-            })?;
-        let status = resp.status();
-        let text = resp.text().unwrap_or_default();
-        if !status.is_success() {
-            return Err(CommandError::new(
-                "AI_REQUEST_FAILED",
-                format!("AI provider returned HTTP {}", status.as_u16()),
-                text.chars().take(400).collect::<String>(),
-            ));
-        }
-        let parsed: Value = serde_json::from_str(&text).map_err(|err| {
-            CommandError::new("AI_PARSE_FAILED", "Invalid JSON from AI provider.", err.to_string())
-        })?;
-        parsed
-            .pointer("/choices/0/message/content")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
-
-    // Strip markdown fences and parse JSON
-    let mut cleaned = raw_text.trim().to_string();
-    let fence_re = Regex::new(r"```(?:json)?\s*([\s\S]*?)```").unwrap();
-    if let Some(cap) = fence_re.captures(&cleaned) {
-        if let Some(inner) = cap.get(1) {
-            cleaned = inner.as_str().trim().to_string();
-        }
-    }
-    if let (Some(a), Some(b)) = (cleaned.find('{'), cleaned.rfind('}')) {
-        if b > a {
-            cleaned = cleaned[a..=b].to_string();
-        }
-    }
-
-    let mut res = parse_json_profile(&cleaned, "AI Vision Stackup")?;
-    res.source_format = "ai-vision".to_string();
-    Ok(res)
 }
 
 // =============================================================================
@@ -554,6 +309,10 @@ fn parse_json_profile(text: &str, name_hint: &str) -> CommandResult<StackupImpor
                     .map(sanitize_cset_name)
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| format!("{}OHM", target.round() as i32));
+                let layer_overrides = r
+                    .get("layerOverrides")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
                 suggested_rules.push(ImpedanceRuleConfig {
                     id: format!("imp_rule_{idx}"),
                     name,
@@ -561,8 +320,11 @@ fn parse_json_profile(text: &str, name_hint: &str) -> CommandResult<StackupImpor
                     target_ohm: target.clamp(15.0, 200.0),
                     preferred_spacing_mm: r.get("preferredSpacingMm").and_then(json_num),
                     spacing_ratio: None,
-                    coplanar_gap_mm: None,
-                    topology_override: None,
+                    coplanar_gap_mm: r.get("coplanarGapMm").and_then(json_num),
+                    topology_override: r
+                        .get("topologyOverride")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok()),
+                    layer_overrides,
                     enabled: true,
                     create_spacing_cset: true,
                     spacing_multiplier: 3.0,
@@ -939,6 +701,15 @@ fn parse_rows_to_stackup(
             {
                 cand.material = Some(c_idx);
                 hits += 1;
+            } else if cand.copper_oz.is_none()
+                && (low.contains("铜厚")
+                    || low.contains("oz")
+                    || low.contains("copper weight")
+                    || low.contains("copper thickness")
+                    || low == "copper")
+            {
+                cand.copper_oz = Some(c_idx);
+                hits += 1;
             } else if cand.thickness.is_none()
                 && (low.contains("厚度")
                     || low.contains("压合")
@@ -967,11 +738,6 @@ fn parse_rows_to_stackup(
                     || low.contains("tangent"))
             {
                 cand.df = Some(c_idx);
-                hits += 1;
-            } else if cand.copper_oz.is_none()
-                && (low.contains("铜厚") || low.contains("oz") || low.contains("copper"))
-            {
-                cand.copper_oz = Some(c_idx);
                 hits += 1;
             }
         }
@@ -1599,22 +1365,42 @@ fn parse_oz(s: &str) -> Option<f64> {
     None
 }
 
-/// Parses a thickness token with optional embedded unit (`mm`, `mil`, `um`/`µm`, `oz`) into millimeters.
+/// Parses a thickness token with optional embedded unit (`mm`, `mil`, `um`/`µm`, `oz`)
+/// and optional multi-ply expressions (`2*0.105mm`, `2x3.9mil`, `2×100um`) into millimeters.
 fn parse_thickness_to_mm(raw: &str, header_unit: Option<ThicknessUnit>) -> Option<f64> {
     let s = raw.trim();
     if s.is_empty() {
         return None;
     }
     let low = s.to_ascii_lowercase();
-    // Handle multi-sheet PP expressions like "2*0.10mm" or "2x7628 (0.42mm)"
-    let val = if let Some(paren_start) = low.find('(') {
+    // Handle parenthesized thickness notes like "2x7628 (0.42mm)" first
+    if let Some(paren_start) = low.find('(') {
         if let Some(paren_end) = low[paren_start..].find(')') {
             let inner = &low[(paren_start + 1)..(paren_start + paren_end)];
             if let Some(v) = parse_thickness_to_mm(inner, header_unit) {
                 return Some(v);
             }
         }
-        parse_first_float(&low)?
+    }
+
+    // Handle explicit multi-ply thickness expressions like "2*0.105mm", "2x3.9 mil", "3×100um"
+    // Guard against glass weave codes like "2x7628" / "2*3313" (rhs > 500 without um unit).
+    let mult_re = Regex::new(r"^\s*([1-8])\s*[*x×]\s*(\d+(?:\.\d+)?)").unwrap();
+    let val = if let Some(cap) = mult_re.captures(&low) {
+        let count: f64 = cap[1].parse().ok()?;
+        let single: f64 = cap[2].parse().ok()?;
+        let is_glass_code = matches!(
+            single.round() as i64,
+            106 | 1067 | 1078 | 1080 | 2113 | 2116 | 2313 | 3313 | 7628
+        ) && !low.contains("um")
+            && !low.contains("µm")
+            && !low.contains("μm")
+            && !low.contains("mm")
+            && !low.contains("mil");
+        if is_glass_code {
+            return None;
+        }
+        count * single
     } else {
         parse_first_float(&low)?
     };
@@ -1703,15 +1489,20 @@ pub fn classify_layer_role(name: &str, role_raw: &str, mat: &str) -> StackupLaye
     {
         return StackupLayerRole::SolderMask;
     }
+    let has_glass_code = |s: &str| {
+        s.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| {
+                matches!(
+                    tok,
+                    "106" | "1067" | "1078" | "1080" | "2113" | "2116" | "2313" | "3313" | "7628"
+                )
+            })
+    };
     if r == "prepreg"
         || r.contains("prepreg")
         || n.starts_with("pp")
         || all.contains("半固化")
-        || all.contains("3313")
-        || all.contains("2116")
-        || all.contains("7628")
-        || all.contains("1080")
-        || all.contains("106")
+        || has_glass_code(&all)
     {
         return StackupLayerRole::Prepreg;
     }
@@ -1739,6 +1530,11 @@ pub fn classify_layer_role(name: &str, role_raw: &str, mat: &str) -> StackupLaye
     {
         return StackupLayerRole::Plane;
     }
+    let is_l_numbered = n.starts_with('l')
+        && n.as_bytes()
+            .get(1)
+            .map(|b| b.is_ascii_digit())
+            .unwrap_or(false);
     if r == "signal"
         || r.contains("conductor")
         || r.contains("copper")
@@ -1747,7 +1543,7 @@ pub fn classify_layer_role(name: &str, role_raw: &str, mat: &str) -> StackupLaye
         || n.contains("top")
         || n.contains("bot")
         || n.contains("sig")
-        || n.starts_with('l')
+        || is_l_numbered
         || m.contains("copper")
         || m.contains("cu")
         || m.contains("铜")
@@ -2025,5 +1821,43 @@ L4(BOTTOM),信号层,COPPER,0.035,,
         assert_eq!(conds.len(), 4);
         assert_eq!(conds[0].name, "TOP");
         assert_eq!(conds[3].name, "BOTTOM");
+    }
+
+    #[test]
+    fn test_parse_multi_ply_prepreg_and_dual_thickness_columns() {
+        let csv = r#"
+Layer Name,Type,Material,Copper Weight (oz),Dielectric Thickness (mm),Dk
+TOP,Signal,COPPER,1oz,,
+PP1,Prepreg,2x3313,,2*0.105mm,4.05
+GND,Plane,COPPER,0.5oz,,
+Laminate_Core,Core,FR-4,,1.20mm,4.5
+PWR,Plane,COPPER,0.5oz,,
+PP2,Prepreg,2x3313,,2×0.105mm,4.05
+BOTTOM,Signal,COPPER,1oz,,
+"#;
+        let res = import_from_text(csv, Some("multi_ply.csv")).expect("parse multi-ply CSV");
+        let pp1 = res
+            .layers
+            .iter()
+            .find(|l| l.role == StackupLayerRole::Prepreg)
+            .expect("PP1 exists");
+        assert!(
+            (pp1.thickness_mm - 0.210).abs() < 1e-4,
+            "2*0.105mm should parse as 0.210mm, got {:.4}",
+            pp1.thickness_mm
+        );
+        let core = res
+            .layers
+            .iter()
+            .find(|l| l.role == StackupLayerRole::Core)
+            .expect("Core exists (Laminate_Core must NOT be misclassified as Signal)");
+        assert!((core.thickness_mm - 1.20).abs() < 1e-4);
+        assert_eq!(
+            res.layers
+                .iter()
+                .filter(|l| matches!(l.role, StackupLayerRole::Signal | StackupLayerRole::Plane))
+                .count(),
+            4
+        );
     }
 }

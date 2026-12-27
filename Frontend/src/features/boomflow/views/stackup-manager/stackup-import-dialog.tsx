@@ -1,11 +1,8 @@
 import {
   memo,
   useCallback,
-  useEffect,
   useMemo,
-  useRef,
-  useState,
-  type ChangeEvent
+  useState
 } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -36,7 +33,6 @@ import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import type {
   ImpedanceRuleConfig,
-  StackupImportAiImageItem,
   StackupLayer,
   StackupPreset
 } from "@/features/boomflow/generated";
@@ -48,6 +44,7 @@ interface StackupImportDialogProps {
   presets: StackupPreset[];
   allegroReady: boolean;
   onSelectPreset: (preset: StackupPreset) => void;
+  onDeleteTemplate?: (id: string, name: string) => Promise<void>;
   onImported: (
     name: string,
     layers: StackupLayer[],
@@ -55,23 +52,6 @@ interface StackupImportDialogProps {
     format?: string
   ) => void;
   onReadLiveBoard: () => Promise<void>;
-}
-
-function fileToBase64(file: File): Promise<StackupImportAiImageItem> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result ?? "");
-      const comma = result.indexOf(",");
-      const base64 = comma >= 0 ? result.slice(comma + 1) : result;
-      resolve({
-        base64,
-        mimeType: file.type || "image/png"
-      });
-    };
-    reader.onerror = () => reject(new Error("Failed to read file"));
-    reader.readAsDataURL(file);
-  });
 }
 
 function extractErrMessage(err: unknown): string {
@@ -89,52 +69,40 @@ export const StackupImportDialog = memo(function StackupImportDialog({
   presets,
   allegroReady,
   onSelectPreset,
+  onDeleteTemplate,
   onImported,
   onReadLiveBoard
 }: StackupImportDialogProps) {
   const { t } = useTranslation("stackup-manager");
 
-  const [tab, setTab] = useState<"presets" | "file" | "paste" | "ai">("presets");
+  const [tab, setTab] = useState<"presets" | "file" | "paste">("presets");
   const [vendorFilter, setVendorFilter] = useState<string>("ALL");
   const [pasteText, setPasteText] = useState("");
-  const [aiImages, setAiImages] = useState<StackupImportAiImageItem[]>([]);
   const [busy, setBusy] = useState(false);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const customCount = useMemo(
+    () => presets.filter((p) => p.isCustom).length,
+    [presets]
+  );
 
   const vendors = useMemo(() => {
     const set = new Set<string>();
     for (const p of presets) set.add(p.vendor);
-    return ["ALL", ...Array.from(set)];
-  }, [presets]);
+    return [
+      "ALL",
+      ...(customCount > 0 ? ["__CUSTOM__"] : []),
+      ...Array.from(set)
+    ];
+  }, [customCount, presets]);
+
+  const effectiveVendorFilter =
+    vendorFilter !== "ALL" && !vendors.includes(vendorFilter) ? "ALL" : vendorFilter;
 
   const filteredPresets = useMemo(() => {
-    if (vendorFilter === "ALL") return presets;
-    return presets.filter((p) => p.vendor === vendorFilter);
-  }, [presets, vendorFilter]);
-
-  // Support Ctrl+V pasting screenshots directly when AI Vision tab is open
-  useEffect(() => {
-    if (!open || tab !== "ai") return;
-    const onPaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      const files: File[] = [];
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith("image/") || item.type === "application/pdf") {
-          const f = item.getAsFile();
-          if (f) files.push(f);
-        }
-      }
-      if (files.length === 0) return;
-      e.preventDefault();
-      void Promise.all(files.map(fileToBase64)).then((encoded) => {
-        setAiImages((prev) => [...prev, ...encoded]);
-      });
-    };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, [open, tab]);
+    if (effectiveVendorFilter === "ALL") return presets;
+    if (effectiveVendorFilter === "__CUSTOM__") return presets.filter((p) => p.isCustom);
+    return presets.filter((p) => p.vendor === effectiveVendorFilter);
+  }, [effectiveVendorFilter, presets]);
 
   const handleChooseFile = useCallback(async () => {
     setBusy(true);
@@ -164,6 +132,9 @@ export const StackupImportDialog = memo(function StackupImportDialog({
       if (!selected || Array.isArray(selected)) return;
       const res = await boomflowApi.stackupImportFile({ path: selected });
       onImported(res.profileName, res.layers, res.suggestedRules, res.sourceFormat);
+      for (const warn of res.warnings ?? []) {
+        toast.warning(warn);
+      }
       onOpenChange(false);
     } catch (err) {
       toast.error(extractErrMessage(err));
@@ -181,6 +152,9 @@ export const StackupImportDialog = memo(function StackupImportDialog({
         sourceName: "Pasted Stackup"
       });
       onImported(res.profileName, res.layers, res.suggestedRules, res.sourceFormat);
+      for (const warn of res.warnings ?? []) {
+        toast.warning(warn);
+      }
       setPasteText("");
       onOpenChange(false);
     } catch (err) {
@@ -189,32 +163,6 @@ export const StackupImportDialog = memo(function StackupImportDialog({
       setBusy(false);
     }
   }, [onImported, onOpenChange, pasteText]);
-
-  const handleAiFileChange = useCallback(
-    async (e: ChangeEvent<HTMLInputElement>) => {
-      const files = Array.from(e.target.files ?? []);
-      e.target.value = "";
-      if (files.length === 0) return;
-      const encoded = await Promise.all(files.map(fileToBase64));
-      setAiImages((prev) => [...prev, ...encoded]);
-    },
-    []
-  );
-
-  const handleRunAiRecognize = useCallback(async () => {
-    if (aiImages.length === 0) return;
-    setBusy(true);
-    try {
-      const res = await boomflowApi.stackupImportAiImage({ images: aiImages });
-      onImported(res.profileName, res.layers, res.suggestedRules, res.sourceFormat);
-      setAiImages([]);
-      onOpenChange(false);
-    } catch (err) {
-      toast.error(extractErrMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [aiImages, onImported, onOpenChange]);
 
   const handleReadBoardClick = useCallback(async () => {
     setBusy(true);
@@ -244,7 +192,6 @@ export const StackupImportDialog = memo(function StackupImportDialog({
               <TabsTrigger value="presets">{t("importDialog.tabPresets")}</TabsTrigger>
               <TabsTrigger value="file">{t("importDialog.tabFile")}</TabsTrigger>
               <TabsTrigger value="paste">{t("importDialog.tabPaste")}</TabsTrigger>
-              <TabsTrigger value="ai">{t("importDialog.tabAi")}</TabsTrigger>
             </TabsList>
 
             <Button
@@ -268,11 +215,15 @@ export const StackupImportDialog = memo(function StackupImportDialog({
               {vendors.map((v) => (
                 <Button
                   key={v}
-                  variant={vendorFilter === v ? "secondary" : "outline"}
+                  variant={effectiveVendorFilter === v ? "secondary" : "outline"}
                   size="xs"
                   onClick={() => setVendorFilter(v)}
                 >
-                  {v === "ALL" ? t("importDialog.vendorAll") : v}
+                  {v === "ALL"
+                    ? t("importDialog.vendorAll")
+                    : v === "__CUSTOM__"
+                      ? t("importDialog.vendorCustom", { count: customCount })
+                      : v}
                 </Button>
               ))}
             </div>
@@ -284,18 +235,64 @@ export const StackupImportDialog = memo(function StackupImportDialog({
               <div className="p-1.5">
                 <ItemGroup>
                   {filteredPresets.map((preset) => (
-                    <Item key={preset.id} variant="outline" size="sm">
-                      <ItemContent>
-                        <ItemTitle>
-                          <span>{preset.name}</span>
+                    <Item
+                      key={preset.id}
+                      variant="outline"
+                      size="sm"
+                      className="flex-nowrap items-center"
+                    >
+                      <ItemContent className="min-w-0">
+                        <ItemTitle className="w-full min-w-0 flex-wrap gap-1.5">
+                          <span
+                            className="min-w-0 [overflow-wrap:anywhere]"
+                            title={preset.name}
+                          >
+                            {preset.name}
+                          </span>
+                        </ItemTitle>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {preset.isCustom ? (
+                            <Badge variant="default">
+                              {t("importDialog.badgeCustom")}
+                            </Badge>
+                          ) : null}
                           <Badge variant="secondary">{preset.vendor}</Badge>
                           <Badge variant="outline" className="font-mono">
                             {preset.minTraceMil}/{preset.minSpaceMil} mil
                           </Badge>
-                        </ItemTitle>
-                        <ItemDescription>{preset.description}</ItemDescription>
+                          {preset.rules && preset.rules.length > 0 ? (
+                            <Badge variant="outline">
+                              {t("importDialog.badgeWithRules")}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <ItemDescription className="[overflow-wrap:anywhere]">
+                          {preset.description}
+                        </ItemDescription>
                       </ItemContent>
-                      <ItemActions>
+                      <ItemActions className="shrink-0">
+                        {preset.isCustom && onDeleteTemplate ? (
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            disabled={busy}
+                            title={t("importDialog.deleteTemplate")}
+                            onClick={async () => {
+                              setBusy(true);
+                              try {
+                                await onDeleteTemplate(preset.id, preset.name);
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            <IconPlaceholder
+                              lucide="Trash2"
+                              hugeicons="Delete02Icon"
+                              remixicon="RiDeleteBinLine"
+                            />
+                          </Button>
+                        ) : null}
                         <Button
                           size="sm"
                           onClick={() => {
@@ -317,7 +314,7 @@ export const StackupImportDialog = memo(function StackupImportDialog({
           <TabsContent value="file" className="flex flex-col gap-3">
             <div
               className={cn(
-                "flex flex-col items-center justify-center gap-3 border border-dashed border-border bg-muted/20 p-8 text-center",
+                "flex flex-col items-center justify-center gap-3 border border-dashed border-border bg-muted/20 p-6 text-center sm:p-8",
                 SHADCN_ITEM_RADIUS
               )}
             >
@@ -327,17 +324,22 @@ export const StackupImportDialog = memo(function StackupImportDialog({
                 remixicon="RiFileExcel2Line"
                 className="size-9 text-muted-foreground"
               />
-              <p className="max-w-md text-xs text-muted-foreground">
-                {t("importDialog.fileHint")}
-              </p>
               <Button onClick={() => void handleChooseFile()} disabled={busy}>
                 <IconPlaceholder
-                  lucide="Upload"
-                  hugeicons="Upload04Icon"
-                  remixicon="RiUpload2Line"
+                  lucide="FileInput"
+                  hugeicons="FileImportIcon"
+                  remixicon="RiImportLine"
                 />
                 {t("importDialog.selectFile")}
               </Button>
+              <div className="flex max-w-md flex-col items-center gap-1">
+                <p className="font-mono text-[11px] text-foreground/80">
+                  {t("importDialog.fileFormats")}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {t("importDialog.fileHint")}
+                </p>
+              </div>
             </div>
           </TabsContent>
 
@@ -364,81 +366,6 @@ export const StackupImportDialog = memo(function StackupImportDialog({
                   remixicon="RiSparklingLine"
                 />
                 {t("importDialog.parsePaste")}
-              </Button>
-            </div>
-          </TabsContent>
-
-          {/* Tab 4: AI Vision Screenshot / PDF */}
-          <TabsContent value="ai" className="flex flex-col gap-3">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,application/pdf"
-              multiple
-              className="hidden"
-              onChange={(e) => void handleAiFileChange(e)}
-            />
-            <div
-              className={cn(
-                "flex flex-col items-center justify-center gap-2.5 border border-dashed border-border bg-muted/20 p-6 text-center",
-                SHADCN_ITEM_RADIUS
-              )}
-            >
-              <IconPlaceholder
-                lucide="ScanSearch"
-                hugeicons="AiScanIcon"
-                remixicon="RiScan2Line"
-                className="size-8 text-muted-foreground"
-              />
-              <span className="text-sm font-medium">
-                {t("importDialog.aiDropTitle")}
-              </span>
-              <p className="max-w-md text-xs text-muted-foreground">
-                {t("importDialog.aiDropHint")}
-              </p>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={busy}
-                >
-                  <IconPlaceholder
-                    lucide="ImagePlus"
-                    hugeicons="ImageAdd02Icon"
-                    remixicon="RiImageAddLine"
-                  />
-                  {t("importDialog.aiSelectBtn")}
-                </Button>
-                {aiImages.length > 0 ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setAiImages([])}
-                    disabled={busy}
-                  >
-                    {t("importDialog.aiClear")}
-                  </Button>
-                ) : null}
-              </div>
-              {aiImages.length > 0 ? (
-                <Badge variant="secondary">
-                  {t("importDialog.aiLoadedCount", { count: aiImages.length })}
-                </Badge>
-              ) : null}
-            </div>
-
-            <div className="flex justify-end">
-              <Button
-                onClick={() => void handleRunAiRecognize()}
-                disabled={busy || aiImages.length === 0}
-              >
-                <IconPlaceholder
-                  lucide="Sparkles"
-                  hugeicons="SparklesIcon"
-                  remixicon="RiSparklingLine"
-                />
-                {t("importDialog.aiRecognizeBtn")}
               </Button>
             </div>
           </TabsContent>

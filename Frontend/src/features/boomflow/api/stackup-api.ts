@@ -4,12 +4,14 @@ import type {
   StackupApplyPayload,
   StackupApplyResult,
   StackupBoardContext,
+  StackupDeleteTemplatePayload,
   StackupExportPayload,
-  StackupImportAiPayload,
   StackupImportFilePayload,
   StackupImportResult,
   StackupImportTextPayload,
+  StackupPreset,
   StackupPresetsBundle,
+  StackupSaveTemplatePayload,
   StackupSolveMatrixPayload,
   StackupSolveMatrixResult,
   StackupSolveSinglePayload,
@@ -20,6 +22,20 @@ export const stackupApi = {
   stackupGetPresets: bindApiMethod<[], StackupPresetsBundle>("stackupGetPresets", {
     command: "stackup_get_presets"
   }),
+  stackupSaveCustomTemplate: bindApiMethod<[StackupSaveTemplatePayload], StackupPreset[]>(
+    "stackupSaveCustomTemplate",
+    {
+      command: "stackup_save_custom_template",
+      argKey: "payload"
+    }
+  ),
+  stackupDeleteCustomTemplate: bindApiMethod<[StackupDeleteTemplatePayload], StackupPreset[]>(
+    "stackupDeleteCustomTemplate",
+    {
+      command: "stackup_delete_custom_template",
+      argKey: "payload"
+    }
+  ),
   stackupGetBoardContext: bindApiMethod<[], StackupBoardContext>("stackupGetBoardContext", {
     command: "stackup_get_board_context"
   }),
@@ -34,13 +50,6 @@ export const stackupApi = {
     "stackupImportText",
     {
       command: "stackup_import_text",
-      argKey: "payload"
-    }
-  ),
-  stackupImportAiImage: bindApiMethod<[StackupImportAiPayload], StackupImportResult>(
-    "stackupImportAiImage",
-    {
-      command: "stackup_import_ai_image",
       argKey: "payload"
     }
   ),

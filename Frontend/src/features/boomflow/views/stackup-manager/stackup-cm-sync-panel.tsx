@@ -5,7 +5,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
-import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
@@ -23,6 +22,8 @@ import {
   type StackupDisplayUnit
 } from "@/features/boomflow/stores/stackup-store";
 import { cn } from "@/lib/utils";
+
+import { StackupNumericInput } from "./stackup-numeric-input";
 
 interface StackupCmSyncPanelProps {
   unit: StackupDisplayUnit;
@@ -94,20 +95,25 @@ export const StackupCmSyncPanel = memo(function StackupCmSyncPanel({
 
   return (
     <ScrollArea
-      className={cn("min-h-0 flex-1 border border-border", SHADCN_ITEM_RADIUS)}
-      viewportClassName="[&>div]:!block"
+      className="min-h-0 flex-1"
+      viewportClassName="[&>div]:!block [&>div]:!min-w-0"
     >
-      <div className="flex flex-col gap-3 p-3">
+      <div className="flex min-w-0 flex-col gap-3 p-1">
         {/* Live Allegro Board Connection Info */}
         {boardContext ? (
-          <Alert>
+          <Alert className="min-w-0">
             <IconPlaceholder
               lucide="CheckCircle2"
               hugeicons="CheckmarkCircle02Icon"
               remixicon="RiCheckboxCircleLine"
             />
-            <AlertTitle>{boardContext.designName}</AlertTitle>
-            <AlertDescription>
+            <AlertTitle
+              className="min-w-0 truncate font-mono text-xs"
+              title={boardContext.designName}
+            >
+              {boardContext.designName}
+            </AlertTitle>
+            <AlertDescription className="min-w-0 [overflow-wrap:anywhere]">
               {t("cmSync.boardInfo", {
                 name: boardContext.designName,
                 units: boardContext.units,
@@ -117,26 +123,33 @@ export const StackupCmSyncPanel = memo(function StackupCmSyncPanel({
             </AlertDescription>
           </Alert>
         ) : (
-          <Alert>
+          <Alert className="min-w-0">
             <IconPlaceholder
               lucide="Info"
               hugeicons="InformationCircleIcon"
               remixicon="RiInformationLine"
             />
-            <AlertDescription>{t("cmSync.notConnected")}</AlertDescription>
+            <AlertDescription className="min-w-0 [overflow-wrap:anywhere]">
+              {t("cmSync.notConnected")}
+            </AlertDescription>
           </Alert>
         )}
 
         {/* Last Apply Result Banner */}
         {lastApplyResult ? (
-          <Alert variant={lastApplyResult.ok ? "default" : "destructive"}>
+          <Alert
+            variant={lastApplyResult.ok ? "default" : "destructive"}
+            className="min-w-0"
+          >
             <IconPlaceholder
               lucide={lastApplyResult.ok ? "Sparkles" : "AlertTriangle"}
               hugeicons={lastApplyResult.ok ? "SparklesIcon" : "Alert02Icon"}
               remixicon={lastApplyResult.ok ? "RiSparklingLine" : "RiAlertLine"}
             />
-            <AlertTitle>{t("cmSync.lastApplyResult")}</AlertTitle>
-            <AlertDescription className="flex flex-col gap-1">
+            <AlertTitle className="min-w-0 truncate">
+              {t("cmSync.lastApplyResult")}
+            </AlertTitle>
+            <AlertDescription className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
               <span className="font-mono text-xs">{lastApplyResult.summary}</span>
               {lastApplyResult.warnings.map((w, idx) => (
                 <span key={idx} className="text-xs text-amber-600 dark:text-amber-400">
@@ -147,115 +160,120 @@ export const StackupCmSyncPanel = memo(function StackupCmSyncPanel({
           </Alert>
         ) : null}
 
-        {/* Execution Scope Switches */}
+        {/* Execution Scope Switches (flat clean surfaces, no nested outer ScrollArea border) */}
         <div className="flex flex-col gap-2">
           <h4 className="text-xs font-semibold text-foreground">
             {t("cmSync.scopeTitle")}
           </h4>
 
-          <label
+          {/* Scope 1: Allegro Cross-Section */}
+          <div
             className={cn(
-              "flex items-start gap-2.5 border border-border bg-card p-2.5 cursor-pointer",
+              "flex flex-col gap-1.5 bg-muted/30 p-2.5",
               SHADCN_ITEM_RADIUS
             )}
           >
-            <Checkbox
-              checked={applyOptions.applyStackup}
-              onCheckedChange={(v) =>
-                onUpdateApplyOptions({ applyStackup: Boolean(v) })
-              }
-              className="mt-0.5"
-            />
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs font-medium">{t("cmSync.applyStackup")}</span>
-              <span className="text-[11px] text-muted-foreground">
-                {t("cmSync.applyStackupDesc")}
-              </span>
-              {applyOptions.applyStackup ? (
-                <label className="mt-1.5 flex items-center gap-2 text-[11px] text-foreground">
+            <label className="flex cursor-pointer items-start gap-2.5">
+              <Checkbox
+                checked={applyOptions.applyStackup}
+                onCheckedChange={(v) =>
+                  onUpdateApplyOptions({ applyStackup: Boolean(v) })
+                }
+                className="mt-0.5"
+              />
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs font-medium">{t("cmSync.applyStackup")}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {t("cmSync.applyStackupDesc")}
+                </span>
+              </div>
+            </label>
+            {applyOptions.applyStackup ? (
+              <label className="ml-6 flex cursor-pointer items-center gap-2 text-[11px] text-foreground">
+                <Checkbox
+                  checked={applyOptions.includeSolderMask}
+                  onCheckedChange={(v) =>
+                    onUpdateApplyOptions({ includeSolderMask: Boolean(v) })
+                  }
+                />
+                <span>{t("cmSync.includeMask")}</span>
+              </label>
+            ) : null}
+          </div>
+
+          {/* Scope 2: Physical CSets */}
+          <div
+            className={cn(
+              "flex flex-col gap-2 bg-muted/30 p-2.5",
+              SHADCN_ITEM_RADIUS
+            )}
+          >
+            <label className="flex cursor-pointer items-start gap-2.5">
+              <Checkbox
+                checked={applyOptions.applyPhysicalCsets}
+                onCheckedChange={(v) =>
+                  onUpdateApplyOptions({ applyPhysicalCsets: Boolean(v) })
+                }
+                className="mt-0.5"
+              />
+              <div className="flex flex-1 flex-col gap-0.5">
+                <span className="text-xs font-medium">{t("cmSync.applyPhysical")}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {t("cmSync.applyPhysicalDesc")}
+                </span>
+              </div>
+            </label>
+            {applyOptions.applyPhysicalCsets ? (
+              <div className="ml-6 flex flex-col gap-2">
+                <label className="flex cursor-pointer items-center gap-2 text-[11px]">
                   <Checkbox
-                    checked={applyOptions.includeSolderMask}
+                    checked={applyOptions.updateDefaultPhysical}
                     onCheckedChange={(v) =>
-                      onUpdateApplyOptions({ includeSolderMask: Boolean(v) })
+                      onUpdateApplyOptions({ updateDefaultPhysical: Boolean(v) })
                     }
                   />
-                  <span>{t("cmSync.includeMask")}</span>
+                  <span>{t("cmSync.updateDefaultPcs")}</span>
                 </label>
-              ) : null}
-            </div>
-          </label>
-
-          <label
-            className={cn(
-              "flex items-start gap-2.5 border border-border bg-card p-2.5 cursor-pointer",
-              SHADCN_ITEM_RADIUS
-            )}
-          >
-            <Checkbox
-              checked={applyOptions.applyPhysicalCsets}
-              onCheckedChange={(v) =>
-                onUpdateApplyOptions({ applyPhysicalCsets: Boolean(v) })
-              }
-              className="mt-0.5"
-            />
-            <div className="flex flex-1 flex-col gap-1">
-              <span className="text-xs font-medium">{t("cmSync.applyPhysical")}</span>
-              <span className="text-[11px] text-muted-foreground">
-                {t("cmSync.applyPhysicalDesc")}
-              </span>
-              {applyOptions.applyPhysicalCsets ? (
-                <div className="mt-1 flex flex-col gap-2">
-                  <label className="flex items-center gap-2 text-[11px]">
-                    <Checkbox
-                      checked={applyOptions.updateDefaultPhysical}
-                      onCheckedChange={(v) =>
-                        onUpdateApplyOptions({ updateDefaultPhysical: Boolean(v) })
-                      }
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-muted-foreground">
+                      {t("cmSync.neckRatio")}
+                    </span>
+                    <StackupNumericInput
+                      value={String(applyOptions.neckWidthRatio)}
+                      onCommit={(raw) => {
+                        const v = Number.parseFloat(raw.trim());
+                        if (!Number.isFinite(v) || v < 0.5 || v > 1.0) return false;
+                        onUpdateApplyOptions({ neckWidthRatio: v });
+                        return true;
+                      }}
+                      className="font-mono text-xs"
                     />
-                    <span>{t("cmSync.updateDefaultPcs")}</span>
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[10px] text-muted-foreground">
-                        {t("cmSync.neckRatio")}
-                      </span>
-                      <Input
-                        key={`neck-${applyOptions.neckWidthRatio}`}
-                        defaultValue={String(applyOptions.neckWidthRatio)}
-                        onBlur={(e) => {
-                          const v = Number.parseFloat(e.target.value);
-                          if (Number.isFinite(v) && v >= 0.5 && v <= 1.0) {
-                            onUpdateApplyOptions({ neckWidthRatio: v });
-                          }
-                        }}
-                        className="font-mono text-xs"
-                      />
-                    </div>
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[10px] text-muted-foreground">
-                        {t("cmSync.dpTol")} (mil)
-                      </span>
-                      <Input
-                        key={`dptol-${applyOptions.dpGapToleranceMil}`}
-                        defaultValue={String(applyOptions.dpGapToleranceMil)}
-                        onBlur={(e) => {
-                          const v = Number.parseFloat(e.target.value);
-                          if (Number.isFinite(v) && v >= 0 && v <= 5.0) {
-                            onUpdateApplyOptions({ dpGapToleranceMil: v });
-                          }
-                        }}
-                        className="font-mono text-xs"
-                      />
-                    </div>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-muted-foreground">
+                      {t("cmSync.dpTol")} (mil)
+                    </span>
+                    <StackupNumericInput
+                      value={String(applyOptions.dpGapToleranceMil)}
+                      onCommit={(raw) => {
+                        const v = Number.parseFloat(raw.trim());
+                        if (!Number.isFinite(v) || v < 0 || v > 5.0) return false;
+                        onUpdateApplyOptions({ dpGapToleranceMil: v });
+                        return true;
+                      }}
+                      className="font-mono text-xs"
+                    />
                   </div>
                 </div>
-              ) : null}
-            </div>
-          </label>
+              </div>
+            ) : null}
+          </div>
 
+          {/* Scope 3: Spacing CSets */}
           <label
             className={cn(
-              "flex items-start gap-2.5 border border-border bg-card p-2.5 cursor-pointer",
+              "flex cursor-pointer items-start gap-2.5 bg-muted/30 p-2.5",
               SHADCN_ITEM_RADIUS
             )}
           >
@@ -266,7 +284,7 @@ export const StackupCmSyncPanel = memo(function StackupCmSyncPanel({
               }
               className="mt-0.5"
             />
-            <div className="flex flex-1 flex-col gap-1">
+            <div className="flex flex-1 flex-col gap-0.5">
               <span className="text-xs font-medium">{t("cmSync.applySpacing")}</span>
               <span className="text-[11px] text-muted-foreground">
                 {t("cmSync.applySpacingDesc")}
@@ -277,7 +295,7 @@ export const StackupCmSyncPanel = memo(function StackupCmSyncPanel({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label
               className={cn(
-                "flex items-start gap-2 border border-border bg-card p-2 cursor-pointer",
+                "flex cursor-pointer items-start gap-2 bg-muted/30 p-2.5",
                 SHADCN_ITEM_RADIUS
               )}
             >
@@ -298,11 +316,11 @@ export const StackupCmSyncPanel = memo(function StackupCmSyncPanel({
 
             <div
               className={cn(
-                "flex flex-col gap-2 border border-border bg-card p-2",
+                "flex flex-col gap-2 bg-muted/30 p-2.5",
                 SHADCN_ITEM_RADIUS
               )}
             >
-              <label className="flex items-start gap-2 cursor-pointer">
+              <label className="flex cursor-pointer items-start gap-2">
                 <Checkbox
                   checked={applyOptions.applyElectricalCsets}
                   onCheckedChange={(v) =>
@@ -312,7 +330,7 @@ export const StackupCmSyncPanel = memo(function StackupCmSyncPanel({
                 />
                 <span className="text-xs">{t("cmSync.applyElectrical")}</span>
               </label>
-              <label className="flex items-start gap-2 cursor-pointer">
+              <label className="flex cursor-pointer items-start gap-2">
                 <Checkbox
                   checked={applyOptions.unlockLockedCsets}
                   onCheckedChange={(v) =>
@@ -335,7 +353,7 @@ export const StackupCmSyncPanel = memo(function StackupCmSyncPanel({
                 <h4 className="text-xs font-semibold">
                   {t("cmSync.defaultSpacingTitle")} ({unit})
                 </h4>
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
                   <Checkbox
                     checked={spacing.updateDefaultSpacing}
                     onCheckedChange={(v) =>
@@ -352,14 +370,13 @@ export const StackupCmSyncPanel = memo(function StackupCmSyncPanel({
                       <span className="truncate text-[10px] text-muted-foreground">
                         {f.label}
                       </span>
-                      <Input
-                        key={`${f.key}-${unit}-${f.value}`}
-                        defaultValue={formatDim(f.value, unit, unit === "mm" ? 3 : 2)}
-                        onBlur={(e) => {
-                          const mm = parseDimToMm(e.target.value, unit);
-                          if (mm !== null && mm > 0) {
-                            onUpdateSpacing({ [f.key]: mm } as Partial<SpacingConfig>);
-                          }
+                      <StackupNumericInput
+                        value={formatDim(f.value, unit, unit === "mm" ? 3 : 2)}
+                        onCommit={(raw) => {
+                          const mm = parseDimToMm(raw, unit);
+                          if (mm === null || mm <= 0 || mm > 5) return false;
+                          onUpdateSpacing({ [f.key]: mm } as Partial<SpacingConfig>);
+                          return true;
                         }}
                         className="font-mono text-xs"
                       />
@@ -391,11 +408,13 @@ export const StackupCmSyncPanel = memo(function StackupCmSyncPanel({
                 <div
                   key={r.id}
                   className={cn(
-                    "inline-flex items-center gap-1 border border-border bg-muted/30 px-2 py-0.5 text-[11px]",
+                    "inline-flex max-w-full flex-wrap items-center gap-1 border border-border bg-muted/30 px-2 py-0.5 text-[11px]",
                     SHADCN_ITEM_RADIUS
                   )}
                 >
-                  <span className="font-mono font-semibold">{up}</span>
+                  <span className="max-w-full truncate font-mono font-semibold" title={up}>
+                    {up}
+                  </span>
                   <Badge variant={pcsInfo ? "secondary" : "default"}>
                     PCS:{pcsInfo ? t("cmSync.badgeUpdate") : t("cmSync.badgeNew")}
                   </Badge>

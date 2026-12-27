@@ -54,7 +54,7 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     keyword: "Stackup · Impedance · CM Rules",
     keywordKey: "constants:tools.stackupManager.keyword",
     description:
-      "One-click import stackups (Fab presets, Excel/CSV, Allegro TCF/XML, AI vision, or live board), auto-apply Allegro Cross-Section, 2D EM solve per-layer SE/Diff impedances, and populate Constraint Manager.",
+      "One-click import stackups (Fab presets, Excel/CSV, Allegro TCF/XML, or live board), auto-apply Allegro Cross-Section, 2D EM solve per-layer SE/Diff impedances, and populate Constraint Manager.",
     descriptionKey: "constants:tools.stackupManager.description",
     tags: ["management", "automation", "import"],
     category: "allegro",

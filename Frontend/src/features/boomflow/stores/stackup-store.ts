@@ -4,6 +4,7 @@ import type {
   CellManualOverride,
   ImpedanceRuleConfig,
   ImpedanceSolvedCell,
+  LayerTopologyOverride,
   SolverOptions,
   SpacingConfig,
   StackupApplyOptions,
@@ -100,11 +101,17 @@ interface StackupStoreState {
     defaultRules: ImpedanceRuleConfig[],
     defaultSpacing: SpacingConfig
   ) => void;
+  setPresets: (presets: StackupPreset[]) => void;
   loadPreset: (preset: StackupPreset) => void;
   setLayers: (layers: StackupLayer[]) => void;
   updateLayer: (id: string, patch: Partial<StackupLayer>) => void;
   setRules: (rules: ImpedanceRuleConfig[]) => void;
   updateRule: (id: string, patch: Partial<ImpedanceRuleConfig>) => void;
+  setRuleLayerOverride: (
+    ruleId: string,
+    layerName: string,
+    override: LayerTopologyOverride | null
+  ) => void;
   addRule: (rule: ImpedanceRuleConfig) => void;
   removeRule: (id: string) => void;
   updateSolverOptions: (patch: Partial<SolverOptions>) => void;
@@ -125,6 +132,55 @@ interface StackupStoreState {
     layers: StackupLayer[],
     suggestedRules?: ImpedanceRuleConfig[]
   ) => void;
+}
+
+function extractMaskDk(layers: StackupLayer[]): number | null {
+  const mask = layers.find((l) => l.role === "solder_mask" && l.dk > 1.0);
+  return mask ? mask.dk : null;
+}
+
+function pruneOrphanedOverrides(
+  overrides: CellManualOverride[],
+  layers: StackupLayer[]
+): CellManualOverride[] {
+  const sigNames = new Set(
+    layers.filter((l) => l.role === "signal").map((l) => l.name.toUpperCase())
+  );
+  return overrides.filter((o) => sigNames.has(o.layerName.toUpperCase()));
+}
+
+function normalizeRule(rule: ImpedanceRuleConfig): ImpedanceRuleConfig {
+  return {
+    ...rule,
+    layerOverrides: rule.layerOverrides ? { ...rule.layerOverrides } : {}
+  };
+}
+
+function pruneRuleLayerOverrides(
+  rules: ImpedanceRuleConfig[],
+  layers: StackupLayer[]
+): ImpedanceRuleConfig[] {
+  const sigNames = new Set(
+    layers.filter((l) => l.role === "signal").map((l) => l.name.toUpperCase())
+  );
+  return rules.map((r) => {
+    const entries = Object.entries(r.layerOverrides ?? {});
+    if (entries.length === 0) return r;
+    const next: ImpedanceRuleConfig["layerOverrides"] = {};
+    let changed = false;
+    for (const [k, v] of entries) {
+      if (v && sigNames.has(k.toUpperCase())) {
+        next[k] = v;
+      } else {
+        changed = true;
+      }
+    }
+    return changed ? { ...r, layerOverrides: next } : r;
+  });
+}
+
+function isBroadside(topo: string | null | undefined): boolean {
+  return topo === "broadside_stripline" || topo === "broadside_microstrip";
 }
 
 export const useStackupStore = create<StackupStoreState>((set) => ({
@@ -155,53 +211,166 @@ export const useStackupStore = create<StackupStoreState>((set) => ({
         return { presets };
       }
       const firstPreset = presets[0];
+      const nextLayers = firstPreset
+        ? firstPreset.layers.map((l) => ({ ...l }))
+        : state.layers;
+      const maskDk = extractMaskDk(nextLayers);
       return {
         initialized: true,
         presets,
         profileName: firstPreset ? firstPreset.name : state.profileName,
-        layers: firstPreset ? firstPreset.layers.map((l) => ({ ...l })) : state.layers,
-        rules: state.rules.length > 0 ? state.rules : defaultRules.map((r) => ({ ...r })),
+        layers: nextLayers,
+        rules:
+          state.rules.length > 0
+            ? state.rules
+            : defaultRules.map((r) => normalizeRule(r)),
         spacing: defaultSpacing,
         solverOptions: firstPreset
           ? {
               ...state.solverOptions,
               minTraceWidthMm: firstPreset.minTraceMil * MM_PER_MIL,
-              minTraceSpaceMm: firstPreset.minSpaceMil * MM_PER_MIL
+              minTraceSpaceMm: firstPreset.minSpaceMil * MM_PER_MIL,
+              ...(maskDk !== null ? { solderMaskDk: maskDk } : {})
             }
           : state.solverOptions
       };
     }),
 
-  loadPreset: (preset) =>
-    set((state) => ({
-      profileName: preset.name,
-      layers: preset.layers.map((l) => ({ ...l })),
-      overrides: [],
-      selectedLayerId: preset.layers[1]?.id ?? preset.layers[0]?.id ?? null,
-      solverOptions: {
-        ...state.solverOptions,
-        minTraceWidthMm: preset.minTraceMil * MM_PER_MIL,
-        minTraceSpaceMm: preset.minSpaceMil * MM_PER_MIL
-      }
-    })),
+  setPresets: (presets) => set({ presets }),
 
-  setLayers: (layers) => set({ layers }),
+  loadPreset: (preset) =>
+    set((state) => {
+      const nextLayers = preset.layers.map((l) => ({ ...l }));
+      const maskDk = extractMaskDk(nextLayers);
+      const baseSolver = preset.solverOptions
+        ? { ...preset.solverOptions }
+        : {
+            ...state.solverOptions,
+            minTraceWidthMm: preset.minTraceMil * MM_PER_MIL,
+            minTraceSpaceMm: preset.minSpaceMil * MM_PER_MIL
+          };
+      return {
+        profileName: preset.name,
+        layers: nextLayers,
+        overrides: [],
+        selectedLayerId: null,
+        rules:
+          preset.rules && preset.rules.length > 0
+            ? preset.rules.map((r) => normalizeRule(r))
+            : pruneRuleLayerOverrides(state.rules, nextLayers),
+        spacing: preset.spacing ? { ...preset.spacing } : state.spacing,
+        solverOptions: {
+          ...baseSolver,
+          ...(maskDk !== null ? { solderMaskDk: maskDk } : {})
+        }
+      };
+    }),
+
+  setLayers: (layers) =>
+    set((state) => ({
+      layers,
+      overrides: pruneOrphanedOverrides(state.overrides, layers),
+      rules: pruneRuleLayerOverrides(state.rules, layers)
+    })),
 
   updateLayer: (id, patch) =>
-    set((state) => ({
-      layers: state.layers.map((l) => (l.id === id ? { ...l, ...patch } : l))
-    })),
+    set((state) => {
+      const target = state.layers.find((l) => l.id === id);
+      const nextLayers = state.layers.map((l) => (l.id === id ? { ...l, ...patch } : l));
+      let nextOverrides = state.overrides;
+      let nextRules = state.rules;
 
-  setRules: (rules) => set({ rules }),
+      // Keep manual cell overrides and per-layer topology overrides linked when a signal layer is renamed
+      if (target && patch.name !== undefined && patch.name !== target.name) {
+        const oldUp = target.name.toUpperCase();
+        nextOverrides = nextOverrides.map((o) =>
+          o.layerName.toUpperCase() === oldUp ? { ...o, layerName: patch.name! } : o
+        );
+        nextRules = nextRules.map((r) => {
+          const entries = Object.entries(r.layerOverrides ?? {});
+          if (entries.length === 0) return r;
+          const updated: ImpedanceRuleConfig["layerOverrides"] = {};
+          let changed = false;
+          for (const [k, v] of entries) {
+            if (!v) continue;
+            if (k.toUpperCase() === oldUp) {
+              updated[patch.name!] = v;
+              changed = true;
+            } else {
+              updated[k] = v;
+            }
+          }
+          return changed ? { ...r, layerOverrides: updated } : r;
+        });
+      }
+      if (patch.role !== undefined) {
+        nextOverrides = pruneOrphanedOverrides(nextOverrides, nextLayers);
+        nextRules = pruneRuleLayerOverrides(nextRules, nextLayers);
+      }
+
+      // Keep SolverOptions.solderMaskDk synchronized with stackup solder mask Dk
+      const nextSolverOptions =
+        target?.role === "solder_mask" && patch.dk !== undefined
+          ? { ...state.solverOptions, solderMaskDk: patch.dk }
+          : state.solverOptions;
+
+      return {
+        layers: nextLayers,
+        overrides: nextOverrides,
+        rules: nextRules,
+        solverOptions: nextSolverOptions
+      };
+    }),
+
+  setRules: (rules) => set({ rules: rules.map((r) => normalizeRule(r)) }),
 
   updateRule: (id, patch) =>
     set((state) => ({
-      rules: state.rules.map((r) => (r.id === id ? { ...r, ...patch } : r))
+      rules: state.rules.map((r) => {
+        if (r.id !== id) return r;
+        const merged = normalizeRule({ ...r, ...patch });
+        // Broadside-coupled models are differential-only; revert them to Auto when switching back to SE
+        if (patch.mode === "single_ended") {
+          const cleaned: ImpedanceRuleConfig["layerOverrides"] = {};
+          for (const [k, v] of Object.entries(merged.layerOverrides ?? {})) {
+            if (v && !isBroadside(v.topology)) {
+              cleaned[k] = v;
+            }
+          }
+          merged.layerOverrides = cleaned;
+          if (isBroadside(merged.topologyOverride)) {
+            merged.topologyOverride = null;
+          }
+        }
+        return merged;
+      })
+    })),
+
+  setRuleLayerOverride: (ruleId, layerName, override) =>
+    set((state) => ({
+      rules: state.rules.map((r) => {
+        if (r.id !== ruleId) return r;
+        const targetUp = layerName.toUpperCase();
+        const nextMap: ImpedanceRuleConfig["layerOverrides"] = {};
+        for (const [k, v] of Object.entries(r.layerOverrides ?? {})) {
+          if (v && k.toUpperCase() !== targetUp) {
+            nextMap[k] = v;
+          }
+        }
+        if (override) {
+          nextMap[layerName] = override;
+        }
+        return {
+          ...r,
+          topologyOverride: null,
+          layerOverrides: nextMap
+        };
+      })
     })),
 
   addRule: (rule) =>
     set((state) => ({
-      rules: [...state.rules, rule]
+      rules: [...state.rules, normalizeRule(rule)]
     })),
 
   removeRule: (id) =>
@@ -211,9 +380,18 @@ export const useStackupStore = create<StackupStoreState>((set) => ({
     })),
 
   updateSolverOptions: (patch) =>
-    set((state) => ({
-      solverOptions: { ...state.solverOptions, ...patch }
-    })),
+    set((state) => {
+      const nextLayers =
+        patch.solderMaskDk !== undefined
+          ? state.layers.map((l) =>
+              l.role === "solder_mask" ? { ...l, dk: patch.solderMaskDk! } : l
+            )
+          : state.layers;
+      return {
+        layers: nextLayers,
+        solverOptions: { ...state.solverOptions, ...patch }
+      };
+    }),
 
   updateSpacing: (patch) =>
     set((state) => ({
@@ -245,16 +423,24 @@ export const useStackupStore = create<StackupStoreState>((set) => ({
   setLastApplyResult: (lastApplyResult) => set({ lastApplyResult }),
 
   applyImported: (name, layers, suggestedRules) =>
-    set((state) => ({
-      profileName: name,
-      layers: layers.map((l) => ({ ...l })),
-      overrides: [],
-      selectedLayerId: layers.find((l) => l.role === "signal")?.id ?? layers[0]?.id ?? null,
-      rules:
-        suggestedRules && suggestedRules.length > 0
-          ? suggestedRules.map((r) => ({ ...r }))
-          : state.rules
-    }))
+    set((state) => {
+      const nextLayers = layers.map((l) => ({ ...l }));
+      const maskDk = extractMaskDk(nextLayers);
+      return {
+        profileName: name,
+        layers: nextLayers,
+        overrides: [],
+        selectedLayerId: null,
+        solverOptions:
+          maskDk !== null
+            ? { ...state.solverOptions, solderMaskDk: maskDk }
+            : state.solverOptions,
+        rules:
+          suggestedRules && suggestedRules.length > 0
+            ? suggestedRules.map((r) => normalizeRule(r))
+            : pruneRuleLayerOverrides(state.rules, nextLayers)
+      };
+    })
 }));
 
 export function getCellKey(cell: Pick<ImpedanceSolvedCell, "ruleId" | "layerName">): string {
