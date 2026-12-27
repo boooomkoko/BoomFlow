@@ -45,6 +45,11 @@ import type {
   DesignQaThresholds,
   DesignQaWaiverEntry
 } from "@/features/boomflow/generated";
+import {
+  adaptQaProfileAsset,
+  usePluginSlotAssets,
+  type PluginQaProfileModel
+} from "@/features/boomflow/hooks/use-plugin-slot-assets";
 import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { useAppStore } from "@/features/boomflow/store";
 import { cn } from "@/lib/utils";
@@ -103,6 +108,10 @@ function applyWaiversClientSide(
 
 export function DesignQaView() {
   const { t, i18n } = useTranslation("design-qa");
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
 
   const [prefs, setPrefs] = useState(() => loadDesignQaPrefs());
@@ -126,6 +135,16 @@ export function DesignQaView() {
   const [configOpen, setConfigOpen] = useState(false);
   const [configInitialTab, setConfigInitialTab] = useState("params");
   const [actionBusy, setActionBusy] = useState(false);
+  const [activePluginQaKey, setActivePluginQaKey] = useState<string | null>(null);
+
+  const { assets: rawQaProfileAssets } = usePluginSlotAssets("qaProfile");
+  const pluginQaProfiles = useMemo(
+    () =>
+      rawQaProfileAssets
+        .map(adaptQaProfileAsset)
+        .filter((item): item is PluginQaProfileModel => item !== null),
+    [rawQaProfileAssets]
+  );
 
   // Responsive layout mode: >= 768px side-by-side split; < 768px full-height native Tabs
   const isSplitLayout = useResponsiveWide(SPLIT_BREAKPOINT_PX);
@@ -175,18 +194,27 @@ export function DesignQaView() {
       } catch (err) {
         setContext(null);
         if (!silent) {
-          toast.error(localizeQaError(err, t));
+          toast.error(localizeQaError(err, tRef.current));
         }
       } finally {
         setLoadingContext(false);
       }
     },
-    [bridgeAvailable, t]
+    [bridgeAvailable]
   );
 
-  // Initial load
+  // Initial load deferred past first paint so the route enter transition stays smooth
   useEffect(() => {
-    void loadBoardContext(true);
+    let cancelled = false;
+    const rafId = window.requestAnimationFrame(() => {
+      if (!cancelled) {
+        void loadBoardContext(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
   }, [loadBoardContext]);
 
   // Listen to live scan progress events
@@ -234,7 +262,7 @@ export function DesignQaView() {
           setHasSavedView(false);
           setRefLinkSide("OFF");
           void loadBoardContext(true);
-          toast.info(t("toast.designChanged"));
+          toast.info(tRef.current("toast.designChanged"));
         }
       });
     } catch {
@@ -243,9 +271,10 @@ export function DesignQaView() {
     return () => {
       if (unlisten) unlisten();
     };
-  }, [loadBoardContext, t]);
+  }, [loadBoardContext]);
 
   const handleSelectProfile = (nextProfile: QaPresetProfileId) => {
+    setActivePluginQaKey(null);
     setPrefs((p) => ({
       ...p,
       profileId: nextProfile,
@@ -253,7 +282,29 @@ export function DesignQaView() {
     }));
   };
 
+  const handleApplyPluginQaProfile = (profile: PluginQaProfileModel) => {
+    const applied = profile.applyToThresholds(prefs.thresholds);
+    const knownRuleIds = new Set(FP_QA_RULES.map((r) => r.id));
+    setActivePluginQaKey(profile.assetKey);
+    setPrefs((p) => {
+      const mergedEnabled = new Set(p.enabledRuleIds);
+      for (const rid of applied.referencedRuleIds) {
+        if (knownRuleIds.has(rid)) mergedEnabled.add(rid);
+      }
+      return {
+        ...p,
+        profileId: "custom",
+        thresholds: applied.thresholds,
+        enabledRuleIds: Array.from(mergedEnabled)
+      };
+    });
+    toast.success(`已应用插件 QA 规则集：${profile.name}`, {
+      description: `${profile.standard} · 更新 ${applied.updatedFields} 项工艺阈值`
+    });
+  };
+
   const handleThresholdsChange = (next: DesignQaThresholds) => {
+    setActivePluginQaKey(null);
     setPrefs((p) => ({
       ...p,
       profileId: detectProfileId(next),
@@ -764,7 +815,46 @@ export function DesignQaView() {
                       </ToggleGroupItem>
                     ))}
                   </ToggleGroup>
-                  {prefs.profileId === "custom" && (
+                  {pluginQaProfiles.length > 0 ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={activePluginQaKey ? "secondary" : "outline"}
+                          disabled={running}
+                        >
+                          <IconPlaceholder
+                            lucide="Package"
+                            hugeicons="PackageIcon"
+                            remixicon="RiArchiveLine"
+                          />
+                          {activePluginQaKey
+                            ? pluginQaProfiles.find((p) => p.assetKey === activePluginQaKey)
+                                ?.name ?? "插件规则集"
+                            : `插件规则集 (${pluginQaProfiles.length})`}
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start">
+                        <DropdownMenuLabel>已安装 QA 规则集插件</DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        {pluginQaProfiles.map((profile) => (
+                          <DropdownMenuItem
+                            key={profile.assetKey}
+                            onClick={() => handleApplyPluginQaProfile(profile)}
+                          >
+                            <div className="flex min-w-0 flex-col">
+                              <span className="truncate font-medium">{profile.name}</span>
+                              <span className="truncate text-xs text-muted-foreground">
+                                {profile.standard} · {profile.ruleCount} 条规则
+                              </span>
+                            </div>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : null}
+                  {prefs.profileId === "custom" && !activePluginQaKey && (
                     <Badge variant="secondary">{t("profiles.custom.short")}</Badge>
                   )}
                 </div>
@@ -772,8 +862,14 @@ export function DesignQaView() {
                 /* Narrow (< 768px): Native shadcn Select for Profile */
                 <Select
                   disabled={running}
-                  value={prefs.profileId}
+                  value={activePluginQaKey ? `plugin:${activePluginQaKey}` : prefs.profileId}
                   onValueChange={(val) => {
+                    if (val.startsWith("plugin:")) {
+                      const targetKey = val.slice("plugin:".length);
+                      const found = pluginQaProfiles.find((p) => p.assetKey === targetKey);
+                      if (found) handleApplyPluginQaProfile(found);
+                      return;
+                    }
                     if (val === "prototype" || val === "production" || val === "hdi") {
                       handleSelectProfile(val);
                     }
@@ -788,7 +884,15 @@ export function DesignQaView() {
                         {t(`profiles.${pid}.name`)}
                       </SelectItem>
                     ))}
-                    {prefs.profileId === "custom" && (
+                    {pluginQaProfiles.map((profile) => (
+                      <SelectItem
+                        key={profile.assetKey}
+                        value={`plugin:${profile.assetKey}`}
+                      >
+                        [插件] {profile.name}
+                      </SelectItem>
+                    ))}
+                    {prefs.profileId === "custom" && !activePluginQaKey && (
                       <SelectItem value="custom" disabled>
                         {t("profiles.custom.name")}
                       </SelectItem>

@@ -787,16 +787,32 @@ export function RouteCopyView() {
                   {netMappings.length > 0 ? ` (${netMappings.length})` : ""}
                 </TabsTrigger>
               </TabsList>
-              <TabsContent value="extract" className="mt-0 flex min-h-0 flex-1 flex-col">
+              <TabsContent
+                value="extract"
+                forceMount
+                className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+              >
                 {renderExtractAlign}
               </TabsContent>
-              <TabsContent value="layers" className="mt-0 flex min-h-0 flex-1 flex-col">
+              <TabsContent
+                value="layers"
+                forceMount
+                className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+              >
                 {renderLayers}
               </TabsContent>
-              <TabsContent value="vias" className="mt-0 flex min-h-0 flex-1 flex-col">
+              <TabsContent
+                value="vias"
+                forceMount
+                className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+              >
                 {renderVias}
               </TabsContent>
-              <TabsContent value="nets" className="mt-0 flex min-h-0 flex-1 flex-col">
+              <TabsContent
+                value="nets"
+                forceMount
+                className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+              >
                 {renderNets}
               </TabsContent>
             </Tabs>
@@ -825,19 +841,39 @@ export function RouteCopyView() {
               <TabsTrigger value="nets">{t("tabs.nets")}</TabsTrigger>
               <TabsTrigger value="preview">{t("tabs.preview")}</TabsTrigger>
             </TabsList>
-            <TabsContent value="extract" className="mt-0 flex min-h-0 flex-1 flex-col">
+            <TabsContent
+              value="extract"
+              forceMount
+              className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+            >
               {renderExtractAlign}
             </TabsContent>
-            <TabsContent value="layers" className="mt-0 flex min-h-0 flex-1 flex-col">
+            <TabsContent
+              value="layers"
+              forceMount
+              className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+            >
               {renderLayers}
             </TabsContent>
-            <TabsContent value="vias" className="mt-0 flex min-h-0 flex-1 flex-col">
+            <TabsContent
+              value="vias"
+              forceMount
+              className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+            >
               {renderVias}
             </TabsContent>
-            <TabsContent value="nets" className="mt-0 flex min-h-0 flex-1 flex-col">
+            <TabsContent
+              value="nets"
+              forceMount
+              className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+            >
               {renderNets}
             </TabsContent>
-            <TabsContent value="preview" className="mt-0 flex min-h-0 flex-1 flex-col">
+            <TabsContent
+              value="preview"
+              forceMount
+              className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+            >
               {renderCanvas}
             </TabsContent>
           </Tabs>

@@ -4,6 +4,7 @@ import { captureApi } from "@/features/boomflow/api/capture-api";
 import { coreApi } from "@/features/boomflow/api/core-api";
 import { customSkillApi } from "@/features/boomflow/api/custom-skill-api";
 import { designQaApi } from "@/features/boomflow/api/design-qa-api";
+import { extensionRuntimeApi } from "@/features/boomflow/api/extension-runtime-api";
 import { footprintHubApi } from "@/features/boomflow/api/footprint-hub-api";
 import { ibomApi } from "@/features/boomflow/api/ibom-api";
 import { layerViewApi } from "@/features/boomflow/api/layer-view-api";
@@ -24,6 +25,7 @@ export {
   coreApi,
   customSkillApi,
   designQaApi,
+  extensionRuntimeApi,
   footprintHubApi,
   ibomApi,
   layerViewApi,
@@ -34,6 +36,8 @@ export {
   stackupApi
 };
 
+export type * from "@/features/boomflow/api/extension-runtime-api";
+
 export const boomflowApi = {
   ...coreApi,
   ...captureApi,
@@ -43,6 +47,7 @@ export const boomflowApi = {
   ...lcscApi,
   ...customSkillApi,
   ...designQaApi,
+  ...extensionRuntimeApi,
   ...footprintHubApi,
   ...ibomApi,
   ...layerViewApi,

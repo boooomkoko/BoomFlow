@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 
@@ -14,6 +14,7 @@ import { AppHeader } from "@/features/boomflow/layout/app-header";
 import { useLayerViewHotkeyHost } from "@/features/boomflow/hooks/use-layer-view-hotkey-host";
 import {
   HOME_ROUTE_PATH,
+  registerAppNavigate,
   resolveAppRouteState
 } from "@/features/boomflow/router";
 import { useAppStore } from "@/features/boomflow/store";
@@ -74,6 +75,22 @@ function WindowWidthContentShell({ children }: { children: ReactNode }) {
 export default function App() {
   const location = useLocation();
   const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+
+  useEffect(() => {
+    navigateRef.current = navigate;
+  }, [navigate]);
+
+  useEffect(() => {
+    registerAppNavigate((to, options) => {
+      if (typeof to === "number") {
+        void navigateRef.current(to);
+      } else {
+        void navigateRef.current(to, options);
+      }
+    });
+    return () => registerAppNavigate(null);
+  }, []);
   const [settingsReady, setSettingsReady] = useState(false);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const [startupBridgeModalActive, setStartupBridgeModalActive] = useState(bridgeAvailable);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -23,6 +23,11 @@ import {
   SHADCN_ITEM_RADIUS,
   SHADCN_PANEL_RADIUS
 } from "@/features/boomflow/constants";
+import {
+  adaptColorThemeAsset,
+  usePluginSlotAssets,
+  type PluginColorThemeModel
+} from "@/features/boomflow/hooks/use-plugin-slot-assets";
 import { useToolAction } from "@/features/boomflow/hooks/use-tool-action";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
@@ -158,6 +163,15 @@ export function ColorPresetView() {
   );
   const [customName, setCustomName] = useState("");
   const [capturing, setCapturing] = useState(false);
+
+  const { assets: rawColorThemeAssets } = usePluginSlotAssets("colorTheme");
+  const pluginColorThemes = useMemo(
+    () =>
+      rawColorThemeAssets
+        .map(adaptColorThemeAsset)
+        .filter((item): item is PluginColorThemeModel => item !== null),
+    [rawColorThemeAssets]
+  );
 
   const isInteractionLocked = busy || !bridgeAvailable;
 
@@ -331,6 +345,36 @@ export function ColorPresetView() {
     [bridgeAvailable, runToolAction, t]
   );
 
+  const handleApplyPluginTheme = useCallback(
+    async (theme: PluginColorThemeModel) => {
+      if (!bridgeAvailable) {
+        toast.error(t("bridgeNotAvailable"));
+        return;
+      }
+      const transparencyGlobal = Math.round((globalPct * 255) / 100);
+      const transparencyShape = Math.round((shapePct * 255) / 100);
+      const result = await runToolAction(() =>
+        boomflowApi.colorPresetApplyCustom({
+          entries: theme.entries,
+          transparencyGlobal,
+          transparencyShape
+        })
+      );
+      if (result.ok) {
+        setHasBackup(Boolean(result.data.hasBackup));
+        toast.success(
+          t("applySuccessToast", { layers: result.data.layersUpdated }),
+          { description: `${theme.name} (${theme.pluginId})` }
+        );
+        return;
+      }
+      toast.error(t("applyFailedToast"), {
+        description: result.error.detail || result.error.message
+      });
+    },
+    [bridgeAvailable, globalPct, shapePct, runToolAction, t]
+  );
+
   const handleDeleteCustom = useCallback(
     (preset: SavedCustomColorPreset) => {
       const next = customPresets.filter((item) => item.id !== preset.id);
@@ -497,6 +541,59 @@ export function ColorPresetView() {
                   );
                 })}
               </div>
+
+              {pluginColorThemes.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      插件配色包
+                    </span>
+                    <Badge variant="secondary">{pluginColorThemes.length}</Badge>
+                  </div>
+                  <div className="space-y-2">
+                    {pluginColorThemes.map((theme) => (
+                      <div
+                        key={theme.assetKey}
+                        className={cn(
+                          "space-y-2 border border-border bg-card p-3",
+                          SHADCN_ITEM_RADIUS
+                        )}
+                      >
+                        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-sm font-medium text-foreground">
+                                {theme.name}
+                              </span>
+                              <Badge variant="secondary" className="shrink-0">
+                                插件
+                              </Badge>
+                            </div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              {theme.pluginId} v{theme.pluginVersion} · {theme.layerCount} 层
+                            </div>
+                          </div>
+                          <SwatchStrip
+                            swatches={theme.swatches}
+                            labels={swatchLabels}
+                          />
+                        </div>
+                        <div className="flex justify-end">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void handleApplyPluginTheme(theme)}
+                            disabled={isInteractionLocked}
+                          >
+                            {t("applyCustom")}
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               {/* Display & GND Options */}
               <div

@@ -9,11 +9,15 @@ import { useAppStore } from "@/features/boomflow/store";
 import { Separator } from "@/components/ui/separator"
 import {
   HOME_ROUTE_PATH,
+  PLUGIN_RUNNER_TOOL_ID,
   SETTINGS_ROUTE_PATH,
   resolveAppRouteState
 } from "@/features/boomflow/router";
+import { resolvePluginText } from "@/features/boomflow/components/declarative-form-renderer";
+import { useInstalledPluginsStore } from "@/features/boomflow/stores/installed-plugins-store";
 import { getToolById } from "@/features/boomflow/tools";
 import { getLogicalWindowWidth } from "@/features/boomflow/utils";
+import { settingsRouteView } from "@/features/boomflow/views/route-views";
 import boomFlowLogo from "@/assets/boomflow.svg";
 
 const DRAG_STYLE = { WebkitAppRegion: "drag" } as CSSProperties;
@@ -21,9 +25,10 @@ const NO_DRAG_STYLE = { WebkitAppRegion: "no-drag" } as CSSProperties;
 const WIDE_STATE_THRESHOLD_PX = COMPACT_WINDOW_WIDTH + 80;
 
 export function AppHeader() {
-  const { t } = useTranslation(["header-footer", "constants"]);
+  const { t, i18n } = useTranslation(["header-footer", "constants"]);
   const location = useLocation();
   const navigate = useNavigate();
+  const installedPlugins = useInstalledPluginsStore((s) => s.plugins);
 
   const alwaysOnTop = useAppStore((s) => s.alwaysOnTop);
   const closeAction = useAppStore((s) => s.form.closeAction);
@@ -64,15 +69,24 @@ export function AppHeader() {
   const { currentView, selectedToolId } = resolveAppRouteState(location.pathname);
   const showWindowControls = bridgeAvailable;
   const selectedTool = currentView === "tool" ? getToolById(selectedToolId) : null;
+  const activePluginId =
+    currentView === "tool" && selectedToolId === PLUGIN_RUNNER_TOOL_ID
+      ? new URLSearchParams(location.search).get("id") || ""
+      : "";
+  const activePlugin = activePluginId
+    ? installedPlugins.find((p) => p.pluginId === activePluginId) ?? null
+    : null;
   const pageTitle =
     currentView === "settings"
       ? t("settings")
       : currentView === "tool"
-        ? selectedTool
-          ? selectedTool.titleKey
-            ? t(selectedTool.titleKey)
-            : selectedTool.title
-          : selectedToolId
+        ? activePlugin
+          ? resolvePluginText(activePlugin.manifest.displayName, i18n.language, activePlugin.pluginId)
+          : selectedTool
+            ? selectedTool.titleKey
+              ? t(selectedTool.titleKey)
+              : selectedTool.title
+            : activePluginId || selectedToolId
         : null;
 
   function handleGoBack(): void {
@@ -158,6 +172,8 @@ export function AppHeader() {
             variant="outline"
             size="icon"
             onClick={toggleSettingsView}
+            onMouseEnter={settingsRouteView.preload}
+            onFocus={settingsRouteView.preload}
             title={currentView === "settings" ? t("backToPrevious") : t("openSettings")}
             aria-pressed={currentView === "settings"}
           >

@@ -9,7 +9,7 @@ import type {
 
 export type ToolStatusBadge = "beta" | "maintenance";
 export type ToolBridgeRequirement = "allegro" | "capture" | "both" | "none";
-export type AllegroWorkflowGroup = "lib" | "setup" | "route" | "qa_output" | "ext";
+export type AllegroWorkflowGroup = "lib" | "setup" | "route" | "qa_output" | "env" | "ext";
 
 export interface ToolLayoutSpec {
   /** Occupy full available vertical height inside AppContent (formerly FLEX_FILL_TOOL_IDS). */
@@ -61,17 +61,25 @@ export interface ToolDescriptor extends SkillToolItem {
   requiresBridge: ToolBridgeRequirement;
   layout: ToolLayoutSpec;
   loader: ToolModuleLoader;
+  getLoadedComponent: () => ComponentType | null;
   component: LazyExoticComponent<ComponentType>;
 }
 
 export function defineTool(spec: ToolDefinitionSpec): ToolDescriptor {
   let cachedPromise: Promise<{ default: ComponentType }> | null = null;
+  let resolvedComponent: ComponentType | null = null;
   const cachedLoader: ToolModuleLoader = () => {
     if (!cachedPromise) {
-      cachedPromise = spec.loader().catch((err) => {
-        cachedPromise = null;
-        throw err;
-      });
+      cachedPromise = spec
+        .loader()
+        .then((mod) => {
+          resolvedComponent = mod.default;
+          return mod;
+        })
+        .catch((err) => {
+          cachedPromise = null;
+          throw err;
+        });
     }
     return cachedPromise;
   };
@@ -96,6 +104,7 @@ export function defineTool(spec: ToolDefinitionSpec): ToolDescriptor {
     requiresBridge: spec.requiresBridge,
     layout: spec.layout ?? {},
     loader: cachedLoader,
+    getLoadedComponent: () => resolvedComponent,
     component: lazy(cachedLoader)
   };
 }

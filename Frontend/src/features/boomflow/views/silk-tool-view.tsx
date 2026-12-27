@@ -705,7 +705,7 @@ export function SilkToolView() {
             <Separator />
 
             {/* ── TEXT TAB ── */}
-            <TabsContent value="text" className="mt-0">
+            <TabsContent value="text" forceMount className="mt-0 data-[state=inactive]:hidden">
               <FieldGroup className="gap-4">
                 <Field>
                   <FieldLabel htmlFor="silk-text-input">{t("silkText")}</FieldLabel>
@@ -985,7 +985,7 @@ export function SilkToolView() {
             </TabsContent>
 
             {/* ── IMAGE / SVG TAB ── */}
-            <TabsContent value="image" className="mt-0 min-w-0">
+            <TabsContent value="image" forceMount className="mt-0 min-w-0 data-[state=inactive]:hidden">
               <FieldGroup className="min-w-0 gap-4">
                 <div className="grid min-w-0 grid-cols-2 gap-2">
                   <Button
@@ -1237,7 +1237,7 @@ export function SilkToolView() {
             </TabsContent>
 
             {/* ── BUILT-IN PCB MARKS TAB ── */}
-            <TabsContent value="logo" className="mt-0 min-w-0">
+            <TabsContent value="logo" forceMount className="mt-0 min-w-0 data-[state=inactive]:hidden">
               <FieldGroup className="min-w-0 gap-4">
                 <FieldDescription>{t("logoHint")}</FieldDescription>
                 <ScrollArea className={`h-[clamp(224px,34vh,440px)] w-full border ${PANEL_RADIUS}`}>

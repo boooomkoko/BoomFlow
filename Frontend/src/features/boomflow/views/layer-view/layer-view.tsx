@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -28,7 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_CONTROL_RADIUS, SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
-import { buildToolRoutePath } from "@/features/boomflow/router";
+import { buildToolRoutePath, navigateApp } from "@/features/boomflow/router";
 import { useAppStore } from "@/features/boomflow/store";
 import {
   useLayerViewStore,
@@ -54,7 +53,10 @@ function extractErrMessage(err: unknown): string {
 
 export function LayerView() {
   const { t } = useTranslation("layer-view");
-  const navigate = useNavigate();
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const allegroReady = useAppStore((s) => Boolean(s.bridgeStatus?.bridgeReady));
@@ -102,7 +104,7 @@ export function LayerView() {
         setContext(ctx);
         if (!silent) {
           toast.success(
-            t("toast.refreshed", {
+            tRef.current("toast.refreshed", {
               design: ctx.designName || "PCB",
               layers: ctx.layerCount,
               films: ctx.films.length
@@ -111,20 +113,30 @@ export function LayerView() {
         }
       } catch (err) {
         if (!silent) {
-          toast.error(t("toast.loadFailed"), { description: extractErrMessage(err) });
+          toast.error(tRef.current("toast.loadFailed"), {
+            description: extractErrMessage(err)
+          });
         }
       } finally {
         setLoadingContext(false);
       }
     },
-    [bridgeAvailable, allegroReady, setContext, t]
+    [bridgeAvailable, allegroReady, setContext]
   );
 
-  // Auto-read on enter and whenever Allegro connects
+  // Auto-read on enter (after first paint) and whenever Allegro connects
   useEffect(() => {
-    if (bridgeAvailable && allegroReady) {
-      void loadBoardContext(true);
-    }
+    if (!bridgeAvailable || !allegroReady) return;
+    let cancelled = false;
+    const rafId = window.requestAnimationFrame(() => {
+      if (!cancelled) {
+        void loadBoardContext(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
   }, [bridgeAvailable, allegroReady, loadBoardContext]);
 
   // Auto-refresh when switching .brd inside Allegro
@@ -135,7 +147,7 @@ export function LayerView() {
       dispose = boomflowApi.onAllegroBridgeEvent((env) => {
         if (env?.event === "design.changed") {
           void loadBoardContext(true);
-          toast.info(t("toast.designChanged"));
+          toast.info(tRef.current("toast.designChanged"));
         }
       });
     } catch {
@@ -144,7 +156,7 @@ export function LayerView() {
     return () => {
       if (dispose) dispose();
     };
-  }, [bridgeAvailable, loadBoardContext, t]);
+  }, [bridgeAvailable, loadBoardContext]);
 
   const isDisabled = !bridgeAvailable || !allegroReady || actionBusy;
 
@@ -333,12 +345,12 @@ export function LayerView() {
 
   const handleNavigateColorTool = useCallback(() => {
     setColorPopoverOpen(false);
-    navigate(buildToolRoutePath("color-preset"));
-  }, [navigate]);
+    navigateApp(buildToolRoutePath("color-preset"));
+  }, []);
 
   const handleNavigateQuickExport = useCallback(() => {
-    navigate(buildToolRoutePath("quick-export"));
-  }, [navigate]);
+    navigateApp(buildToolRoutePath("quick-export"));
+  }, []);
 
   const hotkeyPillLabel = !prefs.hotkeyEnabled
     ? t("header.hotkeyOff")
@@ -629,7 +641,11 @@ export function LayerView() {
               <TabsTrigger value="films">{t("tabs.films")}</TabsTrigger>
               <TabsTrigger value="hotkeys">{t("tabs.hotkeys")}</TabsTrigger>
             </TabsList>
-            <TabsContent value="films" className="mt-2 flex min-h-0 flex-1 flex-col">
+            <TabsContent
+              value="films"
+              forceMount
+              className="mt-2 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+            >
               <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block">
                 <div className="p-0.5">
                   <LayerFilmsPanel
@@ -651,7 +667,11 @@ export function LayerView() {
                 </div>
               </ScrollArea>
             </TabsContent>
-            <TabsContent value="hotkeys" className="mt-2 flex min-h-0 flex-1 flex-col">
+            <TabsContent
+              value="hotkeys"
+              forceMount
+              className="mt-2 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+            >
               <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block">
                 <div className="p-0.5">
                   <LayerHotkeysPanel
@@ -683,7 +703,11 @@ export function LayerView() {
             <TabsTrigger value="hotkeys">{t("tabs.hotkeys")}</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="stackup" className="mt-2 flex min-h-0 flex-1 flex-col">
+          <TabsContent
+            value="stackup"
+            forceMount
+            className="mt-2 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+          >
             <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block">
               <div className="p-0.5">
                 <LayerStackupPanel

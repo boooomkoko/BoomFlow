@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,6 +24,11 @@ import {
   SHADCN_ITEM_RADIUS,
   SHADCN_PANEL_RADIUS
 } from "@/features/boomflow/constants";
+import {
+  adaptFabPresetAsset,
+  usePluginSlotAssets,
+  type PluginFabPresetModel
+} from "@/features/boomflow/hooks/use-plugin-slot-assets";
 import type {
   QuickExportContext,
   QuickExportFabDrawingOptions,
@@ -246,6 +252,24 @@ export function ExportConfigPanel({
   const [pdfDialogOpen, setPdfDialogOpen] = useState(false);
   const [dxfDialogOpen, setDxfDialogOpen] = useState(false);
   const [fabDialogOpen, setFabDialogOpen] = useState(false);
+  const [activePluginFabKey, setActivePluginFabKey] = useState<string | null>(null);
+
+  const { assets: rawFabAssets } = usePluginSlotAssets("fabPreset");
+  const pluginFabPresets = useMemo(
+    () =>
+      rawFabAssets
+        .map(adaptFabPresetAsset)
+        .filter((item): item is PluginFabPresetModel => item !== null),
+    [rawFabAssets]
+  );
+
+  const handleApplyPluginFabPreset = (preset: PluginFabPresetModel) => {
+    onPatchConfig(preset.buildPatch(config));
+    setActivePluginFabKey(preset.assetKey);
+    toast.success(`已应用插件制板预设：${preset.name}`, {
+      description: preset.summary
+    });
+  };
 
   const patchFabDrawing = (patch: Partial<QuickExportFabDrawingOptions>) => {
     onPatchConfig({
@@ -591,7 +615,10 @@ export function ExportConfigPanel({
                 key={preset.id}
                 type="button"
                 disabled={disabled}
-                onClick={() => onApplyPreset(preset.id)}
+                onClick={() => {
+                  setActivePluginFabKey(null);
+                  onApplyPreset(preset.id);
+                }}
                 className={cn(
                   "flex flex-col items-start gap-0.5 border px-2.5 py-2 text-left transition-colors",
                   SHADCN_ITEM_RADIUS,
@@ -620,6 +647,53 @@ export function ExportConfigPanel({
             );
           })}
         </div>
+
+        {pluginFabPresets.length > 0 ? (
+          <div className="space-y-1.5 pt-1">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
+              <span>插件制板预设</span>
+              <Badge variant="secondary">{pluginFabPresets.length}</Badge>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
+              {pluginFabPresets.map((preset) => {
+                const active =
+                  config.activePreset === "custom" &&
+                  activePluginFabKey === preset.assetKey;
+                return (
+                  <button
+                    key={preset.assetKey}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => handleApplyPluginFabPreset(preset)}
+                    className={cn(
+                      "flex flex-col items-start gap-0.5 border px-2.5 py-2 text-left transition-colors",
+                      SHADCN_ITEM_RADIUS,
+                      active
+                        ? "border-primary bg-primary/8 text-foreground shadow-xs"
+                        : "border-border/70 bg-muted/20 text-foreground hover:border-border hover:bg-muted/45",
+                      disabled && "cursor-not-allowed opacity-60"
+                    )}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1.5">
+                      <span className="truncate text-xs font-medium">
+                        {preset.name}
+                      </span>
+                      <Badge
+                        variant={active ? "default" : "secondary"}
+                        className="shrink-0 font-mono text-[10px]"
+                      >
+                        {preset.badge}
+                      </Badge>
+                    </div>
+                    <span className="line-clamp-1 text-[10px] leading-tight text-muted-foreground">
+                      {preset.summary}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
 
         <ProfileManagerStrip
           profiles={customProfiles}

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { useTheme } from "@/components/theme-provider";
@@ -12,7 +11,7 @@ import { FadeScrollArea } from "@/features/boomflow/components/tool-action-layou
 import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { useToolAction } from "@/features/boomflow/hooks/use-tool-action";
-import { buildToolRoutePath } from "@/features/boomflow/router";
+import { buildToolRoutePath, navigateApp } from "@/features/boomflow/router";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
   QuickExportContext,
@@ -80,7 +79,6 @@ function resolveErrorText(
 
 export function QuickExportWorkbench() {
   const { t } = useTranslation("quick-export");
-  const navigate = useNavigate();
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme
     ? resolvedTheme === "dark"
@@ -395,12 +393,12 @@ export function QuickExportWorkbench() {
   }, []);
 
   const handleOpenDesignQa = useCallback(() => {
-    navigate(buildToolRoutePath("design-qa"));
-  }, [navigate]);
+    navigateApp(buildToolRoutePath("design-qa"));
+  }, []);
 
   const handleOpenAutoRefdes = useCallback(() => {
-    navigate(buildToolRoutePath("auto-refdes"));
-  }, [navigate]);
+    navigateApp(buildToolRoutePath("auto-refdes"));
+  }, []);
 
   const hasCoreStep = useMemo(
     () => STEP_KEYS.some((key) => config.steps[key]),
@@ -834,6 +832,7 @@ export function QuickExportWorkbench() {
 
             <TabsContent
               value="config"
+              forceMount
               className="mt-2.5 min-h-0 flex-1 data-[state=active]:flex data-[state=active]:flex-col data-[state=inactive]:hidden"
             >
               <FadeScrollArea>
@@ -873,6 +872,7 @@ export function QuickExportWorkbench() {
 
             <TabsContent
               value="output"
+              forceMount
               className="mt-2.5 min-h-0 flex-1 data-[state=active]:flex data-[state=active]:flex-col data-[state=inactive]:hidden"
             >
               <FadeScrollArea>

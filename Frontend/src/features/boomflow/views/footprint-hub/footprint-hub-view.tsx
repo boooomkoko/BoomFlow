@@ -1844,7 +1844,7 @@ export function FootprintHubView() {
               <TabsTrigger value="edit" className="text-xs">微调 / 批量</TabsTrigger>
             </TabsList>
 
-            <TabsContent value="layers" className="mt-3 space-y-3">
+            <TabsContent value="layers" forceMount className="mt-3 space-y-3 data-[state=inactive]:hidden">
               {/* Layer toggles */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -2080,7 +2080,7 @@ export function FootprintHubView() {
               )}
             </TabsContent>
 
-            <TabsContent value="edit" className="mt-3">
+            <TabsContent value="edit" forceMount className="mt-3 data-[state=inactive]:hidden">
               <EditBatchPanel
                 activeItem={activeItem}
                 footprint={activeFp}

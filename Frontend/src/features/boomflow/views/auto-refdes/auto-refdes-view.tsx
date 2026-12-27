@@ -731,10 +731,18 @@ export function AutoRefDesView() {
                   {result ? ` (${result.items.length})` : ""}
                 </TabsTrigger>
               </TabsList>
-              <TabsContent value="controls" className="mt-2 flex min-h-0 flex-1 flex-col">
+              <TabsContent
+                value="controls"
+                forceMount
+                className="mt-2 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+              >
                 {controlsElement}
               </TabsContent>
-              <TabsContent value="results" className="mt-2 flex min-h-0 flex-1 flex-col">
+              <TabsContent
+                value="results"
+                forceMount
+                className="mt-2 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+              >
                 {resultsElement}
               </TabsContent>
             </Tabs>

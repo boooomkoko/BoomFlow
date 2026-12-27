@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +23,8 @@ import {
   SHADCN_BUTTON_TRAY_RADIUS,
   SHADCN_ITEM_RADIUS
 } from "@/features/boomflow/constants";
-import { SETTINGS_ROUTE_PATH } from "@/features/boomflow/router";
+import { navigateApp, SETTINGS_ROUTE_PATH } from "@/features/boomflow/router";
+import { settingsRouteView } from "@/features/boomflow/views/route-views";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
   AllegroBridgeSession,
@@ -203,9 +203,8 @@ function resolveAllegroSessionDescription(
   return details.join(" | ");
 }
 
-export function AppFooter() {
+export const AppFooter = memo(function AppFooter() {
   const { t } = useTranslation("header-footer");
-  const navigate = useNavigate();
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const bridgeStatus = useAppStore((s) => s.bridgeStatus);
   const captureBridgeStatus = useAppStore((s) => s.captureBridgeStatus);
@@ -328,7 +327,7 @@ export function AppFooter() {
   const handleOpenBridgeSettings = () => {
     setCapturePopoverOpen(false);
     setAllegroPopoverOpen(false);
-    navigate(`${SETTINGS_ROUTE_PATH}?section=runtime`);
+    navigateApp(`${SETTINGS_ROUTE_PATH}?section=runtime`);
   };
 
   const handleSelectCaptureDesign = async (path: string) => {
@@ -381,6 +380,8 @@ export function AppFooter() {
               type="button"
               size="sm"
               className="flex-1"
+              onMouseEnter={settingsRouteView.preload}
+              onFocus={settingsRouteView.preload}
               onClick={handleOpenBridgeSettings}
             >
               <IconPlaceholder
@@ -724,4 +725,6 @@ export function AppFooter() {
       </div>
     </footer>
   );
-}
+});
+
+AppFooter.displayName = "AppFooter";

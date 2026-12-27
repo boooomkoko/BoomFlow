@@ -1,0 +1,1361 @@
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Field, FieldGroup, FieldLabel, FieldSet } from "@/components/ui/field";
+import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
+import { Input } from "@/components/ui/input";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemTitle,
+} from "@/components/ui/item";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import {
+  boomflowApi,
+  type CatalogSourceDto,
+  type LocalPluginInspectionDto,
+  type MarketplaceItemDto,
+  type MarketplaceListResponseDto,
+  type PluginLocalizedTextDto,
+  type PluginRiskLevel,
+  type PluginTrustTier,
+} from "@/features/boomflow/api/boomflow-api";
+import type { SkillToolItem } from "@/features/boomflow/types";
+import { SHADCN_CONTROL_RADIUS } from "@/features/boomflow/constants";
+import {
+  buildPluginToolRoutePath,
+  buildToolRoutePath,
+  navigateApp,
+} from "@/features/boomflow/router";
+import { preloadTool } from "@/features/boomflow/tools";
+import { pluginToolRouteView } from "@/features/boomflow/views/route-views";
+import { useInstalledPluginsStore } from "@/features/boomflow/stores/installed-plugins-store";
+import { resolveError } from "@/features/boomflow/utils";
+import {
+  PLUGIN_ICON_TILE_CLASS,
+  resolvePluginVisual,
+  resolvePresetSlotTarget,
+  riskDotClass,
+} from "@/features/boomflow/utils/plugin-visual";
+import { cn } from "@/lib/utils";
+
+type MarketplaceFilter = "all" | "asset" | "script" | "installed";
+
+const MARKETPLACE_ICON: SkillToolItem["icon"] = {
+  lucide: "Package",
+  hugeicons: "PackageIcon",
+  remixicon: "RiArchiveLine",
+};
+
+interface PluginMarketplaceTabProps {
+  bridgeAvailable: boolean;
+  searchQuery: string;
+  refreshSignal: number;
+  onHoverPreview?: (
+    preview: {
+      title: string;
+      description: string;
+      icon: SkillToolItem["icon"];
+    } | null
+  ) => void;
+}
+
+function resolveLocalized(
+  text: PluginLocalizedTextDto | string | undefined,
+  lang: string,
+  fallback: string
+): string {
+  if (!text) return fallback;
+  if (typeof text === "string") return text || fallback;
+  const isZh = lang.toLowerCase().startsWith("zh");
+  return (isZh ? text.zh || text.en : text.en || text.zh) || fallback;
+}
+
+function errorMessage(err: unknown, fallback: string): string {
+  const meta = resolveError(err, fallback);
+  return meta.detail ? `${meta.message}: ${meta.detail}` : meta.message;
+}
+
+function riskVariant(risk: PluginRiskLevel): "secondary" | "outline" | "destructive" {
+  if (risk === "critical_opaque" || risk === "high") return "destructive";
+  if (risk === "medium") return "outline";
+  return "secondary";
+}
+
+function riskLabel(
+  risk: PluginRiskLevel,
+  isOpaque: boolean,
+  t: (key: string) => string
+): string {
+  if (isOpaque || risk === "critical_opaque") return t("marketplace.riskOpaque");
+  if (risk === "high") return t("marketplace.riskHigh");
+  if (risk === "medium") return t("marketplace.riskMedium");
+  return t("marketplace.riskLow");
+}
+
+function riskTooltip(
+  risk: PluginRiskLevel,
+  isOpaque: boolean,
+  t: (key: string) => string
+): string {
+  if (isOpaque || risk === "critical_opaque") return t("marketplace.riskOpaqueTip");
+  if (risk === "high") return t("marketplace.riskHighTip");
+  if (risk === "medium") return t("marketplace.riskMediumTip");
+  return t("marketplace.riskLowTip");
+}
+
+function hostLabel(hosts: string[], t: (key: string) => string): string {
+  const hasAllegro = hosts.includes("allegro");
+  const hasCapture = hosts.includes("capture");
+  if (hasAllegro && hasCapture) return t("marketplace.hostBoth");
+  if (hasAllegro) return "Allegro";
+  if (hasCapture) return "Capture";
+  return hosts[0] ?? "BoomFlow";
+}
+
+function runtimeTagLabel(item: MarketplaceItemDto, t: (key: string) => string): string {
+  if (item.category === "webui") return t("marketplace.categoryWebui");
+  if (item.runtimes.includes("skill")) return t("marketplace.categorySkill");
+  if (item.runtimes.includes("tcl")) return t("marketplace.categoryTcl");
+  if (item.category === "asset") return t("marketplace.categoryAsset");
+  return t("marketplace.categoryManaged");
+}
+
+function slotLabel(slot: string, t: (key: string) => string): string {
+  switch (slot) {
+    case "colorTheme":
+      return t("marketplace.slotColorTheme");
+    case "envShortcuts":
+      return t("marketplace.slotEnvShortcuts");
+    case "fabPreset":
+      return t("marketplace.slotFabPreset");
+    case "qaProfile":
+      return t("marketplace.slotQaProfile");
+    case "bomTemplate":
+      return t("marketplace.slotBomTemplate");
+    default:
+      return slot;
+  }
+}
+
+function statusLabel(
+  status: string | null | undefined,
+  t: (key: string) => string
+): string {
+  switch (status) {
+    case "enabled":
+      return t("marketplace.statusEnabled");
+    case "disabled":
+      return t("marketplace.statusDisabled");
+    case "pending_consent":
+      return t("marketplace.statusPendingConsent");
+    case "suspended":
+      return t("marketplace.statusSuspended");
+    case "revoked":
+      return t("marketplace.statusRevoked");
+    default:
+      return t("marketplace.statusInstalled");
+  }
+}
+
+function sourceTypeLabel(sourceType: string, t: (key: string) => string): string {
+  switch (sourceType) {
+    case "official":
+      return t("marketplace.sourceTypeOfficial");
+    case "local_dir":
+      return t("marketplace.sourceTypeLocalDir");
+    case "custom_https":
+      return t("marketplace.sourceTypeCustomHttps");
+    default:
+      return sourceType;
+  }
+}
+
+function trustLabel(tier: PluginTrustTier, t: (key: string) => string): string {
+  switch (tier) {
+    case "official":
+      return t("marketplace.trustOfficial");
+    case "verified":
+      return t("marketplace.trustVerified");
+    case "community":
+      return t("marketplace.trustCommunity");
+    case "private":
+      return t("marketplace.trustPrivate");
+    default:
+      return t("marketplace.trustLocal");
+  }
+}
+
+function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+let cachedMarketplaceData: MarketplaceListResponseDto | null = null;
+
+function MarketplaceCardsSkeleton({
+  count = 4,
+  loadingLabel,
+}: {
+  count?: number;
+  loadingLabel?: string;
+}) {
+  return (
+    <div aria-busy="true" aria-label={loadingLabel || "Loading plugins"} className="space-y-2.5">
+      {loadingLabel ? (
+        <div className="flex items-center gap-2 px-0.5 text-xs text-muted-foreground">
+          <Spinner className="size-3.5 shrink-0" />
+          <span>{loadingLabel}</span>
+        </div>
+      ) : null}
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+        {Array.from({ length: count }).map((_, idx) => (
+          <Card key={idx} size="sm" className="h-full">
+            <CardHeader>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Skeleton className={cn("size-9 shrink-0", SHADCN_CONTROL_RADIUS)} />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <Skeleton className="h-3.5 w-2/3" />
+                  <Skeleton className="h-2.5 w-1/2" />
+                </div>
+              </div>
+              <CardAction>
+                <Skeleton className="h-5 w-14 rounded-full" />
+              </CardAction>
+            </CardHeader>
+            <CardContent className="flex-1 space-y-1.5">
+              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-3 w-4/5" />
+            </CardContent>
+            <CardFooter className="justify-between gap-2 border-t border-border/60">
+              <Skeleton className="h-3 w-28" />
+              <Skeleton className="h-6 w-14" />
+            </CardFooter>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
+  bridgeAvailable,
+  searchQuery,
+  refreshSignal,
+  onHoverPreview,
+}: PluginMarketplaceTabProps) {
+  const { t, i18n } = useTranslation(["home", "common", "constants"]);
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+
+  const refreshInstalledPlugins = useInstalledPluginsStore((s) => s.refreshPlugins);
+  const [data, setData] = useState<MarketplaceListResponseDto | null>(
+    () => cachedMarketplaceData
+  );
+  const [loading, setLoading] = useState(
+    () => bridgeAvailable && cachedMarketplaceData === null
+  );
+  const [loadAttempted, setLoadAttempted] = useState(
+    () => !bridgeAvailable || cachedMarketplaceData !== null
+  );
+  const [filter, setFilter] = useState<MarketplaceFilter>("all");
+  const [selectedItem, setSelectedItem] = useState<MarketplaceItemDto | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Local .bfpkg import dialog state
+  const [localInspectPath, setLocalInspectPath] = useState<string>("");
+  const [localInspection, setLocalInspection] = useState<LocalPluginInspectionDto | null>(null);
+  const [localDialogOpen, setLocalDialogOpen] = useState(false);
+
+  // Custom sources dialog state
+  const [sourcesDialogOpen, setSourcesDialogOpen] = useState(false);
+  const [newSourceName, setNewSourceName] = useState("");
+  const [newSourceUrl, setNewSourceUrl] = useState("");
+  const [newSourceFallback, setNewSourceFallback] = useState("");
+  const [sourceSubmitting, setSourceSubmitting] = useState(false);
+
+  const loadList = useCallback(
+    async (forceRefresh: boolean) => {
+      if (!bridgeAvailable) return;
+      setLoading(true);
+      try {
+        const res = forceRefresh
+          ? await boomflowApi.pluginMarketplaceRefresh({})
+          : await boomflowApi.pluginMarketplaceList({});
+        cachedMarketplaceData = res;
+        startTransition(() => {
+          setData(res);
+          setSelectedItem((prev) =>
+            prev
+              ? res.items.find((i) => i.id === prev.id && i.sourceId === prev.sourceId) ?? null
+              : null
+          );
+        });
+      } catch (err) {
+        toast.error(errorMessage(err, tRef.current("marketplace.loadFailed")));
+      } finally {
+        setLoadAttempted(true);
+        setLoading(false);
+      }
+    },
+    [bridgeAvailable]
+  );
+
+  // Paint the shell & skeleton first, then fetch catalog asynchronously so tab/page transitions never stall.
+  useEffect(() => {
+    if (!bridgeAvailable) return;
+    if (refreshSignal === 0 && cachedMarketplaceData !== null) {
+      return;
+    }
+    let cancelled = false;
+    const rafId = window.requestAnimationFrame(() => {
+      if (!cancelled) {
+        void loadList(refreshSignal > 0);
+      }
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [bridgeAvailable, loadList, refreshSignal]);
+
+  const filteredItems = useMemo(() => {
+    const items = data?.items ?? [];
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (filter === "installed" && !item.installed) return false;
+      if (filter === "asset" && item.category !== "asset") return false;
+      if (filter === "script" && item.category === "asset") return false;
+      if (!q) return true;
+      const zhName = typeof item.displayName === "string" ? item.displayName : item.displayName.zh ?? "";
+      const enName = typeof item.displayName === "string" ? item.displayName : item.displayName.en ?? "";
+      const zhDesc = typeof item.description === "string" ? item.description : item.description.zh ?? "";
+      const enDesc = typeof item.description === "string" ? item.description : item.description.en ?? "";
+      const slotTarget = resolvePresetSlotTarget(item.slot);
+      const hay = [
+        item.id,
+        item.publisher,
+        zhName,
+        enName,
+        zhDesc,
+        enDesc,
+        item.slot ?? "",
+        item.slot ? slotLabel(item.slot, t) : "",
+        slotTarget ? t(slotTarget.toolTitleKey) : "",
+        ...item.tags,
+        ...item.hosts,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [data?.items, filter, searchQuery, t]);
+
+  const handleInstallItem = useCallback(
+    async (item: MarketplaceItemDto) => {
+      setBusyId(item.id);
+      try {
+        await boomflowApi.pluginMarketplaceInstall({
+          sourceId: item.sourceId,
+          pluginId: item.id,
+          version: item.version,
+          consentConfirmed: true,
+        });
+        toast.success(t("marketplace.installSuccess", { id: item.id }));
+        await Promise.all([loadList(false), refreshInstalledPlugins()]);
+      } catch (err) {
+        toast.error(errorMessage(err, t("marketplace.installFailed")));
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [loadList, refreshInstalledPlugins, t]
+  );
+
+  const handleToggleEnabled = useCallback(
+    async (item: MarketplaceItemDto, nextEnabled: boolean) => {
+      setBusyId(item.id);
+      try {
+        if (nextEnabled) {
+          await boomflowApi.pluginEnable({ pluginId: item.id, consentConfirmed: true });
+          toast.success(t("marketplace.enabledToast", { id: item.id }));
+        } else {
+          const res = await boomflowApi.pluginDisable({ pluginId: item.id });
+          if (res.needsEdaRestart) {
+            toast.warning(t("marketplace.disabledRestartHint", { id: item.id }));
+          } else {
+            toast.success(t("marketplace.disabledToast", { id: item.id }));
+          }
+        }
+        await Promise.all([loadList(false), refreshInstalledPlugins()]);
+      } catch (err) {
+        toast.error(errorMessage(err, t("marketplace.actionFailed")));
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [loadList, refreshInstalledPlugins, t]
+  );
+
+  const handleToggleMcp = useCallback(
+    async (item: MarketplaceItemDto, enabled: boolean) => {
+      setBusyId(item.id);
+      try {
+        await boomflowApi.pluginSetMcpExposure({ pluginId: item.id, enabled });
+        await loadList(false);
+      } catch (err) {
+        toast.error(errorMessage(err, t("marketplace.actionFailed")));
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [loadList, t]
+  );
+
+  const handleUninstallItem = useCallback(
+    async (item: MarketplaceItemDto) => {
+      setBusyId(item.id);
+      try {
+        const refs = await boomflowApi.pluginAssetsCheckUninstallRefs({ pluginId: item.id });
+        if (refs.activeSlots.length > 0) {
+          toast.info(
+            t("marketplace.uninstallActiveRefsHint", {
+              slots: refs.activeSlots.join(", "),
+            })
+          );
+        }
+        await boomflowApi.pluginUninstall({ pluginId: item.id, deleteData: false });
+        toast.success(t("marketplace.uninstalledToast", { id: item.id }));
+        setSelectedItem(null);
+        await Promise.all([loadList(false), refreshInstalledPlugins()]);
+      } catch (err) {
+        toast.error(errorMessage(err, t("marketplace.actionFailed")));
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [loadList, refreshInstalledPlugins, t]
+  );
+
+  const handlePickLocalPackage = useCallback(async () => {
+    try {
+      const picked = await boomflowApi.pickBfpkgFile();
+      if (!picked) return;
+      const inspected = await boomflowApi.pluginInspectLocalBfpkg({ path: picked });
+      setLocalInspectPath(picked);
+      setLocalInspection(inspected);
+      setLocalDialogOpen(true);
+    } catch (err) {
+      toast.error(errorMessage(err, t("marketplace.inspectFailed")));
+    }
+  }, [t]);
+
+  const handleConfirmLocalInstall = useCallback(async () => {
+    if (!localInspectPath) return;
+    setBusyId("__local__");
+    try {
+      const installed = await boomflowApi.pluginInstallLocalBfpkg({ path: localInspectPath });
+      if (installed.status === "pending_consent") {
+        await boomflowApi.pluginEnable({ pluginId: installed.pluginId, consentConfirmed: true });
+      }
+      toast.success(t("marketplace.installSuccess", { id: installed.pluginId }));
+      setLocalDialogOpen(false);
+      setLocalInspection(null);
+      setLocalInspectPath("");
+      await loadList(false);
+    } catch (err) {
+      toast.error(errorMessage(err, t("marketplace.installFailed")));
+    } finally {
+      setBusyId(null);
+    }
+  }, [loadList, localInspectPath, t]);
+
+  const handleAddSource = useCallback(async () => {
+    const name = newSourceName.trim();
+    const indexUrl = newSourceUrl.trim();
+    if (!name || !indexUrl) {
+      toast.warning(t("marketplace.sourceFieldsRequired"));
+      return;
+    }
+    setSourceSubmitting(true);
+    try {
+      await boomflowApi.pluginMarketplaceAddSource({
+        name,
+        indexUrl,
+        fallbackUrl: newSourceFallback.trim() || undefined,
+      });
+      setNewSourceName("");
+      setNewSourceUrl("");
+      setNewSourceFallback("");
+      toast.success(t("marketplace.sourceAdded"));
+      await loadList(true);
+    } catch (err) {
+      toast.error(errorMessage(err, t("marketplace.actionFailed")));
+    } finally {
+      setSourceSubmitting(false);
+    }
+  }, [loadList, newSourceFallback, newSourceName, newSourceUrl, t]);
+
+  const handleRemoveSource = useCallback(
+    async (src: CatalogSourceDto) => {
+      setSourceSubmitting(true);
+      try {
+        await boomflowApi.pluginMarketplaceRemoveSource({ sourceId: src.id });
+        toast.success(t("marketplace.sourceRemoved"));
+        await loadList(false);
+      } catch (err) {
+        toast.error(errorMessage(err, t("marketplace.actionFailed")));
+      } finally {
+        setSourceSubmitting(false);
+      }
+    },
+    [loadList, t]
+  );
+
+  return (
+    <div className="space-y-3" onMouseLeave={() => onHoverPreview?.(null)}>
+      {data?.safeMode ? (
+        <Alert variant="destructive">
+          <IconPlaceholder
+            lucide="AlertTriangle"
+            hugeicons="Alert02Icon"
+            remixicon="RiAlertLine"
+            aria-hidden="true"
+          />
+          <AlertTitle>{t("marketplace.safeModeTitle")}</AlertTitle>
+          <AlertDescription>{t("marketplace.safeModeDesc")}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {/* Compact sm-tier filter & actions bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          spacing={0}
+          value={filter}
+          onValueChange={(v) => {
+            if (v === "all" || v === "asset" || v === "script" || v === "installed") {
+              setFilter(v);
+            }
+          }}
+        >
+          <ToggleGroupItem value="all">{t("marketplace.filterAll")}</ToggleGroupItem>
+          <ToggleGroupItem value="asset">{t("marketplace.filterAssets")}</ToggleGroupItem>
+          <ToggleGroupItem value="script">{t("marketplace.filterScripts")}</ToggleGroupItem>
+          <ToggleGroupItem value="installed">{t("marketplace.filterInstalled")}</ToggleGroupItem>
+        </ToggleGroup>
+
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!bridgeAvailable || loading}
+            onClick={() => void handlePickLocalPackage()}
+          >
+            <IconPlaceholder
+              lucide="Plus"
+              hugeicons="PlusSignIcon"
+              remixicon="RiAddLine"
+              aria-hidden="true"
+            />
+            <span>{t("marketplace.importLocal")}</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!bridgeAvailable}
+            onClick={() => setSourcesDialogOpen(true)}
+          >
+            <IconPlaceholder
+              lucide="Wrench"
+              hugeicons="Wrench01Icon"
+              remixicon="RiToolsLine"
+              aria-hidden="true"
+            />
+            <span>{t("marketplace.sources")}</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Plugin catalog list */}
+      {!bridgeAvailable ? (
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <IconPlaceholder {...MARKETPLACE_ICON} aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyTitle>{t("marketplace.desktopRequiredTitle")}</EmptyTitle>
+            <EmptyDescription>{t("marketplace.desktopRequiredDesc")}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : data === null && (loading || !loadAttempted) ? (
+        <MarketplaceCardsSkeleton loadingLabel={t("marketplace.loadingTitle")} />
+      ) : filteredItems.length === 0 ? (
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <IconPlaceholder {...MARKETPLACE_ICON} aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyTitle>
+              {loading ? t("marketplace.loadingTitle") : t("marketplace.emptyTitle")}
+            </EmptyTitle>
+            <EmptyDescription>{t("marketplace.emptyDesc")}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <div className="home-marketplace-cards-enter grid grid-cols-1 gap-2.5 md:grid-cols-2">
+          {filteredItems.map((item) => {
+            const title = resolveLocalized(item.displayName, i18n.language, item.id);
+            const desc = resolveLocalized(item.description, i18n.language, item.id);
+            const itemBusy = busyId === item.id;
+            const isRevoked = item.installedStatus === "revoked";
+            const isEnabledInstalled =
+              item.installed && item.installedStatus === "enabled" && !isRevoked;
+            const isVerifiedTrust =
+              item.trustTier === "official" || item.trustTier === "verified";
+            const isHighRisk =
+              item.isOpaque ||
+              item.riskLevel === "high" ||
+              item.riskLevel === "critical_opaque";
+            const visual = resolvePluginVisual({
+              id: item.id,
+              category: item.category,
+              slot: item.slot,
+              tags: item.tags,
+              runtimes: item.runtimes,
+            });
+            const hostText = hostLabel(item.hosts, t);
+            const slotTarget = resolvePresetSlotTarget(item.slot);
+            const slotTargetToolName = slotTarget ? t(slotTarget.toolTitleKey) : null;
+            const secondaryContext = slotTargetToolName
+              ? t("marketplace.injectedIntoTool", { tool: slotTargetToolName })
+              : item.slot
+                ? hostText
+                : runtimeTagLabel(item, t);
+
+            return (
+              <Card
+                key={`${item.sourceId}:${item.id}:${item.version}`}
+                size="sm"
+                onMouseEnter={() =>
+                  onHoverPreview?.({
+                    title,
+                    description: desc,
+                    icon: visual.icon,
+                  })
+                }
+                onClick={() => setSelectedItem(item)}
+                className={cn(
+                  "h-full cursor-pointer transition-[background-color,box-shadow] duration-150",
+                  isEnabledInstalled
+                    ? "ring-primary/35 hover:bg-accent/25 hover:ring-primary/55"
+                    : "hover:bg-accent/25 hover:ring-foreground/20"
+                )}
+              >
+                <CardHeader>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div
+                      className={cn(
+                        "flex size-9 shrink-0 items-center justify-center",
+                        SHADCN_CONTROL_RADIUS,
+                        PLUGIN_ICON_TILE_CLASS
+                      )}
+                    >
+                      <IconPlaceholder
+                        {...visual.icon}
+                        className="size-[18px]"
+                        aria-hidden="true"
+                      />
+                    </div>
+
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <CardTitle className="flex min-w-0 items-center gap-1 text-[13px] leading-snug font-semibold tracking-tight">
+                        <button
+                          type="button"
+                          className="min-w-0 cursor-pointer truncate text-left outline-none focus-visible:underline"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedItem(item);
+                          }}
+                        >
+                          {title}
+                        </button>
+                        {isVerifiedTrust ? (
+                          <span
+                            className="inline-flex shrink-0 text-primary/80"
+                            title={trustLabel(item.trustTier, t)}
+                          >
+                            <IconPlaceholder
+                              lucide="BadgeCheck"
+                              hugeicons="CheckmarkBadge02Icon"
+                              remixicon="RiVerifiedBadgeLine"
+                              className="size-3.5"
+                              aria-hidden="true"
+                            />
+                          </span>
+                        ) : null}
+                      </CardTitle>
+
+                      <CardDescription className="flex min-w-0 items-center gap-1.5 text-[11px] leading-none">
+                        <span className="truncate">{trustLabel(item.trustTier, t)}</span>
+                        <span aria-hidden="true" className="opacity-45">
+                          ·
+                        </span>
+                        <span className="shrink-0 font-mono tabular-nums">
+                          v{item.version}
+                        </span>
+                        <span aria-hidden="true" className="opacity-45">
+                          ·
+                        </span>
+                        <span className="shrink-0 font-mono tabular-nums">
+                          {formatSize(item.sizeBytes)}
+                        </span>
+                      </CardDescription>
+                    </div>
+                  </div>
+
+                  <CardAction>
+                    {isRevoked ? (
+                      <Badge variant="destructive">{t("marketplace.statusRevoked")}</Badge>
+                    ) : item.updateAvailable ? (
+                      <Badge variant="default">{t("marketplace.updateAvailableBadge")}</Badge>
+                    ) : item.slot ? (
+                      <Badge variant="outline" className="font-normal text-muted-foreground">
+                        {slotLabel(item.slot, t)}
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="outline"
+                        className="font-mono font-normal text-muted-foreground"
+                      >
+                        {hostText}
+                      </Badge>
+                    )}
+                  </CardAction>
+                </CardHeader>
+
+                <CardContent className="flex-1">
+                  <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                    {desc}
+                  </p>
+                </CardContent>
+
+                <CardFooter
+                  className="justify-between gap-2 border-t border-border/60"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1.5"
+                      title={riskTooltip(item.riskLevel, item.isOpaque, t)}
+                    >
+                      <span
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          riskDotClass(item.riskLevel, item.isOpaque)
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className={cn(isHighRisk && "font-medium text-destructive")}>
+                        {riskLabel(item.riskLevel, item.isOpaque, t)}
+                      </span>
+                    </span>
+                    <span aria-hidden="true" className="opacity-40">
+                      ·
+                    </span>
+                    <span
+                      className={cn(
+                        "truncate opacity-85",
+                        slotTargetToolName ? "text-[11px]" : "font-mono text-[10.5px]"
+                      )}
+                      title={
+                        slotTargetToolName
+                          ? t("marketplace.injectedIntoToolDesc", { tool: slotTargetToolName })
+                          : undefined
+                      }
+                    >
+                      {secondaryContext}
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {item.installed ? (
+                      <>
+                        {item.updateAvailable ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              disabled={itemBusy}
+                              aria-label={t("marketplace.manage")}
+                              title={t("marketplace.manage")}
+                              onClick={() => setSelectedItem(item)}
+                            >
+                              <IconPlaceholder
+                                lucide="SettingsIcon"
+                                hugeicons="SettingsIcon"
+                                remixicon="RiSettingsLine"
+                                aria-hidden="true"
+                              />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              disabled={itemBusy || isRevoked}
+                              onClick={() => setSelectedItem(item)}
+                            >
+                              {t("marketplace.update")}
+                            </Button>
+                          </>
+                        ) : isEnabledInstalled &&
+                          (item.category !== "asset" || slotTarget !== null) ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              disabled={itemBusy}
+                              aria-label={t("marketplace.manage")}
+                              title={t("marketplace.manage")}
+                              onClick={() => setSelectedItem(item)}
+                            >
+                              <IconPlaceholder
+                                lucide="SettingsIcon"
+                                hugeicons="SettingsIcon"
+                                remixicon="RiSettingsLine"
+                                aria-hidden="true"
+                              />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="secondary"
+                              disabled={itemBusy}
+                              title={
+                                slotTargetToolName
+                                  ? t("marketplace.injectedIntoTool", {
+                                      tool: slotTargetToolName,
+                                    })
+                                  : undefined
+                              }
+                              onMouseEnter={() => {
+                                if (slotTarget) preloadTool(slotTarget.toolId);
+                                else pluginToolRouteView.preload();
+                              }}
+                              onFocus={() => {
+                                if (slotTarget) preloadTool(slotTarget.toolId);
+                                else pluginToolRouteView.preload();
+                              }}
+                              onClick={() =>
+                                navigateApp(
+                                  slotTarget
+                                    ? buildToolRoutePath(slotTarget.toolId)
+                                    : buildPluginToolRoutePath(item.id)
+                                )
+                              }
+                            >
+                              <IconPlaceholder
+                                lucide={slotTarget ? "ExternalLink" : "Play"}
+                                hugeicons={slotTarget ? "LinkSquare02Icon" : "PlayIcon"}
+                                remixicon={slotTarget ? "RiExternalLinkLine" : "RiPlayLine"}
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {slotTarget
+                                  ? t("marketplace.goToTool")
+                                  : t("marketplace.openTool")}
+                              </span>
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={itemBusy}
+                            onClick={() => setSelectedItem(item)}
+                          >
+                            <IconPlaceholder
+                              lucide="SettingsIcon"
+                              hugeicons="SettingsIcon"
+                              remixicon="RiSettingsLine"
+                              aria-hidden="true"
+                            />
+                            <span>{t("marketplace.manage")}</span>
+                          </Button>
+                        )}
+                      </>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={itemBusy || !item.compatible}
+                        onClick={() => setSelectedItem(item)}
+                      >
+                        <IconPlaceholder
+                          lucide="Download"
+                          hugeicons="Download01Icon"
+                          remixicon="RiDownloadLine"
+                          aria-hidden="true"
+                        />
+                        <span>{t("marketplace.install")}</span>
+                      </Button>
+                    )}
+                  </div>
+                </CardFooter>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Detail / Consent / Manage Dialog */}
+      <Dialog
+        open={selectedItem !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedItem(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <div className="flex items-center gap-3">
+              {selectedItem ? (() => {
+                const detailVisual = resolvePluginVisual({
+                  id: selectedItem.id,
+                  category: selectedItem.category,
+                  slot: selectedItem.slot,
+                  tags: selectedItem.tags,
+                  runtimes: selectedItem.runtimes,
+                });
+                return (
+                  <div
+                    className={cn(
+                      "flex size-10 shrink-0 items-center justify-center",
+                      SHADCN_CONTROL_RADIUS,
+                      PLUGIN_ICON_TILE_CLASS
+                    )}
+                  >
+                    <IconPlaceholder
+                      {...detailVisual.icon}
+                      className="size-5"
+                      aria-hidden="true"
+                    />
+                  </div>
+                );
+              })() : null}
+              <div className="min-w-0 space-y-0.5">
+                <DialogTitle className="truncate">
+                  {selectedItem
+                    ? resolveLocalized(selectedItem.displayName, i18n.language, selectedItem.id)
+                    : ""}
+                </DialogTitle>
+                <DialogDescription className="truncate font-mono text-xs">
+                  {selectedItem
+                    ? `${selectedItem.id} · v${selectedItem.version} · ${selectedItem.sourceName}`
+                    : ""}
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {selectedItem ? (
+            <ScrollArea viewportClassName="max-h-64 [&>div]:!block">
+              <div className="space-y-3 p-1">
+                {selectedItem.isOpaque || selectedItem.riskLevel === "high" || selectedItem.riskLevel === "critical_opaque" ? (
+                  <Alert variant="destructive">
+                    <IconPlaceholder
+                      lucide="AlertTriangle"
+                      hugeicons="Alert02Icon"
+                      remixicon="RiAlertLine"
+                      aria-hidden="true"
+                    />
+                    <AlertTitle>{t("marketplace.highRiskTitle")}</AlertTitle>
+                    <AlertDescription>{t("marketplace.highRiskDesc")}</AlertDescription>
+                  </Alert>
+                ) : null}
+
+                {!selectedItem.compatible && selectedItem.missingCapabilities.length > 0 ? (
+                  <Alert>
+                    <AlertTitle>{t("marketplace.missingCapTitle")}</AlertTitle>
+                    <AlertDescription>
+                      {selectedItem.missingCapabilities.join(", ")}
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {resolveLocalized(selectedItem.description, i18n.language, "")}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="secondary">{trustLabel(selectedItem.trustTier, t)}</Badge>
+                  <Badge variant={riskVariant(selectedItem.riskLevel)}>
+                    {riskLabel(selectedItem.riskLevel, selectedItem.isOpaque, t)}
+                  </Badge>
+                  {selectedItem.slot ? (
+                    <Badge variant="outline">{slotLabel(selectedItem.slot, t)}</Badge>
+                  ) : null}
+                  <Badge variant="outline">{selectedItem.license}</Badge>
+                  <Badge variant="outline">{formatSize(selectedItem.sizeBytes)}</Badge>
+                  <Badge variant="outline">
+                    SHA-256: {selectedItem.downloadSha256.slice(0, 12)}
+                  </Badge>
+                </div>
+
+                {(() => {
+                  const target = resolvePresetSlotTarget(selectedItem.slot);
+                  if (!target) return null;
+                  const targetName = t(target.toolTitleKey);
+                  return (
+                    <ItemGroup>
+                      <Item variant="muted" size="sm">
+                        <ItemContent className="min-w-0">
+                          <ItemTitle>{t("marketplace.injectedIntoToolTitle")}</ItemTitle>
+                          <ItemDescription className="text-xs">
+                            {t("marketplace.injectedIntoToolDesc", { tool: targetName })}
+                          </ItemDescription>
+                        </ItemContent>
+                        {selectedItem.installed &&
+                        selectedItem.installedStatus === "enabled" ? (
+                          <ItemActions>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onMouseEnter={() => preloadTool(target.toolId)}
+                              onFocus={() => preloadTool(target.toolId)}
+                              onClick={() => {
+                                setSelectedItem(null);
+                                navigateApp(buildToolRoutePath(target.toolId));
+                              }}
+                            >
+                              <IconPlaceholder
+                                lucide="ExternalLink"
+                                hugeicons="LinkSquare02Icon"
+                                remixicon="RiExternalLinkLine"
+                                aria-hidden="true"
+                              />
+                              <span>{t("marketplace.openTargetTool")}</span>
+                            </Button>
+                          </ItemActions>
+                        ) : null}
+                      </Item>
+                    </ItemGroup>
+                  );
+                })()}
+
+                {selectedItem.permissions.length > 0 ? (
+                  <ItemGroup>
+                    <Item variant="muted" size="sm">
+                      <ItemContent className="min-w-0">
+                        <ItemTitle>{t("marketplace.permissionsTitle")}</ItemTitle>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {selectedItem.permissions.map((perm) => (
+                            <Badge key={perm} variant="outline">
+                              {perm}
+                            </Badge>
+                          ))}
+                        </div>
+                      </ItemContent>
+                    </Item>
+                  </ItemGroup>
+                ) : null}
+
+                {selectedItem.installed ? (
+                  <>
+                    <Separator />
+                    <ItemGroup className="gap-2">
+                      <Item variant="outline" size="sm">
+                        <ItemContent className="min-w-0">
+                          <ItemTitle>{t("marketplace.enablePlugin")}</ItemTitle>
+                          <ItemDescription className="text-xs">
+                            {statusLabel(selectedItem.installedStatus, t)}
+                          </ItemDescription>
+                        </ItemContent>
+                        <ItemActions>
+                          <Switch
+                            checked={selectedItem.installedStatus === "enabled"}
+                            disabled={
+                              busyId === selectedItem.id ||
+                              selectedItem.installedStatus === "revoked"
+                            }
+                            onCheckedChange={(checked) =>
+                              void handleToggleEnabled(selectedItem, checked)
+                            }
+                          />
+                        </ItemActions>
+                      </Item>
+
+                      <Item variant="outline" size="sm">
+                        <ItemContent className="min-w-0">
+                          <ItemTitle>{t("marketplace.mcpToggle")}</ItemTitle>
+                          <ItemDescription className="text-xs">
+                            {t("marketplace.mcpToggleDesc")}
+                          </ItemDescription>
+                        </ItemContent>
+                        <ItemActions>
+                          <Switch
+                            checked={selectedItem.mcpEnabled}
+                            disabled={
+                              busyId === selectedItem.id ||
+                              selectedItem.installedStatus === "revoked"
+                            }
+                            onCheckedChange={(checked) =>
+                              void handleToggleMcp(selectedItem, checked)
+                            }
+                          />
+                        </ItemActions>
+                      </Item>
+                    </ItemGroup>
+                  </>
+                ) : null}
+              </div>
+            </ScrollArea>
+          ) : null}
+
+          <DialogFooter>
+            {selectedItem?.installed ? (
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={busyId === selectedItem.id}
+                onClick={() => void handleUninstallItem(selectedItem)}
+              >
+                {t("marketplace.uninstall")}
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSelectedItem(null)}
+            >
+              {t("common:close")}
+            </Button>
+            {selectedItem && (!selectedItem.installed || selectedItem.updateAvailable) ? (
+              <Button
+                type="button"
+                disabled={busyId === selectedItem.id || !selectedItem.compatible}
+                onClick={() => void handleInstallItem(selectedItem)}
+              >
+                {selectedItem.updateAvailable
+                  ? t("marketplace.confirmUpdate")
+                  : t("marketplace.confirmInstall")}
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Local .bfpkg Pre-Install Consent Dialog */}
+      <Dialog open={localDialogOpen} onOpenChange={setLocalDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("marketplace.localInspectTitle")}</DialogTitle>
+            <DialogDescription>
+              {localInspection
+                ? `${localInspection.manifest.id} · v${localInspection.manifest.version}`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+
+          {localInspection ? (
+            <ScrollArea viewportClassName="max-h-60 [&>div]:!block">
+              <div className="space-y-2.5 p-1">
+                {localInspection.scan.isOpaque ? (
+                  <Alert variant="destructive">
+                    <AlertTitle>{t("marketplace.highRiskTitle")}</AlertTitle>
+                    <AlertDescription>{t("marketplace.highRiskDesc")}</AlertDescription>
+                  </Alert>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant={riskVariant(localInspection.scan.riskLevel)}>
+                    {riskLabel(localInspection.scan.riskLevel, localInspection.scan.isOpaque, t)}
+                  </Badge>
+                  <Badge variant="outline">
+                    SHA-256: {localInspection.packageSha256.slice(0, 12)}
+                  </Badge>
+                  <Badge variant="outline">
+                    {formatSize(localInspection.totalBytes)}
+                  </Badge>
+                </div>
+                {localInspection.scan.inferredPermissions.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {localInspection.scan.inferredPermissions.map((perm) => (
+                      <Badge key={perm} variant="secondary">
+                        {perm}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </ScrollArea>
+          ) : null}
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busyId === "__local__"}
+              onClick={() => setLocalDialogOpen(false)}
+            >
+              {t("common:cancel")}
+            </Button>
+            <Button
+              type="button"
+              disabled={
+                busyId === "__local__" || !localInspection || !localInspection.scan.ok
+              }
+              onClick={() => void handleConfirmLocalInstall()}
+            >
+              {t("marketplace.confirmInstall")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Catalog Sources Manager Dialog */}
+      <Dialog open={sourcesDialogOpen} onOpenChange={setSourcesDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("marketplace.sourcesDialogTitle")}</DialogTitle>
+            <DialogDescription>{t("marketplace.sourcesDialogDesc")}</DialogDescription>
+          </DialogHeader>
+
+          <ScrollArea viewportClassName="max-h-64 [&>div]:!block">
+            <div className="space-y-3 p-1">
+              <ItemGroup className="gap-1.5">
+                {(data?.sources ?? []).map((src) => (
+                  <Item key={src.id} variant="outline" size="sm">
+                    <ItemContent className="min-w-0">
+                      <ItemTitle className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate">{src.name}</span>
+                        <Badge variant="secondary">{sourceTypeLabel(src.sourceType, t)}</Badge>
+                      </ItemTitle>
+                      <ItemDescription className="truncate font-mono text-xs">
+                        {src.indexUrl}
+                      </ItemDescription>
+                    </ItemContent>
+                    {!src.isBuiltin ? (
+                      <ItemActions>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          disabled={sourceSubmitting}
+                          aria-label={t("marketplace.removeSource")}
+                          onClick={() => void handleRemoveSource(src)}
+                        >
+                          <IconPlaceholder
+                            lucide="Trash2"
+                            hugeicons="Delete02Icon"
+                            remixicon="RiDeleteBinLine"
+                            aria-hidden="true"
+                          />
+                        </Button>
+                      </ItemActions>
+                    ) : null}
+                  </Item>
+                ))}
+              </ItemGroup>
+
+              <Separator />
+
+              <FieldGroup>
+                <FieldSet>
+                  <Field>
+                    <FieldLabel>{t("marketplace.sourceNameLabel")}</FieldLabel>
+                    <Input
+                      value={newSourceName}
+                      onChange={(e) => setNewSourceName(e.target.value)}
+                      placeholder={t("marketplace.sourceNamePlaceholder")}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel>{t("marketplace.sourceUrlLabel")}</FieldLabel>
+                    <Input
+                      value={newSourceUrl}
+                      onChange={(e) => setNewSourceUrl(e.target.value)}
+                      placeholder={t("marketplace.sourceUrlPlaceholder")}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel>{t("marketplace.sourceFallbackLabel")}</FieldLabel>
+                    <Input
+                      value={newSourceFallback}
+                      onChange={(e) => setNewSourceFallback(e.target.value)}
+                      placeholder={t("marketplace.sourceFallbackPlaceholder")}
+                    />
+                  </Field>
+                </FieldSet>
+              </FieldGroup>
+            </div>
+          </ScrollArea>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSourcesDialogOpen(false)}
+            >
+              {t("common:close")}
+            </Button>
+            <Button
+              type="button"
+              disabled={sourceSubmitting || !newSourceName.trim() || !newSourceUrl.trim()}
+              onClick={() => void handleAddSource()}
+            >
+              {t("marketplace.addSource")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+});
+
+PluginMarketplaceTab.displayName = "PluginMarketplaceTab";

@@ -56,6 +56,7 @@ export interface AppFormState {
   aiApiKey: string;
   aiModel: string;
   closeAction: CloseAction;
+  pluginMarketplaceEnabled: boolean;
 }
 
 export interface SilkState {

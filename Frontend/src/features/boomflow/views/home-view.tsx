@@ -2,15 +2,19 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
+  type AnimationEvent as ReactAnimationEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 
+import { useStyle } from "@/components/style-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,12 +44,21 @@ import {
 } from "@/components/ui/item";
 import { Kbd } from "@/components/ui/kbd";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { PluginMarketplaceTab } from "@/features/boomflow/components/plugin-marketplace-tab";
+import { resolvePluginText } from "@/features/boomflow/components/declarative-form-renderer";
 import { ToolActionLayout } from "@/features/boomflow/components/tool-action-layout";
-import { buildToolRoutePath } from "@/features/boomflow/router";
+import { resolvePluginVisual } from "@/features/boomflow/utils/plugin-visual";
+import {
+  buildPluginToolRoutePath,
+  buildToolRoutePath,
+  navigateApp
+} from "@/features/boomflow/router";
+import { pluginToolRouteView } from "@/features/boomflow/views/route-views";
 import { useAppStore } from "@/features/boomflow/store";
 import { useCustomSkillStore } from "@/features/boomflow/stores/custom-skill-store";
+import { useInstalledPluginsStore } from "@/features/boomflow/stores/installed-plugins-store";
 import { useToolUsageStore } from "@/features/boomflow/stores/tool-usage-store";
+import type { InstalledPluginRecordDto } from "@/features/boomflow/api/boomflow-api";
 import {
   getToolById,
   getToolsByCategory,
@@ -57,18 +70,33 @@ import {
 } from "@/features/boomflow/tools";
 import type {
   CustomSkillEntry,
-  SkillToolCategory,
   SkillToolItem
 } from "@/features/boomflow/types";
 import { cn } from "@/lib/utils";
 
-type HomeOrganizeMode = "grouped" | "filter";
+type HomeTabId = "capture" | "allegro" | "marketplace";
 type HomeDensityMode = "grid" | "list";
-type AllegroStageFilter = "all" | "lib" | "setup" | "route" | "qa_output";
+type TabSlideDirection = "none" | "forward" | "backward";
+
+const HOME_TAB_ORDER: readonly HomeTabId[] = ["capture", "allegro", "marketplace"];
+
+const HOME_TAB_TRIGGER_CLASS =
+  "data-active:bg-transparent data-active:shadow-none dark:data-active:border-transparent dark:data-active:bg-transparent";
+
+const HOME_TAB_PILL_CLASS =
+  "pointer-events-none absolute top-0 left-0 z-0 border border-transparent bg-background opacity-0 shadow-xs transition-[transform,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none style-lyra:shadow-none style-mira:shadow-none style-vega:shadow-sm style-nova:shadow-sm style-luma:shadow-xs dark:border-input dark:bg-input/30 style-luma:dark:border-transparent style-rhea:dark:border-transparent";
+
+const WORKFLOW_GROUP_IDS: readonly AllegroWorkflowGroup[] = [
+  "lib",
+  "setup",
+  "route",
+  "qa_output",
+  "env",
+  "ext"
+];
 
 interface HomeLayoutPrefs {
-  activeTab: SkillToolCategory | null;
-  organizeMode: HomeOrganizeMode;
+  activeTab: HomeTabId | null;
   density: HomeDensityMode;
 }
 
@@ -77,7 +105,6 @@ const HOME_PREFS_STORAGE_KEY = "boomflow-home-prefs-v1";
 function loadHomePrefs(): HomeLayoutPrefs {
   const fallback: HomeLayoutPrefs = {
     activeTab: null,
-    organizeMode: "grouped",
     density: "grid"
   };
   if (typeof window === "undefined") return fallback;
@@ -87,10 +114,11 @@ function loadHomePrefs(): HomeLayoutPrefs {
     const parsed = JSON.parse(raw) as Partial<HomeLayoutPrefs>;
     return {
       activeTab:
-        parsed.activeTab === "capture" || parsed.activeTab === "allegro"
+        parsed.activeTab === "capture" ||
+        parsed.activeTab === "allegro" ||
+        parsed.activeTab === "marketplace"
           ? parsed.activeTab
           : null,
-      organizeMode: parsed.organizeMode === "filter" ? "filter" : "grouped",
       density: parsed.density === "list" ? "list" : "grid"
     };
   } catch {
@@ -106,22 +134,6 @@ function saveHomePrefs(prefs: HomeLayoutPrefs): void {
     // Ignore storage quota / privacy mode errors
   }
 }
-
-const WORKFLOW_GROUP_IDS: readonly AllegroWorkflowGroup[] = [
-  "lib",
-  "setup",
-  "route",
-  "qa_output",
-  "ext"
-];
-
-const STAGE_FILTER_IDS: readonly AllegroStageFilter[] = [
-  "all",
-  "lib",
-  "setup",
-  "route",
-  "qa_output"
-];
 
 const CUSTOM_SKILL_ICON: SkillToolItem["icon"] = {
   lucide: "Terminal",
@@ -140,6 +152,106 @@ interface HoveredToolPreview {
     dot?: boolean;
   };
 }
+
+interface HoverPreviewStore {
+  getSnapshot: () => HoveredToolPreview | null;
+  set: (preview: HoveredToolPreview | null) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+function createHoverPreviewStore(): HoverPreviewStore {
+  let current: HoveredToolPreview | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => current,
+    set: (next) => {
+      if (current === next) return;
+      if (
+        current &&
+        next &&
+        current.title === next.title &&
+        current.description === next.description &&
+        current.badge?.label === next.badge?.label &&
+        current.badge?.variant === next.badge?.variant
+      ) {
+        return;
+      }
+      current = next;
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    }
+  };
+}
+
+const HomeInspectorBar = memo(function HomeInspectorBar({
+  store
+}: {
+  store: HoverPreviewStore;
+}) {
+  const { t } = useTranslation("home");
+  const hoveredTool = useSyncExternalStore(store.subscribe, store.getSnapshot);
+
+  if (!hoveredTool) {
+    return (
+      <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+        <IconPlaceholder
+          lucide="Info"
+          hugeicons="InformationCircleIcon"
+          remixicon="RiInformationLine"
+          className="size-3.5 shrink-0 opacity-70"
+          aria-hidden="true"
+        />
+        <span className="truncate">{t("hoverHint")}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+      <span className="mt-0.5 inline-flex shrink-0 text-muted-foreground">
+        <IconPlaceholder {...hoveredTool.icon} className="size-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-medium text-foreground">
+            {hoveredTool.title}
+          </span>
+          {hoveredTool.badge ? (
+            hoveredTool.badge.dot ? (
+              <span
+                className="size-1.5 shrink-0 rounded-full bg-primary"
+                title={hoveredTool.badge.label}
+                aria-label={hoveredTool.badge.label}
+              />
+            ) : (
+              <Badge
+                variant={hoveredTool.badge.variant}
+                className={cn(
+                  "h-4 shrink-0 px-1.5 text-[10px]",
+                  hoveredTool.badge.mono && "font-mono font-normal"
+                )}
+              >
+                {hoveredTool.badge.label}
+              </Badge>
+            )
+          ) : null}
+        </div>
+        <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+          {hoveredTool.description}
+        </p>
+      </div>
+    </div>
+  );
+});
+
+HomeInspectorBar.displayName = "HomeInspectorBar";
 
 interface SearchHit {
   key: string;
@@ -161,8 +273,8 @@ function isMaintenanceTool(tool: ToolDescriptor): boolean {
 }
 
 export const HomeView = memo(function HomeView() {
-  const { t } = useTranslation(["home", "constants"]);
-  const navigate = useNavigate();
+  const { t, i18n } = useTranslation(["home", "constants"]);
+  const { style: designStyle, radius: designRadius } = useStyle();
 
   const busy = useAppStore((s) => s.busy);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
@@ -173,6 +285,11 @@ export const HomeView = memo(function HomeView() {
   const customSkillsLoaded = useCustomSkillStore((s) => s.loaded);
   const refreshCustomSkills = useCustomSkillStore((s) => s.refreshSkills);
 
+  const installedPlugins = useInstalledPluginsStore((s) => s.plugins);
+  const installedPluginsLoaded = useInstalledPluginsStore((s) => s.loaded);
+  const refreshInstalledPlugins = useInstalledPluginsStore((s) => s.refreshPlugins);
+  const pluginMarketplaceEnabled = useAppStore((s) => s.form.pluginMarketplaceEnabled);
+
   const usedToolIds = useToolUsageStore((s) => s.usedToolIds);
   const pinnedToolIds = useToolUsageStore((s) => s.pinnedToolIds);
   const markToolUsed = useToolUsageStore((s) => s.markToolUsed);
@@ -182,34 +299,155 @@ export const HomeView = memo(function HomeView() {
     if (bridgeAvailable && !customSkillsLoaded) {
       void refreshCustomSkills();
     }
-  }, [bridgeAvailable, customSkillsLoaded, refreshCustomSkills]);
+    if (bridgeAvailable && pluginMarketplaceEnabled && !installedPluginsLoaded) {
+      void refreshInstalledPlugins();
+    }
+  }, [
+    bridgeAvailable,
+    pluginMarketplaceEnabled,
+    customSkillsLoaded,
+    refreshCustomSkills,
+    installedPluginsLoaded,
+    refreshInstalledPlugins
+  ]);
 
   const [prefs, setPrefs] = useState<HomeLayoutPrefs>(loadHomePrefs);
-  const [stageFilter, setStageFilter] = useState<AllegroStageFilter>("all");
   const [homeSearchKeyword, setHomeSearchKeyword] = useState("");
   const [selectedSearchIndex, setSelectedSearchIndex] = useState(0);
-  const [hoveredTool, setHoveredTool] = useState<HoveredToolPreview | null>(null);
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
+  const [marketplaceRefreshSignal, setMarketplaceRefreshSignal] = useState(0);
+  const [tabSlideDir, setTabSlideDir] = useState<TabSlideDirection>("none");
 
+  const [hoverPreviewStore] = useState(createHoverPreviewStore);
   const homeSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const prefsHydratedRef = useRef(false);
+  const tabsListRef = useRef<HTMLDivElement | null>(null);
+  const tabPillRef = useRef<HTMLSpanElement | null>(null);
+  const pillInitializedRef = useRef(false);
+  const lastMeasuredTabRef = useRef<HomeTabId | null>(null);
 
   const isInteractionLocked = busy;
   const normalizedSearch = homeSearchKeyword.trim().toLowerCase();
   const isSearching = normalizedSearch.length > 0;
 
   // Smart default tab: honor saved preference; otherwise follow whichever host bridge is active
-  const activeTab: SkillToolCategory =
-    prefs.activeTab ?? (allegroReady && !captureReady ? "allegro" : "capture");
+  const fallbackTab: HomeTabId = allegroReady && !captureReady ? "allegro" : "capture";
+  const activeTab: HomeTabId =
+    prefs.activeTab && (pluginMarketplaceEnabled || prefs.activeTab !== "marketplace")
+      ? prefs.activeTab
+      : fallbackTab;
+  const showGlobalToolSearchResults = isSearching && activeTab !== "marketplace";
 
-  const updatePrefs = useCallback((patch: Partial<HomeLayoutPrefs>) => {
-    setPrefs((prev) => {
-      const next: HomeLayoutPrefs = { ...prev, ...patch };
-      saveHomePrefs(next);
-      return next;
-    });
+  // Lazy-mount each tab on first visit and keep it warm in the DOM thereafter
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<HomeTabId>>(
+    () => new Set<HomeTabId>([activeTab])
+  );
+
+  // Persist Home preferences asynchronously outside the click/render path
+  useEffect(() => {
+    if (!prefsHydratedRef.current) {
+      prefsHydratedRef.current = true;
+      return;
+    }
+    saveHomePrefs(prefs);
+  }, [prefs]);
+
+  const syncTabPill = useCallback((animate: boolean) => {
+    const listEl = tabsListRef.current;
+    const pillEl = tabPillRef.current;
+    if (!listEl || !pillEl) return;
+    const activeEl = listEl.querySelector<HTMLElement>(
+      '[data-slot="tabs-trigger"][data-state="active"]'
+    );
+    if (!activeEl) return;
+    const width = activeEl.offsetWidth;
+    const height = activeEl.offsetHeight;
+    if (width <= 0 || height <= 0) return;
+
+    pillEl.style.transition = animate ? "" : "none";
+    pillEl.style.transform = `translate3d(${activeEl.offsetLeft}px, ${activeEl.offsetTop}px, 0)`;
+    pillEl.style.width = `${width}px`;
+    pillEl.style.height = `${height}px`;
+    pillEl.style.borderRadius = window.getComputedStyle(activeEl).borderRadius;
+    pillEl.style.opacity = "1";
+    pillInitializedRef.current = true;
   }, []);
 
-  const clearHover = useCallback(() => setHoveredTool(null), []);
+  useLayoutEffect(() => {
+    if (showGlobalToolSearchResults) return;
+    const tabChanged =
+      pillInitializedRef.current &&
+      lastMeasuredTabRef.current !== null &&
+      lastMeasuredTabRef.current !== activeTab;
+    syncTabPill(tabChanged);
+    lastMeasuredTabRef.current = activeTab;
+  }, [
+    activeTab,
+    pluginMarketplaceEnabled,
+    i18n.language,
+    designStyle,
+    designRadius,
+    showGlobalToolSearchResults,
+    syncTabPill
+  ]);
+
+  useEffect(() => {
+    const listEl = tabsListRef.current;
+    if (!listEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      syncTabPill(false);
+    });
+    ro.observe(listEl);
+    return () => ro.disconnect();
+  }, [syncTabPill]);
+
+  const updatePrefs = useCallback((patch: Partial<HomeLayoutPrefs>) => {
+    setPrefs((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const setHoveredTool = useCallback(
+    (preview: HoveredToolPreview | null) => {
+      hoverPreviewStore.set(preview);
+    },
+    [hoverPreviewStore]
+  );
+
+  const clearHover = useCallback(() => {
+    hoverPreviewStore.set(null);
+  }, [hoverPreviewStore]);
+
+  const handleTabChange = useCallback(
+    (nextValue: string) => {
+      const nextTab = nextValue as HomeTabId;
+      if (nextTab === activeTab) return;
+      const prevIdx = HOME_TAB_ORDER.indexOf(activeTab);
+      const nextIdx = HOME_TAB_ORDER.indexOf(nextTab);
+      setTabSlideDir(nextIdx >= prevIdx ? "forward" : "backward");
+      setVisitedTabs((prev) => {
+        if (prev.has(activeTab) && prev.has(nextTab)) return prev;
+        const next = new Set(prev);
+        next.add(activeTab);
+        next.add(nextTab);
+        return next;
+      });
+      updatePrefs({ activeTab: nextTab });
+      clearHover();
+    },
+    [activeTab, updatePrefs, clearHover]
+  );
+
+  const handleTabPanelAnimationEnd = useCallback(
+    (event: ReactAnimationEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget) return;
+      if (
+        event.animationName === "home-tab-enter-forward" ||
+        event.animationName === "home-tab-enter-backward"
+      ) {
+        setTabSlideDir("none");
+      }
+    },
+    []
+  );
 
   const getToolBadge = useCallback(
     (toolOrId: ToolDescriptor | string): HoveredToolPreview["badge"] => {
@@ -238,6 +476,36 @@ export const HomeView = memo(function HomeView() {
   const allegroMaintenanceTools = useMemo(
     () => allegroAllTools.filter(isMaintenanceTool),
     [allegroAllTools]
+  );
+
+  const enabledToolPlugins = useMemo(
+    () =>
+      pluginMarketplaceEnabled
+        ? installedPlugins.filter(
+            (p) =>
+              p.status === "enabled" &&
+              (p.manifest.contributes?.commands?.length ?? 0) > 0
+          )
+        : [],
+    [installedPlugins, pluginMarketplaceEnabled]
+  );
+
+  const capturePlugins = useMemo(
+    () =>
+      enabledToolPlugins.filter((p) =>
+        (p.manifest.contributes?.commands ?? []).some((c) => c.host === "capture")
+      ),
+    [enabledToolPlugins]
+  );
+
+  const allegroPlugins = useMemo(
+    () =>
+      enabledToolPlugins.filter((p) =>
+        (p.manifest.contributes?.commands ?? []).some(
+          (c) => c.host === "allegro" || c.host === "standalone"
+        )
+      ),
+    [enabledToolPlugins]
   );
 
   const pinnedTools = useMemo(() => {
@@ -323,9 +591,55 @@ export const HomeView = memo(function HomeView() {
       });
     }
 
+    for (const plugin of enabledToolPlugins) {
+      const title = resolvePluginText(
+        plugin.manifest.displayName,
+        i18n.language,
+        plugin.pluginId
+      );
+      const desc = resolvePluginText(
+        plugin.manifest.description,
+        i18n.language,
+        plugin.pluginId
+      );
+      const searchable = `${plugin.pluginId} ${plugin.manifest.publisher} ${title} ${desc} plugin`.toLowerCase();
+      if (!searchable.includes(normalizedSearch)) continue;
+      const pluginVisual = resolvePluginVisual({
+        id: plugin.pluginId,
+        slot: plugin.manifest.contributes?.assets?.[0]?.slot ?? null,
+        category: (plugin.manifest.contributes?.surfaces ?? []).some(
+          (s) => s.renderer === "webui"
+        )
+          ? "webui"
+          : undefined,
+        runtimes: (plugin.manifest.contributes?.commands ?? []).map((c) => c.runtime),
+      });
+      hits.push({
+        key: `plugin:${plugin.pluginId}`,
+        kind: "skill",
+        route: buildPluginToolRoutePath(plugin.pluginId),
+        title,
+        subtitle: `v${plugin.version}`,
+        description: desc,
+        domainLabel: "Plugin",
+        icon: pluginVisual.icon,
+        disabled: isInteractionLocked,
+        badge: { label: "Plugin", variant: "secondary", mono: true }
+      });
+    }
+
     // Sort active hits ahead of maintenance hits
     return hits.sort((a, b) => Number(a.disabled) - Number(b.disabled));
-  }, [isSearching, normalizedSearch, customSkills, isInteractionLocked, getToolBadge, t]);
+  }, [
+    isSearching,
+    normalizedSearch,
+    customSkills,
+    enabledToolPlugins,
+    isInteractionLocked,
+    getToolBadge,
+    i18n.language,
+    t
+  ]);
 
   const effectiveSearchIndex =
     globalSearchHits.length > 0 ? Math.min(selectedSearchIndex, globalSearchHits.length - 1) : 0;
@@ -354,12 +668,19 @@ export const HomeView = memo(function HomeView() {
 
       if (event.key === "ArrowDown") {
         event.preventDefault();
-        setSelectedSearchIndex((prev) => (prev + 1) % globalSearchHits.length);
+        const nextIdx = (effectiveSearchIndex + 1) % globalSearchHits.length;
+        setSelectedSearchIndex(nextIdx);
+        const nextHit = globalSearchHits[nextIdx];
+        if (nextHit?.tool && !nextHit.disabled) preloadTool(nextHit.tool.id);
+        else if (nextHit?.key.startsWith("plugin:")) pluginToolRouteView.preload();
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
-        setSelectedSearchIndex(
-          (prev) => (prev - 1 + globalSearchHits.length) % globalSearchHits.length
-        );
+        const nextIdx =
+          (effectiveSearchIndex - 1 + globalSearchHits.length) % globalSearchHits.length;
+        setSelectedSearchIndex(nextIdx);
+        const nextHit = globalSearchHits[nextIdx];
+        if (nextHit?.tool && !nextHit.disabled) preloadTool(nextHit.tool.id);
+        else if (nextHit?.key.startsWith("plugin:")) pluginToolRouteView.preload();
       } else if (event.key === "Enter") {
         const hit = globalSearchHits[effectiveSearchIndex];
         if (!hit || hit.disabled) return;
@@ -368,10 +689,10 @@ export const HomeView = memo(function HomeView() {
         if (hit.tool) {
           markToolUsed(hit.tool.id);
         }
-        navigate(hit.route);
+        navigateApp(hit.route);
       }
     },
-    [isSearching, globalSearchHits, effectiveSearchIndex, clearHover, markToolUsed, navigate]
+    [isSearching, globalSearchHits, effectiveSearchIndex, clearHover, markToolUsed]
   );
 
   const handleToolLinkClick = useCallback(
@@ -620,6 +941,7 @@ export const HomeView = memo(function HomeView() {
       t,
       getToolBadge,
       handleToolLinkClick,
+      setHoveredTool,
       clearHover,
       togglePinnedTool
     ]
@@ -648,7 +970,10 @@ export const HomeView = memo(function HomeView() {
             variant="outline"
             size="xs"
             role="listitem"
-            onMouseEnter={() => setHoveredTool(preview)}
+            onMouseEnter={() => {
+              if (!isInteractionLocked) pluginToolRouteView.preload();
+              setHoveredTool(preview);
+            }}
             className={cn(
               "group relative min-w-0 flex-nowrap bg-card transition-colors has-[>a:focus-visible]:border-ring has-[>a:focus-visible]:ring-[3px] has-[>a:focus-visible]:ring-ring/50",
               isInteractionLocked
@@ -667,7 +992,10 @@ export const HomeView = memo(function HomeView() {
                 }
                 clearHover();
               }}
-              onFocus={() => setHoveredTool(preview)}
+              onFocus={() => {
+                if (!isInteractionLocked) pluginToolRouteView.preload();
+                setHoveredTool(preview);
+              }}
               onBlur={clearHover}
               aria-disabled={isInteractionLocked}
               aria-label={skill.name}
@@ -700,7 +1028,10 @@ export const HomeView = memo(function HomeView() {
           key={skill.id}
           size="sm"
           role="listitem"
-          onMouseEnter={() => setHoveredTool(preview)}
+          onMouseEnter={() => {
+            if (!isInteractionLocked) pluginToolRouteView.preload();
+            setHoveredTool(preview);
+          }}
           className={cn(
             "group relative min-w-0 transition-[background-color,box-shadow] has-[>a:focus-visible]:ring-2 has-[>a:focus-visible]:ring-ring",
             isInteractionLocked
@@ -719,7 +1050,10 @@ export const HomeView = memo(function HomeView() {
               }
               clearHover();
             }}
-            onFocus={() => setHoveredTool(preview)}
+            onFocus={() => {
+              if (!isInteractionLocked) pluginToolRouteView.preload();
+              setHoveredTool(preview);
+            }}
             onBlur={clearHover}
             aria-disabled={isInteractionLocked}
             aria-label={skill.name}
@@ -750,7 +1084,170 @@ export const HomeView = memo(function HomeView() {
         </Card>
       );
     },
-    [isInteractionLocked, clearHover]
+    [isInteractionLocked, setHoveredTool, clearHover]
+  );
+
+  const renderInstalledPluginItem = useCallback(
+    (plugin: InstalledPluginRecordDto, density: HomeDensityMode) => {
+      const title = resolvePluginText(
+        plugin.manifest.displayName,
+        i18n.language,
+        plugin.pluginId
+      );
+      const desc = resolvePluginText(
+        plugin.manifest.description,
+        i18n.language,
+        plugin.pluginId
+      );
+      const pluginVisual = resolvePluginVisual({
+        id: plugin.pluginId,
+        slot: plugin.manifest.contributes?.assets?.[0]?.slot ?? null,
+        category: (plugin.manifest.contributes?.surfaces ?? []).some(
+          (s) => s.renderer === "webui"
+        )
+          ? "webui"
+          : undefined,
+        runtimes: (plugin.manifest.contributes?.commands ?? []).map((c) => c.runtime),
+      });
+      const badge: HoveredToolPreview["badge"] = {
+        label: "Plugin",
+        variant: "secondary",
+        mono: true
+      };
+      const preview: HoveredToolPreview = {
+        title,
+        description: desc,
+        icon: pluginVisual.icon,
+        badge
+      };
+      const route = buildPluginToolRoutePath(plugin.pluginId);
+
+      if (density === "list") {
+        return (
+          <Item
+            key={plugin.pluginId}
+            variant="outline"
+            size="xs"
+            role="listitem"
+            onMouseEnter={() => {
+              if (!isInteractionLocked) pluginToolRouteView.preload();
+              setHoveredTool(preview);
+            }}
+            className={cn(
+              "group relative min-w-0 flex-nowrap bg-card transition-colors has-[>a:focus-visible]:border-ring has-[>a:focus-visible]:ring-[3px] has-[>a:focus-visible]:ring-ring/50",
+              isInteractionLocked
+                ? "opacity-55"
+                : "hover:border-foreground/20 hover:bg-accent/50"
+            )}
+          >
+            <Link
+              to={route}
+              draggable={false}
+              onClick={(event) => {
+                if (isInteractionLocked) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  return;
+                }
+                clearHover();
+              }}
+              onFocus={() => {
+                if (!isInteractionLocked) pluginToolRouteView.preload();
+                setHoveredTool(preview);
+              }}
+              onBlur={clearHover}
+              aria-disabled={isInteractionLocked}
+              aria-label={title}
+              tabIndex={isInteractionLocked ? -1 : undefined}
+              className={cn(
+                "absolute inset-0 z-0 outline-none",
+                isInteractionLocked ? "cursor-not-allowed" : "cursor-pointer"
+              )}
+            />
+            <ItemMedia
+              variant="icon"
+              className="pointer-events-none relative z-10 text-muted-foreground transition-colors group-hover:text-foreground"
+            >
+              <IconPlaceholder {...pluginVisual.icon} aria-hidden="true" />
+            </ItemMedia>
+            <ItemContent className="pointer-events-none relative z-10 min-w-0 flex-row items-center justify-between gap-2">
+              <ItemTitle className="block max-w-[58%] shrink-0 truncate text-xs">
+                {title}
+              </ItemTitle>
+              <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[10px]">
+                Plugin
+              </Badge>
+            </ItemContent>
+          </Item>
+        );
+      }
+
+      return (
+        <Card
+          key={plugin.pluginId}
+          size="sm"
+          role="listitem"
+          onMouseEnter={() => {
+            if (!isInteractionLocked) pluginToolRouteView.preload();
+            setHoveredTool(preview);
+          }}
+          className={cn(
+            "group relative min-w-0 transition-[background-color,box-shadow] has-[>a:focus-visible]:ring-2 has-[>a:focus-visible]:ring-ring",
+            isInteractionLocked
+              ? "opacity-55"
+              : "hover:bg-accent/40 hover:ring-foreground/20"
+          )}
+        >
+          <Link
+            to={route}
+            draggable={false}
+            onClick={(event) => {
+              if (isInteractionLocked) {
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+              }
+              clearHover();
+            }}
+            onFocus={() => {
+              if (!isInteractionLocked) pluginToolRouteView.preload();
+              setHoveredTool(preview);
+            }}
+            onBlur={clearHover}
+            aria-disabled={isInteractionLocked}
+            aria-label={title}
+            tabIndex={isInteractionLocked ? -1 : undefined}
+            className={cn(
+              "absolute inset-0 z-0 outline-none",
+              isInteractionLocked ? "cursor-not-allowed" : "cursor-pointer"
+            )}
+          />
+          <CardContent className="pointer-events-none relative z-10 flex flex-1 flex-col justify-between gap-2.5">
+            <div className="flex items-start justify-between gap-1.5">
+              <span className="inline-flex size-6 shrink-0 items-center justify-start text-muted-foreground transition-colors group-hover:text-foreground">
+                <IconPlaceholder
+                  {...pluginVisual.icon}
+                  className="size-[18px]"
+                  aria-hidden="true"
+                />
+              </span>
+              <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-[10px] font-medium">
+                Plugin
+              </Badge>
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <CardTitle className="truncate text-[13px] leading-snug">
+                {title}
+              </CardTitle>
+              <CardDescription className="truncate text-[11px] leading-snug">
+                v{plugin.version}
+              </CardDescription>
+            </div>
+          </CardContent>
+        </Card>
+      );
+    },
+    [i18n.language, isInteractionLocked, setHoveredTool, clearHover]
   );
 
   const containerClass =
@@ -758,53 +1255,154 @@ export const HomeView = memo(function HomeView() {
       ? "grid grid-cols-1 gap-1.5 sm:grid-cols-2"
       : "grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4";
 
-  const inspectorBarContent = hoveredTool ? (
-    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-      <span className="mt-0.5 inline-flex shrink-0 text-muted-foreground">
-        <IconPlaceholder {...hoveredTool.icon} className="size-4" aria-hidden="true" />
-      </span>
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-xs font-medium text-foreground">
-            {hoveredTool.title}
-          </span>
-          {hoveredTool.badge ? (
-            hoveredTool.badge.dot ? (
-              <span
-                className="size-1.5 shrink-0 rounded-full bg-primary"
-                title={hoveredTool.badge.label}
-                aria-label={hoveredTool.badge.label}
-              />
-            ) : (
-              <Badge
-                variant={hoveredTool.badge.variant}
-                className={cn(
-                  "h-4 shrink-0 px-1.5 text-[10px]",
-                  hoveredTool.badge.mono && "font-mono font-normal"
-                )}
-              >
-                {hoveredTool.badge.label}
-              </Badge>
-            )
-          ) : null}
-        </div>
-        <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-          {hoveredTool.description}
-        </p>
-      </div>
-    </div>
-  ) : (
-    <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-      <IconPlaceholder
-        lucide="Info"
-        hugeicons="InformationCircleIcon"
-        remixicon="RiInformationLine"
-        className="size-3.5 shrink-0 opacity-70"
-        aria-hidden="true"
-      />
-      <span className="truncate">{t("hoverHint")}</span>
-    </div>
+  const inspectorBarContent = useMemo(
+    () => <HomeInspectorBar store={hoverPreviewStore} />,
+    [hoverPreviewStore]
   );
+
+  const capturePanelContent = useMemo(
+    () => (
+      <div role="list" className={containerClass}>
+        {captureTools.map((tool) => renderToolItem(tool, prefs.density))}
+        {capturePlugins.map((plugin) =>
+          renderInstalledPluginItem(plugin, prefs.density)
+        )}
+      </div>
+    ),
+    [
+      containerClass,
+      captureTools,
+      capturePlugins,
+      prefs.density,
+      renderToolItem,
+      renderInstalledPluginItem
+    ]
+  );
+
+  const allegroPanelContent = useMemo(
+    () => (
+      <>
+        <div className="space-y-4">
+          {WORKFLOW_GROUP_IDS.map((groupId) => {
+            const groupTools = allegroActiveTools.filter(
+              (tool) => (tool.workflowGroup ?? "setup") === groupId
+            );
+            const includeCustom = groupId === "ext" && customSkills.length > 0;
+            const includePlugins = groupId === "ext" && allegroPlugins.length > 0;
+            const count =
+              groupTools.length +
+              (includeCustom ? customSkills.length : 0) +
+              (includePlugins ? allegroPlugins.length : 0);
+            if (count === 0) return null;
+
+            return (
+              <section key={groupId} className="space-y-2">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="text-xs font-semibold text-foreground/85">
+                      {t(`groups.${groupId}`)}
+                    </h3>
+                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                      {count}
+                    </span>
+                  </div>
+                  {groupId === "ext" ? (
+                    <Link
+                      to={buildToolRoutePath("custom-skill")}
+                      onClick={clearHover}
+                      className="text-xs font-medium text-primary hover:underline"
+                    >
+                      {t("manageCustomSkills")}
+                    </Link>
+                  ) : null}
+                </div>
+
+                <div role="list" className={containerClass}>
+                  {groupTools.map((tool) => renderToolItem(tool, prefs.density))}
+                  {includePlugins
+                    ? allegroPlugins.map((plugin) =>
+                        renderInstalledPluginItem(plugin, prefs.density)
+                      )
+                    : null}
+                  {includeCustom
+                    ? customSkills.map((skill) =>
+                        renderCustomSkillItem(skill, prefs.density)
+                      )
+                    : null}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+
+        {/* Collapsible Maintenance Tools Section (Collapsed by Default) */}
+        {allegroMaintenanceTools.length > 0 ? (
+          <Collapsible
+            open={maintenanceOpen}
+            onOpenChange={setMaintenanceOpen}
+            className="border-t border-border/70 pt-2"
+          >
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                className="flex w-full items-center justify-between px-1 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <span>{t("maintenanceSection")}</span>
+                  <span className="font-mono text-[11px] opacity-75 tabular-nums">
+                    ({allegroMaintenanceTools.length})
+                  </span>
+                </span>
+                <IconPlaceholder
+                  lucide="ChevronDown"
+                  hugeicons="ArrowDown01Icon"
+                  remixicon="RiArrowDownSLine"
+                  className={cn(
+                    "size-3.5 transition-transform",
+                    maintenanceOpen && "rotate-180"
+                  )}
+                />
+              </button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="px-0.5 pt-2 pb-1">
+              <div role="list" className={containerClass}>
+                {allegroMaintenanceTools.map((tool) =>
+                  renderToolItem(tool, prefs.density)
+                )}
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        ) : null}
+      </>
+    ),
+    [
+      allegroActiveTools,
+      allegroPlugins,
+      customSkills,
+      allegroMaintenanceTools,
+      containerClass,
+      prefs.density,
+      maintenanceOpen,
+      renderToolItem,
+      renderInstalledPluginItem,
+      renderCustomSkillItem,
+      clearHover,
+      t
+    ]
+  );
+
+  const getTabPanelMotionClass = (tabId: HomeTabId): string | undefined => {
+    if (activeTab !== tabId || tabSlideDir === "none") return undefined;
+    return tabSlideDir === "forward"
+      ? "home-tab-panel-forward"
+      : "home-tab-panel-backward";
+  };
+
+  const captureMounted = visitedTabs.has("capture") || activeTab === "capture";
+  const allegroMounted = visitedTabs.has("allegro") || activeTab === "allegro";
+  const marketplaceMounted =
+    pluginMarketplaceEnabled &&
+    (visitedTabs.has("marketplace") || activeTab === "marketplace");
 
   return (
     <ToolActionLayout
@@ -813,7 +1411,12 @@ export const HomeView = memo(function HomeView() {
       actions={inspectorBarContent}
     >
       {/* 1. Global Cross-Tab Search Bar (native default tier InputGroup) */}
-          <InputGroup>
+          <InputGroup
+            onClick={(event) => {
+              if ((event.target as HTMLElement).closest("button, input")) return;
+              homeSearchInputRef.current?.focus();
+            }}
+          >
             <InputGroupAddon align="inline-start">
               <IconPlaceholder
                 lucide="SearchIcon"
@@ -824,7 +1427,11 @@ export const HomeView = memo(function HomeView() {
             </InputGroupAddon>
             <InputGroupInput
               ref={homeSearchInputRef}
-              placeholder={t("searchTools")}
+              placeholder={
+                activeTab === "marketplace"
+                  ? t("marketplace.searchPlaceholder")
+                  : t("searchTools")
+              }
               value={homeSearchKeyword}
               onChange={(event) => {
                 setHomeSearchKeyword(event.target.value);
@@ -832,7 +1439,7 @@ export const HomeView = memo(function HomeView() {
               }}
               onKeyDown={handleSearchInputKeyDown}
               disabled={isInteractionLocked}
-              className="text-xs md:text-xs placeholder:text-muted-foreground/65"
+              className="h-auto py-0 text-xs md:text-xs placeholder:text-muted-foreground/65"
             />
             <InputGroupAddon align="inline-end">
               {isSearching ? (
@@ -859,7 +1466,7 @@ export const HomeView = memo(function HomeView() {
           </InputGroup>
 
           {/* 2. Global Cross-Tab Search Results (official <Item variant="outline" size="xs">) */}
-          {isSearching ? (
+          {showGlobalToolSearchResults ? (
             <div className="space-y-2" onMouseLeave={clearHover}>
               {globalSearchHits.length > 0 ? (
                 <>
@@ -957,303 +1564,219 @@ export const HomeView = memo(function HomeView() {
                 </div>
               )}
             </div>
-          ) : (
-            <>
-              {/* 3. Pinned Quick Launch Strip (Pure Native Button size="xs" pills, monochrome icons) */}
-              {pinnedTools.length > 0 ? (
-                <div className="space-y-1.5" onMouseLeave={clearHover}>
-                  <div className="flex items-center px-0.5 text-xs text-foreground/85">
-                    <span className="inline-flex items-center gap-1 font-semibold">
-                      <IconPlaceholder
-                        lucide="Pin"
-                        hugeicons="PinIcon"
-                        remixicon="RiPushpinLine"
-                        className="size-3"
-                      />
-                      {t("pinnedQuickLaunch")}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {pinnedTools.map((tool) => {
-                      const disabled = isInteractionLocked || tool.disabled;
-                      const translatedTitle = tool.titleKey ? t(tool.titleKey) : tool.title;
-                      const translatedDesc = tool.descriptionKey
-                        ? t(tool.descriptionKey)
-                        : tool.description;
-                      const preview: HoveredToolPreview = {
-                        title: translatedTitle,
-                        description: translatedDesc,
-                        icon: tool.icon,
-                        badge: getToolBadge(tool)
-                      };
-                      return (
-                        <Button
-                          key={tool.id}
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={disabled}
-                          onMouseEnter={() => {
-                            if (!disabled) preloadTool(tool.id);
-                            setHoveredTool(preview);
-                          }}
-                          onFocus={() => setHoveredTool(preview)}
-                          onBlur={clearHover}
-                          onClick={() => {
-                            clearHover();
-                            markToolUsed(tool.id);
-                            navigate(buildToolRoutePath(tool.id));
-                          }}
-                          className="max-w-full gap-1.5"
-                        >
-                          <IconPlaceholder
-                            {...tool.icon}
-                            className="size-3 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">{translatedTitle}</span>
-                        </Button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
+          ) : null}
 
-              {/* 4. Capture / Allegro Tabs + Right-side Organize & Compact Layout Buttons */}
-              <Tabs
-                value={activeTab}
-                onValueChange={(value) => {
-                  updatePrefs({ activeTab: value as SkillToolCategory });
-                  clearHover();
-                }}
-                className="space-y-3"
-              >
-                <div className="flex min-w-0 items-center justify-between gap-2">
-                  <TabsList className="min-w-0">
-                    <TabsTrigger
-                      value="capture"
-                      title={t("tabCapture")}
-                      className="gap-1.5 px-2.5 text-xs"
-                    >
-                      <IconPlaceholder
-                        lucide="Workflow"
-                        hugeicons="FlowSquareIcon"
-                        remixicon="RiFlowChart"
-                        className="size-3.5"
-                      />
-                      <span>{t("tabCaptureShort")}</span>
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="allegro"
-                      title={t("tabAllegro")}
-                      className="gap-1.5 px-2.5 text-xs"
-                    >
-                      <IconPlaceholder
-                        lucide="AppWindowIcon"
-                        hugeicons="CursorInWindowIcon"
-                        remixicon="RiFileTextLine"
-                        className="size-3.5"
-                      />
-                      <span>{t("tabAllegro")}</span>
-                    </TabsTrigger>
-                  </TabsList>
-
-                  {/* Right-side native default tier controls (matches TabsList height across themes) */}
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {activeTab === "allegro" ? (
-                      <Button
-                        type="button"
-                        size="default"
-                        variant={prefs.organizeMode === "filter" ? "secondary" : "outline"}
-                        aria-pressed={prefs.organizeMode === "filter"}
-                        title={
-                          prefs.organizeMode === "grouped"
-                            ? t("switchToStageFilter")
-                            : t("switchToGrouped")
-                        }
-                        onClick={() =>
-                          updatePrefs({
-                            organizeMode: prefs.organizeMode === "grouped" ? "filter" : "grouped"
-                          })
-                        }
-                      >
-                        <IconPlaceholder
-                          lucide="ListFilter"
-                          hugeicons="FilterHorizontalIcon"
-                          remixicon="RiFilter3Line"
-                        />
-                        <span>
-                          {prefs.organizeMode === "grouped" ? t("modeGrouped") : t("modeFilter")}
-                        </span>
-                      </Button>
-                    ) : null}
-
+          {/* 3. Pinned Quick Launch Strip (Pure Native Button size="xs" pills, monochrome icons) */}
+          {!showGlobalToolSearchResults && pinnedTools.length > 0 ? (
+            <div className="space-y-1.5" onMouseLeave={clearHover}>
+              <div className="flex items-center px-0.5 text-xs text-foreground/85">
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  <IconPlaceholder
+                    lucide="Pin"
+                    hugeicons="PinIcon"
+                    remixicon="RiPushpinLine"
+                    className="size-3"
+                  />
+                  {t("pinnedQuickLaunch")}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {pinnedTools.map((tool) => {
+                  const disabled = isInteractionLocked || tool.disabled;
+                  const translatedTitle = tool.titleKey ? t(tool.titleKey) : tool.title;
+                  const translatedDesc = tool.descriptionKey
+                    ? t(tool.descriptionKey)
+                    : tool.description;
+                  const preview: HoveredToolPreview = {
+                    title: translatedTitle,
+                    description: translatedDesc,
+                    icon: tool.icon,
+                    badge: getToolBadge(tool)
+                  };
+                  return (
                     <Button
+                      key={tool.id}
                       type="button"
-                      size="icon"
-                      variant={prefs.density === "list" ? "secondary" : "outline"}
-                      aria-pressed={prefs.density === "list"}
-                      aria-label={
-                        prefs.density === "list" ? t("switchToGrid") : t("switchToCompact")
-                      }
-                      title={prefs.density === "list" ? t("switchToGrid") : t("switchToCompact")}
-                      onClick={() =>
-                        updatePrefs({ density: prefs.density === "grid" ? "list" : "grid" })
-                      }
+                      size="xs"
+                      variant="outline"
+                      disabled={disabled}
+                      onMouseEnter={() => {
+                        if (!disabled) preloadTool(tool.id);
+                        setHoveredTool(preview);
+                      }}
+                      onFocus={() => setHoveredTool(preview)}
+                      onBlur={clearHover}
+                      onClick={() => {
+                        clearHover();
+                        markToolUsed(tool.id);
+                        navigateApp(buildToolRoutePath(tool.id));
+                      }}
+                      className="max-w-full gap-1.5"
                     >
                       <IconPlaceholder
-                        lucide={prefs.density === "grid" ? "List" : "LayoutGrid"}
-                        hugeicons={prefs.density === "grid" ? "Menu01Icon" : "GridViewIcon"}
-                        remixicon={
-                          prefs.density === "grid" ? "RiListUnordered" : "RiLayoutGridLine"
-                        }
+                        {...tool.icon}
+                        className="size-3 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
                       />
+                      <span className="truncate">{translatedTitle}</span>
                     </Button>
-                  </div>
-                </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
-                {/* Capture Tab Content */}
-                <TabsContent value="capture" className="mt-0 space-y-3" onMouseLeave={clearHover}>
-                  <div role="list" className={containerClass}>
-                    {captureTools.map((tool) => renderToolItem(tool, prefs.density))}
-                  </div>
-                </TabsContent>
+          {/* 4. Capture / Allegro / Marketplace Tabs (Lazy-Mounted + Keep-Alive + Sliding Pill) */}
+          <Tabs
+            value={activeTab}
+            onValueChange={handleTabChange}
+            className={cn("space-y-3", showGlobalToolSearchResults && "hidden")}
+          >
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <TabsList ref={tabsListRef} className="relative isolate min-w-0">
+                <span
+                  ref={tabPillRef}
+                  aria-hidden="true"
+                  className={HOME_TAB_PILL_CLASS}
+                />
+                <TabsTrigger
+                  value="capture"
+                  title={t("tabCapture")}
+                  className={HOME_TAB_TRIGGER_CLASS}
+                >
+                  <IconPlaceholder
+                    lucide="Workflow"
+                    hugeicons="FlowSquareIcon"
+                    remixicon="RiFlowChart"
+                    className="relative z-10"
+                  />
+                  <span className="relative z-10">{t("tabCaptureShort")}</span>
+                </TabsTrigger>
+                <TabsTrigger
+                  value="allegro"
+                  title={t("tabAllegro")}
+                  className={HOME_TAB_TRIGGER_CLASS}
+                >
+                  <IconPlaceholder
+                    lucide="AppWindowIcon"
+                    hugeicons="CursorInWindowIcon"
+                    remixicon="RiFileTextLine"
+                    className="relative z-10"
+                  />
+                  <span className="relative z-10">{t("tabAllegro")}</span>
+                </TabsTrigger>
+                {pluginMarketplaceEnabled ? (
+                  <TabsTrigger
+                    value="marketplace"
+                    title={t("tabMarketplace")}
+                    className={HOME_TAB_TRIGGER_CLASS}
+                  >
+                    <IconPlaceholder
+                      lucide="Package"
+                      hugeicons="PackageIcon"
+                      remixicon="RiArchiveLine"
+                      className="relative z-10"
+                    />
+                    <span className="relative z-10 truncate">{t("tabMarketplace")}</span>
+                  </TabsTrigger>
+                ) : null}
+              </TabsList>
 
-                {/* Allegro Tab Content: 4+1 Workflow Groups OR Stage Filter + Collapsible Maintenance */}
-                <TabsContent value="allegro" className="mt-0 space-y-3.5" onMouseLeave={clearHover}>
-                  {prefs.organizeMode === "filter" ? (
-                    <>
-                      <ToggleGroup
-                        type="single"
-                        variant="outline"
-                        size="sm"
-                        spacing={0}
-                        value={stageFilter}
-                        onValueChange={(val) => {
-                          if (
-                            val === "all" ||
-                            val === "qa_output" ||
-                            val === "lib" ||
-                            val === "route" ||
-                            val === "setup"
-                          ) {
-                            setStageFilter(val);
-                          }
-                        }}
-                        className="grid w-full grid-cols-5"
-                      >
-                        {STAGE_FILTER_IDS.map((sid) => (
-                          <ToggleGroupItem
-                            key={sid}
-                            value={sid}
-                            className="px-1.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                          >
-                            {t(`stages.${sid}`)}
-                          </ToggleGroupItem>
-                        ))}
-                      </ToggleGroup>
+              {/* Right-side native default tier icon button (matches TabsList height across themes) */}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {activeTab === "marketplace" ? (
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="outline"
+                    aria-label={t("marketplace.refresh")}
+                    title={t("marketplace.refresh")}
+                    onClick={() => setMarketplaceRefreshSignal((prev) => prev + 1)}
+                  >
+                    <IconPlaceholder
+                      lucide="RefreshCw"
+                      hugeicons="Refresh01Icon"
+                      remixicon="RiRefreshLine"
+                    />
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant={prefs.density === "list" ? "secondary" : "outline"}
+                    aria-pressed={prefs.density === "list"}
+                    aria-label={
+                      prefs.density === "list" ? t("switchToGrid") : t("switchToCompact")
+                    }
+                    title={prefs.density === "list" ? t("switchToGrid") : t("switchToCompact")}
+                    onClick={() =>
+                      updatePrefs({ density: prefs.density === "grid" ? "list" : "grid" })
+                    }
+                  >
+                    <IconPlaceholder
+                      lucide={prefs.density === "grid" ? "List" : "LayoutGrid"}
+                      hugeicons={prefs.density === "grid" ? "Menu01Icon" : "GridViewIcon"}
+                      remixicon={
+                        prefs.density === "grid" ? "RiListUnordered" : "RiLayoutGridLine"
+                      }
+                    />
+                  </Button>
+                )}
+              </div>
+            </div>
 
-                      <div role="list" className={containerClass}>
-                        {allegroActiveTools
-                          .filter((tool) =>
-                            stageFilter === "all" ? true : tool.workflowGroup === stageFilter
-                          )
-                          .map((tool) => renderToolItem(tool, prefs.density))}
-                        {stageFilter === "all"
-                          ? customSkills.map((skill) =>
-                              renderCustomSkillItem(skill, prefs.density)
-                            )
-                          : null}
-                      </div>
-                    </>
-                  ) : (
-                    <div className="space-y-4">
-                      {WORKFLOW_GROUP_IDS.map((groupId) => {
-                        const groupTools = allegroActiveTools.filter(
-                          (tool) => (tool.workflowGroup ?? "setup") === groupId
-                        );
-                        const includeCustom = groupId === "ext" && customSkills.length > 0;
-                        const count = groupTools.length + (includeCustom ? customSkills.length : 0);
-                        if (count === 0) return null;
+            {/* Capture Tab Content (Lazy-Mounted Once + Keep-Alive) */}
+            {captureMounted ? (
+              <TabsContent
+                value="capture"
+                forceMount
+                onAnimationEnd={handleTabPanelAnimationEnd}
+                className={cn(
+                  "mt-0 space-y-3 data-[state=inactive]:hidden",
+                  getTabPanelMotionClass("capture")
+                )}
+                onMouseLeave={clearHover}
+              >
+                {capturePanelContent}
+              </TabsContent>
+            ) : null}
 
-                        return (
-                          <section key={groupId} className="space-y-2">
-                            <div className="flex items-center justify-between gap-2 px-0.5">
-                              <div className="flex items-center gap-1.5">
-                                <h3 className="text-xs font-semibold text-foreground/85">
-                                  {t(`groups.${groupId}`)}
-                                </h3>
-                                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                                  {count}
-                                </span>
-                              </div>
-                              {groupId === "ext" ? (
-                                <Link
-                                  to={buildToolRoutePath("custom-skill")}
-                                  onClick={clearHover}
-                                  className="text-xs font-medium text-primary hover:underline"
-                                >
-                                  {t("manageCustomSkills")}
-                                </Link>
-                              ) : null}
-                            </div>
+            {/* Allegro Tab Content (Lazy-Mounted Once + Keep-Alive) */}
+            {allegroMounted ? (
+              <TabsContent
+                value="allegro"
+                forceMount
+                onAnimationEnd={handleTabPanelAnimationEnd}
+                className={cn(
+                  "mt-0 space-y-3.5 data-[state=inactive]:hidden",
+                  getTabPanelMotionClass("allegro")
+                )}
+                onMouseLeave={clearHover}
+              >
+                {allegroPanelContent}
+              </TabsContent>
+            ) : null}
 
-                            <div role="list" className={containerClass}>
-                              {groupTools.map((tool) => renderToolItem(tool, prefs.density))}
-                              {includeCustom
-                                ? customSkills.map((skill) =>
-                                    renderCustomSkillItem(skill, prefs.density)
-                                  )
-                                : null}
-                            </div>
-                          </section>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Collapsible Maintenance Tools Section (Collapsed by Default) */}
-                  {allegroMaintenanceTools.length > 0 ? (
-                    <Collapsible
-                      open={maintenanceOpen}
-                      onOpenChange={setMaintenanceOpen}
-                      className="border-t border-border/70 pt-2"
-                    >
-                      <CollapsibleTrigger asChild>
-                        <button
-                          type="button"
-                          className="flex w-full items-center justify-between px-1 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                        >
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>{t("maintenanceSection")}</span>
-                            <span className="font-mono text-[11px] opacity-75 tabular-nums">
-                              ({allegroMaintenanceTools.length})
-                            </span>
-                          </span>
-                          <IconPlaceholder
-                            lucide="ChevronDown"
-                            hugeicons="ArrowDown01Icon"
-                            remixicon="RiArrowDownSLine"
-                            className={cn(
-                              "size-3.5 transition-transform",
-                              maintenanceOpen && "rotate-180"
-                            )}
-                          />
-                        </button>
-                      </CollapsibleTrigger>
-                      <CollapsibleContent className="px-0.5 pt-2 pb-1">
-                        <div role="list" className={containerClass}>
-                          {allegroMaintenanceTools.map((tool) =>
-                            renderToolItem(tool, prefs.density)
-                          )}
-                        </div>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  ) : null}
-                </TabsContent>
-              </Tabs>
-            </>
-          )}
+            {/* Plugin Marketplace Tab Content (Shell-First Progressive Load + Keep-Alive) */}
+            {marketplaceMounted ? (
+              <TabsContent
+                value="marketplace"
+                forceMount
+                onAnimationEnd={handleTabPanelAnimationEnd}
+                className={cn(
+                  "mt-0 data-[state=inactive]:hidden",
+                  getTabPanelMotionClass("marketplace")
+                )}
+              >
+                <PluginMarketplaceTab
+                  bridgeAvailable={bridgeAvailable}
+                  searchQuery={activeTab === "marketplace" ? homeSearchKeyword : ""}
+                  refreshSignal={marketplaceRefreshSignal}
+                  onHoverPreview={setHoveredTool}
+                />
+              </TabsContent>
+            ) : null}
+          </Tabs>
     </ToolActionLayout>
   );
 });

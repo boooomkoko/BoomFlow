@@ -408,6 +408,10 @@ export function CaptureHoverTooltipView() {
   const debounceTimerRef = useRef<number | null>(null);
   const prevBridgeReadyRef = useRef<boolean>(false);
   const scanningRef = useRef(false);
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   const scanScopeRef = useRef<"page" | "design" | undefined>(undefined);
   scanScopeRef.current = scanResult?.scope as "page" | "design" | undefined;
 
@@ -420,16 +424,25 @@ export function CaptureHoverTooltipView() {
       setStatus(next);
       setConfig(next.config);
     } catch (error) {
-      toast.error(t("toastSaveError"), {
+      toast.error(tRef.current("toastSaveError"), {
         description: error instanceof Error ? error.message : undefined
       });
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
-    void refreshStatus();
+    let cancelled = false;
+    const rafId = window.requestAnimationFrame(() => {
+      if (!cancelled) {
+        void refreshStatus();
+      }
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
   }, [refreshStatus]);
 
   // Keep settings in sync when user toggles All/Compact or reorders pinned fields in the hover card

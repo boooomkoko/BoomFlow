@@ -67,6 +67,7 @@ interface AppState {
   loadSettings: () => Promise<AppFormState>;
   saveSettings: () => Promise<void>;
   setCloseAction: (action: CloseAction) => Promise<void>;
+  setPluginMarketplaceEnabled: (enabled: boolean) => Promise<void>;
   refreshCadenceEnv: (opts?: { silent?: boolean }) => Promise<LcscCadenceEnv | null>;
   switchCadenceVersion: (root: string) => Promise<LcscCadenceEnv | null>;
   loadWindowState: () => Promise<void>;
@@ -243,7 +244,7 @@ function createAppStore() {
   return {
     // ── 初始状态 ──
     bridgeAvailable: isNativeBridgeAvailable(),
-    form: { cadenceRoot: "", allegroExe: "", captureExe: "", aiProvider: "claude", aiBaseUrl: "", aiApiKey: "", aiModel: "", closeAction: "ask" },
+    form: { cadenceRoot: "", allegroExe: "", captureExe: "", aiProvider: "claude", aiBaseUrl: "", aiApiKey: "", aiModel: "", closeAction: "ask", pluginMarketplaceEnabled: false },
     busy: false,
     bridgeSetupBusy: false,
     alwaysOnTop: false,
@@ -285,7 +286,8 @@ function createAppStore() {
         aiBaseUrl: settings.aiBaseUrl || "",
         aiApiKey: settings.aiApiKey || "",
         aiModel: settings.aiModel || "",
-        closeAction: normalizeCloseAction(settings.closeAction)
+        closeAction: normalizeCloseAction(settings.closeAction),
+        pluginMarketplaceEnabled: Boolean(settings.pluginMarketplaceEnabled)
       };
       set({ form });
       void get().refreshCadenceEnv({ silent: true });
@@ -344,7 +346,8 @@ function createAppStore() {
         aiBaseUrl: form.aiBaseUrl.trim(),
         aiApiKey: form.aiApiKey.trim(),
         aiModel: form.aiModel.trim(),
-        closeAction: normalizeCloseAction(form.closeAction)
+        closeAction: normalizeCloseAction(form.closeAction),
+        pluginMarketplaceEnabled: Boolean(form.pluginMarketplaceEnabled)
       });
     },
     setCloseAction: async (action: CloseAction) => {
@@ -359,6 +362,22 @@ function createAppStore() {
       } catch (error) {
         set((s) => ({
           form: { ...s.form, closeAction: previous }
+        }));
+        logError(resolveError(error, "SAVE_SETTINGS_ERROR"));
+      }
+    },
+    setPluginMarketplaceEnabled: async (enabled: boolean) => {
+      const normalized = Boolean(enabled);
+      const previous = get().form.pluginMarketplaceEnabled;
+      set((s) => ({
+        form: { ...s.form, pluginMarketplaceEnabled: normalized }
+      }));
+      if (!get().bridgeAvailable) return;
+      try {
+        await boomflowApi.saveSettings({ pluginMarketplaceEnabled: normalized });
+      } catch (error) {
+        set((s) => ({
+          form: { ...s.form, pluginMarketplaceEnabled: previous }
         }));
         logError(resolveError(error, "SAVE_SETTINGS_ERROR"));
       }

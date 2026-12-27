@@ -50,6 +50,11 @@ import {
   type AllegroCommandSuggestion,
   type AllegroShortcutTemplatePack
 } from "@/features/boomflow/data/allegro-shortcut-presets";
+import {
+  adaptEnvShortcutsAsset,
+  usePluginSlotAssets,
+  type PluginShortcutPackModel
+} from "@/features/boomflow/hooks/use-plugin-slot-assets";
 import { useToolAction } from "@/features/boomflow/hooks/use-tool-action";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
@@ -161,6 +166,15 @@ export function EnvShortcutView() {
   // Template preset dialog state
   const [templateOpen, setTemplateOpen] = useState(false);
   const [templateConflictMode, setTemplateConflictMode] = useState<"skip" | "overwrite">("skip");
+
+  const { assets: rawShortcutAssets } = usePluginSlotAssets("envShortcuts");
+  const pluginShortcutPacks = useMemo(
+    () =>
+      rawShortcutAssets
+        .map(adaptEnvShortcutsAsset)
+        .filter((item): item is PluginShortcutPackModel => item !== null),
+    [rawShortcutAssets]
+  );
 
   const keyInputRef = useRef<HTMLInputElement | null>(null);
   const isInteractionLocked = busy || !bridgeAvailable;
@@ -1740,7 +1754,67 @@ export function EnvShortcutView() {
             </div>
 
             <ScrollArea viewportClassName="max-h-[52vh] [&>div]:!block">
-              <div className="space-y-2.5 pr-2">
+              <div className="space-y-2.5 p-0.5 pr-2">
+                {pluginShortcutPacks.map(({ assetKey, pack }) => (
+                  <div
+                    key={assetKey}
+                    className={cn(
+                      "space-y-2 border border-primary/35 bg-primary/5 p-3",
+                      SHADCN_ITEM_RADIUS
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-foreground">
+                            {isZh ? pack.nameZh : pack.nameEn}
+                          </span>
+                          <Badge variant="secondary" className="shrink-0">
+                            {isZh ? "插件" : "Plugin"}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] leading-snug text-muted-foreground">
+                          {isZh ? pack.descZh : pack.descEn}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1">
+                      {pack.items.map((item) => (
+                        <span
+                          key={`${assetKey}-${item.key}`}
+                          title={`${item.kind} ${item.key} ${item.command}`}
+                          className={cn(
+                            "inline-flex items-center gap-1 border border-border/70 bg-background px-1.5 py-0.5 text-[10px]",
+                            SHADCN_CONTROL_RADIUS
+                          )}
+                        >
+                          <span className="font-mono font-semibold text-foreground">
+                            {describeAllegroKey(item.key).badge}
+                          </span>
+                          <span className="text-muted-foreground">
+                            {isZh ? item.descZh : item.descEn}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={isInteractionLocked}
+                        onClick={() => void handleApplyTemplatePack(pack)}
+                      >
+                        {t("templateDialog.applyPack", {
+                          count: pack.items.length
+                        })}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+
                 {ALLEGRO_SHORTCUT_TEMPLATES.map((pack) => (
                   <div
                     key={pack.id}

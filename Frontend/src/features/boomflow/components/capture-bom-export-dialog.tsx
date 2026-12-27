@@ -13,6 +13,14 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from "@/components/ui/dropdown-menu";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
@@ -20,6 +28,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import {
+  adaptBomTemplateAsset,
+  usePluginSlotAssets,
+  type PluginBomTemplateModel
+} from "@/features/boomflow/hooks/use-plugin-slot-assets";
 import {
   buildBomPreviewRows,
   buildBomTableMatrix,
@@ -205,6 +218,16 @@ export function CaptureBomExportDialog({
   const [expandedRowKeys, setExpandedRowKeys] = useState<Record<string, boolean>>({});
   const [lastLocatedRef, setLastLocatedRef] = useState<string>("");
   const [exporting, setExporting] = useState(false);
+  const [activePluginBomKey, setActivePluginBomKey] = useState<string | null>(null);
+
+  const { assets: rawBomTemplateAssets } = usePluginSlotAssets("bomTemplate");
+  const pluginBomTemplates = useMemo(
+    () =>
+      rawBomTemplateAssets
+        .map(adaptBomTemplateAsset)
+        .filter((item): item is PluginBomTemplateModel => item !== null),
+    [rawBomTemplateAssets]
+  );
 
   // Stop native wheel/touchmove propagation before document so Radix Dialog's
   // react-remove-scroll does not block scrolling inside portaled Popovers.
@@ -373,7 +396,8 @@ export function CaptureBomExportDialog({
 
   const handleSwitchPreset = useCallback(
     (nextPreset: BomFormatPreset) => {
-      if (nextPreset === preset) return;
+      if (nextPreset === preset && !activePluginBomKey) return;
+      setActivePluginBomKey(null);
       setEditingHeaderKey(null);
       setPopoverEditingKey(null);
 
@@ -450,8 +474,42 @@ export function CaptureBomExportDialog({
       ncMode,
       persistPrefs,
       preset,
-      separator
+      separator,
+      activePluginBomKey
     ]
+  );
+
+  const handleApplyPluginBomTemplate = useCallback(
+    (tpl: PluginBomTemplateModel) => {
+      const patch = tpl.buildApplyPatch(availableColumns);
+      setEditingHeaderKey(null);
+      setPopoverEditingKey(null);
+      setActivePluginBomKey(tpl.assetKey);
+      setPreset("default");
+      setMode(patch.mode);
+      setNcMode(patch.ncMode);
+      setFormat(patch.format);
+      setSeparator(patch.separator);
+      setIncludeIndex(patch.includeIndex);
+      setIncludeQty(patch.includeQty);
+      setHeaderAliases(patch.headerAliases);
+      setCustomColumns(patch.columns);
+      persistPrefs({
+        preset: "default",
+        mode: patch.mode,
+        ncMode: patch.ncMode,
+        format: patch.format,
+        separator: patch.separator,
+        includeIndex: patch.includeIndex,
+        includeQty: patch.includeQty,
+        headerAliases: patch.headerAliases,
+        customColumns: patch.columns
+      });
+      toast.success(`已应用插件 BOM 模板：${tpl.name}`, {
+        description: `${tpl.vendor} · ${patch.columns.length} 列 · ${patch.format.toUpperCase()}`
+      });
+    },
+    [availableColumns, persistPrefs]
   );
 
   const isFilteredSubset = filteredItems.length > 0 && filteredItems.length < allItems.length;
@@ -735,6 +793,48 @@ export function CaptureBomExportDialog({
               </TabsTrigger>
             </TabsList>
           </Tabs>
+
+          {pluginBomTemplates.length > 0 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant={activePluginBomKey ? "secondary" : "outline"}
+                  className="gap-1 px-2.5 text-xs"
+                >
+                  <IconPlaceholder
+                    lucide="Package"
+                    hugeicons="PackageIcon"
+                    remixicon="RiArchiveLine"
+                    className="size-3.5"
+                  />
+                  <span>
+                    {activePluginBomKey
+                      ? pluginBomTemplates.find((p) => p.assetKey === activePluginBomKey)
+                          ?.name ?? "插件模板"
+                      : `插件模板 (${pluginBomTemplates.length})`}
+                  </span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuLabel>已安装 BOM 模板插件</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {pluginBomTemplates.map((tpl) => (
+                  <DropdownMenuItem
+                    key={tpl.assetKey}
+                    onClick={() => handleApplyPluginBomTemplate(tpl)}
+                  >
+                    <div className="flex min-w-0 flex-col">
+                      <span className="truncate font-medium">{tpl.name}</span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        {tpl.vendor} · {tpl.columnCount} 列
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
 
           {/* Grouped vs Flat Mode */}
           <Tabs

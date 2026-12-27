@@ -1900,9 +1900,30 @@ export function SchDiffView() {
                 </Tabs>
               </div>
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                {narrowPane === "list" && leftSidebar}
-                {narrowPane === "canvas" && centerStage}
-                {narrowPane === "inspector" && rightInspector}
+                <div
+                  className={cn(
+                    "min-h-0 flex-1 flex-col",
+                    narrowPane === "list" ? "flex" : "hidden"
+                  )}
+                >
+                  {leftSidebar}
+                </div>
+                <div
+                  className={cn(
+                    "min-h-0 flex-1 flex-col",
+                    narrowPane === "canvas" ? "flex" : "hidden"
+                  )}
+                >
+                  {centerStage}
+                </div>
+                <div
+                  className={cn(
+                    "min-h-0 flex-1 flex-col",
+                    narrowPane === "inspector" ? "flex" : "hidden"
+                  )}
+                >
+                  {rightInspector}
+                </div>
               </div>
             </div>
           )}

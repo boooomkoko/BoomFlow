@@ -32,8 +32,20 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogMedia,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import {
   Field,
   FieldDescription,
@@ -55,6 +67,7 @@ import type { CloseAction, DiagnoseCheck, InstallResult, ResourceUpdateStatus } 
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { CommunityDialog } from "@/features/boomflow/components/community-dialog";
 import { OtaChangelogCard } from "@/features/boomflow/components/ota-changelog-card";
+import { PluginRuntimePanel } from "@/features/boomflow/components/plugin-runtime-panel";
 import { SupportAuthorDialog } from "@/features/boomflow/components/support-author-dialog";
 import { getCapturedRuntimeErrors } from "@/features/boomflow/lib/runtime-error-buffer";
 import { useAppStore } from "@/features/boomflow/store";
@@ -132,13 +145,15 @@ export function SettingsView() {
   );
   const [supportDialogOpen, setSupportDialogOpen] = useState(false);
   const [communityDialogOpen, setCommunityDialogOpen] = useState(false);
+  const [pluginBetaDialogOpen, setPluginBetaDialogOpen] = useState(false);
   const [diagExporting, setDiagExporting] = useState(false);
   const {
     setupBridge,
     pickDirectory,
     refreshCadenceEnv,
     switchCadenceVersion,
-    setCloseAction
+    setCloseAction,
+    setPluginMarketplaceEnabled
   } = useAppStore.getState();
   const installations = cadenceEnv?.installations ?? [];
 
@@ -159,6 +174,24 @@ export function SettingsView() {
   const colorModeGroupRef = useRef<HTMLDivElement | null>(null);
   const activeTransitionRef = useRef<ViewTransition | null>(null);
   const transitionSeqRef = useRef(0);
+
+  const handleTogglePluginMarketplace = useCallback(
+    async (nextEnabled: boolean) => {
+      if (nextEnabled) {
+        setPluginBetaDialogOpen(true);
+        return;
+      }
+      await setPluginMarketplaceEnabled(false);
+      toast.success(t("pluginMarketplaceDisabledToast"));
+    },
+    [setPluginMarketplaceEnabled, t]
+  );
+
+  const handleConfirmEnablePluginMarketplace = useCallback(async () => {
+    setPluginBetaDialogOpen(false);
+    await setPluginMarketplaceEnabled(true);
+    toast.success(t("pluginMarketplaceEnabledToast"));
+  }, [setPluginMarketplaceEnabled, t]);
 
   const handleSelectColorMode = useCallback(
     async (nextMode: "system" | "light" | "dark") => {
@@ -895,6 +928,48 @@ export function SettingsView() {
           </AccordionContent>
         </AccordionItem>
 
+        {/* ── 插件市场与运行时 (Beta) ── */}
+        <AccordionItem value="plugins" className="style-vega:rounded-lg style-vega:border style-nova:rounded-lg style-nova:border style-lyra:border">
+          <AccordionTrigger className="font-semibold hover:no-underline style-vega:px-4 style-nova:px-2.5 style-lyra:px-2">
+            <span className="flex items-center gap-2">
+              <span>{t("pluginRuntimeSection")}</span>
+              <Badge variant="secondary" className="font-normal">
+                Beta
+              </Badge>
+            </span>
+          </AccordionTrigger>
+          <AccordionContent className="style-vega:px-4 style-nova:px-2.5 style-lyra:px-2">
+            <div className="space-y-3">
+              <ItemGroup>
+                <Item variant="outline" size="sm">
+                  <ItemContent className="min-w-0">
+                    <ItemTitle className="flex flex-wrap items-center gap-1.5">
+                      <span>{t("pluginMarketplaceEnableTitle")}</span>
+                      <Badge variant="secondary">Beta</Badge>
+                    </ItemTitle>
+                    <ItemDescription className="text-xs">
+                      {t("pluginMarketplaceEnableDesc")}
+                    </ItemDescription>
+                  </ItemContent>
+                  <ItemActions>
+                    <Switch
+                      checked={form.pluginMarketplaceEnabled}
+                      onCheckedChange={(checked) => void handleTogglePluginMarketplace(checked)}
+                    />
+                  </ItemActions>
+                </Item>
+              </ItemGroup>
+
+              {form.pluginMarketplaceEnabled ? (
+                <>
+                  <Separator />
+                  <PluginRuntimePanel bridgeAvailable={bridgeAvailable} />
+                </>
+              ) : null}
+            </div>
+          </AccordionContent>
+        </AccordionItem>
+
         {/* ── 关于 ── */}
         <AccordionItem value="about" className="style-vega:rounded-lg style-vega:border style-nova:rounded-lg style-nova:border style-lyra:border">
           <AccordionTrigger className="font-semibold hover:no-underline style-vega:px-4 style-nova:px-2.5 style-lyra:px-2">{t("about")}</AccordionTrigger>
@@ -1072,6 +1147,38 @@ export function SettingsView() {
         open={communityDialogOpen}
         onOpenChange={setCommunityDialogOpen}
       />
+      <AlertDialog
+        open={pluginBetaDialogOpen}
+        onOpenChange={setPluginBetaDialogOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogMedia className="size-14 bg-orange-500/15 text-orange-500 dark:bg-orange-500/20 dark:text-orange-400">
+              <IconPlaceholder
+                lucide="AlertTriangle"
+                hugeicons="Alert02Icon"
+                remixicon="RiAlertLine"
+                className="size-8"
+                aria-hidden="true"
+              />
+            </AlertDialogMedia>
+            <AlertDialogTitle>
+              {t("pluginMarketplaceBetaDialogTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("pluginMarketplaceBetaDialogDesc")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void handleConfirmEnablePluginMarketplace()}
+            >
+              {t("pluginMarketplaceBetaDialogConfirm")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {/* </CardContent> */}
     </Field>
   );
