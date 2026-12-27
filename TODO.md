@@ -1,8 +1,17 @@
 # Roadmap & TODO — BoomFlow
 
-> 最后更新：2026-12-26（当前版本：`v0.3.28`）
+> 最后更新：2026-12-28（当前版本：`v0.4.0`）
 >
-> 更多早期扩展功能构想见 [docs/feature-roadmap.md](docs/feature-roadmap.md)。
+> 更多早期扩展功能构想见 [docs/feature-roadmap.md](docs/feature-roadmap.md)，插件体系设计见 [docs/plans/2026-12-27-plugin-marketplace-architecture-design.md](docs/plans/2026-12-27-plugin-marketplace-architecture-design.md)。
+
+---
+
+## ✅ 已落地 · v0.4.0 里程碑交付（Shipped in v0.4.0）
+
+- [x] **叠层与阻抗规则工作台（Stackup & Impedance Manager）**：内置 Polar Si9000 级 2D BEM 静电场求解器（18 种单端/差分/共面/宽边耦合传输线拓扑）、多源叠层导入、自定义叠层模板持久化、Allegro Cross-Section & Constraint Manager 一键同步与安全撤销。
+- [x] **快速设置 XNet（Quick XNet）**：串联无源器件（2–16 引脚）自动对边几何配对、多格式阻容感值与欧标简写解析、`ESpiceDevice` 自动建模、交互点选/框选与暂存队列逐行定制命名、全板 XNet 聚焦/重命名/移除。
+- [x] **BoomFlow 插件体系与插件市场（Beta）**：落地 `plugin-core` / `plugin-sandbox`（QuickJS-ng）/ `bfpm` CLI / `@boomflow/sdk`、桌面端 `extension_runtime`（五大资产槽位、四类生命周期 Hook、版本化 Board/Schematic IR、`Plan → Preview → Apply` 冻结写入、`bfplugin://` 隔离 WebUI iframe、双源签名目录与安全模式）、Named Pipe v2 双通道桥接、本地 MCP 网关 + `boomflow-mcp-proxy`、自托管插件目录服务端、零密钥 PR 校验 CI 以及 **13 款官方首发插件**。
+- [x] **全用户主导宽窄窗、320Hz 流畅缩放、三态外观与无阻塞路由**：取消路由自动缩放，落地 320Hz 三阶段合成缩放管线、跟随系统三态外观动画、悬停预加载无阻塞路由与重型工作台常驻 Tab DOM。
 
 ---
 
@@ -40,16 +49,19 @@
   - **高级控件与交互补齐**：支持 `GRID`（表格）、`TREEVIEW`（树形控件）、`THUMBNAIL`，以及画布点选（`axlSelect` / `axlEnterPoint`）的异步解耦与提示协同
   - **参数记忆与多套预设（Presets）**：自动记住每个自定义 `.il` 上次填写的表单字段值，支持保存/切换多套参数模板与非侵入式字段中英文翻译
   - **多文件 SKILL 工具包导入**：支持 ZIP / 文件夹打包导入（自动关联外部 `.form`、子 `.il`、图标资源）
-  - **桥接事件流升级**：将 [boomflow_bridge.il](Cadence/allegro/boomflow_bridge.il) 的单槽请求升级为 FIFO 队列，并在 [main.go](Native/cadence_bridge_server/main.go) 中增加 `EVENT:` 主动推送通道
+  - [x] **桥接事件流与双通道升级**（已于 `v0.4.0` 落地）：[boomflow_bridge.il](Cadence/allegro/boomflow_bridge.il) 已升级 `BUILTIN` / `PLUGIN_CALL` 队列隔离与 `DocumentEpoch` / `DesignRevision` 追踪，[cadence_bridge_server](Native/cadence_bridge_server/main.go) 已升级 Named Pipe v2、Drop-box 句柄与 `EVENT:` 主动事件推送通道
 - [ ] **Allegro 效率工具扩展**
-  - 泪滴（Teardrops）一键添加/移除管理
-  - 差分对按命名规则自动识别与创建
+  - [x] 泪滴（Teardrops）一键添加/移除管理（已于 `v0.4.0` 作为官方插件 `boomflow.teardrop-assistant` 交付）
+  - [x] 差分对按命名规则自动识别与创建（已于 `v0.4.0` 作为官方插件 `boomflow.diffpair-auto-detect` 交付）
   - [x] DRC 违规报告可视化解析与定位（已集成至 `Design QA 体检台`）
-  - 叠层（Cross-Section）与网络走线长度报告
+  - [x] 叠层（Cross-Section）与阻抗规则（已于 `v0.4.0` 内置「叠层与阻抗规则」工作台）& 网络走线长度报告（已于 `v0.4.0` 作为官方插件 `boomflow.trace-length-report` 交付）
+  - [x] 快速设置 XNet（已于 `v0.4.0` 内置「快速设置 XNet」工具）
 - [ ] **OrCAD Capture 原理图工具扩展**
   - [x] 原理图元件属性批量编辑（Value / PCB Footprint / MPN 等，已落地 `属性管理&BOM`）
-  - 原理图 BOM 与 Allegro 网表双向差异对比
-  - 原理图 PDF 智能导出
+  - [x] 原理图 BOM 与 Allegro 网表双向差异对比（已于 `v0.4.0` 作为官方 WebUI 插件 `boomflow.bom-netlist-diff` 交付）
+  - [x] 原理图 PDF 智能导出（已于 `v0.4.0` 作为官方插件 `boomflow.capture-pdf-smart-export` 交付）
+- [ ] **插件市场正式版推进（Beta → GA）**
+  - 完善官方目录 `minisign` 离线签名与独立发布流水线、补充 WASM（Extism / Wasmtime）沙箱引擎实装、扩充社区与企业私有源治理能力
 - [ ] **动态铜皮（Add Dynamic Shape）维护修复**
   - 完成 `add_dyn_shape.il` 稳定性修复并重新在首页启用入口
 - [ ] **应用体验与工程化**

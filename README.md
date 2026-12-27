@@ -11,13 +11,16 @@
 [![Release](https://img.shields.io/github/v/release/boooomkoko/BoomFlow?style=flat-square&label=Release&labelColor=171717&color=404040)](https://github.com/boooomkoko/BoomFlow/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/boooomkoko/BoomFlow/ci.yml?style=flat-square&label=Windows%20CI&labelColor=171717)](https://github.com/boooomkoko/BoomFlow/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/boooomkoko/BoomFlow?style=flat-square&label=License&labelColor=171717&color=404040)](LICENSE)
-[![Tools](https://img.shields.io/badge/Built--in%20Tools-27%20(Capture%207%20%C2%B7%20Allegro%2021)-404040?style=flat-square&labelColor=171717)](#完整工具箱)
+[![Tools](https://img.shields.io/badge/Built--in%20Tools-29%20(Capture%207%20%C2%B7%20Allegro%2023)-404040?style=flat-square&labelColor=171717)](#完整工具箱)
+[![Plugins](https://img.shields.io/badge/Official%20Plugins-13%20(Marketplace%20Beta)-404040?style=flat-square&labelColor=171717)](#v040-全新能力叠层-bem-阻抗快速-xnet-与插件市场)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-404040?style=flat-square&labelColor=171717)](#兼容环境)
 [![Cadence](https://img.shields.io/badge/Cadence%20SPB-16.6%20%7C%2017.2%20%7C%2017.4%20%7C%2022.1%2B-404040?style=flat-square&labelColor=171717)](#兼容环境)
 [![Zero Deps](https://img.shields.io/badge/Runtime-Zero%20Node%20%2F%20Python-404040?style=flat-square&labelColor=171717)](#为什么做-boomflow)
 
 <p align="center">
   <a href="https://github.com/boooomkoko/BoomFlow/releases/latest"><strong>下载安装包</strong></a>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="#v040-全新能力叠层-bem-阻抗快速-xnet-与插件市场">v0.4.0 新能力</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="#gerber-一键导出-v2-与大厂级制板工艺图">Gerber V2 &amp; 工艺图</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -49,14 +52,30 @@
 - **建库与原理图维护繁琐**：找一颗立创器件手画半小时，用脚本导完要么引脚偏离 100 mil 网格、3D 模型带 Logo，要么后台批处理冲掉 **Allegro 停靠布局**；原理图批量改属性、核对跨页悬空网络、导嘉立创 SMT BOM 也总是缺趁手工具。
 - **高频操作与个人 SKILL 难迁移**：差分过孔挖反焊盘、焊盘四角避铜、192 色板层配色、`psmpath`/`padpath` 与 `env` 快捷键管理全靠零散脚本，换台工作站或在企业加密机、多版本 SPB 电脑上就跑不起来。
 
-**BoomFlow 把 27 个高频 EDA 效率工具收进一个轻量桌面工作台**（Capture 7 个 · Allegro 21 个，含「一键建库（立创）」双端置顶）：基于 **Tauri v2 + Rust + 零依赖 Go 原生桥接**，原生兼容 **Cadence SPB 16.6 – 25.1**。平时以 **400px 轻量侧边栏**安静贴在 Cadence 旁，进入 Design QA 体检台、封装库、iBOM、PCB/原理图对比、跨板走线复制、Gerber V2 或属性管理时可一键展开 **宽屏工程工作台**，按 <kbd>Ctrl</kbd>+<kbd>K</kbd> 搜一下、点一下，重复劳动当场收工。
+**BoomFlow 把 29 个高频 EDA 效率工具收进一个轻量桌面工作台**（Capture 7 个 · Allegro 23 个，含「一键建库（立创）」双端置顶），并在 `v0.4.0` 正式开放 **插件体系与插件市场 Beta（首批内置 13 款官方插件）**：基于 **Tauri v2 + Rust + 零依赖 Go 原生桥接（Named Pipe v2）**，原生兼容 **Cadence SPB 16.6 – 25.1**。平时以 **400px 轻量侧边栏**安静贴在 Cadence 旁，由用户完全掌控何时一键丝滑展开为 **宽屏工程工作台**（320Hz 三阶段合成缩放管线），按 <kbd>Ctrl</kbd>+<kbd>K</kbd> 搜一下、点一下，重复劳动当场收工。
 
 | 特性 | 说明 |
 | :--- | :--- |
 | **零外部运行时依赖** | 终端电脑**无需安装 Node.js、无需安装 Python、无需手动配环境变量**；内置纯 Go 标准库静态编译的 `boomflow_bridge_server.exe` 直接驱动 Capture / Allegro 双端通信 |
-| **窄边栏 ↔ 宽屏双态工作台** | 基于 Tauri v2 + React 19 + 纯官方 shadcn/ui：默认 **400px 贴边侧边栏**（Win11 原生 DWM 阴影与主题自适应圆角、4+1 流程分组 / 阶段筛选、原生 `<Card>` 网格与 `<Item>` 紧凑列表一键切换、按需置顶直达、<kbd>Ctrl</kbd>+<kbd>K</kbd> 缩写/拼音全局快搜、底部实时说明栏），重型工具一键切换 **宽屏双/三栏工程工作台**；中英双语 + **官方 Create 完整主题定制器**（7 套风格 · 7 底色 · 17 主题色 · 8 款离线可变字体） |
-| **企业级工程护栏** | 本地回环 `127.0.0.1` + `HMAC-SHA256` 双向鉴权；`.olb` 写锁预检 + 双备份 + `DboSession` 校验回滚；**SPB 多版本严格隔离**防 DLL/License 冲突；**透明加密环境兼容模式** + Windows 注册表 Qt 停靠布局护盾 |
-| **多实例、事件流与双源 OTA** | 自动发现多个 Allegro 实例（端口池 `8331–8345`）与 Capture 设计并热切换；支持双端实时事件推送与启动看门狗；内置签名 OTA（**国内主源 `ota.flow.boooom.cn` + GitHub Releases 自动回退** + 本地 SHA-256 断点缓存复用） |
+| **窄边栏 ↔ 宽屏全手动双态工作台** | 基于 Tauri v2 + React 19 + 纯官方 shadcn/ui：默认 **400px 贴边侧边栏**（Win11 原生 DWM 阴影与主题自适应圆角、全用户主导 320Hz 流畅宽窄切换、按 PCB/原理图全流程分组与卡片/紧凑列表一键切换、无阻塞悬停预加载路由与常驻 Tab DOM、<kbd>Ctrl</kbd>+<kbd>K</kbd> 缩写/拼音全局快搜）；支持 **跟随系统 / 浅色 / 深色** 三态外观与 **官方 Create 完整主题定制器**（7 套风格 · 7 底色 · 17 主题色 · 8 款离线可变字体） |
+| **开放插件体系与 MCP 生态 (`v0.4.0 Beta`)** | 支持 **Asset 数据资产 / Hook 管线钩子 / Surface 界面** 三种扩展原语，内置 **QuickJS-ng 安全沙箱**、`Plan → Preview → Apply` 受控写入引擎、`bfplugin://` 隔离 WebUI iframe、`@boomflow/sdk`、`bfpm` CLI、**13 款官方首发插件**，以及 SID 隔离 Named Pipe **本地 MCP 网关 + `boomflow-mcp-proxy`** |
+| **企业级工程护栏** | 本地回环 `127.0.0.1` + `HMAC-SHA256` 双向鉴权 + **Windows Named Pipe v2（Protected SID DACL）**；`.olb` 写锁预检 + 双备份 + `DboSession` 校验回滚；**SPB 多版本严格隔离**防 DLL/License 冲突；**透明加密环境兼容模式** + Windows 注册表 Qt 停靠布局护盾 + 插件安全模式重启 |
+| **多实例、事件流与双源 OTA** | 自动发现多个 Allegro 实例（端口池 `8331–8345` + v2 发现协议）与 Capture 设计并热切换；支持双端实时事件推送与启动看门狗；内置签名 OTA 与插件目录双源（**国内主源 `ota.flow.boooom.cn` + GitHub 自动回退** + 本地 SHA-256 断点缓存复用） |
+
+---
+
+## v0.4.0 全新能力：叠层 BEM 阻抗、快速 XNet 与插件市场
+
+> `v0.4.0` 全新代际大版本，详见 [docs/releases/v0.4.0.md](docs/releases/v0.4.0.md)。
+
+- **📐 叠层与阻抗规则工作台（Stackup & Impedance Manager）**：
+  - 内置与 Polar Si9000 同源的 **2D 边界元（BEM / Method of Moments）静电场求解器**，覆盖 **18 种单端/差分/共面/宽边耦合传输线拓扑**（含 `C1/C2/C3` 共形阻焊与梯形蚀刻），单次求解精度 `< 0.1%`（1–3 ms）。
+  - 支持嘉立创/华秋标准板厂预设、Excel/CSV/剪贴板、Allegro `.tcf`/`.tcfx`/`.xml`、IPC-2581、KiCad `.kicad_pcb` 与当前 `.brd` 实板读取，支持保存为 **本地自定义叠层模板**；一键同步写入 Allegro Cross-Section 及 Physical / Spacing / Electrical 规则管理器并支持安全撤销。
+- **🔗 快速设置 XNet（Quick XNet）**：
+  - 单击或框选串联无源器件（阻容感 / 磁珠 / 保险丝 / 2–16 引脚排阻与共模电感），自动按几何对边配对生成 `ESpiceDevice` 信号模型并创建 XNet，支持 **直接应用** 与 **暂存候选逐行定制命名** 双模式、既有 XNet 高亮/重命名/移除及右键事务回滚。
+- **🧩 插件体系、插件市场 Beta 与 13 款官方首发插件**：
+  - 在 **设置页 → 插件市场与运行时 (Beta)** 开启后解锁首页「插件市场」Tab：内置 5 款零代码数据资产插件（AD 配色 / AD 快捷键 / 嘉立创 HDI 预设 / IPC Class 3 QA 阈值 / 嘉立创 SMT BOM 模板）、4 款 QuickJS-ng 受控沙箱插件（叠层与走线长度报告 / 位号智能对齐 / 差分对自动识别 / ERP 料号增强）、3 款原生 SKILL/Tcl 插件（网络快速检视 / 泪滴一键助手 / 原理图 PDF 智能导出）与 1 款 `bfplugin://` 隔离 WebUI 插件（原理图 BOM 与 Allegro 网表差异）。
+  - 配套发布 **`bfpm` CLI**、零依赖 **`@boomflow/sdk`** 与 Mock Host、AI 友好 SDK 契约文档（[docs/plugin-sdk/](docs/plugin-sdk/llms.txt)）、自托管插件目录后端以及 SID 隔离本地 MCP 网关。
 
 ---
 
@@ -213,7 +232,7 @@ flowchart LR
 
 ## 完整工具箱
 
-内置 **27 个独立工具**（OrCAD Capture 7 个 · Allegro PCB Editor 21 个，其中「一键建库（立创）」双端置顶），均支持首页 <kbd>Ctrl</kbd>+<kbd>K</kbd> 跨端检索（支持英文缩写与拼音首字母）、4+1 流程分组/阶段筛选、卡片网格与紧凑列表切换及按需置顶直达。
+内置 **29 个独立工具**（OrCAD Capture 7 个 · Allegro PCB Editor 23 个，其中「一键建库（立创）」双端置顶），另含插件市场 Beta **13 款官方首发插件**，均支持首页 <kbd>Ctrl</kbd>+<kbd>K</kbd> 跨端检索（支持英文缩写与拼音首字母）、按设计流程分组、卡片网格与紧凑列表切换及按需置顶直达。
 
 ### OrCAD Capture CIS（原理图侧 · 7）
 
@@ -227,11 +246,13 @@ flowchart LR
 | **跨页连接** | `放置 · 替换 · 体检` | 批量放置 `IN` / `OUT` / `INOUT` 页间连接符或网络标号，支持原地批量替换与全工程悬空/缺失跨页网络体检 |
 | **NC 标记** | `空贴 · NC/*** 前缀` | 对选中器件一键标记、切换或清除 `NC` / `***` 空贴前缀与属性，支持自定义窗口作用域快捷键（默认仅 Cadence 或 BoomFlow 激活时生效） |
 
-### Allegro PCB Editor（PCB 侧 · 21）
+### Allegro PCB Editor（PCB 侧 · 23）
 
 | 工具 | 关键词 | 说明 |
 | :--- | :--- | :--- |
-| **位号丝印自动摆放** `New` | `位号 · 避让 · 统一字号` | Rust 空间哈希毫秒级避让焊盘/开窗过孔/丝印外框/体框，2-Opt 防交叉与最近父器件防抢边、丝印阻容统一字号、高密 BGA 无空位自动省去丝印、字块管理与一键撤销 |
+| **叠层与阻抗规则** `New` | `叠层 · 2D BEM · 规则管理器` | Polar Si9000 级 2D BEM 求解器（18 种单端/差分/共面/宽边拓扑），支持板厂预设/Excel/TCF/XML/实板导入与自定义模板保存，一键写入 Cross-Section 与规则管理器并支持安全撤销 |
+| **快速设置 XNet** `New` | `点选/框选 · 自动配对 · ESpice` | 单击或框选串联无源器件（阻容感/磁珠/排阻/共模），自动对边配对生成 `ESpiceDevice` 模型创建 XNet，支持暂存队列逐行定制命名、高亮/重命名/移除与事务回滚 |
+| **位号丝印自动摆放** | `位号 · 避让 · 统一字号` | Rust 空间哈希毫秒级避让焊盘/开窗过孔/丝印外框/体框，2-Opt 防交叉与最近父器件防抢边、丝印阻容统一字号、高密 BGA 无空位自动省去丝印、字块管理与一键撤销 |
 | **跨板走线复制** `New` | `DDR · 叠层 · 双板联动` | 双 Allegro 实时跨板走线复用：2D 叠图拖拽对齐与双焊盘配准、异构叠层/阻抗线宽/过孔映射、5 级 DDR 网络推断（含差分极性保护）与一键撤销 |
 | **快速换层** | `换层 · 三模式快捷键 · 光绘` | 自动读取叠层与 Artwork 光绘并接管 Visibility 窗口；智能数字键 / Alt 零冲突 / 小键盘专属三模式快捷键，实时兼容 Allegro `env` 快捷键与 `18+` 层扩展，内置快速配色与光绘联动 |
 | **Design QA 体检台** `New` | `40 项 DFM · DFA · SI` | 7 大类 40 项全流程板级体检（常规/封装/设计/电气/工艺/高速 SI/装配 DFA），打样/量产/HDI 三档规范、Shadow Mode 聚光灯压暗聚焦、悬空一键清理、单板白名单、离线 HTML/CSV 报告并与 Gerber 出图联动 |
@@ -257,7 +278,7 @@ flowchart LR
 
 ## 架构与安全
 
-BoomFlow 采用 **「桌面端 ↔ 原生 Go 桥接服务端 ↔ EDA 宿主脚本」** 三层解耦架构，并在 `v0.3.10` 完成 P0/P1 全栈演进（前端 `ToolRegistry` 懒加载注册中心、`ts-rs` Rust ↔ TypeScript 编译期零漂移类型契约、双端 `BridgeEventHub` 实时事件流推送、以及 Allegro `12s READY` 延迟启动看门狗）：全部通信仅绑定本机回环 `127.0.0.1`，每次连接先下发随机 `Challenge` 并执行 `HMAC-SHA256` 校验，绝不暴露到局域网。
+BoomFlow 采用 **「桌面端（核心 + 插件运行时）↔ 原生 Go 桥接服务端（Named Pipe v2 / 回环 TCP）↔ EDA 宿主脚本」** 三层解耦架构，并在 `v0.4.0` 完整引入插件运行时安全边界（QuickJS-ng 沙箱、只读 Board/Schematic IR、`Plan → Preview → Apply` 冻结写入、`bfplugin://` 隔离 WebUI iframe、Windows Protected SID DACL Named Pipe v2 与本地 MCP 网关）：全部本地通信仅绑定当前用户 SID 管道或 `127.0.0.1` 回环（带随机 `Challenge` + `HMAC-SHA256` 双向鉴权），绝不暴露到局域网。
 
 ```mermaid
 flowchart TB
@@ -296,10 +317,10 @@ flowchart TB
 
 1. **下载安装 / 免安装运行**：前往 [GitHub Releases](https://github.com/boooomkoko/BoomFlow/releases/latest) 下载最新的安装版 `BoomFlow_x.x.x_x64-setup.exe`，或下载免安装便携版 `BoomFlow_x.x.x_x64-portable.zip` 解压后直接双击 `BoomFlow.exe` 运行（便携版所有配置、缓存与界面偏好均保存在同级 `data/` 目录中，不写入系统 `AppData`）。
 2. **一键部署 Cadence 桥接**：打开 BoomFlow → 首次启动自动探测本机 Cadence SPB 路径（也可在 **设置页 → Cadence 连接设置** 手动切换多版本并一键部署），幂等写入 `allegro.ilinit` 与 `capAutoLoad/boomflow_autoload.tcl`。
-3. **重启 EDA 开始使用**：首次安装自动部署桥接后会弹出明确的结果提醒（若安装时正打开着 Capture 或 Allegro 还会额外提示重启）；重新打开 OrCAD Capture / Allegro PCB Editor，底部状态栏显示「已连接」即可使用全部 27 项工具。
+3. **重启 EDA 开始使用**：首次安装自动部署桥接后会弹出明确的结果提醒（若安装时正打开着 Capture 或 Allegro 还会额外提示重启）；重新打开 OrCAD Capture / Allegro PCB Editor，底部状态栏显示「已连接」即可使用全部 29 项内置工具（在 **设置页** 开启插件市场 Beta 后还可一键安装 13 款官方插件）。
 
 > [!TIP]
-> 升级到 `v0.3.10` 后，因新增了 `footprint_hub.il`、`ibom.il`、`quick_export.il` V2 工艺图引擎以及模块化 Capture Tcl 脚本，请在 **设置页** 重新执行一次桥接部署/修复，并重启已打开的 Allegro PCB Editor / OrCAD Capture。
+> 升级到 `v0.4.0` 后，因新增了 `stackup_manager.il`、`quick_xnet.il`、`bf_sdk.il` / `bf_ir_applier.il`、`bf_sdk.tcl` / `bf_ir_applier.tcl` 及 Named Pipe v2 原生桥接服务端，请在 **设置页** 重新执行一次桥接部署/修复，并重启已打开的 Allegro PCB Editor / OrCAD Capture。
 
 ---
 
@@ -334,18 +355,22 @@ npm run build:desktop
 ```text
 BoomFlow/
 ├─ Cadence/
-│  ├─ allegro/                   # Allegro SKILL 桥接与工具脚本（Design QA 40 项体检 / Gerber V2 工艺图 / 封装库 / iBOM / 差分挖空 / 焊盘四角挖空 / 配色 / 库路径 / SKILL 托管 / 丝印等）
-│  └─ capture/                   # OrCAD Capture 模块化 Tcl 桥接脚本（属性管理&BOM / 跨页连接 / 重标注 / NC 标记 / 建库放置）与内置符号资源
+│  ├─ allegro/                   # Allegro SKILL 桥接与工具脚本（叠层与规则 / 快速 XNet / Design QA 40 项体检 / Gerber V2 工艺图 / 封装库 / iBOM / 差分挖空 / 焊盘四角挖空 / 配色 / 库路径 / SKILL 托管 / 丝印 / bf_sdk & IR 落盘器等）
+│  └─ capture/                   # OrCAD Capture 模块化 Tcl 桥接脚本（属性管理&BOM / 跨页连接 / 重标注 / NC 标记 / 建库放置 / bf_sdk & IR 落盘器）与内置符号资源
 ├─ Native/
-│  └─ cadence_bridge_server/     # 纯 Go 零依赖原生 TCP 桥接服务端（Allegro + Capture + EventHub 事件转发）
+│  ├─ cadence_bridge_server/     # 纯 Go 零依赖原生桥接服务端（Named Pipe v2 + TCP + EventHub + Drop-box）
+│  └─ boomflow_mcp_proxy/        # 纯 Go 本地 MCP stdio <-> Named Pipe / 回环 HTTP 代理
 ├─ Frontend/                     # Tauri v2 (Rust) + React 19 + Vite + shadcn/ui 桌面应用
-│  ├─ src/                       # 前端页面、ToolRegistry、宽屏工程工作台、首页工作流导航、6 套主题、i18n、ts-rs 生成类型
-│  ├─ src-tauri/                 # Rust 后端（桥接通信、Design QA、Gerber V2、Footprint Hub、iBOM、立创建库与 STEP 清洗器、ENV 快捷键、双源 OTA）
-│  ├─ scripts/                   # 构建、UI 规范 AST 检查、本地签名、GitHub latest.json 生成与自托管 OTA 发布脚本
-│  └─ docs/                      # OTA 与 CI 文档
-├─ Backend/                      # 可选私有自托管 OTA 服务端与内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.3.28）、架构设计文档、Cadence 参考手册与 README 宣传图源码（assets/）
-└─ TODO.md                       # 近期计划、自定义 SKILL 托管路线图与版本演进记录
+│  ├─ src/                       # 前端页面、ToolRegistry、无阻塞路由、宽屏工程工作台、插件市场 Beta、7 套主题、i18n、ts-rs 生成类型
+│  ├─ src-tauri/                 # Rust 后端（2D BEM 阻抗引擎、extension_runtime 插件运行时、MCP 网关、Design QA、Gerber V2、Footprint Hub、iBOM、立创建库、双源 OTA）
+│  │  └─ crates/                 # 独立 Rust 库与 CLI（silk-core / plugin-core / plugin-sandbox QuickJS-ng / bfpm CLI）
+│  └─ scripts/                   # 构建、UI 规范 AST 检查、本地签名、GitHub latest.json 生成与自托管 OTA 发布脚本
+├─ packages/
+│  └─ boomflow-sdk/              # 零依赖 @boomflow/sdk（WebUI 隔离 iframe RPC + 主题同步 + 离线 Mock Host）
+├─ plugins-catalog/              # 13 款官方首发插件源码、确定性 .bfpkg 包与校验索引（index.json）
+├─ Backend/                      # 可选私有自托管 OTA 与插件目录服务端及内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
+├─ docs/                         # 发版日志（v0.2.0–v0.4.0）、架构设计文档、插件 SDK 契约（plugin-sdk/）、Cadence 参考手册与宣传图
+└─ TODO.md                       # 近期计划、自定义 SKILL / 插件生态路线图与版本演进记录
 ```
 
 </details>
@@ -366,8 +391,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.3.28）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.0）</strong></summary>
 
+- [v0.4.0 完整更新日志](docs/releases/v0.4.0.md)（全新 0.4 代际大版本：全新「叠层与阻抗规则」工作台与 Polar Si9000 级 2D BEM 求解器 18 种传输线拓扑 + 自定义叠层模板 / 全新「快速设置 XNet」串联器件自动配对与 ESpice 建模工具 / 完整插件体系与插件市场 Beta：QuickJS-ng 沙箱 + Board/Schematic IR + `Plan → Preview → Apply` + `bfplugin://` 隔离 WebUI + 五大资产槽位与 Hook + Named Pipe v2 + 本地 MCP 网关与 `boomflow-mcp-proxy` + 13 款官方首发插件 + `bfpm` CLI + `@boomflow/sdk` + 自托管插件目录服务端 / 全用户主导宽窄窗与 320Hz 流畅缩放 + 三态外观 + 无阻塞预加载路由与常驻 Tab DOM + 首页按流程重排）
 - [v0.3.28 完整更新日志](docs/releases/v0.3.28.md)（顶栏全宽贴边分组与宽屏面包屑对齐 / 6 主题同心圆角一体化分段状态栏、语义化状态光点与全状态桥接 Popover 浮卡一键直达修复 / 新增 `ToolActionLayout` 与 `FadeScrollArea`，8 个长表单工具页主操作固定底部零滚动直达并统一升级为轻毛玻璃悬浮 + 滚动感知柔化渐隐 + 动态浮影，同步覆盖首页悬停信息栏、全部常规滚动页与工作台内部列表 / 导出符号转入维护状态）
 - [v0.3.27 完整更新日志](docs/releases/v0.3.27.md)（根治 SPB 17.2 HF048–25.1 OrCAD / OrCAD X 档位 License 下无头建库弹出 `Create a New Design` 模态窗并卡死在 75% 的问题：在 `runner.scr`、`_bfLcscInitEnv()`、`create_library.il`、`WarmAllegroWorker`、`footprint_hub` 与 `ibom` 全面注入 `orcad_no_new_design_form` 防护 / 每次 `new` 与 `exit` 前补充 `errset(axlKillDesign() nil)` 杜绝脏设计保存确认弹窗挂起 / 立创批处理统一收口至动态超时 `run_allegro_script_batch` 并接入 `KillOnCloseJob` 彻底杜绝后台僵尸 `allegro.exe` 残留）
 - [v0.3.26 完整更新日志](docs/releases/v0.3.26.md)（Allegro SKILL 双向纯 ASCII / `CP_ACP` 编码收口与桥接 `REQUEST:` 冒号拆分修复，同步覆盖自定义 SKILL 托管与跨板走线复制 / Gerber 一键导出全 7 项批处理步骤中文·空格路径纯 ASCII 自动暂存与无损回写、`pcbenv/env` `CP_ACP` 读写加引号、SPB 16.6 `?noLogview` 回退、跨盘符移动与正则转义及 11 步真实异常透传 / 立创 Allegro 批量建库中文目录暂存编译与 `create_pad.il` 跨盘符移动兜底）
@@ -401,6 +427,8 @@ BoomFlow/
 - [v0.2.1 完整更新日志](docs/releases/v0.2.1.md)（真矢量丝印引擎升级）
 - [v0.2.0 完整更新日志](docs/releases/v0.2.0.md)（立创商城一键建库 + 纯 Rust STEP 清洗器）
 - [项目 TODO 与功能路线图](TODO.md)
+- [插件体系与插件市场架构设计（v6）](docs/plans/2026-12-27-plugin-marketplace-architecture-design.md)
+- [BoomFlow Plugin SDK 与 AI 开发指南](docs/plugin-sdk/llms.txt)
 - [封装库工作台架构设计](docs/footprint-hub-architecture.md)
 - [P0/P1 全栈架构演进方案](docs/plans/2026-12-13-p0-p1-architecture-design.md)
 - [功能扩展路线图](docs/feature-roadmap.md)
