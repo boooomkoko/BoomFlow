@@ -78,16 +78,43 @@ func TestWindowsNamedPipeSIDDACLAndFirstInstance(t *testing.T) {
 	}
 
 	// 1. Inspect ACTUAL kernel DACL assigned by Windows to the pipe handle.
-	// Note: Windows maps GENERIC_ALL (GA) to FILE_ALL_ACCESS (FA) on named pipe kernel objects.
+	// Note: Windows maps GENERIC_ALL (GA) to FILE_ALL_ACCESS (FA) on named pipe kernel objects,
+	// and ConvertSecurityDescriptorToStringSecurityDescriptorW canonicalizes well-known SIDs
+	// such as built-in Administrator (RID -500, e.g. GitHub Actions runneradmin) to "LA",
+	// LocalSystem (S-1-5-18) to "SY", and Built-in Administrators (S-1-5-32-544) to "BA".
 	kernelSDDL, err := inspectPipeListenerSDDL(ln)
 	if err != nil {
 		_ = ln.Close()
 		t.Fatalf("inspectPipeListenerSDDL failed: %v", err)
 	}
-	wantKernelSDDL := fmt.Sprintf("D:P(A;;FA;;;%s)(A;;FA;;;SY)(A;;FA;;;BA)", sid)
-	if kernelSDDL != wantKernelSDDL && kernelSDDL != wantInputSDDL {
+	allowedUserTokens := []string{sid}
+	if strings.HasSuffix(sid, "-500") {
+		allowedUserTokens = append(allowedUserTokens, "LA")
+	}
+	if sid == "S-1-5-18" {
+		allowedUserTokens = append(allowedUserTokens, "SY")
+	}
+	if sid == "S-1-5-32-544" {
+		allowedUserTokens = append(allowedUserTokens, "BA")
+	}
+	var allowedSDDLs []string
+	for _, tok := range allowedUserTokens {
+		allowedSDDLs = append(
+			allowedSDDLs,
+			fmt.Sprintf("D:P(A;;FA;;;%s)(A;;FA;;;SY)(A;;FA;;;BA)", tok),
+			fmt.Sprintf("D:P(A;;GA;;;%s)(A;;GA;;;SY)(A;;GA;;;BA)", tok),
+		)
+	}
+	matchedSDDL := false
+	for _, cand := range allowedSDDLs {
+		if kernelSDDL == cand {
+			matchedSDDL = true
+			break
+		}
+	}
+	if !matchedSDDL {
 		_ = ln.Close()
-		t.Fatalf("kernel DACL mismatch:\n got: %q\nwant: %q (or %q)", kernelSDDL, wantKernelSDDL, wantInputSDDL)
+		t.Fatalf("kernel DACL mismatch:\n got: %q\nwant one of: %q", kernelSDDL, allowedSDDLs)
 	}
 	for _, forbiddenSID := range []string{";;;WD)", ";;;AU)", ";;;BU)", ";;;AN)"} {
 		if strings.Contains(kernelSDDL, forbiddenSID) {
