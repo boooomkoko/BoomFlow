@@ -39,6 +39,8 @@ scraper = "0.21"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
+plugin-core = { path = "crates/plugin-core" }
+plugin-sandbox = { path = "crates/plugin-sandbox" }
 silk-core = { path = "crates/silk-core" }
 tauri = { version = "2.10.3", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"

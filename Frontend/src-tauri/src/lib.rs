@@ -2,6 +2,7 @@ mod ai_recognizer;
 mod auto_refdes;
 mod bridge;
 mod bridge_events;
+mod bridge_pipe;
 mod capture_hotkey;
 mod capture_tooltip;
 mod commands;
@@ -11,6 +12,7 @@ mod diagnostics;
 mod edif;
 mod env_shortcut;
 mod error;
+mod extension_runtime;
 mod external_search;
 mod footprint;
 mod footprint_hub;
@@ -70,8 +72,12 @@ pub fn run() {
     runtime_registry.register(capture_hotkey::CaptureHotkeyModule);
     runtime_registry.register(capture_tooltip::CaptureTooltipModule);
     runtime_registry.register(layer_view::LayerHotkeyModule);
+    runtime_registry.register(extension_runtime::ExtensionRuntimeModule);
 
     tauri::Builder::default()
+        .register_uri_scheme_protocol("bfplugin", |ctx, req| {
+            extension_runtime::webui::handle_tauri_bfplugin_request(ctx.app_handle(), req)
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             lifecycle::ensure_and_focus_main_window(app);
         }))
@@ -96,6 +102,7 @@ pub fn run() {
         .manage(capture_hotkey::CaptureHotkeyState::new())
         .manage(capture_tooltip::CaptureTooltipState::new())
         .manage(layer_view::LayerHotkeyState::new())
+        .manage(extension_runtime::ExtensionRuntimeState::new())
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 lifecycle::handle_window_close_requested(window, api);
@@ -392,7 +399,44 @@ pub fn run() {
             commands::stackup_solve_single,
             commands::stackup_apply_to_allegro,
             commands::stackup_undo_last,
-            commands::stackup_export_profile
+            commands::stackup_export_profile,
+            extension_runtime::commands::plugin_get_runtime_overview,
+            extension_runtime::commands::plugin_set_safe_mode,
+            extension_runtime::commands::plugin_restart_in_safe_mode,
+            extension_runtime::commands::plugin_inspect_local_bfpkg,
+            extension_runtime::commands::plugin_install_local_bfpkg,
+            extension_runtime::commands::plugin_enable,
+            extension_runtime::commands::plugin_disable,
+            extension_runtime::commands::plugin_set_mcp_exposure,
+            extension_runtime::commands::plugin_uninstall,
+            extension_runtime::commands::plugin_invoke_command,
+            extension_runtime::commands::plugin_reconcile_operation,
+            extension_runtime::commands::plugin_apply_revocations,
+            extension_runtime::commands::plugin_discover_v2_bridges,
+            extension_runtime::commands::plugin_marketplace_list,
+            extension_runtime::commands::plugin_marketplace_refresh,
+            extension_runtime::commands::plugin_marketplace_install,
+            extension_runtime::commands::plugin_marketplace_add_source,
+            extension_runtime::commands::plugin_marketplace_remove_source,
+            extension_runtime::commands::plugin_assets_list,
+            extension_runtime::commands::plugin_assets_check_uninstall_refs,
+            extension_runtime::commands::plugin_read_form_spec,
+            extension_runtime::commands::plugin_plan_command,
+            extension_runtime::commands::plugin_apply_plan,
+            extension_runtime::commands::plugin_discard_plan,
+            extension_runtime::commands::plugin_start_pick,
+            extension_runtime::commands::plugin_cancel_pick,
+            extension_runtime::commands::plugin_list_hooks,
+            extension_runtime::commands::plugin_trigger_hooks,
+            extension_runtime::commands::plugin_mcp_status,
+            extension_runtime::commands::plugin_mcp_configure,
+            extension_runtime::commands::plugin_mcp_rotate_token,
+            extension_runtime::commands::plugin_mcp_list_tools,
+            extension_runtime::commands::plugin_export_draft,
+            extension_runtime::commands::plugin_webui_mount,
+            extension_runtime::commands::plugin_webui_unmount,
+            extension_runtime::commands::plugin_webui_rpc,
+            extension_runtime::commands::plugin_get_logs
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

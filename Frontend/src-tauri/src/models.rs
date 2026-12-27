@@ -31,6 +31,8 @@ pub struct SettingsState {
     pub ai_model: String,
     #[serde(default = "default_close_action")]
     pub close_action: String,
+    #[serde(default)]
+    pub plugin_marketplace_enabled: bool,
 }
 
 impl Default for SettingsState {
@@ -44,6 +46,7 @@ impl Default for SettingsState {
             ai_api_key: String::new(),
             ai_model: String::new(),
             close_action: default_close_action(),
+            plugin_marketplace_enabled: false,
         }
     }
 }
@@ -68,6 +71,8 @@ pub struct SettingsPatch {
     pub ai_model: Option<String>,
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub close_action: Option<String>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub plugin_marketplace_enabled: Option<bool>,
 }
 
 impl SettingsState {
@@ -99,6 +104,9 @@ impl SettingsState {
         }
         if let Some(value) = patch.close_action {
             self.close_action = normalize_close_action(&value);
+        }
+        if let Some(value) = patch.plugin_marketplace_enabled {
+            self.plugin_marketplace_enabled = value;
         }
     }
 }

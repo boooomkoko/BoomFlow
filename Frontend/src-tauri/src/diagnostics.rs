@@ -768,6 +768,9 @@ fn export_diagnostic_bundle_sync(
                 "capture": capture_status,
             },
             "ota": ota_status,
+            "extensionRuntime": app
+                .state::<crate::extension_runtime::ExtensionRuntimeState>()
+                .sanitized_diagnostics_summary(),
             "hooks": {
                 "allegroIlInits": ilinit_inventory,
                 "captureAutoLoads": capture_autoload_inventory,

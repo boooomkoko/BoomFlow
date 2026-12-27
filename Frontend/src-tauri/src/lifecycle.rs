@@ -31,6 +31,7 @@ pub const TRAY_ID: &str = "boomflow-tray";
 pub const CLOSE_CONFIRM_REQUESTED_EVENT: &str = "window://close-confirm-requested";
 const TRAY_MENU_SHOW_ID: &str = "boomflow-tray-show";
 const TRAY_MENU_HIDE_ID: &str = "boomflow-tray-hide";
+const TRAY_MENU_SAFE_MODE_ID: &str = "boomflow-tray-safe-mode";
 const TRAY_MENU_QUIT_ID: &str = "boomflow-tray-quit";
 const EXIT_WATCHDOG_TIMEOUT: Duration = Duration::from_millis(2_500);
 
@@ -71,6 +72,7 @@ static CLOSE_ACTION: AtomicU8 = AtomicU8::new(CloseAction::Ask as u8);
 struct TrayMenuItems {
     show: MenuItem<Wry>,
     hide: MenuItem<Wry>,
+    safe_mode: MenuItem<Wry>,
     quit: MenuItem<Wry>,
 }
 
@@ -124,11 +126,21 @@ fn detect_default_is_zh() -> bool {
         .unwrap_or(true)
 }
 
-fn tray_labels(is_zh: bool) -> (&'static str, &'static str, &'static str) {
+fn tray_labels(is_zh: bool) -> (&'static str, &'static str, &'static str, &'static str) {
     if is_zh {
-        ("显示主窗口", "隐藏到托盘", "退出 BoomFlow")
+        (
+            "显示主窗口",
+            "隐藏到托盘",
+            "以安全模式重启",
+            "退出 BoomFlow",
+        )
     } else {
-        ("Show BoomFlow", "Hide to Tray", "Quit BoomFlow")
+        (
+            "Show BoomFlow",
+            "Hide to Tray",
+            "Restart in Safe Mode",
+            "Quit BoomFlow",
+        )
     }
 }
 
@@ -176,20 +188,23 @@ pub fn hide_main_window_to_tray(app: &AppHandle) {
 }
 
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let (show_label, hide_label, quit_label) = tray_labels(detect_default_is_zh());
+    let (show_label, hide_label, safe_mode_label, quit_label) = tray_labels(detect_default_is_zh());
     let show_item = MenuItem::with_id(app, TRAY_MENU_SHOW_ID, show_label, true, None::<&str>)?;
     let hide_item = MenuItem::with_id(app, TRAY_MENU_HIDE_ID, hide_label, true, None::<&str>)?;
+    let safe_mode_item =
+        MenuItem::with_id(app, TRAY_MENU_SAFE_MODE_ID, safe_mode_label, true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, TRAY_MENU_QUIT_ID, quit_label, true, None::<&str>)?;
 
     let menu = MenuBuilder::new(app)
-        .items(&[&show_item, &hide_item, &separator, &quit_item])
+        .items(&[&show_item, &hide_item, &safe_mode_item, &separator, &quit_item])
         .build()?;
 
     if let Ok(mut guard) = app.state::<TrayMenuState>().items.lock() {
         *guard = Some(TrayMenuItems {
             show: show_item,
             hide: hide_item,
+            safe_mode: safe_mode_item,
             quit: quit_item,
         });
     }
@@ -201,6 +216,14 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             TRAY_MENU_SHOW_ID => ensure_and_focus_main_window(app),
             TRAY_MENU_HIDE_ID => hide_main_window_to_tray(app),
+            TRAY_MENU_SAFE_MODE_ID => {
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe)
+                        .arg(crate::extension_runtime::SAFE_MODE_ARG)
+                        .spawn();
+                    request_app_quit(app);
+                }
+            }
             TRAY_MENU_QUIT_ID => request_app_quit(app),
             _ => {}
         })
@@ -228,11 +251,12 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn set_tray_language(app: &AppHandle, lang: &str) {
-    let (show_label, hide_label, quit_label) = tray_labels(is_zh_language(lang));
+    let (show_label, hide_label, safe_mode_label, quit_label) = tray_labels(is_zh_language(lang));
     if let Ok(guard) = app.state::<TrayMenuState>().items.lock() {
         if let Some(ref items) = *guard {
             let _ = items.show.set_text(show_label);
             let _ = items.hide.set_text(hide_label);
+            let _ = items.safe_mode.set_text(safe_mode_label);
             let _ = items.quit.set_text(quit_label);
         }
     }
@@ -372,19 +396,19 @@ mod tests {
     fn tray_labels_match_language_codes() {
         assert_eq!(
             tray_labels(is_zh_language("zh")),
-            ("显示主窗口", "隐藏到托盘", "退出 BoomFlow")
+            ("显示主窗口", "隐藏到托盘", "以安全模式重启", "退出 BoomFlow")
         );
         assert_eq!(
             tray_labels(is_zh_language("zh-CN")),
-            ("显示主窗口", "隐藏到托盘", "退出 BoomFlow")
+            ("显示主窗口", "隐藏到托盘", "以安全模式重启", "退出 BoomFlow")
         );
         assert_eq!(
             tray_labels(is_zh_language("en")),
-            ("Show BoomFlow", "Hide to Tray", "Quit BoomFlow")
+            ("Show BoomFlow", "Hide to Tray", "Restart in Safe Mode", "Quit BoomFlow")
         );
         assert_eq!(
             tray_labels(is_zh_language("en-US")),
-            ("Show BoomFlow", "Hide to Tray", "Quit BoomFlow")
+            ("Show BoomFlow", "Hide to Tray", "Restart in Safe Mode", "Quit BoomFlow")
         );
     }
 

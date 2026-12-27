@@ -2473,6 +2473,19 @@ fn run_uninstall_cleanup_with_candidates(
     );
 
     if let Some(data_dir) = app_data_dir {
+        // Safely remove transient extension-runtime dropbox & bridge-discovery directories on
+        // genuine uninstall without following symlinks/reparse points and preserving recovery data.
+        let ext_root = data_dir.join("ext-runtime");
+        if ext_root.is_dir() && !crate::extension_runtime::paths::is_reparse_point(&ext_root) {
+            for sub in ["dropbox", "bridge-discovery"] {
+                let sub_dir = ext_root.join(sub);
+                if sub_dir.is_dir() && !crate::extension_runtime::paths::is_reparse_point(&sub_dir)
+                {
+                    let _ = fs::remove_dir_all(&sub_dir);
+                }
+            }
+        }
+
         let manifest_path = data_dir.join(INSTALLED_CADENCE_HOOKS_FILE);
         if summary.failed_ilinit_paths.is_empty()
             && summary.failed_capture_autoload_paths.is_empty()
