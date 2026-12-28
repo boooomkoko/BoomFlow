@@ -14,6 +14,7 @@ use ts_rs::TS;
 use crate::{
     auto_refdes,
     bridge_events::BridgeEventEnvelope,
+    dc_ir,
     design_qa,
     error::CommandError,
     layer_view,
@@ -261,6 +262,35 @@ fn export_bindings() {
     export_type::<stackup::StackupUndoResult>(&out_dir, &mut names);
     export_type::<stackup::StackupProfileExport>(&out_dir, &mut names);
     export_type::<stackup::StackupExportPayload>(&out_dir, &mut names);
+
+    // 2.5D DC IR Drop & Via Current Analyzer Contracts (Tier 1)
+    export_type::<dc_ir::DcIrLayerSpec>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrNetSummary>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrBoardContext>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrPolygon>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrTrace>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrVia>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrPin>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrTerminalRole>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrComponentGroup>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrNetGeometry>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrDemoInfo>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrTerminalSpec>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrMeshQuality>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrSolverOptions>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrExtractNetPayload>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrLoadDemoPayload>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrSolvePayload>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrFocusPayload>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrViaResult>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrTerminalResult>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrHotspot>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrStreamlinePoint>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrStreamline>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrLayerFieldResult>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrVerificationReport>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrSummaryStats>(&out_dir, &mut names);
+    export_type::<dc_ir::DcIrSolveResult>(&out_dir, &mut names);
 
     // Collect all generated .ts stems deterministically for barrel export
     let mut stems: Vec<String> = fs::read_dir(&out_dir)

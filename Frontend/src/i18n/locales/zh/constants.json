@@ -100,6 +100,11 @@
       "keyword": "常规 · 封装 · 设计 · 电气 · 工艺 · SI · DFA",
       "description": "完整 40 项 PCB QA 规则引擎（常规/封装/设计/电气/工艺/高速SI/装配DFA），支持工艺分层预设、跨分割与装配体检、自动切层缩放定位与 HTML/MD 报告导出。"
     },
+    "dcIr": {
+      "title": "DC IR 压降仿真",
+      "keyword": "2.5D FVM · 3D 热力图 · 过孔载流",
+      "description": "零外部依赖纯 Rust 2.5D 有限体积直流压降与电热耦合仿真引擎：支持类 Ansys 3D 分层爆炸热力图、3D 过孔电流柱、动态电流流线、运行时守恒/收敛自证与 Allegro 热点直跳定位。"
+    },
     "addDynShape": {
       "title": "添加动态铜皮",
       "keyword": "动态铜皮区域",

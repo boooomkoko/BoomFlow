@@ -7,6 +7,7 @@ mod capture_hotkey;
 mod capture_tooltip;
 mod commands;
 mod custom_skill;
+mod dc_ir;
 mod design_qa;
 mod diagnostics;
 mod edif;
@@ -96,6 +97,7 @@ pub fn run() {
         .manage(ibom::IbomState::new())
         .manage(sch_diff::SchDiffState::new())
         .manage(design_qa::DesignQaState::new())
+        .manage(dc_ir::DcIrState::new())
         .manage(auto_refdes::AutoRefDesState::new())
         .manage(route_copy::RouteCopyState::new())
         .manage(stackup::StackupState::new())
@@ -400,6 +402,13 @@ pub fn run() {
             commands::stackup_apply_to_allegro,
             commands::stackup_undo_last,
             commands::stackup_export_profile,
+            commands::dc_ir_list_demos,
+            commands::dc_ir_load_demo,
+            commands::dc_ir_get_board_context,
+            commands::dc_ir_extract_net,
+            commands::dc_ir_solve,
+            commands::dc_ir_focus_point,
+            commands::dc_ir_clear_highlight,
             extension_runtime::commands::plugin_get_runtime_overview,
             extension_runtime::commands::plugin_set_safe_mode,
             extension_runtime::commands::plugin_restart_in_safe_mode,

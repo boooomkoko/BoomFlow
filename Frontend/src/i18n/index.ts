@@ -23,6 +23,7 @@ import enLayerView from "./locales/en/layer-view.json";
 import enStackupManager from "./locales/en/stackup-manager.json";
 import enQuickExport from "./locales/en/quick-export.json";
 import enDesignQa from "./locales/en/design-qa.json";
+import enDcIr from "./locales/en/dc-ir.json";
 import enAddDynShape from "./locales/en/add-dyn-shape.json";
 import enExportSymbol from "./locales/en/export-symbol.json";
 import enCaptureOffpage from "./locales/en/capture-offpage.json";
@@ -57,6 +58,7 @@ import zhLayerView from "./locales/zh/layer-view.json";
 import zhStackupManager from "./locales/zh/stackup-manager.json";
 import zhQuickExport from "./locales/zh/quick-export.json";
 import zhDesignQa from "./locales/zh/design-qa.json";
+import zhDcIr from "./locales/zh/dc-ir.json";
 import zhAddDynShape from "./locales/zh/add-dyn-shape.json";
 import zhExportSymbol from "./locales/zh/export-symbol.json";
 import zhCaptureOffpage from "./locales/zh/capture-offpage.json";
@@ -116,6 +118,7 @@ i18n.use(initReactI18next).init({
       "stackup-manager": enStackupManager,
       "quick-export": enQuickExport,
       "design-qa": enDesignQa,
+      "dc-ir": enDcIr,
       "add-dyn-shape": enAddDynShape,
       "export-symbol": enExportSymbol,
       "capture-offpage": enCaptureOffpage,
@@ -151,6 +154,7 @@ i18n.use(initReactI18next).init({
       "stackup-manager": zhStackupManager,
       "quick-export": zhQuickExport,
       "design-qa": zhDesignQa,
+      "dc-ir": zhDcIr,
       "add-dyn-shape": zhAddDynShape,
       "export-symbol": zhExportSymbol,
       "capture-offpage": zhCaptureOffpage,

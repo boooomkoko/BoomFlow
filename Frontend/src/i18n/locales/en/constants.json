@@ -100,6 +100,11 @@
       "keyword": "General · Package · Design · Elec · Process · SI · DFA",
       "description": "Full 40-rule PCB QA engine (General, Package, Design, Electrical, Process, Signal Integrity, Assembly DFA) with process profiles, exact layer focus, RefDes misplacement links, Undo-safe dangling cleanup, and HTML/MD reports."
     },
+    "dcIr": {
+      "title": "DC IR Drop & Via Sim",
+      "keyword": "2.5D FVM · 3D Thermal · Via Load",
+      "description": "Zero-dependency pure-Rust 2.5D FVM DC IR drop, current density & electro-thermal solver with Ansys-style 3D exploded layer heatmaps, 3D via current columns, animated flow lines, runtime KCL/convergence verification & live Allegro spotlight focus."
+    },
     "addDynShape": {
       "title": "Add Dynamic Shape",
       "keyword": "Dynamic Copper",

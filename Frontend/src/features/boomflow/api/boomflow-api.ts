@@ -3,6 +3,7 @@ import { autoRefdesApi } from "@/features/boomflow/api/auto-refdes-api";
 import { captureApi } from "@/features/boomflow/api/capture-api";
 import { coreApi } from "@/features/boomflow/api/core-api";
 import { customSkillApi } from "@/features/boomflow/api/custom-skill-api";
+import { dcIrApi } from "@/features/boomflow/api/dc-ir-api";
 import { designQaApi } from "@/features/boomflow/api/design-qa-api";
 import { extensionRuntimeApi } from "@/features/boomflow/api/extension-runtime-api";
 import { footprintHubApi } from "@/features/boomflow/api/footprint-hub-api";
@@ -24,6 +25,7 @@ export {
   captureApi,
   coreApi,
   customSkillApi,
+  dcIrApi,
   designQaApi,
   extensionRuntimeApi,
   footprintHubApi,
@@ -46,6 +48,7 @@ export const boomflowApi = {
   ...autoRefdesApi,
   ...lcscApi,
   ...customSkillApi,
+  ...dcIrApi,
   ...designQaApi,
   ...extensionRuntimeApi,
   ...footprintHubApi,

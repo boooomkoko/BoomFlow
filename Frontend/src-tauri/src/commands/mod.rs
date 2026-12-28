@@ -6,6 +6,7 @@
 
 mod allegro_auto_refdes_cmds;
 mod allegro_cmds;
+mod allegro_dc_ir_cmds;
 mod allegro_layout_cmds;
 mod allegro_qa_cmds;
 mod allegro_route_copy_cmds;
@@ -18,6 +19,7 @@ mod window_cmds;
 
 pub use allegro_auto_refdes_cmds::*;
 pub use allegro_cmds::*;
+pub use allegro_dc_ir_cmds::*;
 pub use allegro_layout_cmds::*;
 pub use allegro_qa_cmds::*;
 pub use allegro_route_copy_cmds::*;

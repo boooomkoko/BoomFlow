@@ -324,6 +324,28 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
 
   // 4. QA Verification & Manufacturing Output (检查与发板交付)
   defineTool({
+    id: "dc-ir",
+    title: "DC IR Drop & Via Sim",
+    titleKey: "constants:tools.dcIr.title",
+    keyword: "2.5D FVM · 3D Thermal · Via Load",
+    keywordKey: "constants:tools.dcIr.keyword",
+    description:
+      "Pure-Rust 2.5D FVM DC IR drop, current density & electro-thermal simulation with Ansys-style 3D exploded layer heatmaps, 3D via current columns, animated flow lines, runtime KCL/convergence verification & Allegro spotlight focus.",
+    descriptionKey: "constants:tools.dcIr.description",
+    tags: ["automation", "graphics", "management"],
+    category: "allegro",
+    workflowGroup: "qa_output",
+    searchAliases:
+      "dc ir drop pi power ansys siwave fvm thermal via current 3d 仿真 压降 电流 过孔 载流 热力图 电源完整性",
+    icon: { lucide: "Zap", hugeicons: "FlashIcon", remixicon: "RiFlashlightLine" },
+    requiresBridge: "none",
+    layout: { flexFill: true, fullWidth: true },
+    loader: () =>
+      import("@/features/boomflow/views/dc-ir/dc-ir-view").then((m) => ({
+        default: m.DcIrView
+      }))
+  }),
+  defineTool({
     id: "design-qa",
     title: "PCB Design QA",
     titleKey: "constants:tools.designQa.title",
