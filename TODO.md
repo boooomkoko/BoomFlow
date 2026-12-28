@@ -1,8 +1,14 @@
 # Roadmap & TODO — BoomFlow
 
-> 最后更新：2026-12-28（当前版本：`v0.4.0`）
+> 最后更新：2026-12-28（当前版本：`v0.4.1`）
 >
 > 更多早期扩展功能构想见 [docs/feature-roadmap.md](docs/feature-roadmap.md)，插件体系设计见 [docs/plans/2026-12-27-plugin-marketplace-architecture-design.md](docs/plans/2026-12-27-plugin-marketplace-architecture-design.md)。
+
+---
+
+## ✅ 已落地 · v0.4.1 增量交付（Shipped in v0.4.1）
+
+- [x] **实验性「DC IR 压降仿真」3D 工作台（Beta）**：新增纯 ASCII Allegro 实板几何与叠层提取器（`Cadence/allegro/tools/dc_ir.il`，支持精确圆/椭圆/圆角矩/八边/异形 `SHAPE` 焊盘与反焊盘挖空）、零外部依赖纯 Rust 2.5D FVM 电-热耦合求解器（KCL/能量守恒、双网格收敛自检、IPC-2152 过孔模型与最坏工艺角评估）、纯 Rust Earcut 带孔多边形三角剖分、真矢量 3D WebGL / 2D Canvas 视口（1:1 真实叠层铜厚、钻孔内径空心镀铜过孔柱、正交屏幕平面右键平移）、双段式智能工程标尺 / 相对归一双色标、改板前后对比、离线 HTML 报告、3 套内置演示/解析校准板及每次打开工具自动弹出的实验性免责提示弹窗。
 
 ---
 
