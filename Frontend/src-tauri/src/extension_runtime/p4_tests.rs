@@ -33,8 +33,9 @@ use super::{
         storage_usage, MAX_STORAGE_KEYS, MAX_STORAGE_VALUE_BYTES,
     },
     webui::{
-        handle_webui_rpc, WebUiRpcPayload, WebUiSessionManager, MAX_LOGS_PER_PLUGIN,
-        MAX_LOG_MESSAGE_BYTES, WEBUI_HTML_CSP,
+        extract_bfplugin_request_path, handle_bfplugin_http_request, handle_webui_rpc,
+        WebUiRpcPayload, WebUiSessionManager, MAX_LOGS_PER_PLUGIN, MAX_LOG_MESSAGE_BYTES,
+        WEBUI_HTML_CSP,
     },
     ExtensionRuntimeState,
 };
@@ -359,6 +360,143 @@ fn webui_protocol_mount_serve_csp_mime_traversal_cross_package_and_tamper() {
             403
         );
     }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn webui_protocol_handles_wry_webview2_reverted_localhost_and_cross_platform_uris() {
+    let (state, root) = new_p4_test_state();
+    let dir = create_webui_plugin_dir(
+        &root,
+        "acme.webui-wry",
+        json!({ "allegro.read": "Read board summary" }),
+        &[],
+    );
+    let _rec = install_plugin_dir(&state, &dir, "official", true);
+
+    let mount = WebUiSessionManager::mount(&state, "acme.webui-wry", None).unwrap();
+    let nonce = &mount.session_nonce;
+
+    // Exact `wry::custom_protocol_workaround::revert_uri_work_around` transformation on Windows:
+    // `http://bfplugin.localhost/<nonce>/...` -> `bfplugin://localhost/<nonce>/...`
+    #[cfg(windows)]
+    {
+        let wry_reverted_entry = mount.entry_url.replace("http://bfplugin.", "bfplugin://");
+        assert_eq!(
+            wry_reverted_entry,
+            format!("bfplugin://localhost/{nonce}/ui/index.html")
+        );
+        let req = tauri::http::Request::builder()
+            .method("GET")
+            .uri(&wry_reverted_entry)
+            .body(Vec::new())
+            .unwrap();
+        let resp = handle_bfplugin_http_request(&state, req);
+        assert_eq!(
+            resp.status().as_u16(),
+            200,
+            "wry-reverted WebView2 URI must serve 200 instead of 403 Invalid session nonce."
+        );
+        assert_eq!(
+            resp.headers()
+                .get("Content-Security-Policy")
+                .and_then(|v| v.to_str().ok()),
+            Some(WEBUI_HTML_CSP)
+        );
+        assert!(!resp.body().is_empty());
+    }
+
+    // All valid cross-platform URI forms must resolve to `/<nonce>/ui/...` and return 200
+    for valid_uri in [
+        // Windows / Android after wry `revert_uri_work_around` (http & https)
+        format!("bfplugin://localhost/{nonce}/ui/index.html"),
+        format!("bfplugin://localhost/{nonce}/ui/app.js?v=1"),
+        format!("bfplugin://LOCALHOST./{nonce}/ui/style.css"),
+        // Un-reverted Windows WebView2 http/https workaround URLs
+        format!("http://bfplugin.localhost/{nonce}/ui/index.html"),
+        format!("https://bfplugin.localhost/{nonce}/ui/app.js"),
+        format!("http://BFPLUGIN.LOCALHOST./{nonce}/ui/logo.svg"),
+        // macOS WKWebView / Linux WebKitGTK native custom scheme (`<nonce>` parsed as host)
+        format!("bfplugin://{nonce}/ui/index.html"),
+        format!("bfplugin://{nonce}/ui/app.js"),
+    ] {
+        let req = tauri::http::Request::builder()
+            .method("GET")
+            .uri(&valid_uri)
+            .body(Vec::new())
+            .unwrap();
+        let resp = handle_bfplugin_http_request(&state, req);
+        assert_eq!(
+            resp.status().as_u16(),
+            200,
+            "expected 200 OK for valid protocol URI '{valid_uri}', body={:?}",
+            String::from_utf8_lossy(resp.body())
+        );
+    }
+
+    // HEAD must return 200 with empty body; non-GET/HEAD methods must return 405
+    let head_resp = handle_bfplugin_http_request(
+        &state,
+        tauri::http::Request::builder()
+            .method("HEAD")
+            .uri(format!("bfplugin://localhost/{nonce}/ui/index.html"))
+            .body(Vec::new())
+            .unwrap(),
+    );
+    assert_eq!(head_resp.status().as_u16(), 200);
+    assert!(head_resp.body().is_empty());
+
+    let post_resp = handle_bfplugin_http_request(
+        &state,
+        tauri::http::Request::builder()
+            .method("POST")
+            .uri(format!("bfplugin://localhost/{nonce}/ui/index.html"))
+            .body(Vec::new())
+            .unwrap(),
+    );
+    assert_eq!(post_resp.status().as_u16(), 405);
+
+    // Foreign/rogue authority (e.g. `http://bfplugin.evil.test/<nonce>/...` reverted by wry to
+    // `bfplugin://evil.test/<nonce>/...`) MUST NOT strip host and MUST fail closed with 403.
+    for rogue_uri in [
+        format!("bfplugin://evil.test/{nonce}/ui/index.html"),
+        format!("bfplugin://evil.localhost/{nonce}/ui/index.html"),
+        "bfplugin://localhost/not-a-valid-32-char-hex-nonce/ui/index.html".to_string(),
+    ] {
+        let parsed: tauri::http::Uri = rogue_uri.parse().unwrap();
+        let extracted = extract_bfplugin_request_path(&parsed);
+        assert!(
+            !extracted.starts_with(&format!("/{nonce}/")),
+            "rogue URI '{rogue_uri}' must not resolve to valid session nonce path (got '{extracted}')"
+        );
+        let resp = handle_bfplugin_http_request(
+            &state,
+            tauri::http::Request::builder()
+                .method("GET")
+                .uri(&rogue_uri)
+                .body(Vec::new())
+                .unwrap(),
+        );
+        assert_eq!(
+            resp.status().as_u16(),
+            403,
+            "expected 403 for rogue URI '{rogue_uri}'"
+        );
+    }
+
+    // Safe Mode must block protocol requests with 403
+    state.set_safe_mode(true, Some("test".to_string()));
+    let sm_resp = handle_bfplugin_http_request(
+        &state,
+        tauri::http::Request::builder()
+            .method("GET")
+            .uri(format!("bfplugin://localhost/{nonce}/ui/index.html"))
+            .body(Vec::new())
+            .unwrap(),
+    );
+    assert_eq!(sm_resp.status().as_u16(), 403);
+    state.set_safe_mode(false, None);
 
     let _ = fs::remove_dir_all(&root);
 }

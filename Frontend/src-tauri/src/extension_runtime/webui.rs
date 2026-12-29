@@ -352,9 +352,40 @@ impl WebUiSessionManager {
     }
 }
 
-/// Tauri custom URI scheme handler for `bfplugin://` (registered in `lib.rs`).
-pub fn handle_tauri_bfplugin_request(
-    app: &AppHandle,
+/// Extracts the canonical `/<session_nonce>/<ui_asset_path>` request path from a Tauri/wry
+/// custom-protocol URI across platforms:
+/// - **Windows WebView2 / Android (after `wry` workaround revert)**: WebView2 requests
+///   `http(s)://bfplugin.localhost/<nonce>/<asset>`, which `wry` rewrites via
+///   `revert_uri_work_around` (`http(s)://bfplugin.` -> `bfplugin://`) into
+///   `bfplugin://localhost/<nonce>/<asset>` (`host = "localhost"`, `path = "/<nonce>/<asset>"`).
+/// - **Windows WebView2 (un-reverted direct URI)**: `http(s)://bfplugin.localhost/<nonce>/<asset>`
+///   (`host = "bfplugin.localhost"`, `path = "/<nonce>/<asset>"`).
+/// - **macOS WKWebView / Linux WebKitGTK**: `bfplugin://<nonce>/<asset>` where `<nonce>` is
+///   parsed as the URI authority/host (`host = "<nonce>"`, `path = "/<asset>"`), or
+///   `bfplugin://localhost/<nonce>/<asset>`.
+pub fn extract_bfplugin_request_path(uri: &tauri::http::Uri) -> String {
+    let path = uri.path();
+    match uri.host().map(|h| h.trim_end_matches('.')) {
+        Some(host)
+            if !host.is_empty()
+                && !host.eq_ignore_ascii_case("localhost")
+                && !host.eq_ignore_ascii_case("bfplugin.localhost") =>
+        {
+            if path.starts_with('/') {
+                format!("/{host}{path}")
+            } else if path.is_empty() {
+                format!("/{host}")
+            } else {
+                format!("/{host}/{path}")
+            }
+        }
+        _ => path.to_string(),
+    }
+}
+
+/// Pure state-backed HTTP handler for `bfplugin://` protocol requests.
+pub fn handle_bfplugin_http_request(
+    state: &ExtensionRuntimeState,
     req: tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Vec<u8>> {
     let method = req.method().as_str();
@@ -370,7 +401,6 @@ pub fn handle_tauri_bfplugin_request(
         );
     }
 
-    let state = app.state::<ExtensionRuntimeState>();
     if state.is_safe_mode() {
         return build_tauri_http_response(
             forbidden_response("WebUI protocol disabled in Safe Mode."),
@@ -378,17 +408,7 @@ pub fn handle_tauri_bfplugin_request(
         );
     }
 
-    // On Windows WebView2, URI is `http://bfplugin.localhost/<nonce>/<asset>`.
-    // On macOS/Linux, URI is `bfplugin://<nonce>/<asset>` where `<nonce>` may parse as host.
-    let uri = req.uri();
-    let combined_path = match uri.host() {
-        Some(host)
-            if !host.is_empty() && !host.eq_ignore_ascii_case("bfplugin.localhost") =>
-        {
-            format!("/{}{}", host, uri.path())
-        }
-        _ => uri.path().to_string(),
-    };
+    let combined_path = extract_bfplugin_request_path(req.uri());
 
     let proto_resp = match state.webui.lock() {
         Ok(mgr) => mgr.serve_protocol_request(&combined_path),
@@ -396,6 +416,15 @@ pub fn handle_tauri_bfplugin_request(
     };
 
     build_tauri_http_response(proto_resp, method == "HEAD")
+}
+
+/// Tauri custom URI scheme handler for `bfplugin://` (registered in `lib.rs`).
+pub fn handle_tauri_bfplugin_request(
+    app: &AppHandle,
+    req: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let state = app.state::<ExtensionRuntimeState>();
+    handle_bfplugin_http_request(&state, req)
 }
 
 fn build_tauri_http_response(

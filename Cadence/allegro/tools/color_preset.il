@@ -160,7 +160,8 @@ procedure( boomflow_cp_managed_groups()
 )
 
 procedure( boomflow_cp_save_backup()
-let((entries subs path param displayCtrl)
+let((design entries subs path param displayCtrl gndCustom paletteAll paletteBg)
+	design = axlDBGetDesign()
 	entries = nil
 	foreach(grp boomflow_cp_managed_groups()
 		subs = car(errset(axlSubclasses(grp) nil))
@@ -180,12 +181,28 @@ let((entries subs path param displayCtrl)
 		list('ratsnestColor car(errset(axlDBDisplayControl('ratsnestColor) nil)))
 		list('waiveDRCColor car(errset(axlDBDisplayControl('waiveDRCColor) nil)))
 		list('holeColor car(errset(axlDBDisplayControl('holeColor) nil)))
+		list('backdrillHoleColor car(errset(axlDBDisplayControl('backdrillHoleColor) nil)))
 		list('transparencyGlobal car(errset(axlDBDisplayControl('transparencyGlobal) nil)))
 		list('transparencyShape car(errset(axlDBDisplayControl('transparencyShape) nil)))
 	)
+	paletteAll = car(errset(axlColorGet('all) nil))
+	paletteBg = car(errset(axlColorGet('background) nil))
+	gndCustom = nil
+	when(design
+		foreach(net boomflow_cp_collect_gnd_nets(design)
+			when(net && stringp(net->name)
+				gndCustom = cons(list(net->name car(errset(axlIsCustomColored(net) nil))) gndCustom)
+			)
+		)
+	)
 	boomflow_cp_state->backupLayers = entries
 	boomflow_cp_state->backupDisplay = displayCtrl
-	boomflow_cp_state->backupDesign = or(axlDBGetDesign()->name "")
+	boomflow_cp_state->backupPalette = paletteAll
+	boomflow_cp_state->backupBg = paletteBg
+	boomflow_cp_state->backupPaletteTouched = nil
+	boomflow_cp_state->backupGndColors = gndCustom
+	boomflow_cp_state->backupGndTouched = nil
+	boomflow_cp_state->backupDesign = or(when(design design->name) "")
 	length(entries)
 )
 )
@@ -399,9 +416,14 @@ prog((design colList etchOrdered idx updated doReset doGnd gndColor tGlobal tSha
 
 	when(doReset
 		errset(axlColorLoad(nil) nil)
+		boomflow_cp_state->backupPaletteTouched = t
 	)
 
 	; Display controls
+	; NOTE: Do NOT mutate 'fixedPattern (Color Dialog -> Display -> Fixed objects -> Pattern).
+	; Legacy Color_Reuse_Pro set 'fixedPattern to 9 (45-deg cross-hatch), which turned FIXED
+	; board outlines into dashed lines and FIXED silkscreen into stippled cross-hatch on
+	; Allegro 17.4+ while remaining unrecoverable via layer color settings.
 	errset(axlDBDisplayControl('tempColor 17) nil)
 	errset(axlDBDisplayControl('gridColor 34) nil)
 	errset(axlDBDisplayControl('ratsnestTTColor 9) nil)
@@ -412,7 +434,6 @@ prog((design colList etchOrdered idx updated doReset doGnd gndColor tGlobal tSha
 	errset(axlDBDisplayControl('backdrillHoleColor 34) nil)
 	errset(axlDBDisplayControl('transparencyGlobal tGlobal) nil)
 	errset(axlDBDisplayControl('transparencyShape tShape) nil)
-	errset(axlDBControl('fixedPattern 9) nil)
 
 	; Optional GND net custom coloring (multi-pin GND* nets)
 	gndColored = 0
@@ -420,6 +441,7 @@ prog((design colList etchOrdered idx updated doReset doGnd gndColor tGlobal tSha
 		gndNets = boomflow_cp_collect_gnd_nets(design)
 		when(gndNets
 			errset(axlCustomColorObject(gndNets gndColor) nil)
+			boomflow_cp_state->backupGndTouched = t
 			gndColored = length(gndNets)
 		)
 	)
@@ -594,13 +616,22 @@ prog((design colList etchOrdered idx updated doReset doGnd gndColor tGlobal tSha
 ; ── Public Entry 3: Restore Last Backup ──────────────────────────────────────
 
 procedure( boomflow_ColorPreset_RestoreBackup()
-prog((design restored)
+prog((design restored netTbl net prevColor)
 	design = axlDBGetDesign()
 	unless(design
 		return("{\"ok\":false,\"error\":\"No design is open in Allegro.\"}")
 	)
 	unless(boomflow_cp_state->backupLayers && boomflow_cp_state->backupDesign == or(design->name "")
 		return("{\"ok\":false,\"error\":\"No backup snapshot available for the current design.\"}")
+	)
+
+	when(boomflow_cp_state->backupPaletteTouched
+		when(listp(boomflow_cp_state->backupPalette) && boomflow_cp_state->backupPalette
+			errset(axlColorSet('all boomflow_cp_state->backupPalette) nil)
+		)
+		when(listp(boomflow_cp_state->backupBg) && length(boomflow_cp_state->backupBg) >= 3
+			errset(axlColorSet('background boomflow_cp_state->backupBg) nil)
+		)
 	)
 
 	restored = 0
@@ -612,6 +643,27 @@ prog((design restored)
 	foreach(dc boomflow_cp_state->backupDisplay
 		when(cadr(dc) != nil
 			errset(axlDBDisplayControl(car(dc) cadr(dc)) nil)
+		)
+	)
+	when(boomflow_cp_state->backupGndTouched && boomflow_cp_state->backupGndColors
+		netTbl = makeTable("bfCpRestoreNets" nil)
+		when(design->nets
+			foreach(net design->nets
+				when(net && stringp(net->name)
+					netTbl[net->name] = net
+				)
+			)
+		)
+		foreach(gEntry boomflow_cp_state->backupGndColors
+			net = netTbl[car(gEntry)]
+			prevColor = cadr(gEntry)
+			when(net
+				if(fixp(prevColor) && prevColor > 0 then
+					errset(axlCustomColorObject(net prevColor) nil)
+				else
+					errset(axlClearObjectCustomColor(net) nil)
+				)
+			)
 		)
 	)
 
