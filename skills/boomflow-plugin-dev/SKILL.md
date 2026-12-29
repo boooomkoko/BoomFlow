@@ -35,7 +35,7 @@ Official 13 reference plugins source code: `https://github.com/boooomkoko/BoomFl
 Always choose the safest, lowest-maintenance plugin type that satisfies the user's requirement:
 
 1. **`asset` (Zero-code JSON presets)** — First choice for `colorTheme`, `envShortcuts`, `fabPreset`, `qaProfile`, or `bomTemplate`.
-2. **`logic-quickjs` (Managed QuickJS-ng Sandbox + Declarative Form)** — First choice for board/schematic inspection, reports, hooks, and safe edits via `MutationOps[]` (`Plan -> Preview -> Apply`).
+2. **`declarative` (Managed QuickJS-ng Sandbox + Declarative Form Tool Page)** — First choice for interactive board/schematic analysis reports and safe edits via `MutationOps[]` (`Plan -> Preview -> Apply`) without writing frontend UI. Use `logic-quickjs` for headless commands or hooks without a tool page.
 3. **`webui` (Isolated `bfplugin://` iframe + `@boomflow/sdk` + QuickJS)** — Only when custom interactive UI exceeds Declarative Form controls.
 4. **`script-skill` / `script-tcl` (Native EDA Execution)** — Only when Canonical IR & `MutationOps` cannot cover the operation. Always verify every `axl*` / DBO call against `references/spb-api-matrix.v1.json`.
 
@@ -53,7 +53,7 @@ Always run `bfpm` commands with `--json` and fix every `error` diagnostic before
 
 ```pwsh
 # 1. Scaffold (if starting from scratch and bfpm is installed)
-bfpm init --template <asset|logic-quickjs|webui|script-skill|script-tcl> --publisher <pub> --name <name> --json
+bfpm init --template <asset|declarative|logic-quickjs|webui|script-skill|script-tcl> --publisher <pub> --name <name> --json
 
 # 2. Validate manifest, security rules, ASCII & SPB compatibility
 bfpm check ./<plugin-dir> --json

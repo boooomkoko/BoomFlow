@@ -32,17 +32,6 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogMedia,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -145,7 +134,6 @@ export function SettingsView() {
   );
   const [supportDialogOpen, setSupportDialogOpen] = useState(false);
   const [communityDialogOpen, setCommunityDialogOpen] = useState(false);
-  const [pluginBetaDialogOpen, setPluginBetaDialogOpen] = useState(false);
   const [diagExporting, setDiagExporting] = useState(false);
   const {
     setupBridge,
@@ -177,21 +165,13 @@ export function SettingsView() {
 
   const handleTogglePluginMarketplace = useCallback(
     async (nextEnabled: boolean) => {
-      if (nextEnabled) {
-        setPluginBetaDialogOpen(true);
-        return;
-      }
-      await setPluginMarketplaceEnabled(false);
-      toast.success(t("pluginMarketplaceDisabledToast"));
+      await setPluginMarketplaceEnabled(nextEnabled);
+      toast.success(
+        t(nextEnabled ? "pluginMarketplaceEnabledToast" : "pluginMarketplaceDisabledToast")
+      );
     },
     [setPluginMarketplaceEnabled, t]
   );
-
-  const handleConfirmEnablePluginMarketplace = useCallback(async () => {
-    setPluginBetaDialogOpen(false);
-    await setPluginMarketplaceEnabled(true);
-    toast.success(t("pluginMarketplaceEnabledToast"));
-  }, [setPluginMarketplaceEnabled, t]);
 
   const handleSelectColorMode = useCallback(
     async (nextMode: "system" | "light" | "dark") => {
@@ -1147,38 +1127,6 @@ export function SettingsView() {
         open={communityDialogOpen}
         onOpenChange={setCommunityDialogOpen}
       />
-      <AlertDialog
-        open={pluginBetaDialogOpen}
-        onOpenChange={setPluginBetaDialogOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogMedia className="size-14 bg-orange-500/15 text-orange-500 dark:bg-orange-500/20 dark:text-orange-400">
-              <IconPlaceholder
-                lucide="AlertTriangle"
-                hugeicons="Alert02Icon"
-                remixicon="RiAlertLine"
-                className="size-8"
-                aria-hidden="true"
-              />
-            </AlertDialogMedia>
-            <AlertDialogTitle>
-              {t("pluginMarketplaceBetaDialogTitle")}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("pluginMarketplaceBetaDialogDesc")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => void handleConfirmEnablePluginMarketplace()}
-            >
-              {t("pluginMarketplaceBetaDialogConfirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       {/* </CardContent> */}
     </Field>
   );

@@ -538,13 +538,13 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
       setLocalDialogOpen(false);
       setLocalInspection(null);
       setLocalInspectPath("");
-      await loadList(false);
+      await Promise.all([loadList(false), refreshInstalledPlugins()]);
     } catch (err) {
       toast.error(errorMessage(err, t("marketplace.installFailed")));
     } finally {
       setBusyId(null);
     }
-  }, [loadList, localInspectPath, t]);
+  }, [loadList, localInspectPath, refreshInstalledPlugins, t]);
 
   const handleAddSource = useCallback(async () => {
     const name = newSourceName.trim();

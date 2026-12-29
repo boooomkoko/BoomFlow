@@ -403,8 +403,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.1）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.2）</strong></summary>
 
+- [v0.4.2 完整更新日志](docs/releases/v0.4.2.md)（插件市场默认启用并切源至官网纯静态托管 `https://flow.boooom.cn/plugins/index.json` + 首开自动刷新 / 修复本地导入 `.bfpkg` 插件不显示在「插件市场 → 已安装」的问题 / 上线标准 Agent Skill `skills/boomflow-plugin-dev/` 支持 `npx skills add boooomkoko/BoomFlow` 与 GitHub 插件投稿表单 / `bfpm pack` 自动排除 AI 规则文件、`MutationOp` 严格拒绝未知字段、模板自带离线测试夹具）
 - [v0.4.1 完整更新日志](docs/releases/v0.4.1.md)（新增实验性「DC IR 压降仿真」Beta 工作台：纯 ASCII Allegro SKILL 真实叠层/异形焊盘/挖空提取 `dc_ir.il` + 零外部依赖纯 Rust 2.5D FVM 电-热耦合求解器、IPC-2152 过孔载流与 KCL/能量/双网格收敛运行时自证 + 纯 Rust Earcut 带孔三角剖分与 GPU 双线性纹理真矢量 3D WebGL / 2D Canvas 云图 + 1:1 真实叠层铜厚、钻孔内径空心过孔柱与正交屏幕平面右键平移 + 双段式智能工程标尺/相对归一双色标、改板前后对比、离线 HTML 报告、3 套零 Cadence 演示/校准板及每次启动实验性免责提醒弹窗）
 - [v0.4.0 完整更新日志](docs/releases/v0.4.0.md)（全新 0.4 代际大版本：全新「叠层与阻抗规则」工作台与 Polar Si9000 级 2D BEM 求解器 18 种传输线拓扑 + 自定义叠层模板 / 全新「快速设置 XNet」串联器件自动配对与 ESpice 建模工具 / 完整插件体系与插件市场 Beta：QuickJS-ng 沙箱 + Board/Schematic IR + `Plan → Preview → Apply` + `bfplugin://` 隔离 WebUI + 五大资产槽位与 Hook + Named Pipe v2 + 本地 MCP 网关与 `boomflow-mcp-proxy` + 13 款官方首发插件 + `bfpm` CLI + `@boomflow/sdk` + 自托管插件目录服务端 / 全用户主导宽窄窗与 320Hz 流畅缩放 + 三态外观 + 无阻塞预加载路由与常驻 Tab DOM + 首页按流程重排）
 - [v0.3.28 完整更新日志](docs/releases/v0.3.28.md)（顶栏全宽贴边分组与宽屏面包屑对齐 / 6 主题同心圆角一体化分段状态栏、语义化状态光点与全状态桥接 Popover 浮卡一键直达修复 / 新增 `ToolActionLayout` 与 `FadeScrollArea`，8 个长表单工具页主操作固定底部零滚动直达并统一升级为轻毛玻璃悬浮 + 滚动感知柔化渐隐 + 动态浮影，同步覆盖首页悬停信息栏、全部常规滚动页与工作台内部列表 / 导出符号转入维护状态）

@@ -217,7 +217,7 @@ export const coreApi = {
       aiApiKey: "",
       aiModel: "",
       closeAction: "ask" as const,
-      pluginMarketplaceEnabled: false
+      pluginMarketplaceEnabled: true
     }
   }),
   saveSettings: bindApiMethod<[Partial<SettingsState>], void>("saveSettings", {

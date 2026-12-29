@@ -9,6 +9,10 @@ pub fn default_close_action() -> String {
     "ask".to_string()
 }
 
+pub fn default_plugin_marketplace_enabled() -> bool {
+    true
+}
+
 pub fn normalize_close_action(value: &str) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "tray" => "tray".to_string(),
@@ -31,7 +35,7 @@ pub struct SettingsState {
     pub ai_model: String,
     #[serde(default = "default_close_action")]
     pub close_action: String,
-    #[serde(default)]
+    #[serde(default = "default_plugin_marketplace_enabled")]
     pub plugin_marketplace_enabled: bool,
 }
 
@@ -46,7 +50,7 @@ impl Default for SettingsState {
             ai_api_key: String::new(),
             ai_model: String::new(),
             close_action: default_close_action(),
-            plugin_marketplace_enabled: false,
+            plugin_marketplace_enabled: default_plugin_marketplace_enabled(),
         }
     }
 }

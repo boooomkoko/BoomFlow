@@ -10,15 +10,15 @@
 
 use std::{
     cmp::Ordering,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
 
 use plugin_core::{
-    check_capabilities, compute_file_sha256, inspect_bfpkg, LocalizedText, SafeUnpackLimits,
-    PLUGIN_API_VERSION,
+    check_capabilities, compute_file_sha256, inspect_bfpkg, LocalizedText, PluginHost,
+    SafeUnpackLimits, SurfaceRenderer, PLUGIN_API_VERSION,
 };
 use serde::{Deserialize, Serialize};
 
@@ -197,6 +197,7 @@ pub fn list_marketplace_items(
         &host_caps,
         query,
         category,
+        source_filter,
     );
 
     Ok(MarketplaceListResponse {
@@ -334,6 +335,7 @@ pub fn refresh_marketplace(
         &host_caps,
         None,
         None,
+        source_filter,
     );
 
     Ok(MarketplaceListResponse {
@@ -880,12 +882,118 @@ fn apply_catalog_revocations(
     }
 }
 
+fn synthesize_installed_catalog_entry(rec: &InstalledPluginRecord) -> CatalogPluginEntry {
+    let manifest = &rec.manifest;
+    let is_pure_asset = !manifest.contributes.assets.is_empty()
+        && manifest.contributes.commands.is_empty()
+        && manifest.contributes.hooks.is_empty();
+    let has_webui = manifest
+        .contributes
+        .surfaces
+        .iter()
+        .any(|s| s.renderer == SurfaceRenderer::Webui);
+    let has_native = manifest
+        .contributes
+        .commands
+        .iter()
+        .any(|c| c.runtime.is_native());
+
+    let category = if is_pure_asset {
+        "asset"
+    } else if has_webui {
+        "webui"
+    } else if has_native {
+        "script"
+    } else {
+        "managed"
+    }
+    .to_string();
+
+    let slot = manifest
+        .contributes
+        .assets
+        .first()
+        .map(|a| a.slot.as_str().to_string());
+
+    let mut host_set = BTreeSet::new();
+    for cmd in &manifest.contributes.commands {
+        let host_name = match cmd.host {
+            PluginHost::Allegro => "allegro",
+            PluginHost::Capture => "capture",
+            PluginHost::Standalone => "standalone",
+        };
+        host_set.insert(host_name.to_string());
+    }
+    if host_set.is_empty() {
+        if manifest.engines.allegro.is_some() {
+            host_set.insert("allegro".to_string());
+        }
+        if manifest.engines.capture.is_some() {
+            host_set.insert("capture".to_string());
+        }
+    }
+    let hosts: Vec<String> = host_set.into_iter().collect();
+
+    let mut runtime_set = BTreeSet::new();
+    for cmd in &manifest.contributes.commands {
+        runtime_set.insert(cmd.runtime.as_str().to_string());
+    }
+    let runtimes: Vec<String> = runtime_set.into_iter().collect();
+
+    let mut tag_set = BTreeSet::new();
+    tag_set.insert(category.clone());
+    for h in &hosts {
+        tag_set.insert(h.clone());
+    }
+    for r in &runtimes {
+        tag_set.insert(r.clone());
+    }
+    for surface in &manifest.contributes.surfaces {
+        if let Some(ref aliases) = surface.search_aliases {
+            for token in aliases.split_whitespace().take(12) {
+                let clean = token.trim();
+                if !clean.is_empty() {
+                    tag_set.insert(clean.to_string());
+                }
+            }
+        }
+    }
+
+    CatalogPluginEntry {
+        id: rec.plugin_id.clone(),
+        publisher: manifest.publisher.clone(),
+        publisher_id: rec.publisher_id.clone(),
+        version: rec.version.clone(),
+        display_name: manifest.display_name.clone(),
+        description: manifest.description.clone(),
+        category,
+        slot,
+        hosts,
+        runtimes,
+        trust_tier: rec.trust_tier,
+        risk_level: rec.risk_level,
+        is_opaque: rec.is_opaque,
+        license: manifest.license.clone().unwrap_or_default(),
+        repository: manifest.repository.clone(),
+        engines: manifest.engines.clone(),
+        requires_capabilities: manifest.requires_capabilities.clone(),
+        permissions: manifest.permissions.granted_names().into_iter().collect(),
+        download_url: String::new(),
+        fallback_urls: Vec::new(),
+        download_sha256: rec.package_digest.clone(),
+        size_bytes: 0,
+        quality_score: 0.0,
+        tags: tag_set.into_iter().collect(),
+    }
+}
+
 fn build_filtered_items(
     bundles: &[(CatalogSourceDto, CatalogBundle)],
     installed_map: &HashMap<String, InstalledPluginRecord>,
     host_caps: &HashSet<String>,
     query: Option<&str>,
     category: Option<&str>,
+    source_filter: Option<&str>,
 ) -> Vec<MarketplaceItemDto> {
     let q_lower = query
         .map(str::trim)
@@ -896,8 +1004,10 @@ fn build_filtered_items(
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"));
 
     let mut items = Vec::new();
+    let mut seen_catalog_plugin_ids: HashSet<String> = HashSet::new();
     for (source, bundle) in bundles {
         for entry in &bundle.plugins {
+            seen_catalog_plugin_ids.insert(entry.id.clone());
             if let Some(cat) = cat_filter {
                 let matches_cat = entry.category.eq_ignore_ascii_case(cat)
                     || entry
@@ -944,6 +1054,58 @@ fn build_filtered_items(
                 missing_capabilities,
             });
         }
+    }
+
+    // Include locally imported (.bfpkg) or offline installed plugins not present in any loaded catalog.
+    for rec in installed_map.values() {
+        if seen_catalog_plugin_ids.contains(&rec.plugin_id) {
+            continue;
+        }
+        if let Some(target_source) = source_filter {
+            if rec.source_id != target_source {
+                continue;
+            }
+        }
+
+        let entry = synthesize_installed_catalog_entry(rec);
+        if let Some(cat) = cat_filter {
+            let matches_cat = entry.category.eq_ignore_ascii_case(cat)
+                || entry
+                    .slot
+                    .as_deref()
+                    .map(|s| s.eq_ignore_ascii_case(cat))
+                    .unwrap_or(false);
+            if !matches_cat {
+                continue;
+            }
+        }
+        if let Some(ref q) = q_lower {
+            if !entry_matches_query(&entry, q) {
+                continue;
+            }
+        }
+
+        let missing_capabilities = check_capabilities(&entry.requires_capabilities, host_caps);
+        let compatible =
+            missing_capabilities.is_empty() && entry.engines.plugin_api == PLUGIN_API_VERSION;
+        let source_name = if rec.source_id == "local" {
+            "Local .bfpkg".to_string()
+        } else {
+            rec.source_id.clone()
+        };
+
+        items.push(MarketplaceItemDto {
+            entry,
+            source_id: rec.source_id.clone(),
+            source_name,
+            installed: true,
+            installed_version: Some(rec.version.clone()),
+            installed_status: Some(rec.status),
+            mcp_enabled: rec.mcp_enabled,
+            update_available: false,
+            compatible,
+            missing_capabilities,
+        });
     }
 
     items.sort_by(|a, b| {
@@ -1474,5 +1636,58 @@ mod tests {
             expanded[1],
             "https://cdn.jsdelivr.net/gh/boooomkoko/BoomFlow@main/plugins-catalog/packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg"
         );
+    }
+
+    #[test]
+    fn locally_installed_bfpkg_appears_in_marketplace_list_even_without_catalog_entry() {
+        let root = std::env::temp_dir().join(format!(
+            "bf_marketplace_local_installed_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let runtime_root = root.join("runtime");
+        let plugin_src = root.join("src_local");
+        let pkg_path = root.join("acme.sideload-0.1.0.bfpkg");
+        fs::create_dir_all(&runtime_root).unwrap();
+
+        scaffold_plugin(&plugin_src, PluginTemplateKind::Declarative, "acme", "sideload").unwrap();
+        pack_plugin_dir(&plugin_src, &pkg_path).unwrap();
+
+        let paths = PluginStoragePaths::from_root(runtime_root, "custom", true, vec![]);
+        paths.ensure_all_dirs().unwrap();
+
+        let state = ExtensionRuntimeState::new();
+        state.initialize_for_test(paths.clone(), vec![]);
+
+        let installed = state
+            .registry
+            .lock()
+            .unwrap()
+            .install_bfpkg(&paths, &pkg_path, "local", "local:sideload", TrustTier::Local)
+            .unwrap();
+        assert_eq!(installed.plugin_id, "acme.sideload");
+
+        // Sideloaded local .bfpkg plugin MUST appear in the unified listing even though it is not in any catalog.
+        let listed = list_marketplace_items(&state, None, None, None).unwrap();
+        let sideloaded = listed
+            .items
+            .iter()
+            .find(|i| i.entry.id == "acme.sideload")
+            .expect("locally installed .bfpkg must appear in marketplace list");
+        assert_eq!(sideloaded.source_id, "local");
+        assert!(sideloaded.installed);
+        assert_eq!(sideloaded.installed_version.as_deref(), Some("0.1.0"));
+
+        // Filtering explicitly by source="local" returns only the sideloaded plugin.
+        let local_only = list_marketplace_items(&state, None, None, Some("local")).unwrap();
+        assert_eq!(local_only.items.len(), 1);
+        assert_eq!(local_only.items[0].entry.id, "acme.sideload");
+
+        // Query filtering works on synthesized local entries too.
+        let queried = list_marketplace_items(&state, Some("sideload"), None, None).unwrap();
+        assert_eq!(queried.items.len(), 1);
+        let non_matching = list_marketplace_items(&state, Some("nonexistent"), None, None).unwrap();
+        assert!(non_matching.items.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

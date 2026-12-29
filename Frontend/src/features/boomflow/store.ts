@@ -244,7 +244,7 @@ function createAppStore() {
   return {
     // ── 初始状态 ──
     bridgeAvailable: isNativeBridgeAvailable(),
-    form: { cadenceRoot: "", allegroExe: "", captureExe: "", aiProvider: "claude", aiBaseUrl: "", aiApiKey: "", aiModel: "", closeAction: "ask", pluginMarketplaceEnabled: false },
+    form: { cadenceRoot: "", allegroExe: "", captureExe: "", aiProvider: "claude", aiBaseUrl: "", aiApiKey: "", aiModel: "", closeAction: "ask", pluginMarketplaceEnabled: true },
     busy: false,
     bridgeSetupBusy: false,
     alwaysOnTop: false,

@@ -15,8 +15,23 @@ use crate::manifest::{
     MANIFEST_FILENAME,
 };
 
-const PACK_SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".bfpm-tmp", ".vscode"];
-const PACK_SKIP_FILES: &[&str] = &[".DS_Store", "Thumbs.db"];
+const PACK_SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    ".bfpm-tmp",
+    ".bfpm-preview",
+    ".vscode",
+    ".cursor",
+    ".trae",
+];
+const PACK_SKIP_FILES: &[&str] = &[
+    ".DS_Store",
+    "Thumbs.db",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "SKILL.md",
+];
 
 /// Hardened unpacking resource & path limits enforced identically by CI, `bfpm`, and BoomFlow client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1065,5 +1080,38 @@ mod tests {
         verify_minisign_signature(b"test", pubkey_raw, sig_raw).unwrap();
         let err = verify_minisign_signature(b"tampered", &pubkey_b64, &sig_b64).unwrap_err();
         assert_eq!(err.code(), "SIGNATURE_INVALID");
+    }
+
+    #[test]
+    fn pack_plugin_dir_excludes_dev_only_ai_agent_rules() {
+        let src = temp_path("src_skip_rules");
+        let pkg = temp_path("skip_rules.bfpkg");
+        crate::templates::scaffold_plugin(
+            &src,
+            crate::templates::PluginTemplateKind::Declarative,
+            "acme",
+            "clean-pack",
+        )
+        .unwrap();
+
+        let summary = pack_plugin_dir(&src, &pkg).unwrap();
+        assert!(summary.file_hashes.contains_key("boomflow-plugin.json"));
+        assert!(summary.file_hashes.contains_key("logic/index.js"));
+        for excluded in [
+            "AGENTS.md",
+            "CLAUDE.md",
+            "SKILL.md",
+            ".cursor/rules/boomflow-plugin.mdc",
+            ".trae/rules/boomflow-plugin.md",
+        ] {
+            assert!(
+                !summary.file_hashes.contains_key(excluded),
+                "dev-only AI rule file '{}' should be excluded from .bfpkg",
+                excluded
+            );
+        }
+
+        let _ = fs::remove_dir_all(&src);
+        let _ = fs::remove_file(&pkg);
     }
 }

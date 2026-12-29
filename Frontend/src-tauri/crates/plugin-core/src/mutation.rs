@@ -15,7 +15,7 @@ use crate::manifest::Diagnostic;
 
 /// Precondition checked against the live refdes text object before applying `moveRefdes.v1`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MoveRefdesExpect {
     pub x_db: f64,
     pub y_db: f64,
@@ -28,7 +28,7 @@ pub struct MoveRefdesExpect {
 
 /// Target values applied by `moveRefdes.v1`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MoveRefdesSet {
     pub x_db: f64,
     pub y_db: f64,
@@ -57,7 +57,7 @@ impl PartPropScope {
 
 /// Versioned managed mutation operations proposed by sandbox plugins and executed by BoomFlow's host `MutationEngine`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "op")]
+#[serde(tag = "op", deny_unknown_fields)]
 pub enum MutationOp {
     #[serde(rename = "moveRefdes.v1")]
     MoveRefdesV1 {
@@ -843,5 +843,20 @@ mod tests {
         let parsed: MutationOp = serde_json::from_str(raw).unwrap();
         let validated = validate_mutation_batch(&[parsed], 10).unwrap();
         assert_eq!(validated.len(), 1);
+    }
+
+    #[test]
+    fn mutation_op_rejects_unknown_fields_strictly() {
+        let bad = r#"{
+            "op": "highlightItems.v1",
+            "objectKeys": ["via/V1"],
+            "zoomToFit": true
+        }"#;
+        let err = serde_json::from_str::<MutationOp>(bad).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown field"),
+            "expected unknown field rejection, got: {}",
+            err
+        );
     }
 }

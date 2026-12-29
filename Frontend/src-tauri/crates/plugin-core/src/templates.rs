@@ -266,6 +266,28 @@ pub fn scaffold_plugin(
                 "module.exports = { plan };\n"
             );
             write_file_bytes("logic/index.js", js_src.as_bytes())?;
+            let fixture_json = serde_json::json!({
+                "name": "sample_board_components",
+                "commandId": cmd_id,
+                "description": "Offline Board IR v1 fixture for bfpm test",
+                "args": { "limit": 50 },
+                "expectOpsCount": 0,
+                "expectReportKeys": ["totalComponents", "rows"],
+                "ir": {
+                    "irVersion": 1,
+                    "units": "mm",
+                    "accuracy": 4,
+                    "designMeta": { "boardName": "sample.brd", "spbVersion": "24.1" },
+                    "components": [
+                        { "objectKey": "comp/R1", "refdes": "R1", "footprint": "R0603", "xDb": 1000, "yDb": 1000, "rotation": 0, "layer": "TOP" },
+                        { "objectKey": "comp/C1", "refdes": "C1", "footprint": "C0603", "xDb": 2000, "yDb": 1000, "rotation": 0, "layer": "TOP" }
+                    ]
+                }
+            });
+            write_file_bytes(
+                "tests/fixtures/sample_board.fixture.json",
+                format!("{}\n", serde_json::to_string_pretty(&fixture_json).unwrap()).as_bytes(),
+            )?;
 
             PluginManifest {
                 schema: Some(CANONICAL_SCHEMA_URL.to_string()),
@@ -704,6 +726,28 @@ pub fn scaffold_plugin(
                     "}\n",
                     "module.exports = { plan };\n"
                 ).as_bytes(),
+            )?;
+            let fixture_json = serde_json::json!({
+                "name": "sample_board_filter",
+                "commandId": cmd_id,
+                "description": "Offline Board IR v1 fixture for declarative QuickJS tool",
+                "args": { "filterPrefix": "R", "limit": 50 },
+                "expectOpsCount": 0,
+                "expectReportKeys": ["rows"],
+                "ir": {
+                    "irVersion": 1,
+                    "units": "mm",
+                    "accuracy": 4,
+                    "designMeta": { "boardName": "sample.brd", "spbVersion": "24.1" },
+                    "components": [
+                        { "objectKey": "comp/R1", "refdes": "R1", "footprint": "R0603", "xDb": 1000, "yDb": 1000, "rotation": 0, "layer": "TOP" },
+                        { "objectKey": "comp/C1", "refdes": "C1", "footprint": "C0603", "xDb": 2000, "yDb": 1000, "rotation": 0, "layer": "TOP" }
+                    ]
+                }
+            });
+            write_file_bytes(
+                "tests/fixtures/sample_board.fixture.json",
+                format!("{}\n", serde_json::to_string_pretty(&fixture_json).unwrap()).as_bytes(),
             )?;
 
             PluginManifest {
