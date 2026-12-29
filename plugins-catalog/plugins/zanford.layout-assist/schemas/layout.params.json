@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": { "type": "string", "enum": ["align", "distribute", "gather", "mirror_group"], "default": "align" },
+    "alignMode": { "type": "string", "enum": ["left", "right", "top", "bottom", "center_x", "center_y"], "default": "left" },
+    "anchorMode": { "type": "string", "enum": ["edge", "first"], "default": "edge" },
+    "axis": { "type": "string", "enum": ["x", "y"], "default": "x" },
+    "distMode": { "type": "string", "enum": ["even", "pitch", "gap"], "default": "even" },
+    "gatherScope": { "type": "string", "enum": ["selected", "prefix", "net"], "default": "selected" },
+    "filterText": { "type": "string", "default": "" },
+    "spacing": { "type": "number", "minimum": 0, "maximum": 500, "default": 1.0 },
+    "unit": { "type": "string", "enum": ["mm", "mil"], "default": "mm" },
+    "cols": { "type": "integer", "minimum": 0, "maximum": 200, "default": 0 },
+    "flipSide": { "type": "boolean", "default": false }
+  }
+}

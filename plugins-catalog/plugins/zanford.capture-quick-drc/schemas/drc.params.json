@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "checkDupRef": { "type": "boolean", "default": true },
+    "checkUnannotated": { "type": "boolean", "default": true },
+    "checkIllegalChars": { "type": "boolean", "default": true },
+    "checkMissingFootprint": { "type": "boolean", "default": true },
+    "checkDnpAudit": { "type": "boolean", "default": true },
+    "highlightErrors": { "type": "boolean", "default": true },
+    "maxRows": { "type": "integer", "minimum": 1, "maximum": 2000, "default": 500 }
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "电源网络一键刷色",
+    "en": "Power Net Auto-Color"
+  },
+  "description": {
+    "zh": "自动识别 Allegro 板卡中的 GND、高压、5V、3.3V、低压核心与通用电源网络并分配高对比度颜色，亦支持自定义规则或一键清除。",
+    "en": "Automatically classify GND, HV, 5V, 3.3V, low-voltage core, and power nets in Allegro and assign distinct colors, or apply custom rules."
+  },
+  "commandId": "zanford_power_net_color_run",
+  "submitLabel": {
+    "zh": "执行电源刷色",
+    "en": "Run Power Net Color"
+  },
+  "fields": [
+    {
+      "key": "mode",
+      "type": "radio-card",
+      "label": { "zh": "执行模式", "en": "Mode" },
+      "default": "auto_color",
+      "defaultValue": "auto_color",
+      "required": true,
+      "options": [
+        {
+          "value": "scan",
+          "label": { "zh": "仅扫描预览（只读）", "en": "Scan Preview (Read-Only)" },
+          "description": { "zh": "统计疑似电源/地网络及建议色号，不改动板卡颜色", "en": "List detected power/GND nets and suggested color indices without modifying board colors" }
+        },
+        {
+          "value": "auto_color",
+          "label": { "zh": "智能分类自动刷色", "en": "Auto-Classify & Color" },
+          "description": { "zh": "按 GND/HV/5V/3.3V/Core/VCC 自动分配高对比度色号", "en": "Automatically color GND/HV/5V/3.3V/Core/VCC nets with high-contrast palette indices" }
+        },
+        {
+          "value": "custom_rules",
+          "label": { "zh": "按自定义规则刷色", "en": "Apply Custom Rules" },
+          "description": { "zh": "按 关键词=色号 规则（如 GND=34|3V3=22|5V=21）批量着色", "en": "Color nets matching custom PATTERN=COLOR_INDEX rules" }
+        },
+        {
+          "value": "clear",
+          "label": { "zh": "清除全部网络自定义颜色", "en": "Clear All Custom Net Colors" },
+          "description": { "zh": "恢复全板网络默认显示颜色并取消高亮", "en": "Remove custom net colors and dehighlight all nets" }
+        }
+      ]
+    },
+    {
+      "key": "customRules",
+      "type": "text",
+      "label": { "zh": "自定义规则 (关键词=1~192色号，用 | 分隔)", "en": "Custom Rules (PATTERN=COLOR_IDX separated by |)" },
+      "default": "GND=34|12V=47|5V=21|3V3=22|1V8=43|VCC=41",
+      "defaultValue": "GND=34|12V=47|5V=21|3V3=22|1V8=43|VCC=41",
+      "visibleWhen": { "op": "eq", "field": "mode", "value": "custom_rules" }
+    },
+    {
+      "key": "clearFirst",
+      "type": "toggle",
+      "label": { "zh": "刷色前先清除旧的网络配色", "en": "Clear Existing Custom Net Colors First" },
+      "default": true,
+      "defaultValue": true,
+      "visibleWhen": { "op": "in", "field": "mode", "values": ["auto_color", "custom_rules"] }
+    },
+    {
+      "key": "limit",
+      "type": "number",
+      "label": { "zh": "最多展示网络条数", "en": "Max Returned Rows" },
+      "default": 200,
+      "defaultValue": 200,
+      "min": 1,
+      "max": 1000
+    }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": { "zh": "执行结果汇总", "en": "Summary" },
+      "dataKey": "summary"
+    },
+    {
+      "id": "nets",
+      "type": "result-table",
+      "title": { "zh": "命中电源/地网络", "en": "Matched Power/GND Nets" },
+      "dataKey": "rows",
+      "columns": [
+        { "key": "net", "label": { "zh": "网络名", "en": "Net" } },
+        { "key": "group", "label": { "zh": "分组/规则", "en": "Group / Rule" } },
+        { "key": "colorIndex", "label": { "zh": "Allegro 色号", "en": "Color Index" } }
+      ]
+    }
+  ]
+}

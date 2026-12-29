@@ -394,10 +394,17 @@ fn plan_and_apply_rejects_expired_digest_policy_plugin_revoked_and_unauthorized_
 #[test]
 fn real_quickjs_executes_all_four_official_catalog_plugins_with_fixtures() {
     let (state, root) = new_test_state();
-    let catalog_plugins = repo_root().join("plugins-catalog").join("plugins");
+    let resolve_official_plugin_dir = |id: &str| {
+        let active = repo_root().join("plugins-catalog").join("plugins").join(id);
+        if active.is_dir() {
+            active
+        } else {
+            repo_root().join("plugins-catalog").join("staged").join(id)
+        }
+    };
 
     // --- 2.1 boomflow.trace-length-report ---
-    let trace_dir = catalog_plugins.join("boomflow.trace-length-report");
+    let trace_dir = resolve_official_plugin_dir("boomflow.trace-length-report");
     install_dir_as_plugin(&state, &trace_dir, "official", TrustTier::Official, true);
     let trace_fix: Value = serde_json::from_slice(
         &fs::read(trace_dir.join("tests/fixtures/sample_board.fixture.json")).unwrap(),
@@ -428,7 +435,7 @@ fn real_quickjs_executes_all_four_official_catalog_plugins_with_fixtures() {
     assert!((clk["viaVerticalLengthMm"].as_f64().unwrap() - 0.12).abs() < 1e-6);
 
     // --- 2.2 boomflow.refdes-align ---
-    let refdes_dir = catalog_plugins.join("boomflow.refdes-align");
+    let refdes_dir = resolve_official_plugin_dir("boomflow.refdes-align");
     install_dir_as_plugin(&state, &refdes_dir, "official", TrustTier::Official, true);
     let refdes_fix: Value = serde_json::from_slice(
         &fs::read(refdes_dir.join("tests/fixtures/sample_board.fixture.json")).unwrap(),
@@ -475,7 +482,7 @@ fn real_quickjs_executes_all_four_official_catalog_plugins_with_fixtures() {
     );
 
     // --- 2.3 boomflow.diffpair-auto-detect ---
-    let dp_dir = catalog_plugins.join("boomflow.diffpair-auto-detect");
+    let dp_dir = resolve_official_plugin_dir("boomflow.diffpair-auto-detect");
     install_dir_as_plugin(&state, &dp_dir, "official", TrustTier::Official, true);
     let dp_fix: Value = serde_json::from_slice(
         &fs::read(dp_dir.join("tests/fixtures/sample_board.fixture.json")).unwrap(),
@@ -517,7 +524,7 @@ fn real_quickjs_executes_all_four_official_catalog_plugins_with_fixtures() {
     );
 
     // --- 2.4 boomflow.erp-part-enricher ---
-    let erp_dir = catalog_plugins.join("boomflow.erp-part-enricher");
+    let erp_dir = resolve_official_plugin_dir("boomflow.erp-part-enricher");
     install_dir_as_plugin(&state, &erp_dir, "official", TrustTier::Official, true);
     let erp_inspect_fix: Value = serde_json::from_slice(
         &fs::read(erp_dir.join("tests/fixtures/inspect_parts.fixture.json")).unwrap(),

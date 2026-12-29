@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "mode": { "type": "string", "enum": ["preview", "generate"], "default": "generate" },
+    "cols": { "type": "integer", "minimum": 1, "maximum": 20, "default": 2 },
+    "rows": { "type": "integer", "minimum": 1, "maximum": 20, "default": 2 },
+    "gapXMm": { "type": "number", "minimum": 0, "maximum": 50, "default": 0 },
+    "gapYMm": { "type": "number", "minimum": 0, "maximum": 50, "default": 0 },
+    "railTopMm": { "type": "number", "minimum": 0, "maximum": 50, "default": 5 },
+    "railBottomMm": { "type": "number", "minimum": 0, "maximum": 50, "default": 5 },
+    "railLeftMm": { "type": "number", "minimum": 0, "maximum": 50, "default": 0 },
+    "railRightMm": { "type": "number", "minimum": 0, "maximum": 50, "default": 0 },
+    "addFiducials": { "type": "boolean", "default": true },
+    "fiducialDiaMm": { "type": "number", "minimum": 0.5, "maximum": 5, "default": 1.0 },
+    "addToolingHoles": { "type": "boolean", "default": true },
+    "toolingDiaMm": { "type": "number", "minimum": 1, "maximum": 8, "default": 2.0 },
+    "addVcut": { "type": "boolean", "default": true }
+  }
+}

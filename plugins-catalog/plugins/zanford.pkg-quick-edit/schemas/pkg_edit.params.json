@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": { "type": "string", "enum": ["change_origin", "rename_pins", "add_keepout", "oblong_thermal"], "default": "change_origin" },
+    "unit": { "type": "string", "enum": ["mm", "mil"], "default": "mm" },
+    "originMode": { "type": "string", "enum": ["center", "pin1", "custom"], "default": "center" },
+    "customX": { "type": "number", "default": 0 },
+    "customY": { "type": "number", "default": 0 },
+    "sortMode": { "type": "string", "enum": ["ltr_ttb", "ttb_ltr", "btt_ltr", "rtl_ttb"], "default": "ltr_ttb" },
+    "startNum": { "type": "integer", "minimum": 1, "maximum": 9999, "default": 1 },
+    "pinPrefix": { "type": "string", "default": "" },
+    "keepoutKind": { "type": "string", "enum": ["ROUTE", "VIA", "PACKAGE"], "default": "ROUTE" },
+    "keepoutMargin": { "type": "number", "minimum": 0, "maximum": 50, "default": 0.2 },
+    "keepoutLayer": { "type": "string", "default": "ALL" },
+    "innerW": { "type": "number", "default": 1.2 },
+    "innerH": { "type": "number", "default": 0.8 },
+    "outerW": { "type": "number", "default": 2.0 },
+    "outerH": { "type": "number", "default": 1.6 },
+    "spokeW": { "type": "number", "default": 0.3 }
+  }
+}

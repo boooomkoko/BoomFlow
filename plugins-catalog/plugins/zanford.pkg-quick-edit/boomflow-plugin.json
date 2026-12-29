@@ -1,0 +1,88 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "zanford.pkg-quick-edit",
+  "version": "1.0.0",
+  "publisher": "zanford",
+  "displayName": {
+    "zh": "封装快速修改助手",
+    "en": "Package Quick Edit Assistant"
+  },
+  "description": {
+    "zh": "Allegro 原生 SKILL 封装(.dra)与器件快捷编辑工具：一键切换原点（中心/1脚/自定义坐标）、按 4 种空间方向批量重命名引脚编号、快速外扩生成 Route/Via/Package Keepout 及椭圆热焊盘花瓣。",
+    "en": "Native Allegro SKILL package (.dra) quick editor supporting origin shifting (center / Pin 1 / custom XY), 4-direction batch pin renaming, keepout boundary expansion, and oblong thermal relief generation."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+  "engines": {
+    "boomflow": ">=0.4.0",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "allegro.native.skill",
+    "bridge.dropbox.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:zanford_pkg_quick_edit_run"
+  ],
+  "permissions": {
+    "allegro.read": "Read symbol pins, bounding boxes, and layer definitions",
+    "allegro.write": "Shift origin, rename pin numbers, or add keepout/thermal shapes",
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "wrench",
+        "category": "allegro",
+        "workflowGroup": "lib",
+        "searchAliases": "package symbol dra origin pin rename keepout thermal 封装 原点 引脚 禁布 热焊盘",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "zanford_pkg_quick_edit_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "zanford_pkg_quick_edit_run",
+        "host": "allegro",
+        "runtime": "skill",
+        "entry": "skill/pkg_quick_edit.il",
+        "execution": "native",
+        "permissions": [
+          "allegro.read",
+          "allegro.write"
+        ],
+        "function": "zanford_pkg_quick_edit_run",
+        "params": "schemas/pkg_edit.params.json",
+        "transaction": "interactive_undo",
+        "backup": "on_first_write",
+        "timeoutMs": 30000,
+        "nativeCommand": "bf_zanford_pkg_edit",
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/Library",
+        "command": "zanford_pkg_quick_edit_run"
+      }
+    ]
+  }
+}

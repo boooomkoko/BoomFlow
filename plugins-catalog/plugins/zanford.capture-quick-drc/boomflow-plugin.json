@@ -1,0 +1,115 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "zanford.capture-quick-drc",
+  "version": "1.0.0",
+  "publisher": "zanford",
+  "displayName": {
+    "zh": "原理图快捷 DRC 体检",
+    "en": "Schematic Quick DRC"
+  },
+  "description": {
+    "zh": "基于 QuickJS-ng 受控沙箱的纯只读 OrCAD Capture 原理图快捷规则体检：一键核查位号重号、未编号位号 (?)、非法字符、缺失 PCB 封装及 NC/DNP 空贴清单，支持高亮定位与 Design QA 钩子联动。",
+    "en": "Managed QuickJS-ng read-only OrCAD Capture schematic rule checker detecting duplicate refdes, unannotated parts (?), illegal characters, missing PCB footprints, and NC/DNP audit lists with highlight navigation."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+  "engines": {
+    "boomflow": ">=0.4.0",
+    "pluginApi": 1,
+    "allegro": null,
+    "capture": ">=16.6 <=25.1"
+  },
+  "requiresCapabilities": [
+    "sandbox.quickjs.v1",
+    "ir.schematic.v1",
+    "hooks.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:zanford_capture_quick_drc_run",
+    "onHook:check:design_qa"
+  ],
+  "permissions": {
+    "allegro.read": false,
+    "allegro.write": false,
+    "capture.read": "Read OrCAD Capture Schematic IR parts and pages for read-only DRC inspection",
+    "capture.write": false,
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "file-search",
+        "category": "capture",
+        "workflowGroup": "qa",
+        "searchAliases": "drc check schematic duplicate refdes footprint dnp nc 原理图 检查 重号 封装 空贴",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "zanford_capture_quick_drc_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "zanford_capture_quick_drc_run",
+        "host": "capture",
+        "runtime": "quickjs",
+        "entry": "src/index.js",
+        "execution": "managed",
+        "permissions": [
+          "capture.read"
+        ],
+        "params": "schemas/drc.params.json",
+        "ir": [
+          "projectMeta",
+          "pages",
+          "parts"
+        ],
+        "operations": [
+          "highlightItems.v1"
+        ],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 15000,
+        "mcp": {
+          "expose": true,
+          "requiresConfirm": false
+        }
+      },
+      {
+        "id": "zanford_capture_quick_drc_qa",
+        "host": "capture",
+        "runtime": "quickjs",
+        "entry": "src/index.js",
+        "execution": "managed",
+        "permissions": [
+          "capture.read"
+        ],
+        "operations": [],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 3000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": false
+        }
+      }
+    ],
+    "hooks": [
+      {
+        "event": "check:design_qa",
+        "command": "zanford_capture_quick_drc_qa",
+        "priority": 10
+      }
+    ],
+    "assets": []
+  }
+}

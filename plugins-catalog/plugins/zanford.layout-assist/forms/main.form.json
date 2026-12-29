@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "布局效率工具箱",
+    "en": "PCB Layout Efficiency Toolbox"
+  },
+  "description": {
+    "zh": "在 Allegro 中选中器件后，一键执行 6 向对齐、等距分布、紧凑网格聚拢或围绕组中心整体镜像（支持 Ctrl+Z 撤销）。",
+    "en": "Run 6-way component alignment, X/Y distribution, grid gathering, or group mirroring on selected Allegro components."
+  },
+  "commandId": "zanford_layout_assist_run",
+  "submitLabel": {
+    "zh": "执行布局操作",
+    "en": "Run Layout Action"
+  },
+  "fields": [
+    {
+      "key": "action",
+      "type": "radio-card",
+      "label": { "zh": "布局操作", "en": "Layout Action" },
+      "default": "align",
+      "defaultValue": "align",
+      "required": true,
+      "options": [
+        { "value": "align", "label": { "zh": "6 向精准对齐", "en": "6-Way Align" }, "description": { "zh": "将选中器件按左/右/顶/底/水平居中/垂直居中对齐", "en": "Align selected components along edges or centers" } },
+        { "value": "distribute", "label": { "zh": "X / Y 等距分布", "en": "Distribute X / Y" }, "description": { "zh": "按首尾均匀、固定中心距或固定边缘间隙排布", "en": "Distribute components evenly or by fixed pitch / edge gap" } },
+        { "value": "gather", "label": { "zh": "紧凑网格聚拢", "en": "Compact Grid Gather" }, "description": { "zh": "按选中器件、位号前缀或网络快速聚拢排成整齐阵列", "en": "Gather selected, prefix-matched, or net-connected parts into a compact grid" } },
+        { "value": "mirror_group", "label": { "zh": "器件组整体镜像", "en": "Group Mirror" }, "description": { "zh": "围绕器件组几何中心水平/垂直镜像（可选同步翻转板面）", "en": "Mirror component group around its centroid with optional side flip" } }
+      ]
+    },
+    {
+      "key": "alignMode",
+      "type": "select",
+      "label": { "zh": "对齐方式", "en": "Align Mode" },
+      "default": "left",
+      "defaultValue": "left",
+      "visibleWhen": { "op": "eq", "field": "action", "value": "align" },
+      "options": [
+        { "value": "left", "label": { "zh": "左对齐", "en": "Align Left" } },
+        { "value": "right", "label": { "zh": "右对齐", "en": "Align Right" } },
+        { "value": "top", "label": { "zh": "顶对齐", "en": "Align Top" } },
+        { "value": "bottom", "label": { "zh": "底对齐", "en": "Align Bottom" } },
+        { "value": "center_x", "label": { "zh": "水平居中 (X)", "en": "Center X" } },
+        { "value": "center_y", "label": { "zh": "垂直居中 (Y)", "en": "Center Y" } }
+      ]
+    },
+    {
+      "key": "anchorMode",
+      "type": "select",
+      "label": { "zh": "对齐基准", "en": "Anchor Reference" },
+      "default": "edge",
+      "defaultValue": "edge",
+      "visibleWhen": { "op": "eq", "field": "action", "value": "align" },
+      "options": [
+        { "value": "edge", "label": { "zh": "组极值边/中心", "en": "Group Edge / Mean Center" } },
+        { "value": "first", "label": { "zh": "首个选中器件", "en": "First Selected Component" } }
+      ]
+    },
+    {
+      "key": "axis",
+      "type": "select",
+      "label": { "zh": "作用方向轴", "en": "Axis" },
+      "default": "x",
+      "defaultValue": "x",
+      "visibleWhen": { "op": "in", "field": "action", "values": ["distribute", "mirror_group"] },
+      "options": [
+        { "value": "x", "label": { "zh": "水平方向 (X)", "en": "Horizontal (X)" } },
+        { "value": "y", "label": { "zh": "垂直方向 (Y)", "en": "Vertical (Y)" } }
+      ]
+    },
+    {
+      "key": "distMode",
+      "type": "select",
+      "label": { "zh": "分布模式", "en": "Distribution Mode" },
+      "default": "even",
+      "defaultValue": "even",
+      "visibleWhen": { "op": "eq", "field": "action", "value": "distribute" },
+      "options": [
+        { "value": "even", "label": { "zh": "首尾均匀等分", "en": "Even Span" } },
+        { "value": "pitch", "label": { "zh": "固定中心距 (Pitch)", "en": "Fixed Pitch" } },
+        { "value": "gap", "label": { "zh": "固定边缘间隙 (Gap)", "en": "Fixed Edge Gap" } }
+      ]
+    },
+    {
+      "key": "gatherScope",
+      "type": "select",
+      "label": { "zh": "聚拢范围", "en": "Gather Scope" },
+      "default": "selected",
+      "defaultValue": "selected",
+      "visibleWhen": { "op": "eq", "field": "action", "value": "gather" },
+      "options": [
+        { "value": "selected", "label": { "zh": "当前选中器件", "en": "Selected Components" } },
+        { "value": "prefix", "label": { "zh": "按位号前缀 (如 R / C / U)", "en": "By Refdes Prefix" } },
+        { "value": "net", "label": { "zh": "按连接网络名", "en": "By Connected Net" } }
+      ]
+    },
+    { "key": "filterText", "type": "text", "label": { "zh": "前缀或网络名", "en": "Prefix or Net Name" }, "default": "", "defaultValue": "", "visibleWhen": { "op": "and", "predicates": [{ "op": "eq", "field": "action", "value": "gather" }, { "op": "neq", "field": "gatherScope", "value": "selected" }] } },
+    { "key": "spacing", "type": "number", "label": { "zh": "间距 / 间隙值", "en": "Spacing / Gap" }, "default": 1.0, "defaultValue": 1.0, "min": 0, "max": 500, "visibleWhen": { "op": "in", "field": "action", "values": ["distribute", "gather"] } },
+    {
+      "key": "unit",
+      "type": "select",
+      "label": { "zh": "间距单位", "en": "Unit" },
+      "default": "mm",
+      "defaultValue": "mm",
+      "visibleWhen": { "op": "in", "field": "action", "values": ["distribute", "gather"] },
+      "options": [
+        { "value": "mm", "label": { "zh": "毫米 (mm)", "en": "mm" } },
+        { "value": "mil", "label": { "zh": "密耳 (mil)", "en": "mil" } }
+      ]
+    },
+    { "key": "cols", "type": "number", "label": { "zh": "网格列数 (0 = 自动开方)", "en": "Grid Columns (0 = Auto)" }, "default": 0, "defaultValue": 0, "min": 0, "max": 200, "visibleWhen": { "op": "eq", "field": "action", "value": "gather" } },
+    { "key": "flipSide", "type": "toggle", "label": { "zh": "镜像同时翻转 Top / Bottom 板面", "en": "Flip Top / Bottom Side While Mirroring" }, "default": false, "defaultValue": false, "visibleWhen": { "op": "eq", "field": "action", "value": "mirror_group" } }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": { "zh": "布局执行结果", "en": "Layout Summary" },
+      "dataKey": "summary"
+    }
+  ]
+}

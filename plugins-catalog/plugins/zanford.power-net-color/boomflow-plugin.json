@@ -1,0 +1,88 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "zanford.power-net-color",
+  "version": "1.0.0",
+  "publisher": "zanford",
+  "displayName": {
+    "zh": "电源网络一键刷色",
+    "en": "Power Net Auto-Color"
+  },
+  "description": {
+    "zh": "Allegro 原生 SKILL 电源/地网络智能分类与批量刷色工具：支持只读扫描疑似电源/地网络、按电压域自动配高对比度色板、自定义关键词=色号规则及一键清除网络自定义配色。",
+    "en": "Native Allegro SKILL tool for classifying and batch-coloring power and ground nets using curated high-contrast palettes, custom pattern=colorIndex rules, or one-click clear."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+  "engines": {
+    "boomflow": ">=0.4.0",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "allegro.native.skill",
+    "bridge.dropbox.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:zanford_power_net_color_run"
+  ],
+  "permissions": {
+    "allegro.read": "Inspect board nets and current custom net colors",
+    "allegro.write": "Assign or clear custom display colors on Allegro nets",
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "palette",
+        "category": "allegro",
+        "workflowGroup": "setup",
+        "searchAliases": "power gnd net color highlight palette 电源 网络 刷色 高亮 配色",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "zanford_power_net_color_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "zanford_power_net_color_run",
+        "host": "allegro",
+        "runtime": "skill",
+        "entry": "skill/power_net_color.il",
+        "execution": "native",
+        "permissions": [
+          "allegro.read",
+          "allegro.write"
+        ],
+        "function": "zanford_power_net_color_run",
+        "params": "schemas/power_color.params.json",
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 30000,
+        "nativeCommand": "bf_zanford_pwr_color",
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/View",
+        "command": "zanford_power_net_color_run"
+      }
+    ]
+  }
+}

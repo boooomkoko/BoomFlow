@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": { "type": "string", "enum": ["match_group", "replace_via", "change_width", "line_to_shape", "swap_layer"], "default": "match_group" },
+    "groupName": { "type": "string", "default": "MG_BUS0" },
+    "netNames": { "type": "string", "default": "" },
+    "deltaTolerance": { "type": "number", "minimum": 0.1, "maximum": 10000, "default": 50 },
+    "fromVia": { "type": "string", "default": "" },
+    "toVia": { "type": "string", "default": "" },
+    "scope": { "type": "string", "enum": ["selected", "all", "net"], "default": "selected" },
+    "netFilter": { "type": "string", "default": "" },
+    "lineWidth": { "type": "number", "minimum": 0.05, "maximum": 1000, "default": 5 },
+    "unit": { "type": "string", "enum": ["mil", "mm"], "default": "mil" },
+    "deleteOriginal": { "type": "boolean", "default": true },
+    "targetLayer": { "type": "string", "default": "TOP" }
+  }
+}

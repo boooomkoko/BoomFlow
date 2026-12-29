@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "布线批处理与等长组工具箱",
+    "en": "Batch Routing & Match Group Toolbox"
+  },
+  "description": {
+    "zh": "整合等长组批量创建、过孔焊盘批量替换、走线线宽批量修改、选中走线转铜皮（C2S）与选中内容批量换层。",
+    "en": "Batch Allegro routing operations: create Match Groups, replace via padstacks, update cline width, convert line to shape (C2S), and batch swap layers."
+  },
+  "commandId": "zanford_route_assist_run",
+  "submitLabel": {
+    "zh": "执行布线批处理",
+    "en": "Run Batch Routing"
+  },
+  "fields": [
+    {
+      "key": "action",
+      "type": "radio-card",
+      "label": { "zh": "功能选择", "en": "Operation" },
+      "default": "match_group",
+      "defaultValue": "match_group",
+      "required": true,
+      "options": [
+        { "value": "match_group", "label": { "zh": "批量创建等长组 (Match Group)", "en": "Create Match Group" }, "description": { "zh": "为指定或选中的多条网络批量创建相对传播延迟等长组", "en": "Assign relative propagation delay Match Group to listed or selected nets" } },
+        { "value": "replace_via", "label": { "zh": "批量替换过孔焊盘", "en": "Batch Replace Via Padstack" }, "description": { "zh": "将选中或全板匹配过孔替换为目标过孔焊盘", "en": "Replace selected or all matching vias with a target padstack" } },
+        { "value": "change_width", "label": { "zh": "批量修改走线线宽", "en": "Batch Change Cline Width" }, "description": { "zh": "按选中线段或指定网络批量修改走线宽度", "en": "Update trace width for selected segments or a specific net" } },
+        { "value": "line_to_shape", "label": { "zh": "选中走线转铜皮 (C2S)", "en": "Convert Clines to Shape (C2S)" }, "description": { "zh": "将选中的 Cline/Line 转换为同层同网络实心铜皮", "en": "Convert selected clines/lines into filled copper shapes" } },
+        { "value": "swap_layer", "label": { "zh": "选中内容批量换层", "en": "Batch Swap Layer" }, "description": { "zh": "将当前选中的走线、铜皮或丝印文字批量切换至目标子层", "en": "Move selected clines, shapes, or text to a target etch subclass" } }
+      ]
+    },
+    { "key": "groupName", "type": "text", "label": { "zh": "等长组名称", "en": "Match Group Name" }, "default": "MG_BUS0", "defaultValue": "MG_BUS0", "visibleWhen": { "op": "eq", "field": "action", "value": "match_group" } },
+    { "key": "netNames", "type": "text", "label": { "zh": "网络列表 (逗号或竖线分隔；留空读取当前选中)", "en": "Net List (comma/| separated; blank uses selection)" }, "default": "", "defaultValue": "", "visibleWhen": { "op": "eq", "field": "action", "value": "match_group" } },
+    { "key": "deltaTolerance", "type": "number", "label": { "zh": "允许长度误差 (Delta)", "en": "Delta Tolerance" }, "default": 50, "defaultValue": 50, "min": 0.1, "max": 10000, "visibleWhen": { "op": "eq", "field": "action", "value": "match_group" } },
+    { "key": "fromVia", "type": "text", "label": { "zh": "原过孔名（留空匹配全部）", "en": "Source Via Name (blank = any)" }, "default": "", "defaultValue": "", "visibleWhen": { "op": "eq", "field": "action", "value": "replace_via" } },
+    { "key": "toVia", "type": "text", "label": { "zh": "目标过孔焊盘名", "en": "Target Via Padstack" }, "default": "", "defaultValue": "", "visibleWhen": { "op": "eq", "field": "action", "value": "replace_via" } },
+    {
+      "key": "scope",
+      "type": "select",
+      "label": { "zh": "作用范围", "en": "Scope" },
+      "default": "selected",
+      "defaultValue": "selected",
+      "visibleWhen": { "op": "in", "field": "action", "values": ["replace_via", "change_width"] },
+      "options": [
+        { "value": "selected", "label": { "zh": "当前选中对象", "en": "Selected Objects" } },
+        { "value": "all", "label": { "zh": "全板匹配过孔", "en": "All Matching Vias" } },
+        { "value": "net", "label": { "zh": "指定网络名", "en": "Specific Net" } }
+      ]
+    },
+    { "key": "netFilter", "type": "net-picker", "label": { "zh": "目标网络名", "en": "Target Net" }, "default": "", "defaultValue": "", "visibleWhen": { "op": "and", "predicates": [{ "op": "eq", "field": "action", "value": "change_width" }, { "op": "eq", "field": "scope", "value": "net" }] } },
+    { "key": "lineWidth", "type": "number", "label": { "zh": "目标线宽", "en": "Target Line Width" }, "default": 5, "defaultValue": 5, "min": 0.05, "max": 1000, "visibleWhen": { "op": "eq", "field": "action", "value": "change_width" } },
+    {
+      "key": "unit",
+      "type": "select",
+      "label": { "zh": "单位", "en": "Unit" },
+      "default": "mil",
+      "defaultValue": "mil",
+      "visibleWhen": { "op": "in", "field": "action", "values": ["match_group", "change_width"] },
+      "options": [
+        { "value": "mil", "label": { "zh": "密耳 (mil)", "en": "mil" } },
+        { "value": "mm", "label": { "zh": "毫米 (mm)", "en": "mm" } }
+      ]
+    },
+    { "key": "deleteOriginal", "type": "toggle", "label": { "zh": "转铜皮后删除原线段", "en": "Delete Original Lines After Conversion" }, "default": true, "defaultValue": true, "visibleWhen": { "op": "eq", "field": "action", "value": "line_to_shape" } },
+    { "key": "targetLayer", "type": "layer-picker", "label": { "zh": "目标子层 (如 TOP / BOTTOM / INNER1)", "en": "Target Subclass" }, "default": "TOP", "defaultValue": "TOP", "visibleWhen": { "op": "eq", "field": "action", "value": "swap_layer" } }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": { "zh": "执行结果汇总", "en": "Result Summary" },
+      "dataKey": "summary"
+    }
+  ]
+}

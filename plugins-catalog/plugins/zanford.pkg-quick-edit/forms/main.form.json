@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "封装快速修改助手",
+    "en": "Package Quick Edit Assistant"
+  },
+  "description": {
+    "zh": "针对 Allegro 封装 (.dra) 与器件的高频批处理操作：切换原点、按空间方向重排引脚编号、外扩禁布区与生成椭圆热焊盘。",
+    "en": "Fast batch editing for Allegro symbols (.dra): shift origin, batch rename pins spatially, add keepout margins, and create oblong thermal reliefs."
+  },
+  "commandId": "zanford_pkg_quick_edit_run",
+  "submitLabel": {
+    "zh": "执行封装修改",
+    "en": "Apply Package Edit"
+  },
+  "fields": [
+    {
+      "key": "action",
+      "type": "radio-card",
+      "label": { "zh": "操作类型", "en": "Operation" },
+      "default": "change_origin",
+      "defaultValue": "change_origin",
+      "required": true,
+      "options": [
+        { "value": "change_origin", "label": { "zh": "切换图纸/封装原点", "en": "Shift Origin" }, "description": { "zh": "将原点对齐到引脚中心、1 脚或自定义坐标", "en": "Align drawing origin to pin center, Pin 1, or custom X/Y" } },
+        { "value": "rename_pins", "label": { "zh": "按空间方向批量重排引脚", "en": "Batch Rename Pins" }, "description": { "zh": "按选定空间排序依次重写引脚编号", "en": "Renumber selected or all pins in spatial order" } },
+        { "value": "add_keepout", "label": { "zh": "快速外扩生成 Keepout 禁布区", "en": "Add Keepout Boundary" }, "description": { "zh": "基于当前选中或外框外扩生成 Route/Via/Package 禁布区", "en": "Expand selection or design extent into a keepout shape" } },
+        { "value": "oblong_thermal", "label": { "zh": "生成椭圆热焊盘花瓣", "en": "Create Oblong Thermal" }, "description": { "zh": "按内外尺寸与十字花筋宽生成热焊盘几何", "en": "Generate 4-petal thermal relief geometry on ETCH/TOP" } }
+      ]
+    },
+    {
+      "key": "unit",
+      "type": "select",
+      "label": { "zh": "尺寸单位", "en": "Unit" },
+      "default": "mm",
+      "defaultValue": "mm",
+      "options": [
+        { "value": "mm", "label": { "zh": "毫米 (mm)", "en": "mm" } },
+        { "value": "mil", "label": { "zh": "密耳 (mil)", "en": "mil" } }
+      ]
+    },
+    {
+      "key": "originMode",
+      "type": "select",
+      "label": { "zh": "原点目标", "en": "Origin Target" },
+      "default": "center",
+      "defaultValue": "center",
+      "visibleWhen": { "op": "eq", "field": "action", "value": "change_origin" },
+      "options": [
+        { "value": "center", "label": { "zh": "几何/引脚中心", "en": "Center of Pins / Extent" } },
+        { "value": "pin1", "label": { "zh": "1 脚 / A1 脚", "en": "Pin 1 / A1" } },
+        { "value": "custom", "label": { "zh": "自定义 X/Y 坐标", "en": "Custom X / Y" } }
+      ]
+    },
+    { "key": "customX", "type": "number", "label": { "zh": "自定义 X", "en": "Custom X" }, "default": 0, "defaultValue": 0, "visibleWhen": { "op": "and", "predicates": [{ "op": "eq", "field": "action", "value": "change_origin" }, { "op": "eq", "field": "originMode", "value": "custom" }] } },
+    { "key": "customY", "type": "number", "label": { "zh": "自定义 Y", "en": "Custom Y" }, "default": 0, "defaultValue": 0, "visibleWhen": { "op": "and", "predicates": [{ "op": "eq", "field": "action", "value": "change_origin" }, { "op": "eq", "field": "originMode", "value": "custom" }] } },
+    {
+      "key": "sortMode",
+      "type": "select",
+      "label": { "zh": "引脚排序方向", "en": "Pin Sort Direction" },
+      "default": "ltr_ttb",
+      "defaultValue": "ltr_ttb",
+      "visibleWhen": { "op": "eq", "field": "action", "value": "rename_pins" },
+      "options": [
+        { "value": "ltr_ttb", "label": { "zh": "从左到右，从上到下", "en": "Left-to-Right, Top-to-Bottom" } },
+        { "value": "ttb_ltr", "label": { "zh": "从上到下，从左到右", "en": "Top-to-Bottom, Left-to-Right" } },
+        { "value": "btt_ltr", "label": { "zh": "从下到上，从左到右", "en": "Bottom-to-Top, Left-to-Right" } },
+        { "value": "rtl_ttb", "label": { "zh": "从右到左，从上到下", "en": "Right-to-Left, Top-to-Bottom" } }
+      ]
+    },
+    { "key": "startNum", "type": "number", "label": { "zh": "起始编号", "en": "Start Number" }, "default": 1, "defaultValue": 1, "min": 1, "max": 9999, "visibleWhen": { "op": "eq", "field": "action", "value": "rename_pins" } },
+    { "key": "pinPrefix", "type": "text", "label": { "zh": "编号前缀（可选）", "en": "Prefix (Optional)" }, "default": "", "defaultValue": "", "visibleWhen": { "op": "eq", "field": "action", "value": "rename_pins" } },
+    {
+      "key": "keepoutKind",
+      "type": "select",
+      "label": { "zh": "禁布区类型", "en": "Keepout Kind" },
+      "default": "ROUTE",
+      "defaultValue": "ROUTE",
+      "visibleWhen": { "op": "eq", "field": "action", "value": "add_keepout" },
+      "options": [
+        { "value": "ROUTE", "label": { "zh": "Route Keepout (禁止布线)", "en": "Route Keepout" } },
+        { "value": "VIA", "label": { "zh": "Via Keepout (禁止打孔)", "en": "Via Keepout" } },
+        { "value": "PACKAGE", "label": { "zh": "Package Keepout (禁止摆件)", "en": "Package Keepout" } }
+      ]
+    },
+    { "key": "keepoutMargin", "type": "number", "label": { "zh": "外扩边距", "en": "Expansion Margin" }, "default": 0.2, "defaultValue": 0.2, "min": 0, "max": 50, "visibleWhen": { "op": "eq", "field": "action", "value": "add_keepout" } },
+    { "key": "keepoutLayer", "type": "text", "label": { "zh": "目标子层 (如 ALL / TOP / BOTTOM)", "en": "Target Subclass (ALL / TOP / BOTTOM)" }, "default": "ALL", "defaultValue": "ALL", "visibleWhen": { "op": "eq", "field": "action", "value": "add_keepout" } },
+    { "key": "innerW", "type": "number", "label": { "zh": "内框宽 (Inner W)", "en": "Inner Width" }, "default": 1.2, "defaultValue": 1.2, "visibleWhen": { "op": "eq", "field": "action", "value": "oblong_thermal" } },
+    { "key": "innerH", "type": "number", "label": { "zh": "内框高 (Inner H)", "en": "Inner Height" }, "default": 0.8, "defaultValue": 0.8, "visibleWhen": { "op": "eq", "field": "action", "value": "oblong_thermal" } },
+    { "key": "outerW", "type": "number", "label": { "zh": "外框宽 (Outer W)", "en": "Outer Width" }, "default": 2.0, "defaultValue": 2.0, "visibleWhen": { "op": "eq", "field": "action", "value": "oblong_thermal" } },
+    { "key": "outerH", "type": "number", "label": { "zh": "外框高 (Outer H)", "en": "Outer Height" }, "default": 1.6, "defaultValue": 1.6, "visibleWhen": { "op": "eq", "field": "action", "value": "oblong_thermal" } },
+    { "key": "spokeW", "type": "number", "label": { "zh": "花筋宽 (Spoke W)", "en": "Spoke Width" }, "default": 0.3, "defaultValue": 0.3, "visibleWhen": { "op": "eq", "field": "action", "value": "oblong_thermal" } }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": { "zh": "执行结果", "en": "Result" },
+      "dataKey": "summary"
+    }
+  ]
+}

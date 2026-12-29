@@ -1,0 +1,88 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "zanford.route-assist",
+  "version": "1.0.0",
+  "publisher": "zanford",
+  "displayName": {
+    "zh": "布线批处理与等长组工具箱",
+    "en": "Batch Routing & Match Group Toolbox"
+  },
+  "description": {
+    "zh": "Allegro 原生 SKILL 布线批处理引擎：支持批量创建相对传播延迟等长组（Match Group）、批量替换过孔焊盘、批量修改走线线宽、选中走线转铜皮（C2S）与选中内容批量换层。",
+    "en": "Native Allegro SKILL batch routing toolbox supporting Match Group creation, via padstack replacement, cline width update, line-to-shape (C2S) conversion, and batch layer swap."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+  "engines": {
+    "boomflow": ">=0.4.0",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "allegro.native.skill",
+    "bridge.dropbox.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:zanford_route_assist_run"
+  ],
+  "permissions": {
+    "allegro.read": "Read nets, clines, vias, shapes, and layer definitions",
+    "allegro.write": "Create Match Groups, replace vias, change trace width, convert to shape, and swap layers",
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "workflow",
+        "category": "allegro",
+        "workflowGroup": "route",
+        "searchAliases": "route match group via replace width c2s swap layer 布线 等长 换孔 改宽 转铜皮 换层",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "zanford_route_assist_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "zanford_route_assist_run",
+        "host": "allegro",
+        "runtime": "skill",
+        "entry": "skill/route_assist.il",
+        "execution": "native",
+        "permissions": [
+          "allegro.read",
+          "allegro.write"
+        ],
+        "function": "zanford_route_assist_run",
+        "params": "schemas/route.params.json",
+        "transaction": "interactive_undo",
+        "backup": "on_first_write",
+        "timeoutMs": 45000,
+        "nativeCommand": "bf_zanford_route",
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/Route",
+        "command": "zanford_route_assist_run"
+      }
+    ]
+  }
+}

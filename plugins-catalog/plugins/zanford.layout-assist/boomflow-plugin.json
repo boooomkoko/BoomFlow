@@ -1,0 +1,88 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "zanford.layout-assist",
+  "version": "1.0.0",
+  "publisher": "zanford",
+  "displayName": {
+    "zh": "布局效率工具箱",
+    "en": "PCB Layout Efficiency Toolbox"
+  },
+  "description": {
+    "zh": "Allegro 原生 SKILL 器件布局批处理工具：支持 6 向精准对齐（左/右/顶/底/水平居中/垂直居中）、X/Y 等距分布（首尾均匀/固定中心距/固定边缘间隙）、器件网格聚拢及器件组整体镜像。",
+    "en": "Native Allegro SKILL component layout toolbox offering 6-way alignment, X/Y even/pitch/gap distribution, compact grid gathering by selection/prefix/net, and centroid group mirroring."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+  "engines": {
+    "boomflow": ">=0.4.0",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "allegro.native.skill",
+    "bridge.dropbox.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:zanford_layout_assist_run"
+  ],
+  "permissions": {
+    "allegro.read": "Read selected or filtered component bounding boxes and positions",
+    "allegro.write": "Move or mirror components in active Allegro board",
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "sliders",
+        "category": "allegro",
+        "workflowGroup": "route",
+        "searchAliases": "layout align distribute gather mirror component 布局 对齐 等距 聚拢 镜像 器件",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "zanford_layout_assist_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "zanford_layout_assist_run",
+        "host": "allegro",
+        "runtime": "skill",
+        "entry": "skill/layout_assist.il",
+        "execution": "native",
+        "permissions": [
+          "allegro.read",
+          "allegro.write"
+        ],
+        "function": "zanford_layout_assist_run",
+        "params": "schemas/layout.params.json",
+        "transaction": "interactive_undo",
+        "backup": "on_first_write",
+        "timeoutMs": 30000,
+        "nativeCommand": "bf_zanford_layout",
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/Layout",
+        "command": "zanford_layout_assist_run"
+      }
+    ]
+  }
+}

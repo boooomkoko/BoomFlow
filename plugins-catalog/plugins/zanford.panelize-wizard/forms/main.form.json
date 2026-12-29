@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "简易拼板向导",
+    "en": "PCB Panelization Guide Wizard"
+  },
+  "description": {
+    "zh": "读取当前 Allegro 板框外轮廓，一键生成 N×M 拼板阵列、工艺边、防呆光学 Mark 点、工艺定位孔与 V-Cut 参考线。",
+    "en": "Reads the active Allegro board outline and draws an NxM panel frame with process rails, 3-point fiducials, tooling holes, and V-Cut guides."
+  },
+  "commandId": "zanford_panelize_wizard_run",
+  "submitLabel": {
+    "zh": "生成拼板参考框",
+    "en": "Generate Panel Frame"
+  },
+  "fields": [
+    {
+      "key": "mode",
+      "type": "radio-card",
+      "label": { "zh": "执行模式", "en": "Mode" },
+      "default": "generate",
+      "defaultValue": "generate",
+      "required": true,
+      "options": [
+        {
+          "value": "preview",
+          "label": { "zh": "仅测算拼板尺寸（只读）", "en": "Preview Panel Size Only" },
+          "description": { "zh": "读取单板长宽并计算拼板后总尺寸，不绘制图形", "en": "Calculate total panel dimensions without modifying the board" }
+        },
+        {
+          "value": "generate",
+          "label": { "zh": "生成拼板参考框", "en": "Draw Panelization Frame" },
+          "description": { "zh": "在 Dimension/Silkscreen 层绘制阵列框、Mark 点、定位孔与 V-Cut 线", "en": "Draw sub-board outlines, rails, fiducials, tooling holes, and V-Cut lines" }
+        }
+      ]
+    },
+    { "key": "cols", "type": "number", "label": { "zh": "X 方向列数 (Cols)", "en": "Columns (X)" }, "default": 2, "defaultValue": 2, "min": 1, "max": 20 },
+    { "key": "rows", "type": "number", "label": { "zh": "Y 方向行数 (Rows)", "en": "Rows (Y)" }, "default": 2, "defaultValue": 2, "min": 1, "max": 20 },
+    { "key": "gapXMm", "type": "number", "label": { "zh": "X 拼板间距 (mm，0 表示 V-Cut 紧拼)", "en": "X Gap (mm, 0 for V-Cut)" }, "default": 0, "defaultValue": 0, "min": 0, "max": 50 },
+    { "key": "gapYMm", "type": "number", "label": { "zh": "Y 拼板间距 (mm，0 表示 V-Cut 紧拼)", "en": "Y Gap (mm, 0 for V-Cut)" }, "default": 0, "defaultValue": 0, "min": 0, "max": 50 },
+    { "key": "railTopMm", "type": "number", "label": { "zh": "上工艺边宽 (mm)", "en": "Top Rail (mm)" }, "default": 5, "defaultValue": 5, "min": 0, "max": 50 },
+    { "key": "railBottomMm", "type": "number", "label": { "zh": "下工艺边宽 (mm)", "en": "Bottom Rail (mm)" }, "default": 5, "defaultValue": 5, "min": 0, "max": 50 },
+    { "key": "railLeftMm", "type": "number", "label": { "zh": "左工艺边宽 (mm)", "en": "Left Rail (mm)" }, "default": 0, "defaultValue": 0, "min": 0, "max": 50 },
+    { "key": "railRightMm", "type": "number", "label": { "zh": "右工艺边宽 (mm)", "en": "Right Rail (mm)" }, "default": 0, "defaultValue": 0, "min": 0, "max": 50 },
+    { "key": "addFiducials", "type": "toggle", "label": { "zh": "添加 3 点防呆光学 Mark 点", "en": "Add 3-Point Asymmetric Fiducials" }, "default": true, "defaultValue": true },
+    { "key": "fiducialDiaMm", "type": "number", "label": { "zh": "Mark 点直径 (mm)", "en": "Fiducial Diameter (mm)" }, "default": 1.0, "defaultValue": 1.0, "min": 0.5, "max": 5, "visibleWhen": { "op": "eq", "field": "addFiducials", "value": true } },
+    { "key": "addToolingHoles", "type": "toggle", "label": { "zh": "添加 4 角工艺定位孔参考圆", "en": "Add 4-Corner Tooling Holes" }, "default": true, "defaultValue": true },
+    { "key": "toolingDiaMm", "type": "number", "label": { "zh": "定位孔直径 (mm)", "en": "Tooling Hole Diameter (mm)" }, "default": 2.0, "defaultValue": 2.0, "min": 1, "max": 8, "visibleWhen": { "op": "eq", "field": "addToolingHoles", "value": true } },
+    { "key": "addVcut", "type": "toggle", "label": { "zh": "绘制 V-Cut 分板延长线", "en": "Draw V-Cut Score Lines" }, "default": true, "defaultValue": true }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": { "zh": "拼板尺寸与生成结果", "en": "Panelization Summary" },
+      "dataKey": "summary"
+    }
+  ]
+}

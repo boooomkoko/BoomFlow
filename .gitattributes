@@ -4,3 +4,32 @@ Cadence/**/*.il    text eol=lf
 Cadence/**/*.form  text eol=lf
 Cadence/**/*.js    text eol=lf
 Cadence/**/*.tcl   text eol=lf
+
+# Plugin catalog source files must use LF so deterministic bfpm pack SHA-256
+# matches between Windows local packing and Ubuntu CI validation, and so
+# Allegro SKILL / Capture Tcl scripts never ship with CRLF.
+plugins-catalog/plugins/**/*.il    text eol=lf
+plugins-catalog/plugins/**/*.ils   text eol=lf
+plugins-catalog/plugins/**/*.tcl   text eol=lf
+plugins-catalog/plugins/**/*.js    text eol=lf
+plugins-catalog/plugins/**/*.ts    text eol=lf
+plugins-catalog/plugins/**/*.json  text eol=lf
+plugins-catalog/plugins/**/*.md    text eol=lf
+plugins-catalog/plugins/**/*.txt   text eol=lf
+plugins-catalog/plugins/**/*.html  text eol=lf
+plugins-catalog/plugins/**/*.css   text eol=lf
+plugins-catalog/plugins/**/*.svg   text eol=lf
+plugins-catalog/plugins/**/LICENSE text eol=lf
+plugins-catalog/staged/**/*.il     text eol=lf
+plugins-catalog/staged/**/*.ils    text eol=lf
+plugins-catalog/staged/**/*.tcl    text eol=lf
+plugins-catalog/staged/**/*.js     text eol=lf
+plugins-catalog/staged/**/*.ts     text eol=lf
+plugins-catalog/staged/**/*.json   text eol=lf
+plugins-catalog/staged/**/*.md     text eol=lf
+plugins-catalog/staged/**/*.txt    text eol=lf
+plugins-catalog/staged/**/*.html   text eol=lf
+plugins-catalog/staged/**/*.css    text eol=lf
+plugins-catalog/staged/**/*.svg    text eol=lf
+plugins-catalog/staged/**/LICENSE  text eol=lf
+plugins-catalog/packages/**/*.bfpkg binary

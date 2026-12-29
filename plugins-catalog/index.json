@@ -1,602 +1,22 @@
 {
   "schemaVersion": 1,
-  "serial": 4,
-  "issuedAtMs": 1798350500000,
-  "expiresAtMs": 1829886500000,
+  "serial": 5,
+  "issuedAtMs": 1798546818115,
+  "expiresAtMs": 1830082818115,
   "revocations": [],
   "plugins": [
     {
-      "id": "boomflow.altium-dark-theme",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
+      "id": "zanford.capture-quick-drc",
+      "publisher": "zanford",
+      "publisherId": "github:45144851",
       "version": "1.0.0",
       "displayName": {
-        "zh": "Altium 经典暗色配色",
-        "en": "Altium Classic Dark Theme"
+        "zh": "原理图快捷 DRC 体检",
+        "en": "Schematic Quick DRC"
       },
       "description": {
-        "zh": "高对比度 Altium 风格 Allegro PCB 图层配色方案（红顶层、蓝底层、黄丝印、洋红板框），安装仅注册预设，应用前预览差异。",
-        "en": "High-contrast Altium-inspired Allegro PCB layer color palette (red Top, blue Bottom, yellow Silkscreen, magenta Outline)."
-      },
-      "category": "asset",
-      "slot": "colorTheme",
-      "hosts": [
-        "allegro"
-      ],
-      "runtimes": [
-        "none"
-      ],
-      "trustTier": "official",
-      "riskLevel": "low",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": null
-      },
-      "requiresCapabilities": [
-        "asset.registry.v1"
-      ],
-      "permissions": [],
-      "downloadUrl": "packages/boomflow.altium-dark-theme/1.0.0/boomflow.altium-dark-theme-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "9cab27af9146edefce43e5a2a059f2b00dbca336abc17cea0f29152237e23cde",
-      "sizeBytes": 3682,
-      "qualityScore": 98,
-      "tags": [
-        "theme",
-        "color",
-        "altium",
-        "dark",
-        "allegro",
-        "layers"
-      ]
-    },
-    {
-      "id": "boomflow.ad-shortcuts-pack",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "Altium 风格快捷键包",
-        "en": "Altium Designer Shortcuts Pack"
-      },
-      "description": {
-        "zh": "面向从 Altium Designer 迁移至 Allegro 的受限会话快捷键预设，仅映射宿主审核过的标准命令 ID。",
-        "en": "Restricted session shortcut bindings for engineers migrating from Altium Designer to Allegro, mapped exclusively to audited host commandIds."
-      },
-      "category": "asset",
-      "slot": "envShortcuts",
-      "hosts": [
-        "allegro"
-      ],
-      "runtimes": [
-        "none"
-      ],
-      "trustTier": "official",
-      "riskLevel": "low",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": null
-      },
-      "requiresCapabilities": [
-        "asset.registry.v1"
-      ],
-      "permissions": [],
-      "downloadUrl": "packages/boomflow.ad-shortcuts-pack/1.0.0/boomflow.ad-shortcuts-pack-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "eec9c21e802ad78124a9db11197625ffb6a285f6ee7a766fb729764fcaed515a",
-      "sizeBytes": 3520,
-      "qualityScore": 96,
-      "tags": [
-        "shortcuts",
-        "hotkeys",
-        "env",
-        "altium",
-        "allegro"
-      ]
-    },
-    {
-      "id": "boomflow.jlc-hdi-fab-preset",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "嘉立创 6-10 层 HDI 制板预设",
-        "en": "JLCPCB 6-10L HDI Fabrication Preset"
-      },
-      "description": {
-        "zh": "面向嘉立创 6-10 层 HDI 高多层板的 Gerber 与钻孔导出预设（2:5/4:4 自适应精度、沉金 ENIG、IPC Class 2、盘中孔树脂塞孔电镀盖帽）。",
-        "en": "Structured Gerber and NC drill fabrication preset for JLCPCB 6-10 layer HDI boards (2:5/4:4 auto format, ENIG, IPC Class 2, resin-plugged VIPPO vias)."
-      },
-      "category": "asset",
-      "slot": "fabPreset",
-      "hosts": [
-        "allegro"
-      ],
-      "runtimes": [
-        "none"
-      ],
-      "trustTier": "official",
-      "riskLevel": "low",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": null
-      },
-      "requiresCapabilities": [
-        "asset.registry.v1"
-      ],
-      "permissions": [],
-      "downloadUrl": "packages/boomflow.jlc-hdi-fab-preset/1.0.0/boomflow.jlc-hdi-fab-preset-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "d76708555da338365a7e3968ce2516d08532da38139b5e693fdce031295b2e39",
-      "sizeBytes": 4006,
-      "qualityScore": 97,
-      "tags": [
-        "gerber",
-        "fab",
-        "jlcpcb",
-        "hdi",
-        "enig",
-        "drill",
-        "allegro"
-      ]
-    },
-    {
-      "id": "boomflow.ipc-class3-qa-profile",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "IPC Class 3 高可靠体检阈值",
-        "en": "IPC Class 3 Design QA Profile"
-      },
-      "description": {
-        "zh": "面向航空、工业控制与车规等高可靠场景的 IPC-6012 Class 3 纯数值设计体检阈值预设（最小线宽线距、孔环、丝印阻焊间距、阻焊桥等）。",
-        "en": "Pure numeric IPC-6012 Class 3 high-reliability Design QA threshold profile (min trace/space, annular ring, silk-to-pad clearance, and solder mask bridge)."
-      },
-      "category": "asset",
-      "slot": "qaProfile",
-      "hosts": [
-        "allegro"
-      ],
-      "runtimes": [
-        "none"
-      ],
-      "trustTier": "official",
-      "riskLevel": "low",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": null
-      },
-      "requiresCapabilities": [
-        "asset.registry.v1"
-      ],
-      "permissions": [],
-      "downloadUrl": "packages/boomflow.ipc-class3-qa-profile/1.0.0/boomflow.ipc-class3-qa-profile-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "5740582e2bcdf83039c9ef31349b9a5f517536b999725ce120122009d4bb6f94",
-      "sizeBytes": 3686,
-      "qualityScore": 96,
-      "tags": [
-        "qa",
-        "drc",
-        "dfm",
-        "ipc-class3",
-        "reliability",
-        "allegro"
-      ]
-    },
-    {
-      "id": "boomflow.lcsc-smt-bom-template",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "立创 / 嘉立创 SMT BOM 映射模板",
-        "en": "LCSC / JLCPCB SMT BOM Template"
-      },
-      "description": {
-        "zh": "标准嘉立创 SMT 贴片 BOM 字段映射模板（Comment、Designator、Footprint、LCSC Part #、Quantity），纯文本映射零公式注入风险。",
-        "en": "Standard JLCPCB / LCSC SMT assembly BOM column mapping template (Comment, Designator, Footprint, LCSC Part #, Quantity) with zero spreadsheet formulas."
-      },
-      "category": "asset",
-      "slot": "bomTemplate",
-      "hosts": [
-        "allegro",
-        "capture"
-      ],
-      "runtimes": [
-        "none"
-      ],
-      "trustTier": "official",
-      "riskLevel": "low",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": ">=16.6 <=25.1"
-      },
-      "requiresCapabilities": [
-        "asset.registry.v1"
-      ],
-      "permissions": [],
-      "downloadUrl": "packages/boomflow.lcsc-smt-bom-template/1.0.0/boomflow.lcsc-smt-bom-template-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "63f97e2554757db8f779762ea5fc3628015fb9ed019f145f5907b5947d9691aa",
-      "sizeBytes": 3415,
-      "qualityScore": 97,
-      "tags": [
-        "bom",
-        "smt",
-        "lcsc",
-        "jlcpcb",
-        "allegro",
-        "capture"
-      ]
-    },
-    {
-      "id": "boomflow.quick-net-inspector",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "网络快速检视器",
-        "en": "Quick Net Inspector"
-      },
-      "description": {
-        "zh": "只读扫描当前 Allegro 板卡全部网络，快速统计引脚数、过孔数、分支数与孤立单脚网络，支持关键词过滤与排序。",
-        "en": "Read-only Allegro board net inspector that summarizes pin, via, branch, cline, and shape counts with filtering, sorting, and single-pin net detection."
-      },
-      "category": "script",
-      "slot": null,
-      "hosts": [
-        "allegro"
-      ],
-      "runtimes": [
-        "skill"
-      ],
-      "trustTier": "official",
-      "riskLevel": "high",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": null
-      },
-      "requiresCapabilities": [
-        "allegro.native.skill",
-        "bridge.dropbox.v1"
-      ],
-      "permissions": [
-        "allegro.read"
-      ],
-      "downloadUrl": "packages/boomflow.quick-net-inspector/1.0.0/boomflow.quick-net-inspector-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "c2d235b1bee2026eafe06d6da2e6de5e4433a23aa332abfeafe0b3b77ad02d71",
-      "sizeBytes": 7661,
-      "qualityScore": 95,
-      "tags": [
-        "net",
-        "inspector",
-        "pins",
-        "vias",
-        "skill",
-        "allegro",
-        "qa"
-      ]
-    },
-    {
-      "id": "boomflow.trace-length-report",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "叠层与网络走线长度报告",
-        "en": "Stackup & Trace Length Report"
-      },
-      "description": {
-        "zh": "基于只读 Board IR 与 QuickJS-ng 沙箱，精确计算每个网络的直线段与圆弧段平面走线长度，并依据叠层厚度单独统计过孔垂直 Z 轴长度（缺失厚度绝不按 0 处理），支持高亮最长网络。",
-        "en": "Managed QuickJS-ng plugin over read-only Board IR that computes exact planar line and arc trace lengths separately from via vertical Z-lengths using stackup thicknesses (never treating missing thickness as zero), with optional top-net highlight."
-      },
-      "category": "managed",
-      "slot": null,
-      "hosts": [
-        "allegro"
-      ],
-      "runtimes": [
-        "quickjs"
-      ],
-      "trustTier": "official",
-      "riskLevel": "low",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": null
-      },
-      "requiresCapabilities": [
-        "ir.board.v1",
-        "sandbox.quickjs.v1"
-      ],
-      "permissions": [
-        "allegro.read"
-      ],
-      "downloadUrl": "packages/boomflow.trace-length-report/1.0.0/boomflow.trace-length-report-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "59d1a4c404cf662d944f61dbc100c3a19270195da07104a91a445e0e6b530ec4",
-      "sizeBytes": 10955,
-      "qualityScore": 98,
-      "tags": [
-        "trace",
-        "length",
-        "stackup",
-        "via",
-        "arc",
-        "quickjs",
-        "managed",
-        "allegro",
-        "qa"
-      ]
-    },
-    {
-      "id": "boomflow.refdes-align",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "位号智能对齐",
-        "en": "Refdes Smart Align"
-      },
-      "description": {
-        "zh": "基于只读 Board IR 与 QuickJS-ng 沙箱，将未锁定器件的位号丝印批量对齐至器件中心或指定偏移位置，生成带精确前置条件的 moveRefdes.v1 受控写入提案并经宿主 Plan -> Preview -> Apply 确认执行。",
-        "en": "Managed QuickJS-ng plugin that proposes validated moveRefdes.v1 MutationOps with exact coordinate and lock preconditions to align unlocked component refdes labels to component center or a configured unit-bearing offset."
-      },
-      "category": "managed",
-      "slot": null,
-      "hosts": [
-        "allegro"
-      ],
-      "runtimes": [
-        "quickjs"
-      ],
-      "trustTier": "official",
-      "riskLevel": "medium",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": null
-      },
-      "requiresCapabilities": [
-        "ir.board.v1",
-        "mutation.engine.v1",
-        "sandbox.quickjs.v1"
-      ],
-      "permissions": [
-        "allegro.read",
-        "allegro.write"
-      ],
-      "downloadUrl": "packages/boomflow.refdes-align/1.0.0/boomflow.refdes-align-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "17c654c3e38d5a2af74d1fcd6ea4455efe4662bc8099970bd81b4301634f0d6f",
-      "sizeBytes": 11337,
-      "qualityScore": 97,
-      "tags": [
-        "refdes",
-        "align",
-        "silkscreen",
-        "mutation",
-        "quickjs",
-        "managed",
-        "allegro"
-      ]
-    },
-    {
-      "id": "boomflow.diffpair-auto-detect",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "差分对自动识别与创建",
-        "en": "Diff-Pair Auto Detect & Create"
-      },
-      "description": {
-        "zh": "基于只读 Board IR 与 QuickJS-ng 沙箱，按 _P/_N、_DP/_DN、+/- 命名规则识别板卡差分对并跳过已定义差分对；具备约束写入能力时生成 createDiffPair.v1 提案，否则自动降级为只读建议报告。",
-        "en": "Managed QuickJS-ng plugin that detects _P/_N, _DP/_DN, and +/- differential pairs from Board IR nets, skips existing diff pairs, proposes createDiffPair.v1 MutationOps when supported, and degrades gracefully to a read-only recommendation report otherwise."
-      },
-      "category": "managed",
-      "slot": null,
-      "hosts": [
-        "allegro"
-      ],
-      "runtimes": [
-        "quickjs"
-      ],
-      "trustTier": "official",
-      "riskLevel": "medium",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": null
-      },
-      "requiresCapabilities": [
-        "ir.board.v1",
-        "sandbox.quickjs.v1"
-      ],
-      "permissions": [
-        "allegro.read",
-        "allegro.write"
-      ],
-      "downloadUrl": "packages/boomflow.diffpair-auto-detect/1.0.0/boomflow.diffpair-auto-detect-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "29228d7e3033fe2a42e12340c820c271af4774daed60536bc195db7615b2792e",
-      "sizeBytes": 10684,
-      "qualityScore": 96,
-      "tags": [
-        "diffpair",
-        "constraints",
-        "routing",
-        "quickjs",
-        "managed",
-        "allegro"
-      ]
-    },
-    {
-      "id": "boomflow.teardrop-assistant",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "泪滴一键助手",
-        "en": "Teardrop Assistant"
-      },
-      "description": {
-        "zh": "Allegro 原生 SKILL 泪滴工具，支持预览计数、一键添加与安全移除引脚/过孔泪滴；写前输出完整受影响对象预览统计，支持带外取消检查点、首次写入前快照与交互式 Ctrl+Z 撤销边界。",
-        "en": "Native Allegro SKILL teardrop assistant supporting read-only preview counts, tapered fillet addition, and safe teardrop removal on pins and vias with bf_should_cancel checkpoints and interactive_undo / on_first_write recovery declarations."
-      },
-      "category": "script",
-      "slot": null,
-      "hosts": [
-        "allegro"
-      ],
-      "runtimes": [
-        "skill"
-      ],
-      "trustTier": "official",
-      "riskLevel": "high",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": null
-      },
-      "requiresCapabilities": [
-        "allegro.native.skill",
-        "bridge.dropbox.v1"
-      ],
-      "permissions": [
-        "allegro.read",
-        "allegro.write"
-      ],
-      "downloadUrl": "packages/boomflow.teardrop-assistant/1.0.0/boomflow.teardrop-assistant-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "31947dbf835946c8b1bd9838cf1a78d9e14e89bf5c58af546ad4f599b1b62cc6",
-      "sizeBytes": 12094,
-      "qualityScore": 95,
-      "tags": [
-        "teardrop",
-        "fillet",
-        "routing",
-        "via",
-        "pad",
-        "skill",
-        "allegro"
-      ]
-    },
-    {
-      "id": "boomflow.capture-pdf-smart-export",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "原理图 PDF 智能导出",
-        "en": "Capture Smart PDF Export"
-      },
-      "description": {
-        "zh": "基于 OrCAD Capture 原生 Tcl 8.4 托管 DBO 作用域，枚举层次化 DSN 页面与器件属性，生成带书签与属性索引的智能 PDF 导出任务；严格限定文件写入范围在 $designDir 与 $pluginData 内。",
-        "en": "Native Tcl 8.4 OrCAD Capture plugin using BoomFlow managed DBO scopes to enumerate hierarchical DSN schematic pages and part properties, producing bookmark-enriched PDF exports strictly scoped to $designDir and $pluginData."
-      },
-      "category": "script",
-      "slot": null,
-      "hosts": [
-        "capture"
-      ],
-      "runtimes": [
-        "tcl"
-      ],
-      "trustTier": "official",
-      "riskLevel": "high",
-      "isOpaque": false,
-      "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
-      "engines": {
-        "boomflow": ">=0.3.28",
-        "pluginApi": 1,
-        "allegro": null,
-        "capture": ">=16.6 <=25.1"
-      },
-      "requiresCapabilities": [
-        "capture.native.tcl",
-        "bridge.dropbox.v1"
-      ],
-      "permissions": [
-        "capture.read",
-        "fs.write"
-      ],
-      "downloadUrl": "packages/boomflow.capture-pdf-smart-export/1.0.0/boomflow.capture-pdf-smart-export-1.0.0.bfpkg",
-      "fallbackUrls": [],
-      "downloadSha256": "572e6d578a27eef0a2f5c60b3fba561e2551d0bd5d6c57af64eb481e9a952a4b",
-      "sizeBytes": 10725,
-      "qualityScore": 95,
-      "tags": [
-        "pdf",
-        "export",
-        "schematic",
-        "bookmarks",
-        "tcl",
-        "capture"
-      ]
-    },
-    {
-      "id": "boomflow.erp-part-enricher",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
-      "version": "1.0.0",
-      "displayName": {
-        "zh": "ERP 料号增强与质检",
-        "en": "ERP Part Enricher & QA"
-      },
-      "description": {
-        "zh": "基于 QuickJS-ng 受控沙箱与最小字段投影，为 OrCAD Capture 悬停卡片提供本地标准料号库 ERP 编码、生命周期与封装核验（enrich:capture.hoverCard），并在设计体检中自动标记缺失 MPN 与封装/参数不匹配问题（check:design_qa）。",
-        "en": "Managed QuickJS-ng plugin providing Capture hover card ERP enrichment from minimal {mpn, footprint, value} projection (enrich:capture.hoverCard) and automated Design QA part validation (check:design_qa) plus standalone catalog inspection."
+        "zh": "基于 QuickJS-ng 受控沙箱的纯只读 OrCAD Capture 原理图快捷规则体检：一键核查位号重号、未编号位号 (?)、非法字符、缺失 PCB 封装及 NC/DNP 空贴清单，支持高亮定位与 Design QA 钩子联动。",
+        "en": "Managed QuickJS-ng read-only OrCAD Capture schematic rule checker detecting duplicate refdes, unannotated parts (?), illegal characters, missing PCB footprints, and NC/DNP audit lists with highlight navigation."
       },
       "category": "managed",
       "slot": null,
@@ -606,98 +26,365 @@
       "runtimes": [
         "quickjs"
       ],
-      "trustTier": "official",
+      "trustTier": "community",
       "riskLevel": "low",
       "isOpaque": false,
       "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+      "repository": "https://github.com/Zanford/boomflow-eda-plugins",
       "engines": {
-        "boomflow": ">=0.3.28",
+        "boomflow": ">=0.4.0",
         "pluginApi": 1,
-        "allegro": null,
         "capture": ">=16.6 <=25.1"
       },
       "requiresCapabilities": [
         "sandbox.quickjs.v1",
+        "ir.schematic.v1",
         "hooks.v1"
       ],
       "permissions": [
         "capture.read"
       ],
-      "downloadUrl": "packages/boomflow.erp-part-enricher/1.0.0/boomflow.erp-part-enricher-1.0.0.bfpkg",
+      "downloadUrl": "packages/zanford.capture-quick-drc/1.0.0/zanford.capture-quick-drc-1.0.0.bfpkg",
       "fallbackUrls": [],
-      "downloadSha256": "1bfa4f5a61da35aabfa48996ca4c6e1b9aa1b675a40a129a09237a38f7daf044",
-      "sizeBytes": 12724,
-      "qualityScore": 97,
+      "downloadSha256": "b33e168683eaccc13900f19c7b03dd508bd46a78436b91cb627cd8088774a9d6",
+      "sizeBytes": 7041,
+      "qualityScore": 0,
       "tags": [
-        "erp",
-        "mpn",
-        "avl",
-        "hovercard",
-        "qa",
-        "hooks",
-        "quickjs",
+        "capture",
+        "check",
+        "dnp",
+        "drc",
+        "duplicate",
+        "footprint",
         "managed",
-        "capture"
+        "nc",
+        "quick",
+        "quickjs",
+        "refdes",
+        "schematic",
+        "原理图",
+        "封装",
+        "检查",
+        "空贴",
+        "重号"
       ]
     },
     {
-      "id": "boomflow.bom-netlist-diff",
-      "publisher": "boomflow",
-      "publisherId": "official:boomflow",
+      "id": "zanford.layout-assist",
+      "publisher": "zanford",
+      "publisherId": "github:45144851",
       "version": "1.0.0",
       "displayName": {
-        "zh": "原理图 BOM 与 Allegro 网表差异",
-        "en": "BOM vs Netlist Diff"
+        "zh": "布局效率工具箱",
+        "en": "PCB Layout Efficiency Toolbox"
       },
       "description": {
-        "zh": "基于隔离 WebUI iframe (@boomflow/sdk) 与 QuickJS-ng 受控沙箱，显式绑定 OrCAD Capture 原理图快照与 Allegro PCB 板卡快照，精准核验位号缺失、多出器件、封装不匹配与阻容参数差异，支持 DNP 过滤、差异高亮与大表格渲染预算。",
-        "en": "Isolated WebUI iframe (@boomflow/sdk) and managed QuickJS-ng plugin that explicitly binds OrCAD Capture Schematic IR and Allegro Board IR snapshots to compare refdes coverage, footprints, and component values with DNP filtering, mismatch highlighting, and large-table rendering budgets."
+        "zh": "Allegro 原生 SKILL 器件布局批处理工具：支持 6 向精准对齐（左/右/顶/底/水平居中/垂直居中）、X/Y 等距分布（首尾均匀/固定中心距/固定边缘间隙）、器件网格聚拢及器件组整体镜像。",
+        "en": "Native Allegro SKILL component layout toolbox offering 6-way alignment, X/Y even/pitch/gap distribution, compact grid gathering by selection/prefix/net, and centroid group mirroring."
       },
-      "category": "webui",
+      "category": "script",
       "slot": null,
       "hosts": [
-        "allegro",
-        "capture"
+        "allegro"
       ],
       "runtimes": [
-        "quickjs"
+        "skill"
       ],
-      "trustTier": "official",
-      "riskLevel": "medium",
+      "trustTier": "community",
+      "riskLevel": "high",
       "isOpaque": false,
       "license": "MIT",
-      "repository": "https://github.com/boomflow-eda/boomflow-plugins",
+      "repository": "https://github.com/Zanford/boomflow-eda-plugins",
       "engines": {
-        "boomflow": ">=0.3.28",
+        "boomflow": ">=0.4.0",
         "pluginApi": 1,
-        "allegro": ">=16.6 <=25.1",
-        "capture": ">=16.6 <=25.1"
+        "allegro": ">=16.6 <=25.1"
       },
       "requiresCapabilities": [
-        "ui.webui.iframe.v1",
-        "ir.board.v1",
-        "ir.schematic.v1",
-        "sandbox.quickjs.v1"
+        "allegro.native.skill",
+        "bridge.dropbox.v1"
       ],
       "permissions": [
         "allegro.read",
-        "capture.read"
+        "allegro.write"
       ],
-      "downloadUrl": "packages/boomflow.bom-netlist-diff/1.0.0/boomflow.bom-netlist-diff-1.0.0.bfpkg",
+      "downloadUrl": "packages/zanford.layout-assist/1.0.0/zanford.layout-assist-1.0.0.bfpkg",
       "fallbackUrls": [],
-      "downloadSha256": "22d25d807612ad88caacb0219acb82dc43016390a86baf0326aedcaf25599bb1",
-      "sizeBytes": 28695,
-      "qualityScore": 98,
+      "downloadSha256": "4a03c9f715625af2fe2a7195b7a2f72ecb3725bccdafbf21c40cbc658a2ef64e",
+      "sizeBytes": 8599,
+      "qualityScore": 0,
       "tags": [
-        "bom",
-        "netlist",
-        "diff",
-        "webui",
-        "quickjs",
-        "managed",
+        "align",
         "allegro",
-        "capture"
+        "assist",
+        "component",
+        "distribute",
+        "gather",
+        "layout",
+        "mirror",
+        "script",
+        "skill",
+        "器件",
+        "对齐",
+        "布局",
+        "等距",
+        "聚拢",
+        "镜像"
+      ]
+    },
+    {
+      "id": "zanford.route-assist",
+      "publisher": "zanford",
+      "publisherId": "github:45144851",
+      "version": "1.0.0",
+      "displayName": {
+        "zh": "布线批处理与等长组工具箱",
+        "en": "Batch Routing & Match Group Toolbox"
+      },
+      "description": {
+        "zh": "Allegro 原生 SKILL 布线批处理引擎：支持批量创建相对传播延迟等长组（Match Group）、批量替换过孔焊盘、批量修改走线线宽、选中走线转铜皮（C2S）与选中内容批量换层。",
+        "en": "Native Allegro SKILL batch routing toolbox supporting Match Group creation, via padstack replacement, cline width update, line-to-shape (C2S) conversion, and batch layer swap."
+      },
+      "category": "script",
+      "slot": null,
+      "hosts": [
+        "allegro"
+      ],
+      "runtimes": [
+        "skill"
+      ],
+      "trustTier": "community",
+      "riskLevel": "high",
+      "isOpaque": false,
+      "license": "MIT",
+      "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+      "engines": {
+        "boomflow": ">=0.4.0",
+        "pluginApi": 1,
+        "allegro": ">=16.6 <=25.1"
+      },
+      "requiresCapabilities": [
+        "allegro.native.skill",
+        "bridge.dropbox.v1"
+      ],
+      "permissions": [
+        "allegro.read",
+        "allegro.write"
+      ],
+      "downloadUrl": "packages/zanford.route-assist/1.0.0/zanford.route-assist-1.0.0.bfpkg",
+      "fallbackUrls": [],
+      "downloadSha256": "285921d7133eb42502033eb9505debdcfad1f6b7ce67a62c69e9dff1e7c8090a",
+      "sizeBytes": 8035,
+      "qualityScore": 0,
+      "tags": [
+        "allegro",
+        "assist",
+        "c2s",
+        "group",
+        "layer",
+        "match",
+        "replace",
+        "route",
+        "script",
+        "skill",
+        "swap",
+        "via",
+        "width",
+        "布线",
+        "换孔",
+        "换层",
+        "改宽",
+        "等长",
+        "转铜皮"
+      ]
+    },
+    {
+      "id": "zanford.pkg-quick-edit",
+      "publisher": "zanford",
+      "publisherId": "github:45144851",
+      "version": "1.0.0",
+      "displayName": {
+        "zh": "封装快速修改助手",
+        "en": "Package Quick Edit Assistant"
+      },
+      "description": {
+        "zh": "Allegro 原生 SKILL 封装(.dra)与器件快捷编辑工具：一键切换原点（中心/1脚/自定义坐标）、按 4 种空间方向批量重命名引脚编号、快速外扩生成 Route/Via/Package Keepout 及椭圆热焊盘花瓣。",
+        "en": "Native Allegro SKILL package (.dra) quick editor supporting origin shifting (center / Pin 1 / custom XY), 4-direction batch pin renaming, keepout boundary expansion, and oblong thermal relief generation."
+      },
+      "category": "script",
+      "slot": null,
+      "hosts": [
+        "allegro"
+      ],
+      "runtimes": [
+        "skill"
+      ],
+      "trustTier": "community",
+      "riskLevel": "high",
+      "isOpaque": false,
+      "license": "MIT",
+      "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+      "engines": {
+        "boomflow": ">=0.4.0",
+        "pluginApi": 1,
+        "allegro": ">=16.6 <=25.1"
+      },
+      "requiresCapabilities": [
+        "allegro.native.skill",
+        "bridge.dropbox.v1"
+      ],
+      "permissions": [
+        "allegro.read",
+        "allegro.write"
+      ],
+      "downloadUrl": "packages/zanford.pkg-quick-edit/1.0.0/zanford.pkg-quick-edit-1.0.0.bfpkg",
+      "fallbackUrls": [],
+      "downloadSha256": "e74fc8a9bb1433314ad1f9001e0b1106153d27e5b7608ac50a73cdd9fae9187d",
+      "sizeBytes": 8325,
+      "qualityScore": 0,
+      "tags": [
+        "allegro",
+        "dra",
+        "edit",
+        "keepout",
+        "origin",
+        "package",
+        "pin",
+        "pkg",
+        "quick",
+        "rename",
+        "script",
+        "skill",
+        "symbol",
+        "thermal",
+        "原点",
+        "封装",
+        "引脚",
+        "热焊盘",
+        "禁布"
+      ]
+    },
+    {
+      "id": "zanford.panelize-wizard",
+      "publisher": "zanford",
+      "publisherId": "github:45144851",
+      "version": "1.0.0",
+      "displayName": {
+        "zh": "简易拼板向导",
+        "en": "PCB Panelization Guide Wizard"
+      },
+      "description": {
+        "zh": "Allegro 原生 SKILL 拼板辅助框生成器：自动读取当前板框尺寸，一键生成 N×M 拼板阵列、上下左右工艺边、3 点防呆光学 Mark 点、4 角工艺定位孔与 V-Cut 分板参考线。",
+        "en": "Native Allegro SKILL panelization reference wizard generating NxM array frames, top/bottom/left/right process rails, 3-point asymmetric optical fiducials, 4-corner tooling holes, and V-Cut score guides."
+      },
+      "category": "script",
+      "slot": null,
+      "hosts": [
+        "allegro"
+      ],
+      "runtimes": [
+        "skill"
+      ],
+      "trustTier": "community",
+      "riskLevel": "high",
+      "isOpaque": false,
+      "license": "MIT",
+      "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+      "engines": {
+        "boomflow": ">=0.4.0",
+        "pluginApi": 1,
+        "allegro": ">=16.6 <=25.1"
+      },
+      "requiresCapabilities": [
+        "allegro.native.skill",
+        "bridge.dropbox.v1"
+      ],
+      "permissions": [
+        "allegro.read",
+        "allegro.write"
+      ],
+      "downloadUrl": "packages/zanford.panelize-wizard/1.0.0/zanford.panelize-wizard-1.0.0.bfpkg",
+      "fallbackUrls": [],
+      "downloadSha256": "7163a7818e84d2209263477fdf33aa75f77442fe8ed1ddc5c71097cbc4f3b6b1",
+      "sizeBytes": 7459,
+      "qualityScore": 0,
+      "tags": [
+        "allegro",
+        "array",
+        "fiducial",
+        "panel",
+        "panelize",
+        "rail",
+        "script",
+        "skill",
+        "tooling",
+        "vcut",
+        "wizard",
+        "分板",
+        "定位孔",
+        "工艺边",
+        "拼板"
+      ]
+    },
+    {
+      "id": "zanford.power-net-color",
+      "publisher": "zanford",
+      "publisherId": "github:45144851",
+      "version": "1.0.0",
+      "displayName": {
+        "zh": "电源网络一键刷色",
+        "en": "Power Net Auto-Color"
+      },
+      "description": {
+        "zh": "Allegro 原生 SKILL 电源/地网络智能分类与批量刷色工具：支持只读扫描疑似电源/地网络、按电压域自动配高对比度色板、自定义关键词=色号规则及一键清除网络自定义配色。",
+        "en": "Native Allegro SKILL tool for classifying and batch-coloring power and ground nets using curated high-contrast palettes, custom pattern=colorIndex rules, or one-click clear."
+      },
+      "category": "script",
+      "slot": null,
+      "hosts": [
+        "allegro"
+      ],
+      "runtimes": [
+        "skill"
+      ],
+      "trustTier": "community",
+      "riskLevel": "high",
+      "isOpaque": false,
+      "license": "MIT",
+      "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+      "engines": {
+        "boomflow": ">=0.4.0",
+        "pluginApi": 1,
+        "allegro": ">=16.6 <=25.1"
+      },
+      "requiresCapabilities": [
+        "allegro.native.skill",
+        "bridge.dropbox.v1"
+      ],
+      "permissions": [
+        "allegro.read",
+        "allegro.write"
+      ],
+      "downloadUrl": "packages/zanford.power-net-color/1.0.0/zanford.power-net-color-1.0.0.bfpkg",
+      "fallbackUrls": [],
+      "downloadSha256": "129321659deed5a19c11b7ee72bf1d323db5266895ad190377556cdf2203444f",
+      "sizeBytes": 6642,
+      "qualityScore": 0,
+      "tags": [
+        "allegro",
+        "color",
+        "gnd",
+        "highlight",
+        "net",
+        "palette",
+        "power",
+        "script",
+        "skill",
+        "刷色",
+        "电源",
+        "网络",
+        "配色",
+        "高亮"
       ]
     }
   ]

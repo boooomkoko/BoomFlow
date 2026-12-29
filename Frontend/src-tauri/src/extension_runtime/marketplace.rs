@@ -1532,9 +1532,15 @@ mod tests {
             .lock()
             .unwrap()
             .list_registered_assets(&plugins, None);
+        let expected_asset_plugins = listed
+            .items
+            .iter()
+            .filter(|item| item.entry.category == "asset")
+            .count();
         assert!(
-            assets.len() >= 5,
-            "expected at least 5 registered starter assets, got {}",
+            assets.len() >= expected_asset_plugins,
+            "expected at least {} registered starter assets, got {}",
+            expected_asset_plugins,
             assets.len()
         );
         for asset in &assets {

@@ -1,0 +1,88 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "zanford.panelize-wizard",
+  "version": "1.0.0",
+  "publisher": "zanford",
+  "displayName": {
+    "zh": "简易拼板向导",
+    "en": "PCB Panelization Guide Wizard"
+  },
+  "description": {
+    "zh": "Allegro 原生 SKILL 拼板辅助框生成器：自动读取当前板框尺寸，一键生成 N×M 拼板阵列、上下左右工艺边、3 点防呆光学 Mark 点、4 角工艺定位孔与 V-Cut 分板参考线。",
+    "en": "Native Allegro SKILL panelization reference wizard generating NxM array frames, top/bottom/left/right process rails, 3-point asymmetric optical fiducials, 4-corner tooling holes, and V-Cut score guides."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+  "engines": {
+    "boomflow": ">=0.4.0",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "allegro.native.skill",
+    "bridge.dropbox.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:zanford_panelize_wizard_run"
+  ],
+  "permissions": {
+    "allegro.read": "Read board outline bounding box and design layers",
+    "allegro.write": "Draw panelization guide lines and circles on non-etch geometry layers",
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "layout-grid",
+        "category": "allegro",
+        "workflowGroup": "qa",
+        "searchAliases": "panel panelize array rail fiducial tooling vcut 拼板 工艺边 定位孔 分板",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/main.form.json",
+        "command": "zanford_panelize_wizard_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "zanford_panelize_wizard_run",
+        "host": "allegro",
+        "runtime": "skill",
+        "entry": "skill/panelize.il",
+        "execution": "native",
+        "permissions": [
+          "allegro.read",
+          "allegro.write"
+        ],
+        "function": "zanford_panelize_wizard_run",
+        "params": "schemas/panelize.params.json",
+        "transaction": "interactive_undo",
+        "backup": "on_first_write",
+        "timeoutMs": 30000,
+        "nativeCommand": "bf_zanford_panelize",
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/Fab",
+        "command": "zanford_panelize_wizard_run"
+      }
+    ]
+  }
+}
