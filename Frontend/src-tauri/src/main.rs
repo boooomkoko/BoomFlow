@@ -18,6 +18,15 @@ fn main() {
             }
             return;
         }
+        Some("--cleanup-cadence-runtimes") => {
+            let install_dir = args.next();
+            let exit_code =
+                boomflow_desktop_lib::run_cleanup_cadence_runtimes(install_dir.as_deref());
+            if exit_code != 0 {
+                std::process::exit(exit_code);
+            }
+            return;
+        }
         _ => {}
     }
     boomflow_desktop_lib::run();

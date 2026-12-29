@@ -330,6 +330,18 @@ namespace eval ::BoomFlowCapture {
     if {![info exists routerStartDone]} { set routerStartDone 0 }
     variable bridgeInstanceId
     if {![info exists bridgeInstanceId]} { set bridgeInstanceId "" }
+    variable bridgeServerRuntimeId
+    if {![info exists bridgeServerRuntimeId]} { set bridgeServerRuntimeId "" }
+    variable bridgeServerBinaryPath
+    if {![info exists bridgeServerBinaryPath]} { set bridgeServerBinaryPath "" }
+    variable intentionalStop
+    if {![info exists intentionalStop]} { set intentionalStop 0 }
+    variable routerReconnectTimerId
+    if {![info exists routerReconnectTimerId]} { set routerReconnectTimerId "" }
+    variable routerReconnectAttempts
+    if {![info exists routerReconnectAttempts]} { set routerReconnectAttempts 0 }
+    variable deferredRestartTimerId
+    if {![info exists deferredRestartTimerId]} { set deferredRestartTimerId "" }
     variable started
     if {![info exists started]} { set started 0 }
     variable verbose
@@ -781,6 +793,7 @@ proc ::BoomFlowCapture::getModulePath {moduleName} {
 proc ::BoomFlowCapture::invalidateModules {{moduleList ""}} {
     variable moduleSignatures
     variable moduleMtimes
+    variable offpageLibPath
 
     set cleared {}
     if {[llength $moduleList] == 0} {
@@ -789,6 +802,7 @@ proc ::BoomFlowCapture::invalidateModules {{moduleList ""}} {
         catch {array unset moduleMtimes}
         array set moduleSignatures {}
         array set moduleMtimes {}
+        set offpageLibPath ""
         return $cleared
     }
 
@@ -881,6 +895,18 @@ proc ::BoomFlowCapture::maybeHotReloadCore {} {
     variable scriptPath
     variable coreSignature
 
+    if {[llength [info procs ::BoomFlowRuntime::maybeSwitch]] > 0} {
+        set switched 0
+        set swRc [catch {set switched [::BoomFlowRuntime::maybeSwitch]} swErr]
+        if {$swRc != 0} {
+            ::BoomFlowCapture::log "runtime switch failed: $swErr"
+            return -code error "Failed to switch Capture runtime: $swErr"
+        }
+        if {$switched} {
+            return 1
+        }
+    }
+
     if {$scriptPath eq "" || ![file exists $scriptPath]} {
         return 0
     }
@@ -962,32 +988,54 @@ proc ::BoomFlowCapture::dispatchCommand {id command paramsJson} {
         "reload" {
             variable scriptPath
             set restartBridge [::BoomFlowCapture::jsonGetBoolean $paramsJson "restart" 0]
-            set invalidated [::BoomFlowCapture::invalidateModules]
+            set invalidated [lsort [array names ::BoomFlowCapture::moduleSignatures]]
             set invalidatedItems {}
             foreach mod $invalidated {
                 lappend invalidatedItems [::BoomFlowCapture::jsonString $mod]
             }
-            if {$scriptPath ne "" && [file exists $scriptPath]} {
-                if {$restartBridge} {
-                    ::BoomFlowCapture::stopBridge
-                    uplevel #0 [list source $scriptPath]
-                    set mode "restart"
-                } else {
-                    set rc [catch {uplevel #0 [list source $scriptPath]} err]
-                    if {$rc != 0} {
-                        return [::BoomFlowCapture::buildErrorResponse $id "RELOAD_FAILED" $err]
+            set reloadOk 0
+            set reloadErr ""
+            if {[llength [info procs ::BoomFlowRuntime::loadActive]] > 0} {
+                if {[catch {::BoomFlowRuntime::loadActive 1} reloadErr] == 0} {
+                    if {$reloadErr eq "1"} {
+                        set reloadOk 1
+                    } else {
+                        set reloadErr "Capture runtime loader did not load the requested core"
                     }
-                    set mode "hot"
                 }
-                set resultJson [::BoomFlowCapture::jsonObject [list \
-                    "reloaded" "true" \
-                    "mode" [::BoomFlowCapture::jsonString $mode] \
-                    "path" [::BoomFlowCapture::jsonString $scriptPath] \
-                    "invalidatedModules" [::BoomFlowCapture::jsonArray $invalidatedItems] \
-                ]]
-                return [::BoomFlowCapture::buildOkResponse $id $resultJson]
+            } elseif {$scriptPath ne "" && [file exists $scriptPath]} {
+                if {[catch {uplevel #0 [list source $scriptPath]} reloadErr] == 0} {
+                    ::BoomFlowCapture::invalidateModules
+                    set reloadOk 1
+                }
+            } else {
+                set reloadErr "Script path not found: $scriptPath"
             }
-            return [::BoomFlowCapture::buildErrorResponse $id "RELOAD_FAILED" "Script path not found: $scriptPath"]
+            if {!$reloadOk} {
+                return [::BoomFlowCapture::buildErrorResponse $id "RELOAD_FAILED" $reloadErr]
+            }
+            set mode "hot"
+            if {$restartBridge} {
+                set mode "restart"
+                ::BoomFlowCapture::scheduleDeferredRestart
+            }
+            set activeRtId ""
+            if {[info exists ::BoomFlowRuntime::activeRuntimeId]} {
+                set activeRtId $::BoomFlowRuntime::activeRuntimeId
+            }
+            set bridgeRtId ""
+            if {[info exists ::BoomFlowCapture::bridgeServerRuntimeId]} {
+                set bridgeRtId $::BoomFlowCapture::bridgeServerRuntimeId
+            }
+            set resultJson [::BoomFlowCapture::jsonObject [list \
+                "reloaded" "true" \
+                "mode" [::BoomFlowCapture::jsonString $mode] \
+                "path" [::BoomFlowCapture::jsonString $::BoomFlowCapture::scriptPath] \
+                "runtimeId" [::BoomFlowCapture::jsonString $activeRtId] \
+                "bridgeRuntimeId" [::BoomFlowCapture::jsonString $bridgeRtId] \
+                "invalidatedModules" [::BoomFlowCapture::jsonArray $invalidatedItems] \
+            ]]
+            return [::BoomFlowCapture::buildOkResponse $id $resultJson]
         }
         "ping" {
             set currentPort 0
@@ -995,7 +1043,23 @@ proc ::BoomFlowCapture::dispatchCommand {id command paramsJson} {
                 set currentPort $::BoomFlowCapture::bridgePort
             }
             set loadedCount [llength [array names ::BoomFlowCapture::moduleSignatures]]
-            return [::BoomFlowCapture::buildOkResponse $id "{\"pong\":true,\"bridge\":\"boomflow-capture-bridge\",\"port\":$currentPort,\"modular\":true,\"loadedModules\":$loadedCount}"]
+            set activeRtId ""
+            if {[info exists ::BoomFlowRuntime::activeRuntimeId]} {
+                set activeRtId $::BoomFlowRuntime::activeRuntimeId
+            }
+            set bridgeRtId ""
+            if {[info exists ::BoomFlowCapture::bridgeServerRuntimeId]} {
+                set bridgeRtId $::BoomFlowCapture::bridgeServerRuntimeId
+            }
+            return [::BoomFlowCapture::buildOkResponse $id [::BoomFlowCapture::jsonObject [list \
+                "pong" "true" \
+                "bridge" [::BoomFlowCapture::jsonString "boomflow-capture-bridge"] \
+                "port" $currentPort \
+                "modular" "true" \
+                "loadedModules" $loadedCount \
+                "runtimeId" [::BoomFlowCapture::jsonString $activeRtId] \
+                "bridgeRuntimeId" [::BoomFlowCapture::jsonString $bridgeRtId] \
+            ]]]
         }
         "getBomData" {
             set resultJson [::BoomFlowCapture::getBomDataResultJson $paramsJson]
@@ -1274,14 +1338,19 @@ proc ::BoomFlowCapture::handleClient {sock} {
 
 proc ::BoomFlowCapture::handleRouterReadable {} {
     variable routerPipe
+    variable intentionalStop
 
     if {$routerPipe eq ""} {
         return
     }
 
     if {[eof $routerPipe]} {
+        set wasIntentional $intentionalStop
         ::BoomFlowCapture::log "router pipe closed"
         ::BoomFlowCapture::stopBridge
+        if {!$wasIntentional} {
+            ::BoomFlowCapture::scheduleUnexpectedReconnect
+        }
         return
     }
 
@@ -1816,6 +1885,8 @@ proc ::BoomFlowCapture::onNativePageStructureChange {args} {
 }
 
 proc ::BoomFlowCapture::onNativeCaptureExit {args} {
+    variable intentionalStop
+    set intentionalStop 1
     catch {::BoomFlowCapture::stopBridge}
 }
 
@@ -1845,6 +1916,79 @@ proc ::BoomFlowCapture::registerNativeEventHooks {} {
     return 1
 }
 
+proc ::BoomFlowCapture::scheduleDeferredRestart {} {
+    variable deferredRestartTimerId
+    if {$deferredRestartTimerId ne ""} {
+        catch {after cancel $deferredRestartTimerId}
+        set deferredRestartTimerId ""
+    }
+    set deferredRestartTimerId [after 80 ::BoomFlowCapture::runDeferredRestart]
+}
+
+proc ::BoomFlowCapture::runDeferredRestart {} {
+    variable deferredRestartTimerId
+    variable bridgePort
+    variable intentionalStop
+    set deferredRestartTimerId ""
+    if {$intentionalStop} {
+        return
+    }
+    set targetPort $bridgePort
+    if {![string is integer -strict $targetPort] || $targetPort <= 0} {
+        set targetPort 8330
+    }
+    set intentionalStop 1
+    ::BoomFlowCapture::stopBridge
+    set intentionalStop 0
+    ::BoomFlowCapture::restartOrRetry $targetPort
+}
+
+proc ::BoomFlowCapture::restartOrRetry {targetPort} {
+    variable routerReconnectAttempts
+    if {[catch {::BoomFlowCapture::startBridge $targetPort} err]} {
+        ::BoomFlowCapture::log "bridge restart failed: $err"
+        ::BoomFlowCapture::scheduleUnexpectedReconnect
+        return
+    }
+    set routerReconnectAttempts 0
+    # stopBridge cancels the hover selection watcher; re-arm it on recovery.
+    catch {::BoomFlowCapture::initHoverTooltipOnStartup}
+}
+
+proc ::BoomFlowCapture::scheduleUnexpectedReconnect {} {
+    variable routerReconnectTimerId
+    variable routerReconnectAttempts
+    variable intentionalStop
+    if {$intentionalStop || $routerReconnectAttempts >= 3} {
+        return
+    }
+    if {$routerReconnectTimerId ne ""} {
+        return
+    }
+    incr routerReconnectAttempts
+    set delayMs [expr {500 * $routerReconnectAttempts}]
+    ::BoomFlowCapture::log "router exited unexpectedly; retrying in ${delayMs}ms (${routerReconnectAttempts}/3)"
+    set routerReconnectTimerId [after $delayMs ::BoomFlowCapture::runUnexpectedReconnect]
+}
+
+proc ::BoomFlowCapture::runUnexpectedReconnect {} {
+    variable routerReconnectTimerId
+    variable bridgePort
+    variable intentionalStop
+    set routerReconnectTimerId ""
+    if {$intentionalStop} {
+        return
+    }
+    if {[llength [info procs ::BoomFlowRuntime::maybeSwitch]] > 0} {
+        catch {::BoomFlowRuntime::maybeSwitch}
+    }
+    set targetPort $bridgePort
+    if {![string is integer -strict $targetPort] || $targetPort <= 0} {
+        set targetPort 8330
+    }
+    ::BoomFlowCapture::restartOrRetry $targetPort
+}
+
 proc ::BoomFlowCapture::stopBridge {} {
     variable bridgeServer
     variable routerPipe
@@ -1856,7 +2000,19 @@ proc ::BoomFlowCapture::stopBridge {} {
     variable lastActiveDesignKey
     variable lastActivePageKey
     variable lastSelectionKey
+    variable routerReconnectTimerId
+    variable deferredRestartTimerId
+    variable bridgeServerRuntimeId
+    variable bridgeServerBinaryPath
 
+    if {$deferredRestartTimerId ne ""} {
+        catch {after cancel $deferredRestartTimerId}
+        set deferredRestartTimerId ""
+    }
+    if {$routerReconnectTimerId ne ""} {
+        catch {after cancel $routerReconnectTimerId}
+        set routerReconnectTimerId ""
+    }
     ::BoomFlowCapture::cancelDesignWatcher
     catch {::BoomFlowCapture::cancelHoverSelectionWatcher}
     set lastActiveDesignPath ""
@@ -1870,12 +2026,15 @@ proc ::BoomFlowCapture::stopBridge {} {
     }
     if {$routerPipe ne ""} {
         catch {fileevent $routerPipe readable ""}
+        catch {puts $routerPipe "SHUTDOWN"; flush $routerPipe}
         catch {close $routerPipe}
         set routerPipe ""
     }
     set routerReadyPort 0
     set routerStartDone 0
     set bridgeMode ""
+    set bridgeServerRuntimeId ""
+    set bridgeServerBinaryPath ""
     set started 0
     ::BoomFlowCapture::log "stopped"
 }
@@ -1888,19 +2047,31 @@ proc ::BoomFlowCapture::startBridge {{port 8330}} {
     variable routerReadyPort
     variable routerStartDone
     variable started
+    variable intentionalStop
+    variable routerReconnectAttempts
+    variable bridgeServerRuntimeId
+    variable bridgeServerBinaryPath
 
     if {$started} {
         ::BoomFlowCapture::log "already running on port $bridgePort"
         return $bridgePort
     }
 
+    set intentionalStop 0
     set bridgePort $port
     set routerBin [::BoomFlowCapture::getRouterBinaryPath]
     set routerScript [::BoomFlowCapture::getRouterScriptPath]
+    set activeRtId ""
+    if {[info exists ::BoomFlowRuntime::activeRuntimeId]} {
+        set activeRtId $::BoomFlowRuntime::activeRuntimeId
+    }
     set routerCmd ""
     if {$routerBin ne "" && [file exists $routerBin]} {
         set instanceId [::BoomFlowCapture::getBridgeInstanceId]
         set routerCmd [list | $routerBin --mode capture --port $bridgePort --instance-id $instanceId]
+        if {$activeRtId ne ""} {
+            lappend routerCmd --runtime-id $activeRtId
+        }
     } elseif {$routerScript ne "" && [file exists $routerScript]} {
         set instanceId [::BoomFlowCapture::getBridgeInstanceId]
         set routerCmd [list | node $routerScript --port $bridgePort --instance-id $instanceId]
@@ -1940,6 +2111,9 @@ proc ::BoomFlowCapture::startBridge {{port 8330}} {
             if {$routerStartDone} {
                 fileevent $routerPipe readable [list ::BoomFlowCapture::handleRouterReadable]
                 set bridgeMode "router"
+                set bridgeServerRuntimeId $activeRtId
+                set bridgeServerBinaryPath $routerBin
+                set routerReconnectAttempts 0
                 set started 1
                 ::BoomFlowCapture::cancelDesignWatcher
                 ::BoomFlowCapture::registerNativeEventHooks
@@ -1992,15 +2166,16 @@ if {$::BoomFlowCapture::scriptPath ne "" && [file exists $::BoomFlowCapture::scr
     set ::BoomFlowCapture::coreSignature [::BoomFlowCapture::getFileSignature $::BoomFlowCapture::scriptPath]
 }
 
-# Auto-start on source unless suppressed (e.g. unit tests) or already running (e.g. hot-reload).
-if {(![info exists ::BOOMFLOW_CAPTURE_NO_AUTOSTART] || !$::BOOMFLOW_CAPTURE_NO_AUTOSTART) && (![info exists ::BoomFlowCapture::started] || !$::BoomFlowCapture::started)} {
-    set rc [catch {::BoomFlowCapture::startBridge 8330} err]
-    if {$rc != 0} {
-        ::BoomFlowCapture::log "start failed: $err"
+# A versioned loader invokes this only after committing the new runtime ID.
+proc ::BoomFlowCapture::initializeAfterSource {} {
+    if {[info exists ::BOOMFLOW_CAPTURE_NO_AUTOSTART] && $::BOOMFLOW_CAPTURE_NO_AUTOSTART} {
+        return
     }
-}
-
-if {![info exists ::BOOMFLOW_CAPTURE_NO_AUTOSTART] || !$::BOOMFLOW_CAPTURE_NO_AUTOSTART} {
+    if {!$::BoomFlowCapture::started && !$::BoomFlowCapture::intentionalStop} {
+        if {[catch {::BoomFlowCapture::startBridge $::BoomFlowCapture::bridgePort} err]} {
+            ::BoomFlowCapture::log "start failed: $err"
+        }
+    }
     # On hot-reload over a running bridge, cancel any legacy polling timer and ensure
     # native event hooks + baseline context are active immediately.
     if {$::BoomFlowCapture::started && $::BoomFlowCapture::bridgeMode eq "router"} {
@@ -2009,4 +2184,8 @@ if {![info exists ::BOOMFLOW_CAPTURE_NO_AUTOSTART] || !$::BOOMFLOW_CAPTURE_NO_AU
         catch {::BoomFlowCapture::syncNativeContextBaseline 0}
     }
     catch {::BoomFlowCapture::initHoverTooltipOnStartup}
+}
+
+if {![info exists ::BoomFlowRuntime::loading] || !$::BoomFlowRuntime::loading} {
+    ::BoomFlowCapture::initializeAfterSource
 }

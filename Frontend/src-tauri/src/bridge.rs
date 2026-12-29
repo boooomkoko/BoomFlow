@@ -122,6 +122,16 @@ pub struct BridgeProbe {
     pub mode: String,
     pub detail: String,
     pub busy: bool,
+    pub runtime_id: String,
+    pub node_pid: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AllegroRuntimeProbe {
+    pub port: u16,
+    pub runtime_id: String,
+    pub busy: bool,
+    pub node_pid: Option<u32>,
 }
 
 #[derive(Debug, Default)]
@@ -225,6 +235,11 @@ pub fn get_boomflow_root(app: &AppHandle) -> CommandResult<std::path::PathBuf> {
     Ok(strip_extended_path_prefix(&resource_dir))
 }
 
+pub fn get_boomflow_runtime_root(app: &AppHandle) -> CommandResult<std::path::PathBuf> {
+    let install_root = get_boomflow_root(app)?;
+    Ok(crate::cadence_runtime::resolve_active_runtime_root(&install_root))
+}
+
 pub fn get_boomflow_main_path(app: &AppHandle) -> CommandResult<String> {
     Ok(get_boomflow_root(app)?
         .join("Cadence")
@@ -244,7 +259,7 @@ pub fn get_boomflow_capture_bridge_path(app: &AppHandle) -> CommandResult<String
 }
 
 pub fn get_boomflow_bridge_server_path(app: &AppHandle) -> CommandResult<String> {
-    Ok(get_boomflow_root(app)?
+    Ok(get_boomflow_runtime_root(app)?
         .join("Cadence")
         .join("boomflow_bridge_server.exe")
         .to_string_lossy()
@@ -252,16 +267,17 @@ pub fn get_boomflow_bridge_server_path(app: &AppHandle) -> CommandResult<String>
 }
 
 fn get_boomflow_tool_path(app: &AppHandle, tool: &str) -> CommandResult<PathBuf> {
-    Ok(get_boomflow_root(app)?
+    Ok(get_boomflow_runtime_root(app)?
         .join("Cadence")
         .join("allegro")
         .join("tools")
         .join(format!("{tool}.il")))
 }
 
-fn build_tool_load_expression(load_path: &str, guard_fn: &str) -> String {
+fn build_tool_load_expression(tool_name: &str, load_path: &str, guard_fn: &str) -> String {
+    let tool_lit = to_skill_literal(tool_name);
     format!(
-        "if(getd('boomflow_ensure_tool_loaded) boomflow_ensure_tool_loaded({load_path} '{guard_fn}) unless(getd('{guard_fn}) boomflow_load_skill_file({load_path})))"
+        "if(getd('boomflow_ensure_tool_by_name) boomflow_ensure_tool_by_name({tool_lit} '{guard_fn}) if(getd('boomflow_ensure_tool_loaded) boomflow_ensure_tool_loaded({load_path} '{guard_fn}) unless(getd('{guard_fn}) boomflow_load_skill_file({load_path}))))"
     )
 }
 
@@ -304,6 +320,74 @@ pub fn invalidate_capture_design_cache() {
     if let Ok(mut guard) = CAPTURE_DESIGN_CACHE.lock() {
         guard.expires_at = None;
     }
+}
+
+pub fn invalidate_capture_probe_cache() {
+    if let Ok(mut guard) = CAPTURE_BRIDGE_PROBE_CACHE.lock() {
+        guard.value = None;
+        guard.expires_at = None;
+    }
+}
+
+pub fn is_capture_busy() -> bool {
+    is_capture_command_active()
+}
+
+pub fn probe_allegro_sessions_with_runtime() -> Vec<AllegroRuntimeProbe> {
+    let mut results: Vec<AllegroRuntimeProbe> = allegro_candidate_ports()
+        .par_iter()
+        .filter_map(|&port| {
+            let request_id = create_bridge_request_id();
+            let response = send_json_line_request(
+                port,
+                json!({
+                    "id": request_id,
+                    "command": "ping",
+                    "timeout": ALLEGRO_BRIDGE_SCAN_TIMEOUT_MS
+                }),
+                ALLEGRO_BRIDGE_SCAN_TIMEOUT_MS,
+            )
+            .ok()?;
+            if response.get("id").and_then(Value::as_str) != Some(request_id.as_str())
+                || response.get("error").is_some()
+            {
+                return None;
+            }
+            let result = response.get("result")?;
+            if extract_bridge_signature(result) != ALLEGRO_BRIDGE_SIGNATURE {
+                return None;
+            }
+            let runtime_id = result
+                .get("runtimeId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string();
+            let busy = result.get("busy").and_then(Value::as_bool).unwrap_or(false);
+            let node_pid = result
+                .get("nodePid")
+                .or_else(|| result.get("pid"))
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok());
+            Some(AllegroRuntimeProbe {
+                port,
+                runtime_id,
+                busy,
+                node_pid,
+            })
+        })
+        .collect();
+    results.sort_by_key(|item| item.port);
+    results
+}
+
+pub fn probe_capture_bridge_fresh() -> BridgeProbe {
+    let probe = probe_bridge(CAPTURE_BRIDGE_PORT, CAPTURE_BRIDGE_SIGNATURE);
+    store_probe(&CAPTURE_BRIDGE_PROBE_CACHE, probe)
+}
+
+pub fn send_capture_reload(restart: bool) -> CommandResult<Value> {
+    capture_bridge_raw_command("reload", json!({ "restart": restart }), 4_000)
 }
 
 fn compute_bridge_hmac(challenge: &str) -> CommandResult<String> {
@@ -776,6 +860,8 @@ fn probe_bridge(port: u16, signature: &str) -> BridgeProbe {
             mode: "unknown".to_string(),
             detail: error.detail,
             busy: false,
+            runtime_id: String::new(),
+            node_pid: None,
         };
     };
 
@@ -786,6 +872,8 @@ fn probe_bridge(port: u16, signature: &str) -> BridgeProbe {
             mode: "unknown".to_string(),
             detail: format!("127.0.0.1:{} responded with unexpected probe id.", port),
             busy: false,
+            runtime_id: String::new(),
+            node_pid: None,
         };
     }
 
@@ -800,6 +888,8 @@ fn probe_bridge(port: u16, signature: &str) -> BridgeProbe {
                 .unwrap_or("Unknown bridge probe error.")
                 .to_string(),
             busy: false,
+            runtime_id: String::new(),
+            node_pid: None,
         };
     }
 
@@ -823,6 +913,8 @@ fn probe_bridge(port: u16, signature: &str) -> BridgeProbe {
                 }
             ),
             busy: false,
+            runtime_id: String::new(),
+            node_pid: None,
         };
     }
 
@@ -834,6 +926,17 @@ fn probe_bridge(port: u16, signature: &str) -> BridgeProbe {
         .unwrap_or("tcp")
         .to_string();
     let busy = result.get("busy").and_then(Value::as_bool).unwrap_or(false);
+    let runtime_id = result
+        .get("runtimeId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    let node_pid = result
+        .get("nodePid")
+        .or_else(|| result.get("pid"))
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok());
 
     BridgeProbe {
         ready: true,
@@ -841,6 +944,8 @@ fn probe_bridge(port: u16, signature: &str) -> BridgeProbe {
         mode,
         detail: String::new(),
         busy,
+        runtime_id,
+        node_pid,
     }
 }
 
@@ -1604,7 +1709,7 @@ pub fn execute_allegro_command_on_port(
     let final_expression = if let Some(tool) = tool_file {
         let load_path =
             to_skill_path_literal(&get_boomflow_tool_path(app, tool)?.to_string_lossy());
-        let load_expr = build_tool_load_expression(&load_path, load_guard_function);
+        let load_expr = build_tool_load_expression(tool, &load_path, load_guard_function);
         format!("progn({} {})", load_expr, built_expr)
     } else if load_main {
         let load_path = to_skill_path_literal(&get_boomflow_main_path(app)?);
@@ -1638,7 +1743,7 @@ pub fn execute_allegro_command(
     let final_expression = if let Some(tool) = tool_file {
         let load_path =
             to_skill_path_literal(&get_boomflow_tool_path(app, tool)?.to_string_lossy());
-        let load_expr = build_tool_load_expression(&load_path, load_guard_function);
+        let load_expr = build_tool_load_expression(tool, &load_path, load_guard_function);
         format!("progn({} {})", load_expr, built_expr)
     } else if load_main {
         let load_path = to_skill_path_literal(&get_boomflow_main_path(app)?);
@@ -1665,7 +1770,7 @@ pub fn execute_allegro_expression(
         let load_path =
             to_skill_path_literal(&get_boomflow_tool_path(app, tool)?.to_string_lossy());
         let guard = load_guard_function.unwrap_or("boomflow_bridge_init");
-        let load_expr = build_tool_load_expression(&load_path, guard);
+        let load_expr = build_tool_load_expression(tool, &load_path, guard);
         format!("progn({} {})", load_expr, expression)
     } else if load_main {
         let guard = load_guard_function.unwrap_or("boomflow_bridge_init");

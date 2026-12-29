@@ -170,6 +170,122 @@ prog((sig sigKey tbl prev loaded)
 )
 )
 
+; Load an Allegro tool by bare module name (e.g. "layer_view") relative to this session's
+; own active boomflow_global->InstallPath so a running session never mixes tools across runtimes.
+procedure( boomflow_ensure_tool_by_name(toolName @optional guardSym)
+prog((toolPath)
+	unless(stringp(toolName) && toolName != ""
+		return(nil)
+	)
+	boomflow_ensure_runtime_loaded()
+	unless(boundp('boomflow_global) && stringp(boomflow_global->InstallPath) && boomflow_global->InstallPath != ""
+		return(nil)
+	)
+	toolPath = strcat(boomflow_global->InstallPath "/Cadence/allegro/tools/" toolName ".il")
+	return(boomflow_ensure_tool_loaded(toolPath guardSym))
+)
+)
+
+procedure( boomflow_runtime_json_escape(val)
+let((s)
+	s = if(stringp(val) then val else "")
+	s = buildString(parseString(s "\\") "\\\\")
+	s = buildString(parseString(s "\"") "\\\"")
+	s = buildString(parseString(s "\r\n") " ")
+	s
+)
+)
+
+procedure( boomflow_runtime_info()
+let((rtId bridgeRtId instPath stubRoot)
+	boomflow_ensure_runtime_loaded()
+	rtId = if(boundp('boomflow_global) && stringp(boomflow_global->RuntimeId) then boomflow_global->RuntimeId else "")
+	bridgeRtId = if(boundp('boomflow_global) && stringp(boomflow_global->BridgeServerRuntimeId) then boomflow_global->BridgeServerRuntimeId else "")
+	instPath = if(boundp('boomflow_global) && stringp(boomflow_global->InstallPath) then boomflow_global->InstallPath else "")
+	stubRoot = if(boundp('boomflow_global) && stringp(boomflow_global->StubRoot) then boomflow_global->StubRoot else "")
+	sprintf(
+		nil
+		"{\"runtimeId\":\"%s\",\"bridgeRuntimeId\":\"%s\",\"installPath\":\"%s\",\"stubRoot\":\"%s\"}"
+		boomflow_runtime_json_escape(rtId)
+		boomflow_runtime_json_escape(bridgeRtId)
+		boomflow_runtime_json_escape(instPath)
+		boomflow_runtime_json_escape(stubRoot)
+	)
+)
+)
+
+procedure( boomflow_runtime_idle_check_cb(@optional window timerId elapsedTime)
+	when(boundp('boomflow_global)
+		boomflow_global->RuntimeIdleCheckTimerId = nil
+		unless(boomflow_global->BridgeProcessing || boomflow_global->BridgePending || (boomflow_global->BridgeQueue && car(boomflow_global->BridgeQueue))
+			when(boomflow_bridge_function_defined('boomflow_runtime_maybe_switch)
+				errset(boomflow_runtime_maybe_switch() nil)
+			)
+		)
+	)
+)
+
+procedure( boomflow_runtime_schedule_idle_check()
+	when(boundp('boomflow_global) && boomflow_global->PointerFile && boomflow_bridge_function_defined('boomflow_runtime_maybe_switch)
+		when(boomflow_bridge_function_defined('axlUIWTimerAdd)
+			unless(boomflow_global->RuntimeIdleCheckTimerId
+				boomflow_global->RuntimeIdleCheckTimerId = car(errset(axlUIWTimerAdd(nil 50 t 'boomflow_runtime_idle_check_cb) nil))
+			)
+		)
+	)
+)
+
+procedure( boomflow_runtime_deferred_restart_cb(@optional window timerId elapsedTime)
+	when(boundp('boomflow_global)
+		boomflow_global->RuntimeRestartTimerId = nil
+		unless(boomflow_global->BridgeStopping
+			errset(boomflow_bridge_restart() nil)
+		)
+	)
+)
+
+procedure( boomflow_runtime_switch_and_restart_bridge()
+prog((switched curRt bridgeRt targetBin currentBin needRestart)
+	boomflow_ensure_runtime_loaded()
+	switched = nil
+	when(boomflow_bridge_function_defined('boomflow_runtime_maybe_switch)
+		; A failed load must abort the request before scheduling any restart.
+		switched = boomflow_runtime_maybe_switch(t)
+	)
+	curRt = if(stringp(boomflow_global->RuntimeId) then boomflow_global->RuntimeId else "")
+	bridgeRt = if(stringp(boomflow_global->BridgeServerRuntimeId) then boomflow_global->BridgeServerRuntimeId else "")
+	targetBin = boomflow_bridge_norm_path_ci(boomflow_bridge_resolve_server_binary())
+	currentBin = boomflow_bridge_norm_path_ci(boomflow_global->BridgeServerBinaryPath)
+	needRestart = or(
+		(curRt != "" && !equal(curRt bridgeRt))
+		(targetBin != "" && currentBin != "" && !equal(targetBin currentBin))
+		(targetBin != "" && currentBin == "" && curRt != "")
+	)
+	when(needRestart
+		when(boomflow_global->RuntimeRestartTimerId && boomflow_bridge_function_defined('axlUIWTimerRemove)
+			errset(axlUIWTimerRemove(boomflow_global->RuntimeRestartTimerId) nil)
+			boomflow_global->RuntimeRestartTimerId = nil
+		)
+		if(boomflow_bridge_function_defined('axlUIWTimerAdd) then
+			boomflow_global->RuntimeRestartTimerId = car(errset(axlUIWTimerAdd(nil 80 t 'boomflow_runtime_deferred_restart_cb) nil))
+			unless(boomflow_global->RuntimeRestartTimerId
+				error("BoomFlow failed to schedule bridge restart.\n")
+			)
+		else
+			errset(boomflow_bridge_restart() nil)
+		)
+	)
+	return(sprintf(
+		nil
+		"{\"switched\":%s,\"restarting\":%s,\"runtimeId\":\"%s\",\"bridgeRuntimeId\":\"%s\"}"
+		if(switched then "true" else "false")
+		if(needRestart then "true" else "false")
+		boomflow_runtime_json_escape(curRt)
+		boomflow_runtime_json_escape(bridgeRt)
+	))
+)
+)
+
 procedure( boomflow_about_open_url(url)
 let((ok)
 	ok = nil
@@ -1085,9 +1201,11 @@ prog((processed ret)
 		boomflow_global->BridgeCurrentCommand = nil
 	)
 	boomflow_global->BridgeProcessing = nil
-	when(boomflow_global->BridgePending || (boomflow_global->BridgeQueue && car(boomflow_global->BridgeQueue))
+	if(boomflow_global->BridgePending || (boomflow_global->BridgeQueue && car(boomflow_global->BridgeQueue)) then
 		boomflow_global->BridgePending = nil
 		boomflow_bridge_schedule_drain()
+	else
+		boomflow_runtime_schedule_idle_check()
 	)
 	processed
 )
@@ -1203,12 +1321,22 @@ procedure( boomflow_bridge_register_design_triggers()
 	t
 )
 procedure( boomflow_bridge_resolve_server_binary()
-let((cand1 cand2)
+let((cand1 cand2 cand3 rtId)
 	cand1 = strcat(boomflow_global->InstallPath "/Cadence/boomflow_bridge_server.exe")
 	cand2 = strcat(boomflow_global->InstallPath "/Cadence/allegro/boomflow_bridge_server.exe")
+	cand3 = nil
+	; Versioned-runtime fallback: if this session's runtime directory was already removed (its
+	; bridge had exited so it held no lease), start the bridge from the runtime current.txt names.
+	when(stringp(boomflow_global->StubRoot) && boomflow_global->StubRoot != "" && boomflow_bridge_function_defined('boomflow_runtime_read_pointer)
+		rtId = car(errset(boomflow_runtime_read_pointer(or(boomflow_global->PointerFile strcat(boomflow_global->StubRoot "/Cadence/current.txt"))) nil))
+		when(stringp(rtId) && rtId != ""
+			cand3 = strcat(boomflow_global->StubRoot "/Cadence/runtime/" rtId "/Cadence/boomflow_bridge_server.exe")
+		)
+	)
 	cond(
 		(isFile(cand1) cand1)
 		(isFile(cand2) cand2)
+		(cand3 && isFile(cand3) cand3)
 		(t nil)
 	)
 )
@@ -1534,12 +1662,23 @@ prog((cmdLine ret cid oldCid binPath scriptPath designName)
 	designName = boomflow_bridge_current_design_name()
 	binPath = boomflow_bridge_resolve_server_binary()
 	if(binPath then
-		cmdLine = sprintf(
-			nil
-			"\"%s\" --mode allegro --instance-id \"%s\" --design-name \"%s\""
-			binPath
-			boomflow_global->BridgeInstanceId
-			designName
+		if(stringp(boomflow_global->RuntimeId) && boomflow_global->RuntimeId != "" then
+			cmdLine = sprintf(
+				nil
+				"\"%s\" --mode allegro --instance-id \"%s\" --design-name \"%s\" --runtime-id \"%s\""
+				binPath
+				boomflow_global->BridgeInstanceId
+				designName
+				boomflow_global->RuntimeId
+			)
+		else
+			cmdLine = sprintf(
+				nil
+				"\"%s\" --mode allegro --instance-id \"%s\" --design-name \"%s\""
+				binPath
+				boomflow_global->BridgeInstanceId
+				designName
+			)
 		)
 	else
 		scriptPath = strcat(boomflow_global->InstallPath "/Cadence/allegro/tcp_bridge_server.js")
@@ -1565,6 +1704,8 @@ prog((cmdLine ret cid oldCid binPath scriptPath designName)
 	)
 	boomflow_global->BridgeTcpServerCid = cid
 	when(cid
+		boomflow_global->BridgeServerRuntimeId = if(stringp(boomflow_global->RuntimeId) then boomflow_global->RuntimeId else "")
+		boomflow_global->BridgeServerBinaryPath = if(stringp(binPath) then binPath else "")
 		boomflow_bridge_arm_ready_watchdog()
 		boomflow_log_info(">>BoomFlow TCP bridge server started: %L\n" cid)
 		return(t)
@@ -1638,6 +1779,10 @@ prog(()
 )
 )
 procedure( boomflow_cmd_entry()
+	; User-invoked top-level command: adopt a newer runtime first (no-op when current.txt is unchanged)
+	when(boomflow_bridge_function_defined('boomflow_runtime_maybe_switch)
+		errset(boomflow_runtime_maybe_switch() nil)
+	)
 	boomflow_menu_load(t)
 	when(boundp('boomflow_global)
 		unless(boomflow_bridge_is_tcp_server_alive() && boomflow_global->BridgeTcpPort
@@ -1757,12 +1902,18 @@ prog((trimmed lower rest semi q1 q2 cand candLower)
 )
 )
 procedure( boomflow_resolve_install_path(@optional loadedScriptPath)
-prog((installPath tt file port line cand resolved)
+prog((installPath tt file port line cand resolved rtCandidate)
 	; 1) Prefer deriving from active load script path (get_filename(piport)), immune to spaces/multiple ilinit files
 	when(stringp(loadedScriptPath) && loadedScriptPath != ""
 		installPath = boomflow_install_path_from_script(loadedScriptPath)
 		when(installPath
 			return(installPath)
+		)
+	)
+	; 1.5) If loaded via versioned runtime stub and piport was unavailable, honor ActiveRuntimeRoot directly
+	when(boundp('boomflow_global) && stringp(boomflow_global->ActiveRuntimeRoot) && boomflow_global->ActiveRuntimeRoot != ""
+		when(isDir(strcat(boomflow_global->ActiveRuntimeRoot "/Cadence"))
+			return(axlOSSlash(boomflow_global->ActiveRuntimeRoot))
 		)
 	)
 	; 2) Fallback: scan every allegro.ilinit in getSkillPath() (handles third-party multi-ilinit setups)
@@ -1786,16 +1937,23 @@ prog((installPath tt file port line cand resolved)
 		)
 	)
 	when(installPath && installPath != ""
+		when(boundp('boomflow_global) && stringp(boomflow_global->RuntimeId) && boomflow_global->RuntimeId != ""
+			rtCandidate = strcat(installPath "/Cadence/runtime/" boomflow_global->RuntimeId)
+			when(isDir(strcat(rtCandidate "/Cadence"))
+				return(rtCandidate)
+			)
+		)
 		return(installPath)
 	)
 	return(axlOSSlash(getWorkingDir()))
 )
 )
 procedure( boomflow_int(@optional loadedScriptPath)
-prog((InstallPath)
+prog((InstallPath prevInstallPath)
 	unless(boundp('boomflow_global)
 		defvar(boomflow_global ncons(nil))
 	)
+	prevInstallPath = boomflow_global->InstallPath
 	when(stringp(loadedScriptPath) && loadedScriptPath != ""
 		boomflow_global->ScriptPath = boomflow_strip_quotes(loadedScriptPath)
 	)
@@ -1804,6 +1962,9 @@ prog((InstallPath)
 		InstallPath = axlOSSlash(getWorkingDir())
 	)
 	boomflow_global->InstallPath = InstallPath
+	when(stringp(prevInstallPath) && prevInstallPath != "" && !equal(boomflow_bridge_norm_path_ci(prevInstallPath) boomflow_bridge_norm_path_ci(InstallPath))
+		boomflow_global->ToolFileSigs = nil
+	)
 	boomflow_global->RuntimeLoaded = t
 	; Defer cdsServIpc startup until Allegro finishes loading design and enters UI event loop
 	; so large board opens do not block the main thread and trigger handshake timeout.

@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const zlib = require("zlib");
 const {
   CADENCE_RESOURCE_STAGE,
@@ -378,6 +379,27 @@ async function buildPortableBundle(projectRoot, options = {}) {
 
   fs.copyFileSync(sourceExePath, path.join(portableDir, `${safeProductName}.exe`));
   copyDirRecursive(stageCadenceRoot, path.join(portableDir, "Cadence"));
+  // Portable ZIP is ready to use immediately even if Allegro/Capture starts before BoomFlow.exe:
+  // promote staged current.next.txt directly into current.txt inside the portable tree.
+  const portableNextPointer = path.join(portableDir, "Cadence", "current.next.txt");
+  const portableLivePointer = path.join(portableDir, "Cadence", "current.txt");
+  const pointerText = fs.readFileSync(portableNextPointer, "utf8");
+  const id = pointerText.match(/^runtime=([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/m)?.[1];
+  if (!id || id.includes("..")) throw new Error("Invalid staged Cadence runtime pointer");
+  const runtimeCadence = path.join(portableDir, "Cadence", "runtime", id, "Cadence");
+  const manifest = JSON.parse(fs.readFileSync(path.join(runtimeCadence, "runtime_meta.json"), "utf8"));
+  const entries = Object.entries(manifest.payloadFiles || {});
+  if (manifest.runtimeId !== id || !entries.length || entries.length !== manifest.payloadFileCount) {
+    throw new Error("Incomplete Cadence runtime manifest");
+  }
+  for (const [name, hash] of entries) {
+    const contents = fs.readFileSync(path.join(runtimeCadence, name));
+    if (crypto.createHash("sha256").update(contents).digest("hex") !== hash) {
+      throw new Error(`Portable runtime verification failed for ${name}`);
+    }
+  }
+  fs.writeFileSync(path.join(runtimeCadence, ".complete"), `${id}\r\n`, "utf8");
+  fs.renameSync(portableNextPointer, portableLivePointer);
   fs.writeFileSync(
     path.join(portableDir, PORTABLE_MARKER_NAME),
     buildPortableMarkerContent(version),

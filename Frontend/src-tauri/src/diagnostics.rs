@@ -463,6 +463,7 @@ fn export_diagnostic_bundle_sync(
     let settings_state = settings::read_settings(app);
     let cadence_env = system::resolve_cadence_env(&settings_state, None);
     let resource_root = bridge::get_boomflow_root(app).ok();
+    let runtime_root = bridge::get_boomflow_runtime_root(app).ok();
     let boomflow_main = bridge::get_boomflow_main_path(app).unwrap_or_default();
     let capture_bridge = bridge::get_boomflow_capture_bridge_path(app).unwrap_or_default();
     let app_data_dir = portable::app_data_dir(app).ok();
@@ -518,12 +519,21 @@ fn export_diagnostic_bundle_sync(
         }
         if let Some(ref root) = resource_root {
             for rel in [
+                r"Cadence\allegro\boomflow_bridge.il",
+                r"Cadence\capture\capture_bridge.tcl",
+                r"Cadence\current.txt",
+            ] {
+                items.push(inspect_file_meta(&root.join(rel)));
+            }
+        }
+        if let Some(ref rt_root) = runtime_root {
+            for rel in [
                 r"Cadence\boomflow_bridge_server.exe",
                 r"Cadence\allegro\boomflow_bridge.il",
                 r"Cadence\capture\capture_bridge.tcl",
                 r"Cadence\capture\OFF-PAGE.OLB",
             ] {
-                items.push(inspect_file_meta(&root.join(rel)));
+                items.push(inspect_file_meta(&rt_root.join(rel)));
             }
         }
         items
@@ -723,6 +733,7 @@ fn export_diagnostic_bundle_sync(
                 "exePath": exe_path.as_ref().map(|p| system::normalize_windows_path(p.to_string_lossy())),
                 "resourceRoot": resource_root_str,
                 "resourceRootHasNonAscii": !resource_root_str.is_ascii(),
+                "cadenceRuntime": resource_root.as_ref().map(|p| crate::cadence_runtime::diagnostics_snapshot(p)),
                 "appDataDir": app_data_dir.as_ref().map(|p| system::normalize_windows_path(p.to_string_lossy())),
                 "logDir": log_dir.as_ref().map(|p| system::normalize_windows_path(p.to_string_lossy())),
                 "tempDir": system::normalize_windows_path(env::temp_dir().to_string_lossy()),

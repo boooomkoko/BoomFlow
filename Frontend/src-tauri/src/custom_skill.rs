@@ -2922,16 +2922,17 @@ fn execute_skill_host_expression(
     app: &AppHandle,
     expression: &str,
 ) -> CommandResult<crate::models::BridgeCommandResult> {
-    let host_path = bridge::get_boomflow_root(app)?
+    let host_path = bridge::get_boomflow_runtime_root(app)?
         .join("Cadence")
         .join("allegro")
         .join("tools")
         .join(format!("{SKILL_HOST_TOOL_NAME}.il"));
 
     let load_lit = bridge::to_skill_path_literal(&host_path.to_string_lossy());
-    // Auto hot-reload skill_host.il if running Allegro session has an older host version
+    let tool_lit = bridge::to_skill_literal(SKILL_HOST_TOOL_NAME);
+    // Auto hot-reload skill_host.il from the session's active runtime if host version is older
     let wrapped = format!(
-        "progn(unless(and(boundp('boomflow_vf_host_version) boomflow_vf_host_version == {SKILL_HOST_REQUIRED_VERSION} getd('boomflow_vf_launch) getd('bf_vf_call_unknown) getd('bf_vf_load) getd('bf_vf_axlUIWPrint) getd('boomflow_vf_cleanup_session)) boomflow_load_skill_file({load_lit})) {expression})"
+        "progn(unless(and(boundp('boomflow_vf_host_version) boomflow_vf_host_version == {SKILL_HOST_REQUIRED_VERSION} getd('boomflow_vf_launch) getd('bf_vf_call_unknown) getd('bf_vf_load) getd('bf_vf_axlUIWPrint) getd('boomflow_vf_cleanup_session)) if(getd('boomflow_ensure_tool_by_name) boomflow_ensure_tool_by_name({tool_lit} 'boomflow_vf_launch) boomflow_load_skill_file({load_lit}))) {expression})"
     );
     bridge::allegro_expression(app, &wrapped, SKILL_HOST_TIMEOUT_MS)
 }

@@ -246,7 +246,7 @@ fn cache_file_path(
 }
 
 fn resolve_ibom_skill_path(app: &AppHandle, cache_dir: &Path) -> CommandResult<PathBuf> {
-    if let Ok(root) = bridge::get_boomflow_root(app) {
+    if let Ok(root) = bridge::get_boomflow_runtime_root(app) {
         let candidate = root
             .join("Cadence")
             .join("allegro")
@@ -265,6 +265,15 @@ fn resolve_ibom_skill_path(app: &AppHandle, cache_dir: &Path) -> CommandResult<P
         )
     })?;
     Ok(fallback)
+}
+
+fn ibom_load_expression(path: &Path, guard: &str) -> String {
+    let fallback = bridge::to_skill_path_literal(&path.to_string_lossy());
+    // The session may still be on an older runtime or be missing ibom_export.il.
+    // A missing loader, a nil result, a SKILL error or an absent entry point all need the fallback.
+    format!(
+        "unless(and(getd('boomflow_ensure_tool_by_name) car(errset(boomflow_ensure_tool_by_name(\"ibom_export\" '{guard}) nil)) getd('{guard})) boomflow_load_skill_file({fallback}))"
+    )
 }
 
 fn resolve_allegro_binary(app: &AppHandle) -> CommandResult<(PathBuf, Option<PathBuf>, String)> {
@@ -587,14 +596,14 @@ pub async fn ibom_export_bridged(
         let out_json = work_dir.join("ibom.json");
         let receipt_path = work_dir.join("receipt.txt");
 
-        let load_lit = bridge::to_skill_path_literal(&skill_path.to_string_lossy());
+        let load = ibom_load_expression(&skill_path, "boomflow_ibom_export");
         let out_lit = bridge::to_skill_path_literal(&out_json.to_string_lossy());
         let receipt_lit = bridge::to_skill_path_literal(&receipt_path.to_string_lossy());
         let rev_lit = bridge::to_skill_literal(&payload.options.revision);
         let company_lit = bridge::to_skill_literal(&payload.options.company);
 
         let expr = format!(
-            "progn(boomflow_load_skill_file({load_lit}) boomflow_ibom_export({out_lit} {receipt_lit} {} {} {} {rev_lit} {company_lit} \"\" {}))",
+            "progn({load} boomflow_ibom_export({out_lit} {receipt_lit} {} {} {} {rev_lit} {company_lit} \"\" {}))",
             skill_bool(payload.options.include_copper),
             skill_bool(payload.options.texts_as_svg_paths),
             skill_bool(payload.options.exclude_dnp),
@@ -923,18 +932,13 @@ pub async fn ibom_locate_in_allegro(
         let cache_dir = cache_root_dir(&app)?;
         let skill_path = resolve_ibom_skill_path(&app, &cache_dir)?;
         let (target_port, _) = resolve_target_bridge_port(&app, payload.port)?;
-        let load_lit = bridge::to_skill_path_literal(&skill_path.to_string_lossy());
-
-        let call_expr = if let Some(net) = payload
+        let (guard, argument) = if let Some(net) = payload
             .net_name
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            format!(
-                "boomflow_ibom_highlight_net({})",
-                bridge::to_skill_literal(net)
-            )
+            ("boomflow_ibom_highlight_net", bridge::to_skill_literal(net))
         } else {
             let refs: Vec<String> = payload
                 .refdes
@@ -949,15 +953,14 @@ pub async fn ibom_locate_in_allegro(
                     String::new(),
                 ));
             }
-            format!(
-                "boomflow_ibom_locate_refdes({})",
-                bridge::to_skill_literal(&refs.join(","))
+            (
+                "boomflow_ibom_locate_refdes",
+                bridge::to_skill_literal(&refs.join(",")),
             )
         };
 
-        let expr = format!(
-            "progn(unless(getd('boomflow_ibom_locate_refdes) boomflow_load_skill_file({load_lit})) {call_expr})"
-        );
+        let load = ibom_load_expression(&skill_path, guard);
+        let expr = format!("progn(unless(getd('{guard}) {load}) {guard}({argument}))");
         let res = bridge::allegro_expression_on_port(&app, target_port, &expr, 15_000)?;
         let text = res
             .result
@@ -1033,4 +1036,26 @@ pub async fn ibom_reveal_in_explorer(payload: IbomPathPayload) -> CommandResult<
     })
     .await
     .map_err(|e| CommandError::new("TASK_JOIN_ERROR", "后台任务中断。", e.to_string()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_ibom_load_must_succeed_before_skipping_cached_script() {
+        let path = Path::new("C:/test cache/ibom_export.il");
+        for entry in [
+            "boomflow_ibom_export",
+            "boomflow_ibom_highlight_net",
+            "boomflow_ibom_locate_refdes",
+        ] {
+            let expr = ibom_load_expression(path, entry);
+            assert!(expr.starts_with("unless(and(getd('boomflow_ensure_tool_by_name)"));
+            assert!(expr.contains(&format!(
+                "car(errset(boomflow_ensure_tool_by_name(\"ibom_export\" '{entry}) nil)) getd('{entry}))"
+            )));
+            assert!(expr.ends_with("boomflow_load_skill_file(\"C:/test cache/ibom_export.il\"))"));
+        }
+    }
 }

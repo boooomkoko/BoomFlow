@@ -2718,11 +2718,22 @@ fn install_dir_requires_elevation(install_dir: &Path) -> bool {
     if probe_dir_write_permission_denied(&cadence_dir) {
         return true;
     }
+    let allegro_dir = cadence_dir.join("allegro");
+    if probe_dir_write_permission_denied(&allegro_dir) {
+        return true;
+    }
     let capture_dir = cadence_dir.join("capture");
     if probe_dir_write_permission_denied(&capture_dir) {
         return true;
     }
-    probe_existing_file_write_permission_denied(&cadence_dir.join("boomflow_bridge_server.exe"))
+    let runtime_dir = cadence_dir.join("runtime");
+    if probe_dir_write_permission_denied(&runtime_dir) {
+        return true;
+    }
+    probe_existing_file_write_permission_denied(&allegro_dir.join("boomflow_bridge.il"))
+        || probe_existing_file_write_permission_denied(&capture_dir.join("capture_bridge.tcl"))
+        || probe_existing_file_write_permission_denied(&cadence_dir.join("current.txt"))
+        || probe_existing_file_write_permission_denied(&cadence_dir.join("boomflow_bridge_server.exe"))
         || probe_existing_file_write_permission_denied(&capture_dir.join("OFF-PAGE.OLB"))
 }
 

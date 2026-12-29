@@ -59,6 +59,8 @@ type config struct {
 	discoveryDir             string
 	disableDiscovery         bool
 	installID                string
+	runtimeID                string
+	exePath                  string
 	hmacKeyFile              string
 	allowLegacyPluginChannel bool
 }
@@ -197,6 +199,7 @@ func parseFlags(args []string) (config, error) {
 	fs.StringVar(&cfg.discoveryDir, "discovery-dir", "", "directory for atomic session discovery JSON")
 	fs.BoolVar(&cfg.disableDiscovery, "disable-discovery", false, "disable session discovery JSON output")
 	fs.StringVar(&cfg.installID, "install-id", "", "installation identifier for session discovery")
+	fs.StringVar(&cfg.runtimeID, "runtime-id", "", "versioned Cadence runtime identifier")
 	fs.StringVar(&cfg.hmacKeyFile, "hmac-key-file", "", "path to HMAC key file (auto-created if missing)")
 
 	if err := fs.Parse(args); err != nil {
@@ -215,6 +218,11 @@ func parseFlags(args []string) (config, error) {
 	cfg.pipeName = strings.TrimSpace(cfg.pipeName)
 	cfg.discoveryDir = strings.TrimSpace(cfg.discoveryDir)
 	cfg.installID = strings.TrimSpace(cfg.installID)
+	cfg.runtimeID = strings.TrimSpace(cfg.runtimeID)
+	cfg.exePath = currentExecutablePath()
+	if cfg.runtimeID == "" {
+		cfg.runtimeID = inferRuntimeIDFromExePath(cfg.exePath)
+	}
 	cfg.hmacKeyFile = strings.TrimSpace(cfg.hmacKeyFile)
 
 	if cfg.installID == "" {
@@ -641,6 +649,8 @@ func (s *allegroServer) buildDiscoveryRecord() discoveryRecord {
 		InstanceID:      s.cfg.instanceID,
 		PID:             os.Getpid(),
 		InstallID:       installID,
+		RuntimeID:       s.cfg.runtimeID,
+		ExePath:         s.cfg.exePath,
 		DesignName:      s.displayDesignName(),
 		Capabilities:    s.capabilities(),
 		CreatedAtMs:     s.createdAtMs,
@@ -845,7 +855,7 @@ func (s *allegroServer) handlePipeConn(rawConn net.Conn) {
 		s.cleanupConn(client)
 	}()
 
-	if err := client.writeJSON(map[string]any{
+	helloFrame := map[string]any{
 		"type":            "hello",
 		"protocolVersion": 2,
 		"authMode":        authModeNamedPipeSID,
@@ -856,7 +866,11 @@ func (s *allegroServer) handlePipeConn(rawConn net.Conn) {
 		"tcpPort":         s.activePort,
 		"designName":      s.displayDesignName(),
 		"capabilities":    s.capabilities(),
-	}); err != nil {
+	}
+	if s.cfg.runtimeID != "" {
+		helloFrame["runtimeId"] = s.cfg.runtimeID
+	}
+	if err := client.writeJSON(helloFrame); err != nil {
 		return
 	}
 
@@ -1111,6 +1125,9 @@ func (s *allegroServer) handleClientLine(client *clientConn, challenge string, a
 			}
 			if s.activePipeName != "" {
 				res["pipeName"] = s.activePipeName
+			}
+			if s.cfg.runtimeID != "" {
+				res["runtimeId"] = s.cfg.runtimeID
 			}
 			if blocked {
 				res["unknownRequestId"] = unknownReqID
@@ -1562,6 +1579,8 @@ func (r *captureRouter) buildDiscoveryRecord() discoveryRecord {
 		InstanceID:      r.cfg.instanceID,
 		PID:             os.Getpid(),
 		InstallID:       installID,
+		RuntimeID:       r.cfg.runtimeID,
+		ExePath:         r.cfg.exePath,
 		DesignName:      "",
 		Capabilities:    r.capabilities(),
 		CreatedAtMs:     r.createdAtMs,
@@ -1760,6 +1779,9 @@ func (r *captureRouter) statusResult(client *clientConn) map[string]any {
 	if r.activePipeName != "" {
 		res["pipeName"] = r.activePipeName
 	}
+	if r.cfg.runtimeID != "" {
+		res["runtimeId"] = r.cfg.runtimeID
+	}
 	if r.sessionBlockedUnknown {
 		res["unknownRequestId"] = r.unknownRequestID
 		if r.unknownOperationID != "" {
@@ -1785,7 +1807,7 @@ func (r *captureRouter) handlePipeConn(rawConn net.Conn) {
 		r.cleanupConn(client)
 	}()
 
-	if err := client.writeJSON(map[string]any{
+	helloFrame := map[string]any{
 		"type":            "hello",
 		"protocolVersion": 2,
 		"authMode":        authModeNamedPipeSID,
@@ -1796,7 +1818,11 @@ func (r *captureRouter) handlePipeConn(rawConn net.Conn) {
 		"tcpPort":         r.activePort,
 		"designName":      "",
 		"capabilities":    r.capabilities(),
-	}); err != nil {
+	}
+	if r.cfg.runtimeID != "" {
+		helloFrame["runtimeId"] = r.cfg.runtimeID
+	}
+	if err := client.writeJSON(helloFrame); err != nil {
 		return
 	}
 

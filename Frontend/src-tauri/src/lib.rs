@@ -3,6 +3,7 @@ mod auto_refdes;
 mod bridge;
 mod bridge_events;
 mod bridge_pipe;
+mod cadence_runtime;
 mod capture_hotkey;
 mod capture_tooltip;
 mod commands;
@@ -62,10 +63,19 @@ pub fn run_uninstall_cleanup(install_dir: Option<&str>) -> i32 {
     }
 }
 
+pub fn run_cleanup_cadence_runtimes(install_dir: Option<&str>) -> i32 {
+    let dir = install_dir
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(std::path::Path::new);
+    cadence_runtime::run_cli_cleanup(dir)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let runtime_registry = runtime::RuntimeRegistry::new();
     runtime_registry.register(runtime::AllegroUiGuardModule);
+    runtime_registry.register(cadence_runtime::CadenceRuntimeModule);
     runtime_registry.register(runtime::ResourceUpdateModule);
     runtime_registry.register(runtime::FootprintHubModule);
     runtime_registry.register(session_scope::SessionScopeModule);
@@ -87,6 +97,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(runtime_registry)
         .manage(lifecycle::TrayMenuState::new())
+        .manage(cadence_runtime::CadenceRuntimeState::new())
         .manage(session_scope::SessionScopeManager::new())
         .manage(bridge_events::BridgeEventHub::new())
         .manage(resource_update::ResourceUpdateManager::new(env!(

@@ -20,9 +20,42 @@ type discoveryRecord struct {
 	InstanceID      string   `json:"instanceId"`
 	PID             int      `json:"pid"`
 	InstallID       string   `json:"installId"`
+	RuntimeID       string   `json:"runtimeId,omitempty"`
+	ExePath         string   `json:"exePath,omitempty"`
 	DesignName      string   `json:"designName"`
 	Capabilities    []string `json:"capabilities"`
 	CreatedAtMs     int64    `json:"createdAtMs"`
+}
+
+func currentExecutablePath() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Clean(exe)
+}
+
+// inferRuntimeIDFromExePath extracts `<id>` when the bridge binary runs from a
+// versioned runtime directory (`.../Cadence/runtime/<id>/Cadence/boomflow_bridge_server.exe`).
+// Returns "" for legacy flat layouts or dev repo paths.
+func inferRuntimeIDFromExePath(exePath string) string {
+	normalized := strings.ReplaceAll(strings.TrimSpace(exePath), "\\", "/")
+	if normalized == "" {
+		return ""
+	}
+	parts := strings.Split(normalized, "/")
+	for i := 0; i+3 < len(parts); i++ {
+		if strings.EqualFold(parts[i], "cadence") &&
+			strings.EqualFold(parts[i+1], "runtime") &&
+			parts[i+2] != "" &&
+			strings.EqualFold(parts[i+3], "cadence") {
+			candidate := strings.TrimSpace(parts[i+2])
+			if candidate != "" && candidate != "." && candidate != ".." {
+				return candidate
+			}
+		}
+	}
+	return ""
 }
 
 func defaultDiscoveryDir() string {

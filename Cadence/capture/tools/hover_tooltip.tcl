@@ -237,16 +237,35 @@ proc ::BoomFlowCapture::resolveHoverTooltipConfigPath {} {
         return $hoverTooltipConfigPath
     }
 
-    # 1. Check portable mode layout (<boomflow_root>/Cadence/capture -> <boomflow_root>/data)
+    # 1. Check portable mode layout (<boomflow_root>/data/capture_hover_tooltip.json).
+    #    Handles both versioned runtime (<root>/Cadence/runtime/<id>/Cadence/capture) via
+    #    ::BoomFlowRuntime::stubRoot / parent walk and legacy/dev (<root>/Cadence/capture).
+    set candidateRoots {}
+    if {[info exists ::BoomFlowRuntime::stubRoot] && $::BoomFlowRuntime::stubRoot ne ""} {
+        lappend candidateRoots $::BoomFlowRuntime::stubRoot
+    }
     if {$scriptDir ne ""} {
         set cadenceDir [file dirname $scriptDir]
         set rootDir [file dirname $cadenceDir]
-        set portableDataFile [file join $rootDir "data" "capture_hover_tooltip.json"]
+        set parentOfRoot [file dirname $rootDir]
+        if {[string equal -nocase [file tail $parentOfRoot] "runtime"]} {
+            set outerCadence [file dirname $parentOfRoot]
+            if {[string equal -nocase [file tail $outerCadence] "Cadence"]} {
+                lappend candidateRoots [file dirname $outerCadence]
+            }
+        }
+        lappend candidateRoots $rootDir
+    }
+    foreach candRoot $candidateRoots {
+        if {$candRoot eq ""} {
+            continue
+        }
+        set portableDataFile [file join $candRoot "data" "capture_hover_tooltip.json"]
         if {[file exists $portableDataFile]} {
             return $portableDataFile
         }
         foreach marker {.portable portable.flag portable} {
-            if {[file exists [file join $rootDir $marker]]} {
+            if {[file exists [file join $candRoot $marker]]} {
                 return $portableDataFile
             }
         }

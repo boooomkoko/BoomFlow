@@ -39,6 +39,10 @@ pub struct BridgeDiscoveryRecord {
     #[serde(default)]
     pub install_id: String,
     #[serde(default)]
+    pub runtime_id: String,
+    #[serde(default)]
+    pub exe_path: String,
+    #[serde(default)]
     pub design_name: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
@@ -67,6 +71,8 @@ pub struct PipeHello {
     pub tcp_port: u16,
     #[serde(default)]
     pub design_name: String,
+    #[serde(default)]
+    pub runtime_id: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
 }
@@ -346,6 +352,7 @@ mod win_pipe {
                     pipe_name: pipe_name.to_string(),
                     tcp_port: 0,
                     design_name: String::new(),
+                    runtime_id: String::new(),
                     capabilities: Vec::new(),
                 },
             };

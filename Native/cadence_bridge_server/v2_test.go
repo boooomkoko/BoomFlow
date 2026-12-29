@@ -915,3 +915,73 @@ func TestCaptureTimeoutUnknownAndReconcile(t *testing.T) {
 	_ = stdinW.Close()
 	<-done
 }
+
+func TestRuntimeIDInferenceAndPropagation(t *testing.T) {
+	cases := []struct {
+		exePath string
+		want    string
+	}{
+		{`C:\BoomFlow\Cadence\runtime\0.4.3-a1b2c3d4\Cadence\boomflow_bridge_server.exe`, "0.4.3-a1b2c3d4"},
+		{`D:/Program Files/BoomFlow/cadence/RUNTIME/0.5.0-deadbeef/cadence/boomflow_bridge_server.exe`, "0.5.0-deadbeef"},
+		{`D:\BoomFlow\Cadence\boomflow_bridge_server.exe`, ""},
+		{``, ""},
+	}
+	for _, tc := range cases {
+		if got := inferRuntimeIDFromExePath(tc.exePath); got != tc.want {
+			t.Fatalf("inferRuntimeIDFromExePath(%q) = %q, want %q", tc.exePath, got, tc.want)
+		}
+	}
+
+	cfg, err := parseFlags([]string{"--mode", "allegro", "--runtime-id", "0.4.3-11223344"})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if cfg.runtimeID != "0.4.3-11223344" {
+		t.Fatalf("expected runtimeID=0.4.3-11223344, got %q", cfg.runtimeID)
+	}
+
+	// Verify discovery JSON and TCP ping expose runtimeId in Allegro mode
+	discDir := t.TempDir()
+	stdinR, stdinW := io.Pipe()
+	stdoutR, stdoutW := io.Pipe()
+	var stderrBuf bytes.Buffer
+	freePort := pickFreePort(t)
+	srv := newAllegroServer(config{
+		mode:         "allegro",
+		instanceID:   "inst-rt-1",
+		portStart:    freePort,
+		portEnd:      freePort + 5,
+		disablePipe:  true,
+		discoveryDir: discDir,
+		runtimeID:    "0.4.3-11223344",
+		exePath:      `C:\BoomFlow\Cadence\runtime\0.4.3-11223344\Cadence\boomflow_bridge_server.exe`,
+	}, stdinR, stdoutW, &stderrBuf)
+
+	done := make(chan error, 1)
+	go func() { done <- srv.run() }()
+	port := waitReadyPort(t, bufio.NewReader(stdoutR))
+
+	pingResp := sendTCPRequest(t, port, map[string]any{"id": "rt-ping", "command": "ping"}, false)
+	resMap, ok := pingResp["result"].(map[string]any)
+	if !ok || resMap["runtimeId"] != "0.4.3-11223344" {
+		t.Fatalf("expected runtimeId in allegro ping response, got %v", pingResp)
+	}
+
+	discBytes, err := os.ReadFile(discoveryFilePath(discDir, "allegro", os.Getpid()))
+	if err != nil {
+		t.Fatalf("read discovery record: %v", err)
+	}
+	var rec discoveryRecord
+	if err := json.Unmarshal(discBytes, &rec); err != nil {
+		t.Fatalf("unmarshal discovery record: %v", err)
+	}
+	if rec.RuntimeID != "0.4.3-11223344" {
+		t.Fatalf("expected discovery runtimeId=0.4.3-11223344, got %q", rec.RuntimeID)
+	}
+	if rec.ExePath == "" {
+		t.Fatalf("expected non-empty exePath in discovery record")
+	}
+
+	_ = stdinW.Close()
+	<-done
+}

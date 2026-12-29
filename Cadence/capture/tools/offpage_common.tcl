@@ -1737,21 +1737,81 @@ proc ::BoomFlowCapture::buildOffpagePlaceCandidates {libraryPath symbolName conn
     return $candidates
 }
 
+proc ::BoomFlowCapture::readOffpageBytes {path} {
+    set fh [open $path rb]
+    set rc [catch {read $fh} bytes]
+    close $fh
+    if {$rc} {
+        return -code error $bytes
+    }
+    return $bytes
+}
+
+proc ::BoomFlowCapture::stageOffpageLibraryCopy {sourcePath} {
+    if {$sourcePath eq "" || ![file isfile $sourcePath]} {
+        return ""
+    }
+    if {[catch {::BoomFlowCapture::readOffpageBytes $sourcePath} bytes] || $bytes eq ""} {
+        return $sourcePath
+    }
+    # Timestamps can be identical across different builds and portable ZIP extractions.
+    # Older Capture Tcl versions lack zlib. Always compare actual bytes on a cache hit.
+    if {[catch {zlib crc32 $bytes} fingerprint]} {
+        binary scan $bytes c* octets
+        set fingerprint 2166136261
+        foreach octet $octets {
+            set fingerprint [expr {(($fingerprint ^ ($octet & 255)) * 16777619) & 0xffffffff}]
+        }
+    }
+    set cacheDir [file join [::BoomFlowCapture::getBridgeDir] "olb_cache"]
+    if {[catch {file mkdir $cacheDir}]} {
+        return $sourcePath
+    }
+    set name [format "OFF-PAGE_%d_%08x.olb" [string length $bytes] $fingerprint]
+    set stagedPath [string map {"\\" "/"} [file join $cacheDir $name]]
+    if {[file exists $stagedPath]} {
+        if {![catch {::BoomFlowCapture::readOffpageBytes $stagedPath} cached] && $cached eq $bytes} {
+            return $stagedPath
+        }
+        # Do not replace a different library that may still be open in another session.
+        return $sourcePath
+    }
+
+    set tmpPath "$stagedPath.[pid].tmp"
+    if {[catch {
+        file copy -force $sourcePath $tmpPath
+        if {[::BoomFlowCapture::readOffpageBytes $tmpPath] ne $bytes} {
+            error "Off-page library changed while staging"
+        }
+        file rename $tmpPath $stagedPath
+    }]} {
+        catch {file delete -force $tmpPath}
+        if {[catch {::BoomFlowCapture::readOffpageBytes $stagedPath} cached] || $cached ne $bytes} {
+            return $sourcePath
+        }
+    }
+    # A different Capture process can still refer to an earlier copy by path.
+    return $stagedPath
+}
+
 proc ::BoomFlowCapture::resolveOffpageLibrary {} {
     variable offpageLibPath
     variable scriptDir
 
-    if {$offpageLibPath ne ""} {
-        return $offpageLibPath
-    }
-
     if {$scriptDir ne ""} {
         set candidatePath [string map {"\\" "/"} [file join $scriptDir "OFF-PAGE.OLB"]]
         if {[file exists $candidatePath]} {
-            set offpageLibPath $candidatePath
-            ::BoomFlowCapture::log "Off-Page library resolved: $offpageLibPath"
+            set stagedPath [::BoomFlowCapture::stageOffpageLibraryCopy $candidatePath]
+            if {$stagedPath ne "" && $stagedPath ne $offpageLibPath} {
+                set offpageLibPath $stagedPath
+                ::BoomFlowCapture::log "Off-Page library resolved (staged): $offpageLibPath"
+            }
             return $offpageLibPath
         }
+    }
+
+    if {$offpageLibPath ne "" && [file exists $offpageLibPath]} {
+        return $offpageLibPath
     }
 
     set offpageLibPath [::BoomFlowCapture::resolveCapsymLibraryPath]

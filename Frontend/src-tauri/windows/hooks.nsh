@@ -24,6 +24,8 @@ Var BoomFlowBackupDir
 Var BoomFlowMainExeName
 Var BoomFlowOwnBridgeCount
 Var BoomFlowUnknownBridgeCount
+Var BoomFlowStagedRtCreatedByUs
+Var BoomFlowRuntimeLock
 
 !macro BoomFlowIsUserAdmin outVar
   System::Call 'shell32::IsUserAnAdmin() i.${outVar}'
@@ -130,7 +132,7 @@ FunctionEnd
 
   StrCpy $BoomFlowOwnBridgeCount 0
   StrCpy $BoomFlowUnknownBridgeCount 0
-  StrCpy $8 "$INSTDIR\Cadence\boomflow_bridge_server.exe"
+  StrCpy $8 "$INSTDIR\Cadence\"
 
   ; TH32CS_SNAPPROCESS (2)
   System::Call 'kernel32::CreateToolhelp32Snapshot(i 2, i 0) p.r0'
@@ -147,6 +149,10 @@ FunctionEnd
     Goto bf_snap_done
   ${EndIf}
 
+  Push $R0
+  Push $R1
+  StrLen $R1 $8
+
   System::Call '*$1(i 556)'
   System::Call 'kernel32::Process32FirstW(p r0, p r1) i.r7'
   ${DoWhile} $7 <> 0
@@ -159,7 +165,10 @@ FunctionEnd
         System::Call 'kernel32::QueryFullProcessImageNameW(p r4, i 0, w.r5, *i r6 r6) i.r7'
         System::Call 'kernel32::CloseHandle(p r4)'
         ${If} $7 <> 0
-          ${If} $5 == $8
+          ; Match both legacy `$INSTDIR\Cadence\boomflow_bridge_server.exe` and versioned
+          ; `$INSTDIR\Cadence\runtime\<id>\Cadence\boomflow_bridge_server.exe`, never foreign copies.
+          StrCpy $R0 $5 $R1
+          ${If} $R0 == $8
             IntOp $BoomFlowOwnBridgeCount $BoomFlowOwnBridgeCount + 1
             ${If} $R9 = 1
               ; PROCESS_TERMINATE (0x0001)
@@ -181,6 +190,8 @@ FunctionEnd
     System::Call 'kernel32::Process32NextW(p r0, p r1) i.r7'
   ${Loop}
 
+  Pop $R1
+  Pop $R0
   System::Free $1
   System::Call 'kernel32::CloseHandle(p r0)'
 
@@ -419,6 +430,7 @@ Function BoomFlowOnGuiInit
   ; before PageReinstall runs uninstall.exe so both uninstall and install run elevated.
   ${If} ${FileExists} "$INSTDIR\uninstall.exe"
   ${OrIf} ${FileExists} "$INSTDIR\boomflow.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\Cadence\current.txt"
   ${OrIf} ${FileExists} "$INSTDIR\Cadence\boomflow_bridge_server.exe"
     !insertmacro BoomFlowProbeDirWritable "$INSTDIR" $R1
     ${If} $R1 = 0
@@ -443,6 +455,7 @@ Function BoomFlowOnGuiInit
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\uninstall.exe"
   ${OrIf} ${FileExists} "$INSTDIR\boomflow.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\Cadence\current.txt"
   ${OrIf} ${FileExists} "$INSTDIR\Cadence\boomflow_bridge_server.exe"
     Goto bf_guiinit_done
   ${EndIf}
@@ -730,26 +743,14 @@ FunctionEnd
     Goto bf_instdir_done_${bfInstDirUid}
   ${EndIf}
 
-  StrCpy $BoomFlowFailedPath "$INSTDIR\Cadence\allegro\form"
-  !insertmacro BoomFlowProbeDirWritable "$INSTDIR\Cadence\allegro\form" ${errVar}
-  ${If} ${errVar} <> 0
-    Goto bf_instdir_done_${bfInstDirUid}
-  ${EndIf}
-
-  StrCpy $BoomFlowFailedPath "$INSTDIR\Cadence\allegro\tools"
-  !insertmacro BoomFlowProbeDirWritable "$INSTDIR\Cadence\allegro\tools" ${errVar}
-  ${If} ${errVar} <> 0
-    Goto bf_instdir_done_${bfInstDirUid}
-  ${EndIf}
-
   StrCpy $BoomFlowFailedPath "$INSTDIR\Cadence\capture"
   !insertmacro BoomFlowProbeDirWritable "$INSTDIR\Cadence\capture" ${errVar}
   ${If} ${errVar} <> 0
     Goto bf_instdir_done_${bfInstDirUid}
   ${EndIf}
 
-  StrCpy $BoomFlowFailedPath "$INSTDIR\Cadence\capture\tools"
-  !insertmacro BoomFlowProbeDirWritable "$INSTDIR\Cadence\capture\tools" ${errVar}
+  StrCpy $BoomFlowFailedPath "$INSTDIR\Cadence\runtime"
+  !insertmacro BoomFlowProbeDirWritable "$INSTDIR\Cadence\runtime" ${errVar}
   ${If} ${errVar} <> 0
     Goto bf_instdir_done_${bfInstDirUid}
   ${EndIf}
@@ -917,15 +918,67 @@ FunctionEnd
   !macroend
 !endif
 
+; Match cadence_runtime::try_lock_runtime. Wait for any short GC already in flight.
+Function BoomFlowLockRuntime
+  Push $0
+  Push $1
+  Push $2
+  CreateDirectory "$INSTDIR\Cadence"
+  StrCpy $2 "$INSTDIR\Cadence\.boomflow-runtime.lock"
+  StrCpy $1 50
+  bf_lock_retry:
+    ; GENERIC_WRITE, exclusive, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE
+    System::Call 'kernel32::CreateFileW(w r2, i 0x40000000, i 0, p 0, i 1, i 0x04000000, p 0) p.r0'
+    ${If} $0 = -1
+      IntOp $1 $1 - 1
+      ${If} $1 > 0
+        Sleep 100
+        Goto bf_lock_retry
+      ${EndIf}
+      ${If} $LANGUAGE == 2052
+        MessageBox MB_ICONSTOP|MB_OK "无法锁定 Cadence 运行目录，请等待其他安装或清理完成后重试。" /SD IDOK
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "Cannot lock the Cadence runtime directory. Retry after installation or cleanup finishes." /SD IDOK
+      ${EndIf}
+      Abort
+    ${EndIf}
+  StrCpy $BoomFlowRuntimeLock $0
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+Function BoomFlowUnlockRuntime
+  Push $0
+  StrCpy $0 $BoomFlowRuntimeLock
+  System::Call 'kernel32::CloseHandle(p r0)'
+  StrCpy $BoomFlowRuntimeLock ""
+  Pop $0
+FunctionEnd
+
+; Back up ONLY the files that NSIS overwrites in place (main EXE, the two entrypoint stubs,
+; and current.txt). Existing runtime/<old-id> folders stay untouched in place so rollback is
+; instantaneous and never copies gigabytes/old runtimes into $TEMP.
 Function BoomFlowBackupExistingInstall
   Push $0
   Push $1
   StrCpy $BoomFlowBackupDir ""
+  ; Record whether this installer is about to CREATE the staged runtime directory. Rollback may
+  ; only delete it in that case; on a same-version repair install the staged ID equals the
+  ; ACTIVE runtime and deleting it would break every running Allegro / Capture session.
+  StrCpy $BoomFlowStagedRtCreatedByUs "0"
+  !ifdef BOOMFLOW_STAGED_RUNTIME_ID
+    ${IfNot} ${FileExists} "$INSTDIR\Cadence\runtime\${BOOMFLOW_STAGED_RUNTIME_ID}\*.*"
+      StrCpy $BoomFlowStagedRtCreatedByUs "1"
+    ${EndIf}
+  !endif
   ${If} $BoomFlowMainExeName != ""
   ${AndIf} ${FileExists} "$INSTDIR\$BoomFlowMainExeName"
     Goto bf_do_backup
   ${EndIf}
-  ${If} ${FileExists} "$INSTDIR\Cadence\*.*"
+  ${If} ${FileExists} "$INSTDIR\Cadence\current.txt"
+  ${OrIf} ${FileExists} "$INSTDIR\Cadence\allegro\boomflow_bridge.il"
+  ${OrIf} ${FileExists} "$INSTDIR\Cadence\capture\capture_bridge.tcl"
     Goto bf_do_backup
   ${EndIf}
   Goto bf_backup_done
@@ -938,9 +991,17 @@ Function BoomFlowBackupExistingInstall
     ${AndIf} ${FileExists} "$INSTDIR\$BoomFlowMainExeName"
       CopyFiles /SILENT "$INSTDIR\$BoomFlowMainExeName" "$BoomFlowBackupDir"
     ${EndIf}
-    ${If} ${FileExists} "$INSTDIR\Cadence\*.*"
+    ${If} ${FileExists} "$INSTDIR\Cadence\current.txt"
       CreateDirectory "$BoomFlowBackupDir\Cadence"
-      CopyFiles /SILENT "$INSTDIR\Cadence\*.*" "$BoomFlowBackupDir\Cadence"
+      CopyFiles /SILENT "$INSTDIR\Cadence\current.txt" "$BoomFlowBackupDir\Cadence"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\Cadence\allegro\boomflow_bridge.il"
+      CreateDirectory "$BoomFlowBackupDir\Cadence\allegro"
+      CopyFiles /SILENT "$INSTDIR\Cadence\allegro\boomflow_bridge.il" "$BoomFlowBackupDir\Cadence\allegro"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\Cadence\capture\capture_bridge.tcl"
+      CreateDirectory "$BoomFlowBackupDir\Cadence\capture"
+      CopyFiles /SILENT "$INSTDIR\Cadence\capture\capture_bridge.tcl" "$BoomFlowBackupDir\Cadence\capture"
     ${EndIf}
   bf_backup_done:
   Pop $1
@@ -948,19 +1009,43 @@ Function BoomFlowBackupExistingInstall
 FunctionEnd
 
 Function BoomFlowRestoreBackup
+  ; Failure before lock acquisition, or a second call from .onInstFailed after rollback.
+  ${If} $BoomFlowRuntimeLock == ""
+    Return
+  ${EndIf}
   ${If} $BoomFlowBackupDir != ""
   ${AndIf} ${FileExists} "$BoomFlowBackupDir\*.*"
     ${If} $BoomFlowMainExeName != ""
     ${AndIf} ${FileExists} "$BoomFlowBackupDir\$BoomFlowMainExeName"
       CopyFiles /SILENT "$BoomFlowBackupDir\$BoomFlowMainExeName" "$INSTDIR"
     ${EndIf}
-    ${If} ${FileExists} "$BoomFlowBackupDir\Cadence\*.*"
+    ${If} ${FileExists} "$BoomFlowBackupDir\Cadence\current.txt"
       CreateDirectory "$INSTDIR\Cadence"
-      CopyFiles /SILENT "$BoomFlowBackupDir\Cadence\*.*" "$INSTDIR\Cadence"
+      CopyFiles /SILENT "$BoomFlowBackupDir\Cadence\current.txt" "$INSTDIR\Cadence"
+    ${Else}
+      Delete "$INSTDIR\Cadence\current.txt"
+    ${EndIf}
+    ${If} ${FileExists} "$BoomFlowBackupDir\Cadence\allegro\boomflow_bridge.il"
+      CreateDirectory "$INSTDIR\Cadence\allegro"
+      CopyFiles /SILENT "$BoomFlowBackupDir\Cadence\allegro\boomflow_bridge.il" "$INSTDIR\Cadence\allegro"
+    ${EndIf}
+    ${If} ${FileExists} "$BoomFlowBackupDir\Cadence\capture\capture_bridge.tcl"
+      CreateDirectory "$INSTDIR\Cadence\capture"
+      CopyFiles /SILENT "$BoomFlowBackupDir\Cadence\capture\capture_bridge.tcl" "$INSTDIR\Cadence\capture"
     ${EndIf}
     RMDir /r "$BoomFlowBackupDir"
   ${EndIf}
+  Delete "$INSTDIR\Cadence\current.next.txt"
+  !ifdef BOOMFLOW_STAGED_RUNTIME_ID
+    ${If} $BoomFlowStagedRtCreatedByUs == "1"
+    ${AndIf} ${FileExists} "$INSTDIR\Cadence\runtime\${BOOMFLOW_STAGED_RUNTIME_ID}\*.*"
+      RMDir /r "$INSTDIR\Cadence\runtime\${BOOMFLOW_STAGED_RUNTIME_ID}"
+    ${EndIf}
+  !endif
+  StrCpy $BoomFlowStagedRtCreatedByUs "0"
+  RMDir "$INSTDIR\Cadence\runtime"
   StrCpy $BoomFlowBackupDir ""
+  Call BoomFlowUnlockRuntime
 FunctionEnd
 
 Function .onInstFailed
@@ -1004,6 +1089,7 @@ FunctionEnd
   StrCpy $R9 0 ; passive-mode automatic retry counter (absorbs brief exit races)
 
   bf_cadence_check_${bfUid}:
+    StrCpy $BoomFlowOwnBridgeCount 0
     StrCpy $R3 0  ; 1 if any Cadence GUI process is running
     StrCpy $R4 0  ; 1 if bridge process or target files are blocked
     StrCpy $R5 "" ; human-readable list of blocking processes / locked files
@@ -1031,27 +1117,11 @@ FunctionEnd
       Goto bf_cadence_prompt_${bfUid}
     ${EndIf}
 
-    ; 2) Inspect running boomflow_bridge_server.exe processes scoped STRICTLY to $INSTDIR
-    ;    so another BoomFlow copy (e.g. portable edition) is never killed or misreported.
-    Push 0
-    !if ${isUninstall} == 1
-      Call un.BoomFlowInspectOwnBridgeProcesses
-    !else
-      Call BoomFlowInspectOwnBridgeProcesses
-    !endif
-
-    ; On a fresh first-time install (no existing target files and no own bridge process),
-    ; an open Allegro/Capture cannot lock anything we are about to install.
-    !if ${isUninstall} == 0
-      ${If} $BoomFlowOwnBridgeCount = 0
-      ${AndIfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-      ${AndIfNot} ${FileExists} "$INSTDIR\Cadence\*.*"
-        Goto bf_cadence_done_${bfUid}
-      ${EndIf}
-    !endif
-
-    ; 3) Preflight EVERY existing file in $INSTDIR\Cadence (all .exe, .il, .tcl, .form, .olb)
-    ;    plus the main EXE (when not currently running as the app being gracefully closed).
+    ; 2) For install / OTA updates (isUninstall == 0), versioned Cadence runtimes write into
+    ;    a brand-new `$INSTDIR\Cadence\runtime\<new-id>\` folder and NEVER overwrite old
+    ;    `boomflow_bridge_server.exe` or `OFF-PAGE.OLB` files locked by running Allegro/Capture.
+    ;    Only preflight files we actually overwrite in place (main EXE, the two text stubs,
+    ;    pointer files, and—only on an exact same-version reinstall—the target runtime binary).
     !if ${isUninstall} == 0
       nsis_tauri_utils::FindProcessCurrentUser "${MAINBINARYNAME}.exe"
       Pop $R0
@@ -1061,21 +1131,58 @@ FunctionEnd
           !insertmacro BoomFlowRecordFileProbeError "${MAINBINARYNAME}.exe" $R1
         ${EndIf}
       ${EndIf}
+
+      !insertmacro BoomFlowProbeFileWriteAccess "$INSTDIR\Cadence\allegro\boomflow_bridge.il" $R1
+      ${If} $R1 <> 0
+        !insertmacro BoomFlowRecordFileProbeError "Cadence\allegro\boomflow_bridge.il" $R1
+      ${EndIf}
+
+      !insertmacro BoomFlowProbeFileWriteAccess "$INSTDIR\Cadence\capture\capture_bridge.tcl" $R1
+      ${If} $R1 <> 0
+        !insertmacro BoomFlowRecordFileProbeError "Cadence\capture\capture_bridge.tcl" $R1
+      ${EndIf}
+
+      !insertmacro BoomFlowProbeFileWriteAccess "$INSTDIR\Cadence\current.txt" $R1
+      ${If} $R1 <> 0
+        !insertmacro BoomFlowRecordFileProbeError "Cadence\current.txt" $R1
+      ${EndIf}
+
+      !insertmacro BoomFlowProbeFileWriteAccess "$INSTDIR\Cadence\current.next.txt" $R1
+      ${If} $R1 <> 0
+        !insertmacro BoomFlowRecordFileProbeError "Cadence\current.next.txt" $R1
+      ${EndIf}
+
+      !ifdef BOOMFLOW_STAGED_RUNTIME_ID
+        ; Only relevant when reinstalling the EXACT SAME version over itself while running.
+        ; Normal version upgrades always have a brand-new BOOMFLOW_STAGED_RUNTIME_ID directory.
+        ${If} ${FileExists} "$INSTDIR\Cadence\runtime\${BOOMFLOW_STAGED_RUNTIME_ID}\Cadence\boomflow_bridge_server.exe"
+          !insertmacro BoomFlowProbeFileWriteAccess "$INSTDIR\Cadence\runtime\${BOOMFLOW_STAGED_RUNTIME_ID}\Cadence\boomflow_bridge_server.exe" $R1
+          ${If} $R1 <> 0
+            !insertmacro BoomFlowRecordFileProbeError "Cadence\runtime\${BOOMFLOW_STAGED_RUNTIME_ID}\Cadence\boomflow_bridge_server.exe" $R1
+            Push 0
+            Call BoomFlowInspectOwnBridgeProcesses
+          ${EndIf}
+        ${EndIf}
+      !endif
+
+      ${If} $R4 = 0
+        Goto bf_cadence_done_${bfUid}
+      ${EndIf}
+    !else
+      ; Genuine uninstall (isUninstall == 1): inspect running bridge processes scoped strictly
+      ; to $INSTDIR\Cadence\ and preflight files so uninstall removes everything cleanly.
+      Push 0
+      Call un.BoomFlowInspectOwnBridgeProcesses
+
+      !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence" "Cadence"
+      !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\allegro" "Cadence\allegro"
+      !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\capture" "Cadence\capture"
+
+      ${If} $BoomFlowOwnBridgeCount = 0
+      ${AndIf} $R4 = 0
+        Goto bf_cadence_done_${bfUid}
+      ${EndIf}
     !endif
-
-    !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence" "Cadence"
-    !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\allegro" "Cadence\allegro"
-    !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\allegro\form" "Cadence\allegro\form"
-    !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\allegro\tools" "Cadence\allegro\tools"
-    !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\capture" "Cadence\capture"
-    !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\capture\tools" "Cadence\capture\tools"
-
-    ; If NO own bridge process is running AND every existing file is writable, proceed cleanly
-    ; without interfering with another copy or another user's Cadence session.
-    ${If} $BoomFlowOwnBridgeCount = 0
-    ${AndIf} $R4 = 0
-      Goto bf_cadence_done_${bfUid}
-    ${EndIf}
 
     ; File-level antivirus block or permission denial takes priority over Cadence GUI prompts
     ${If} $R8 = 2
@@ -1148,12 +1255,18 @@ FunctionEnd
         StrCpy $R5 ""
         StrCpy $R6 ""
         StrCpy $R8 0
-        !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence" "Cadence"
-        !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\allegro" "Cadence\allegro"
-        !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\allegro\form" "Cadence\allegro\form"
-        !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\allegro\tools" "Cadence\allegro\tools"
-        !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\capture" "Cadence\capture"
-        !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\capture\tools" "Cadence\capture\tools"
+        !if ${isUninstall} == 1
+          !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence" "Cadence"
+          !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\allegro" "Cadence\allegro"
+          !insertmacro BoomFlowProbeAllFilesInDir "$INSTDIR\Cadence\capture" "Cadence\capture"
+        !else
+          !ifdef BOOMFLOW_STAGED_RUNTIME_ID
+            !insertmacro BoomFlowProbeFileWriteAccess "$INSTDIR\Cadence\runtime\${BOOMFLOW_STAGED_RUNTIME_ID}\Cadence\boomflow_bridge_server.exe" $R1
+            ${If} $R1 <> 0
+              !insertmacro BoomFlowRecordFileProbeError "Cadence\runtime\${BOOMFLOW_STAGED_RUNTIME_ID}\Cadence\boomflow_bridge_server.exe" $R1
+            ${EndIf}
+          !endif
+        !endif
         ${If} $R4 = 0
           Goto bf_cadence_done_${bfUid}
         ${EndIf}
@@ -1301,6 +1414,7 @@ FunctionEnd
   StrCpy $BoomFlowMainExeName "${MAINBINARYNAME}.exe"
   !insertmacro BoomFlowEnsureAsciiInstallPath
   !insertmacro BoomFlowEnsureCadenceUnlocked 0
+  Call BoomFlowLockRuntime
   Call BoomFlowBackupExistingInstall
 !macroend
 
@@ -1322,6 +1436,34 @@ FunctionEnd
     ; 2) Verify every staged Cadence resource exists and matches its exact expected byte size
     !insertmacro BoomFlowVerifyStagedResources $R0 $R1
   ${EndIf}
+
+  ; Commit only a verified runtime. Any failure uses the same rollback path as extraction.
+  !ifdef BOOMFLOW_STAGED_RUNTIME_ID
+    ${If} $R1 = 0
+      StrCpy $R0 "$INSTDIR\Cadence\runtime\${BOOMFLOW_STAGED_RUNTIME_ID}\Cadence\.complete"
+      ClearErrors
+      FileOpen $0 "$R0" w
+      ${If} ${Errors}
+        StrCpy $R1 3
+      ${Else}
+        FileWrite $0 "${BOOMFLOW_STAGED_RUNTIME_ID}$\r$\n"
+        ${If} ${Errors}
+          StrCpy $R1 3
+        ${EndIf}
+        FileClose $0
+      ${EndIf}
+      ${If} $R1 = 0
+        StrCpy $0 "$INSTDIR\Cadence\current.next.txt"
+        StrCpy $1 "$INSTDIR\Cadence\current.txt"
+        ; MOVEFILE_REPLACE_EXISTING. Never delete the previous pointer to force a rename.
+        System::Call 'kernel32::MoveFileExW(w r0, w r1, i 1) i.r2'
+        ${If} $2 = 0
+          StrCpy $R0 $1
+          StrCpy $R1 3
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  !endif
 
   ${If} $R1 <> 0
     ; Partial or corrupted install detected: roll back to pre-install snapshot and abort so
@@ -1354,12 +1496,22 @@ FunctionEnd
       Abort
   ${EndIf}
 
-  ; Integrity verified: clean up rollback backup and clear read-only restore tracker
+  Call BoomFlowUnlockRuntime
+
+  ; Integrity verified and pointer flipped: clean up rollback backup and clear RO tracker
   ${If} $BoomFlowBackupDir != ""
     RMDir /r "$BoomFlowBackupDir"
     StrCpy $BoomFlowBackupDir ""
   ${EndIf}
   StrCpy $BoomFlowClearedRoFiles ""
+
+  ; 4) Immediately clean up any unlocked old runtime directories and legacy flat v0.4.x files
+  ;    while the installer holds the right permissions (including elevated Program Files installs).
+  ;    Any runtime still leased by an open Cadence session is skipped safely and cleaned right
+  ;    after the restarted BoomFlow hot-migrates that session.
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --cleanup-cadence-runtimes "$INSTDIR"' $R0
+  ${EndIf}
 
   Pop $R2
   Pop $R1
@@ -1401,12 +1553,27 @@ FunctionEnd
       ${EndIf}
       bf_uninst_cleanup_done:
     ${EndIf}
+
+    ; Use the same ownership checks as OTA. Leave unrelated files for their owner.
+    ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --cleanup-cadence-runtimes "$INSTDIR"' $R0
+    ${EndIf}
+    Delete "$INSTDIR\Cadence\current.txt"
+    Delete "$INSTDIR\Cadence\current.next.txt"
+    !ifdef BOOMFLOW_STAGED_RUNTIME_ID
+      Delete "$INSTDIR\Cadence\runtime\${BOOMFLOW_STAGED_RUNTIME_ID}\Cadence\.complete"
+    !endif
   ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
+    Delete "$INSTDIR\Cadence\current.txt"
+    Delete "$INSTDIR\Cadence\current.next.txt"
+    Delete "$INSTDIR\Cadence\allegro\boomflow_bridge.il"
+    Delete "$INSTDIR\Cadence\capture\capture_bridge.tcl"
     Delete "$INSTDIR\Cadence\capture\OFF-PAGE.OLBlck"
+    RMDir "$INSTDIR\Cadence\runtime"
     RMDir "$INSTDIR\Cadence\allegro\form"
     RMDir "$INSTDIR\Cadence\allegro\tools"
     RMDir "$INSTDIR\Cadence\allegro"
