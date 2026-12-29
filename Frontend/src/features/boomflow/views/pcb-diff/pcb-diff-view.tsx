@@ -746,7 +746,10 @@ export function PcbDiffView() {
       )}
 
       {/* List Body */}
-      <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+      <ScrollArea
+        className="min-h-0 flex-1"
+        viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0"
+      >
         {!diff ? (
           <div className="p-4 text-center text-xs text-muted-foreground">
             请分别载入 A 和 B 两份 PCB 以生成对比清单
@@ -1143,7 +1146,10 @@ export function PcbDiffView() {
   // Right Inspector: Selected Delta Detail + Alignment + Board/Stackup Summary
   // ===========================================================================
   const rightInspector = (
-    <ScrollArea className="min-h-0 flex-1 bg-card [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+    <ScrollArea
+      className="min-h-0 flex-1 bg-card"
+      viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0"
+    >
       <div className="space-y-3 p-3 text-xs">
         {/* Selected Component Detail */}
         {selectedCompItem && (

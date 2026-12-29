@@ -1541,7 +1541,7 @@ export function EnvShortcutView() {
                       )
                     )}
                   </div>
-                  <ScrollArea className="h-32 [&_[data-slot=scroll-area-viewport]>div]:!block">
+                  <ScrollArea className="h-32" viewportClassName="[&>div]:!block">
                     <div className="grid grid-cols-1 gap-1 pr-2">
                       {filteredCommandSuggestions.map((sug) => (
                         <button

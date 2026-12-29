@@ -235,7 +235,10 @@ export function DirsDialog({
             自动读取 pcbenv/env 中的 psmpath 与 padpath，也可手动增删目录。
           </DialogDescription>
         </DialogHeader>
-        <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0"
+        >
           <div ref={setBodyEl} className="min-w-0 space-y-4 px-4 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 flex-1 text-xs text-muted-foreground">一键从本机 Allegro 环境读取</span>

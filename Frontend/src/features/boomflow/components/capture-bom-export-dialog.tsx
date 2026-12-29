@@ -1227,9 +1227,9 @@ export function CaptureBomExportDialog({
             SHADCN_PANEL_RADIUS
           )}
         >
-          <ScrollArea orientation="both" className="min-h-0 flex-1">
+          <ScrollArea type="auto" orientation="both" className="min-h-0 flex-1">
             {displayRows.length === 0 ? (
-              <div className="flex h-full items-center justify-center p-6 text-xs text-muted-foreground">
+              <div className="flex min-h-40 items-center justify-center p-6 text-xs text-muted-foreground">
                 {t("bomEmptyPreview")}
               </div>
             ) : (

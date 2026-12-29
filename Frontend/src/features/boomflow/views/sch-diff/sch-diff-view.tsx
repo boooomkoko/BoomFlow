@@ -991,7 +991,10 @@ export function SchDiffView() {
       </div>
 
       {/* Explorer List */}
-      <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+      <ScrollArea
+        className="min-h-0 flex-1"
+        viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0"
+      >
         {!diff ? (
           <div className="p-4 text-center text-xs text-muted-foreground">
             请分别载入基准 A 和新版 B 两份 .DSN 原理图以生成差异清单
@@ -1406,7 +1409,10 @@ export function SchDiffView() {
   // Right Inspector: Selected Component/Net Delta + Display Options + Design Meta
   // ===========================================================================
   const rightInspector = (
-    <ScrollArea className="min-h-0 flex-1 bg-card [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+    <ScrollArea
+      className="min-h-0 flex-1 bg-card"
+      viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0"
+    >
       <div className="space-y-3 p-3 text-xs">
         {/* Selected Component Detail */}
         {selectedCompItem && (

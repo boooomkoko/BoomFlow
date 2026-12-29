@@ -82,11 +82,8 @@ export function FadeScrollArea({
       <ScrollArea
         viewportRef={viewportRef}
         onViewportScroll={updateScrollState}
-        viewportClassName={viewportClassName}
-        className={cn(
-          "min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block",
-          scrollAreaClassName
-        )}
+        viewportClassName={cn("[&>div]:!block", viewportClassName)}
+        className={cn("min-h-0 flex-1", scrollAreaClassName)}
       >
         <div ref={contentRef}>{children}</div>
       </ScrollArea>
@@ -203,10 +200,11 @@ export function ToolActionLayout({
         viewportRef={viewportRef}
         onViewportScroll={updateScrollState}
         style={scrollAreaStyle}
+        viewportClassName="[&>div]:!block"
         className={cn(
-          "min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block",
+          "min-h-0 flex-1",
           hasActions &&
-            "[&_[data-slot=scroll-area-scrollbar][data-orientation=vertical]]:bottom-(--tool-footer-h)!"
+            "[&>[data-slot=scroll-area-scrollbar][data-orientation=vertical]]:bottom-(--tool-footer-h)!"
         )}
       >
         <div

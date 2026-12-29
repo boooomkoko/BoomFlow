@@ -159,7 +159,7 @@ export function IbomFullTable({
         </div>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block [&>div]:!w-full">
+      <ScrollArea type="auto" className="min-h-0 flex-1" viewportClassName="[&>div]:!block [&>div]:!w-full">
         {bomRows.length === 0 ? (
           <div className="py-16 text-center text-xs text-muted-foreground">
             无匹配当前筛选条件的元器件

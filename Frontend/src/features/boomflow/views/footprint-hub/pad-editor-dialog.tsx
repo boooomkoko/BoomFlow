@@ -1787,7 +1787,10 @@ export function PadEditorDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0"
+        >
           <div className="min-w-0 space-y-3.5 px-4 py-3.5 text-xs">
             {loading && (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-muted-foreground">

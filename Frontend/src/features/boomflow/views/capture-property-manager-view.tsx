@@ -1710,7 +1710,10 @@ export function CapturePropertyManagerView() {
   );
   const visibleSlice = filteredItems.slice(visStart, visEnd);
   const topSpacerHeight = visStart * GRID_ROW_HEIGHT_PX;
-  const bottomSpacerHeight = Math.max(0, (totalFilteredRows - visEnd) * GRID_ROW_HEIGHT_PX);
+  const hasHorizontalOverflow = tableViewportWidth > 0 && totalTableWidth > tableViewportWidth;
+  const bottomSpacerHeight =
+    Math.max(0, (totalFilteredRows - visEnd) * GRID_ROW_HEIGHT_PX) +
+    (hasHorizontalOverflow ? 12 : 0);
   const trailingFillerWidth = Math.max(0, tableViewportWidth - totalTableWidth);
   const totalTableColSpan = gridColumns.length + 1 + (trailingFillerWidth > 0 ? 1 : 0);
 
@@ -2313,13 +2316,14 @@ export function CapturePropertyManagerView() {
                 )}
               >
                 <ScrollArea
+                  type="auto"
                   orientation="both"
                   viewportRef={tableScrollRef}
                   onViewportScroll={(e) => setTableScrollTop(e.currentTarget.scrollTop)}
                   className="min-h-0 flex-1"
                 >
                   {filteredItems.length === 0 ? (
-                    <div className="flex h-full items-center justify-center p-4 text-xs text-muted-foreground">
+                    <div className="flex min-h-40 items-center justify-center p-4 text-xs text-muted-foreground">
                       {t("emptyFiltered")}
                     </div>
                   ) : (

@@ -214,7 +214,10 @@ export function AppContent({
                 {renderToolBody()}
               </div>
             ) : isFlexFill ? (
-              <ScrollArea className="h-full [&_[data-slot=scroll-area-viewport]>div]:!flex [&_[data-slot=scroll-area-viewport]>div]:h-full [&_[data-slot=scroll-area-viewport]>div]:flex-col">
+              <ScrollArea
+                className="h-full"
+                viewportClassName="[&>div]:!flex [&>div]:h-full [&>div]:flex-col"
+              >
                 <div
                   className={cn(
                     "mx-auto flex min-h-0 w-full flex-1 flex-col gap-3 p-3",

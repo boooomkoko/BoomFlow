@@ -1402,7 +1402,8 @@ export function FootprintHubView() {
       </div>
 
       <ScrollArea
-        className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0"
+        className="min-h-0 flex-1"
+        viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0"
         viewportRef={catalogViewportRef}
         onViewportScroll={handleCatalogScroll}
       >
@@ -1492,7 +1493,10 @@ export function FootprintHubView() {
 
   // Reusable Right Inspector Sidebar Content
   const inspectorSection = (
-    <ScrollArea className="min-h-0 flex-1 bg-card [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+    <ScrollArea
+      className="min-h-0 flex-1 bg-card"
+      viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0"
+    >
       <div className="space-y-3 p-3 text-xs">
         {mainTab === "overlay" ? (
           <div className="space-y-3">

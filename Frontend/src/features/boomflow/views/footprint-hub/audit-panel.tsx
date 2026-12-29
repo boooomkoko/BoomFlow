@@ -198,7 +198,10 @@ export const AuditPanel = memo(function AuditPanel({
           <span>匹配封装：{filtered.length}</span>
           <span>点击“预览”立即跳转画布检查</span>
         </div>
-        <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!min-w-0">
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportClassName="[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0"
+        >
           {filtered.length === 0 ? (
             <div className="flex h-36 items-center justify-center text-xs text-muted-foreground">
               当前规则下无告警封装
