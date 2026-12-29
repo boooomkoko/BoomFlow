@@ -1,0 +1,41 @@
+name: Trigger BoomFlowWeb Deploy
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "plugins-catalog/**"
+      - "docs/releases/**"
+      - "docs/plugin-sdk/**"
+      - "skills/boomflow-plugin-dev/**"
+      - "packages/boomflow-sdk/**"
+      - "Cadence/allegro/tools/bf_sdk.il"
+      - "Cadence/capture/tools/bf_sdk.tcl"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  dispatch-web-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify BoomFlowWeb repository_dispatch
+        env:
+          DISPATCH_TOKEN: ${{ secrets.BOOMFLOW_WEB_DISPATCH_TOKEN }}
+          WEB_REPO: ${{ vars.BOOMFLOW_WEB_REPO || 'boooomkoko/BoomFlowWeb' }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ -z "$DISPATCH_TOKEN" ]; then
+            echo "[web-dispatch] Skipping: secret BOOMFLOW_WEB_DISPATCH_TOKEN is not configured."
+            exit 0
+          fi
+
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${DISPATCH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${WEB_REPO}/dispatches" \
+            -d "{\"event_type\":\"boomflow-content-updated\",\"client_payload\":{\"ref\":\"${REF_NAME}\"}}"
+
+          echo "[web-dispatch] Dispatched boomflow-content-updated to ${WEB_REPO} (ref=${REF_NAME})."

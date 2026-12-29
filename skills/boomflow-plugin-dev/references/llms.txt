@@ -1,0 +1,106 @@
+# BoomFlow Plugin SDK v1
+
+> AI-first reference index for developing, validating, testing, and packaging BoomFlow EDA plugins targeting Cadence SPB 16.6 - 25.1 (Allegro PCB Editor & OrCAD Capture CIS).
+
+## Core Architecture
+
+BoomFlow Plugin System v1 cleanly separates **three orthogonal extension primitives** (`Asset`, `Hook`, `Surface`) and **two execution boundaries** (`managed` vs `native`):
+
+1. **Managed Sandbox (`execution: "managed"`) — Default & Recommended**
+   - Primary runtime: **QuickJS-ng (`runtime: "quickjs"`)** for JS/TS logic inside an isolated runtime with memory, stack, wall-clock interrupt, output-size, and operation-count budgets.
+   - Reserved runtime: **WASM (`runtime: "wasm"`)** (Extism / Wasmtime interface reserved for P4 heavy-compute workloads).
+   - Flow: **Plan -> Preview -> Apply**. Sandbox logic receives deep-frozen read-only Canonical EDA IR (`ctx.ir`, `ctx.args`, `ctx.commandId`, `ctx.hookEvent`, `ctx.payload`) and proposes typed `MutationOps[]`, reports, or hook decisions. BoomFlow's host `MutationEngine` validates, freezes, previews, backs up, and applies changes.
+   - Managed commands MUST NOT declare `applyFunction` or use `skill`/`tcl`/`process` runtimes.
+   - Safe sandbox globals ONLY: `console.{log,warn,error}` (bounded: 200 lines, 4 KiB/line) and `bf.{version,toMm,fromMm,toDbUnits,fromDbUnits}`. Zero `std`, `os`, `fs`, `process`, `fetch`, `XMLHttpRequest`, `WebSocket`, `require`, or `Deno`.
+2. **Native Execution (`execution: "native"`)**
+   - Runtimes: `skill` (Allegro), `tcl` (OrCAD Capture), `process` (native executables/DLLs).
+   - Runs with full user/EDA process privileges; always prompts explicit consent and surfaces host-derived risk badges (`high` or `critical_opaque` for encrypted `.ile`/`.eil`/`.cxt` or binaries).
+   - Community plugins passing automated checks publish automatically to `Community` (with full-permission / opaque badges + remote revocation safety net).
+
+## Canonical JSON Schemas (Draft 2020-12)
+
+All schemas are generated from `plugin-core` and kept in strict automated sync:
+
+- [Manifest v1 Schema](./schemas/plugin-v1.schema.json) (`https://flow.boooom.cn/schemas/plugin/v1.json`)
+- [Board IR v1 Schema](./schemas/ir-board-v1.schema.json) (`https://flow.boooom.cn/schemas/ir-board/v1.json`)
+- [Schematic IR v1 Schema](./schemas/ir-schematic-v1.schema.json) (`https://flow.boooom.cn/schemas/ir-schematic/v1.json`)
+- [MutationOps v1 Schema](./schemas/mutation-ops-v1.schema.json) (`https://flow.boooom.cn/schemas/mutation-ops/v1.json`)
+- [Declarative Form v1 Schema](./schemas/declarative-form-v1.schema.json) (`https://flow.boooom.cn/schemas/declarative-form/v1.json`)
+
+## Canonical EDA IR, MutationOps & Declarative Forms
+
+- **Board IR (`irVersion: 1`)**: `designMeta`, `stackup` (`thicknessMm: number | null` — NEVER fake `0` when unknown!), `nets`, `components` (with `refdesText`), `vias`, `tracks` (`line` / `arc`), `diffPairs`, `selection`, `supportedFields`, `complete`.
+- **Schematic IR (`irVersion: 1`)**: `projectMeta`, `dsnPath`, `rootSchematic`, `pages`, `parts` (`objectKey`, `objectId`, `occId`, `schOccId`, `hierPath`, `instanceProps`, `occOverrides`, `effectiveProps`, `propSources`), `selection`, `supportedFields`, `complete`.
+- **Object Identity**: Typed logical `objectKey` per `documentEpoch`; raw `dbid:`, `ptr:`, `0x...` handles, whitespace, and `..` are rejected.
+- **`MutationOps` v1**:
+  - `moveRefdes.v1` (`allegro.write`) — guarded by exact `expect` precondition (`xDb`, `yDb`, `locked: false`)
+  - `createVia.v1` (`allegro.write`) — net, padstack, `xDb`, `yDb`, `startLayer`, `endLayer`
+  - `addKeepout.v1` (`allegro.write`) — layer, keepoutType, `polygonDb` (>= 3 finite vertices), optional `net`
+  - `createDiffPair.v1` (`allegro.write`) — unique `name`, distinct `posNet` / `negNet`
+  - `setPartProp.v1` (`capture.write`) — explicit `targetScope` (`"instance"` | `"occurrence"`), `expectExists`, `expectValue`, `newValue`
+  - `highlightItems.v1` (no write permission required) — temporary canvas highlight & optional zoom
+- **Declarative Forms (`schemaVersion: 1`)**:
+  - 14 controls: `text`, `number`, `number-unit`, `select`, `toggle`, `radio-card`, `file`, `table`, `layer-picker`, `net-picker`, `refdes-picker`, `subclass-picker`, `pick-in-canvas`, `capture-page-picker`.
+  - 4 result views: `result-table`, `plan-diff-card`, `log`, `key-value`.
+  - Bounded `visibleWhen` / `disabledWhen` JSON predicates (`eq`, `neq`, `in`, `gt`, `gte`, `lt`, `lte`, `and`, `or`, `not`, max depth 16, acyclic, zero `eval`).
+- **Length Units**: Always express lengths with `{"type":"length","value":10,"unit":"mil"}` (`mil`, `mm`, `inch`, `um`, `cm`) and convert via `bf.toMm` / `bf.fromMm` / `bf.toDbUnits` / `bf.fromDbUnits` (or `bf_to_db_units` / `bf_from_db_units` in SKILL).
+
+## Allegro SKILL & OrCAD Capture Tcl Safety Rules
+
+- **Pure 7-bit ASCII** required across all `.il`, `.ils`, and `.tcl` files (including comments) for SPB 16.6 compatibility.
+- **SKILL Namespacing**: Prefix all global `procedure` / `defun` / `defvar` symbols with `<publisher>_<name>_`. Prefix Allegro `nativeCommand` with `bf_<publisher>_`. Poll `bf_should_cancel()` in long loops. Check [spb-api-matrix.v1.json](./spb-api-matrix.v1.json) before calling `axl*` APIs.
+- **Capture Tcl Namespacing**: Wrap everything inside `namespace eval ::BoomFlowPlugin::<publisher>_<name> { ... }`. Maintain **Tcl 8.4** compatibility for SPB 16.6 (no `{*}`, no `clock milliseconds`). Use managed DBO iterators (`::BoomFlowPlugin::withParts`, `::BoomFlowPlugin::withProps`); NEVER call `DboTclHelper_sReleaseAllCreatedPtrs` or `DboTclHelper_sDeleteCString`.
+- **WebUI Isolation (`ui/` & `bfplugin://`)**: Sandboxed opaque iframe (`sandbox="allow-scripts"`, `referrerpolicy="no-referrer"`, `default-src 'none'`, `connect-src 'none'`) served strictly from verified `ui/` assets via `bfplugin://<session_nonce>/<asset>`. Communicate exclusively via `@boomflow/sdk` (`bf.storage`, `bf.theme`, `bf.ir`, `bf.command.plan`, `bf.net.fetch`, `bf.log`) over `channelToken` + `mountGeneration` verified `postMessage` RPC (`bf:init` / `bf:theme` / `bf:rpc`). NEVER call `localStorage`, `sessionStorage`, `indexedDB`, direct `fetch`/`XMLHttpRequest`/`WebSocket`, `127.0.0.1`, `localhost`, `ipc:`, `tauri://`, or `window.__TAURI_INTERNALS__`.
+
+## `bfpm` CLI Quick Reference
+
+```pwsh
+# Scaffold a new plugin + synchronized AI rules (AGENTS.md, CLAUDE.md, SKILL.md, Cursor, Trae)
+bfpm init --template logic-quickjs --publisher acme --name my-tool
+
+# Validate manifest + static security & SPB compatibility scan (--fix proposes permission diffs)
+bfpm check ./acme.my-tool --json
+bfpm check ./acme.my-tool --fix --json
+
+# Offline verification: manifest + scan + declarative forms + QuickJS sandbox fixture assertions
+bfpm test ./acme.my-tool --json
+bfpm test ./acme.my-tool --fixture tests/fixtures/board.json --json
+
+# Probe live Named Pipe v2 EDA session (never falsely passes if host session is absent)
+bfpm test ./acme.my-tool --live --json
+
+# Execute a managed QuickJS command locally against a fixture
+bfpm run ./acme.my-tool acme_my_tool_run --args '{"limit":20}' --fixture tests/fixtures/board.json --json
+
+# Validate and write isolated dev-mount descriptor (dev-mounts.json)
+bfpm dev ./acme.my-tool --json
+
+# Read-only inspection of RecoveryJournal operation state & reconciliation guidance
+bfpm status <operationId> --journal <path/to/recovery-journal.json> --json
+
+# Render 7-style x light/dark x 400px/1080px HTML preview matrix & optional headless Edge PNGs
+# (Caveat: headless Edge checks layout/theme only; WebView2 bfplugin:// CSP/IPC isolation must be verified in BoomFlow Desktop)
+bfpm preview ./acme.my-tool --styles vega,nova,lyra,maia,mira,luma,rhea --modes light,dark --widths 400,1080 --json
+bfpm preview ./acme.my-tool --no-screenshot --json
+
+# Deterministically pack & safely inspect .bfpkg archive
+bfpm pack ./acme.my-tool -o dist/acme.my-tool-0.1.0.bfpkg --json
+bfpm inspect dist/acme.my-tool-0.1.0.bfpkg --json
+
+# Run full 5-gate pre-publish pipeline & emit 24-field catalog-entry.json + PR checklist (zero-secret PR workflow)
+bfpm publish ./acme.my-tool --dry-run --out dist --publisher-id github:1234567 --json
+bfpm publish ./acme.my-tool --json
+
+# Export any canonical Draft 2020-12 JSON Schema
+bfpm schema --name plugin|ir-board|ir-schematic|mutation-ops|declarative-form --out schema.json
+
+# Migrate legacy v5 draft manifest to Manifest v1
+bfpm migrate ./legacy-manifest.json --json
+```
+
+## SDK Reference & Cookbook
+
+- [Complete Single-File AI Context (`llms-full.txt`)](./llms-full.txt)
+- [Engineering Cookbook & Recipes (`cookbook.md`)](./cookbook.md)
+- [AI Agent Rules Template (`AGENTS.template.md`)](./AGENTS.template.md)
+- [SPB 16.6 - 25.1 API Compatibility Matrix](./spb-api-matrix.v1.json)

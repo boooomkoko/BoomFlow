@@ -35,9 +35,9 @@ use super::{
 
 pub const OFFICIAL_SOURCE_ID: &str = "official";
 pub const STARTER_LOCAL_SOURCE_ID: &str = "starter-local";
-pub const OFFICIAL_PRIMARY_INDEX_URL: &str = "https://ota.flow.boooom.cn/plugins/index.json";
+pub const OFFICIAL_PRIMARY_INDEX_URL: &str = "https://flow.boooom.cn/plugins/index.json";
 pub const OFFICIAL_FALLBACK_INDEX_URL: &str =
-    "https://cdn.jsdelivr.net/gh/boooomkoko/boomflow-plugins@main/index.json";
+    "https://cdn.jsdelivr.net/gh/boooomkoko/BoomFlow@main/plugins-catalog/index.json";
 
 const CATALOG_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const CATALOG_READ_TIMEOUT: Duration = Duration::from_secs(12);

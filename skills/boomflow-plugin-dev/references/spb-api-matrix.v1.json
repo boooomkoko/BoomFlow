@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-27",
+  "targetRange": "SPB 16.6 - 25.1",
+  "entries": [
+    {
+      "symbol": "axlStepSet",
+      "host": "allegro",
+      "minVersion": "17.2",
+      "licenseTier": "Allegro PCB Designer",
+      "severity": "error",
+      "notes": "axlStepSet is unavailable in SPB 16.6; guard with isCallable('axlStepSet) or raise engines.allegro to '>=17.2'.",
+      "alternative": "Guard with isCallable('axlStepSet) or restrict engines.allegro to '>=17.2 <=25.1'.",
+      "verificationStatus": "doc_derived"
+    },
+    {
+      "symbol": "axlDBCreateShape",
+      "host": "allegro",
+      "minVersion": "16.6",
+      "versionSensitiveArgs": [
+        "?andoff"
+      ],
+      "severity": "warning",
+      "notes": "Optional keyword arguments such as ?andoff on axlDBCreateShape vary across SPB 16.6 and 17.2+; verify arglist before passing optional flags.",
+      "alternative": "Check SPB version via axlVersion('version) before passing ?andoff or use standard positional arguments.",
+      "verificationStatus": "doc_derived"
+    },
+    {
+      "symbol": "axlPDFExport",
+      "host": "allegro",
+      "minVersion": "17.2",
+      "licenseTier": "Allegro PCB Designer",
+      "severity": "error",
+      "notes": "Native PDF export SKILL API axlPDFExport is not available in SPB 16.6.",
+      "alternative": "Require engines.allegro '>=17.2' or check isCallable('axlPDFExport).",
+      "verificationStatus": "doc_derived"
+    },
+    {
+      "symbol": "axlSetAlias",
+      "host": "allegro",
+      "minVersion": "16.6",
+      "severity": "warning",
+      "notes": "axlSetAlias mutates global Allegro session aliases and can silently override user shortcuts across versions.",
+      "alternative": "Use envShortcuts asset slot or BoomFlow nativeCommand (bf_<publisher>_*) instead of mutating user aliases.",
+      "verificationStatus": "manual_verified"
+    },
+    {
+      "symbol": "axlSaveDesign",
+      "host": "allegro",
+      "minVersion": "16.6",
+      "versionSensitiveArgs": [
+        "?noMru",
+        "?writeModel"
+      ],
+      "severity": "warning",
+      "notes": "axlSaveDesign invalidates all existing dbids and clears selection (SPB 17.2 manual); ?noMru and ?writeModel keywords vary by SPB release and must never be called inside a DB transaction or interactive undo command.",
+      "alternative": "Rely on BoomFlow host backup ('backup': 'on_first_write') outside transactions and rebuild object references afterwards.",
+      "verificationStatus": "doc_derived"
+    },
+    {
+      "symbol": "axlDBTransactionStart",
+      "host": "allegro",
+      "minVersion": "16.6",
+      "severity": "info",
+      "notes": "Interactive Ctrl+Z undo integration requires execution within an axlCmdRegister(?cmdType \"interactive\" ?undo t) trampoline; do not assume nested transactions are safe.",
+      "alternative": "Declare transaction='interactive_undo' in manifest and let BoomFlow host manage transaction boundaries.",
+      "verificationStatus": "manual_verified"
+    },
+    {
+      "symbol": "axlHttp",
+      "host": "allegro",
+      "minVersion": "17.2",
+      "severity": "warning",
+      "notes": "axlHttp is unavailable or lacks modern TLS support in SPB 16.6 and bypasses BoomFlow network proxy policies.",
+      "alternative": "Use BoomFlow host network proxy via managed QuickJS command with scoped permissions.network.domains.",
+      "verificationStatus": "doc_derived"
+    },
+    {
+      "symbol": "axlCnsDiffPairCreate",
+      "host": "allegro",
+      "minVersion": "17.2",
+      "licenseTier": "Allegro High Speed / Performance",
+      "severity": "warning",
+      "notes": "Constraint Manager diff-pair creation APIs depend on SPB 17.2+ and license tier; probe capability before invoking.",
+      "alternative": "Propose createDiffPair.v1 via managed MutationOps so BoomFlow degrades gracefully when unsupported.",
+      "verificationStatus": "doc_derived"
+    },
+    {
+      "symbol": "axlGeo3D",
+      "host": "allegro",
+      "minVersion": "17.2",
+      "licenseTier": "Allegro PCB Designer",
+      "severity": "error",
+      "notes": "3D geometry APIs (axlGeo3D*) are unavailable in SPB 16.6.",
+      "alternative": "Raise engines.allegro to '>=17.2 <=25.1' or guard with isCallable().",
+      "verificationStatus": "doc_derived"
+    },
+    {
+      "symbol": "DboTclHelper_sReleaseAllCreatedPtrs",
+      "host": "capture",
+      "minVersion": "16.6",
+      "severity": "error",
+      "notes": "Calling DboTclHelper_sReleaseAllCreatedPtrs wipes global Capture DBO pointers shared with BoomFlow bridge and other plugins, causing immediate crash/corruption.",
+      "alternative": "Use scoped BoomFlow iterators (::BoomFlowPlugin::withParts / withProps) instead.",
+      "verificationStatus": "manual_verified"
+    },
+    {
+      "symbol": "DboTclHelper_sDeleteCString",
+      "host": "capture",
+      "minVersion": "16.6",
+      "severity": "error",
+      "notes": "Manual DboTclHelper_sDeleteCString on borrowed or tracked pointers causes double-free crashes in OrCAD Capture.",
+      "alternative": "Use BoomFlow managed string helpers that convert CStrings to Tcl values safely.",
+      "verificationStatus": "manual_verified"
+    }
+  ]
+}

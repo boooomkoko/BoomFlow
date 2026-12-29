@@ -26,7 +26,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: https://asset.localhost https://alimg.szlcsc.com https://image.lceda.cn https://ota.flow.boooom.cn http://127.0.0.1:* http://localhost:* blob: data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://github.com https://api.github.com https://objects.githubusercontent.com https://release-assets.githubusercontent.com https://ota.flow.boooom.cn http://127.0.0.1:* http://localhost:*; worker-src 'self' blob:; frame-src http://bfplugin.localhost https://bfplugin.localhost bfplugin:"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: https://asset.localhost https://alimg.szlcsc.com https://image.lceda.cn https://flow.boooom.cn https://api.flow.boooom.cn https://ota.flow.boooom.cn https://cdn.jsdelivr.net http://127.0.0.1:* http://localhost:* blob: data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://github.com https://api.github.com https://objects.githubusercontent.com https://release-assets.githubusercontent.com https://flow.boooom.cn https://api.flow.boooom.cn https://ota.flow.boooom.cn https://cdn.jsdelivr.net http://127.0.0.1:* http://localhost:*; worker-src 'self' blob:; frame-src http://bfplugin.localhost https://bfplugin.localhost bfplugin:"
     }
   },
   "plugins": {

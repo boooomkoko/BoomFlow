@@ -1,0 +1,652 @@
+{
+  "$defs": {
+    "BoardComponent": {
+      "additionalProperties": false,
+      "properties": {
+        "footprint": {
+          "examples": [
+            "R0603",
+            "QFN32"
+          ],
+          "type": "string"
+        },
+        "layer": {
+          "examples": [
+            "TOP",
+            "BOTTOM"
+          ],
+          "type": "string"
+        },
+        "mirrored": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "objectKey": {
+          "$ref": "#/$defs/ObjectKey"
+        },
+        "refdes": {
+          "examples": [
+            "R1",
+            "U10"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "refdesText": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RefdesTextInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rotation": {
+          "type": "number"
+        },
+        "xDb": {
+          "type": "number"
+        },
+        "yDb": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "objectKey",
+        "refdes",
+        "footprint",
+        "xDb",
+        "yDb",
+        "rotation",
+        "layer"
+      ],
+      "type": "object"
+    },
+    "BoardDesignMeta": {
+      "additionalProperties": false,
+      "description": "Board-level metadata from Allegro.",
+      "properties": {
+        "boardName": {
+          "examples": [
+            "mainboard.brd"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "boardPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "originDb": {
+          "default": [
+            0,
+            0
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "type": "array"
+        },
+        "outlineBboxDb": {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "spbVersion": {
+          "examples": [
+            "17.4",
+            "24.1"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "boardName"
+      ],
+      "type": "object"
+    },
+    "BoardDiffPair": {
+      "additionalProperties": false,
+      "properties": {
+        "constraintSet": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "examples": [
+            "USB_DP_PAIR"
+          ],
+          "type": "string"
+        },
+        "negNet": {
+          "examples": [
+            "USB_N"
+          ],
+          "type": "string"
+        },
+        "objectKey": {
+          "$ref": "#/$defs/ObjectKey"
+        },
+        "posNet": {
+          "examples": [
+            "USB_P"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "objectKey",
+        "name",
+        "posNet",
+        "negNet"
+      ],
+      "type": "object"
+    },
+    "BoardNet": {
+      "additionalProperties": false,
+      "properties": {
+        "diffPair": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isPower": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "examples": [
+            "USB_DP",
+            "GND"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "objectKey": {
+          "$ref": "#/$defs/ObjectKey"
+        },
+        "pinCount": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "objectKey",
+        "name"
+      ],
+      "type": "object"
+    },
+    "BoardTrack": {
+      "additionalProperties": false,
+      "properties": {
+        "cxDb": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cyDb": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "line",
+            "arc"
+          ],
+          "type": "string"
+        },
+        "layer": {
+          "examples": [
+            "TOP",
+            "INNER1"
+          ],
+          "type": "string"
+        },
+        "net": {
+          "type": "string"
+        },
+        "objectKey": {
+          "$ref": "#/$defs/ObjectKey"
+        },
+        "sweepDeg": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "widthDb": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "x1Db": {
+          "type": "number"
+        },
+        "x2Db": {
+          "type": "number"
+        },
+        "y1Db": {
+          "type": "number"
+        },
+        "y2Db": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "objectKey",
+        "net",
+        "layer",
+        "kind",
+        "x1Db",
+        "y1Db",
+        "x2Db",
+        "y2Db",
+        "widthDb"
+      ],
+      "type": "object"
+    },
+    "BoardVia": {
+      "additionalProperties": false,
+      "properties": {
+        "endLayer": {
+          "examples": [
+            "BOTTOM"
+          ],
+          "type": "string"
+        },
+        "net": {
+          "type": "string"
+        },
+        "objectKey": {
+          "$ref": "#/$defs/ObjectKey"
+        },
+        "padstack": {
+          "examples": [
+            "VIA_8_16"
+          ],
+          "type": "string"
+        },
+        "startLayer": {
+          "examples": [
+            "TOP"
+          ],
+          "type": "string"
+        },
+        "xDb": {
+          "type": "number"
+        },
+        "yDb": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "objectKey",
+        "net",
+        "xDb",
+        "yDb",
+        "startLayer",
+        "endLayer",
+        "padstack"
+      ],
+      "type": "object"
+    },
+    "LengthUnit": {
+      "description": "Canonical EDA physical length unit.",
+      "enum": [
+        "mil",
+        "mm",
+        "inch",
+        "um",
+        "cm"
+      ],
+      "examples": [
+        "mil",
+        "mm"
+      ],
+      "type": "string"
+    },
+    "ObjectKey": {
+      "description": "Typed logical object key scoped to documentEpoch. MUST NOT contain raw dbid:, ptr:, 0x handles, whitespace, or '..'.",
+      "examples": [
+        "component_201/refdes_text_1",
+        "net/USB_DP",
+        "via_42"
+      ],
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^(?![Dd][Bb][Ii][Dd]:)(?![Pp][Tt][Rr]:)(?!0[xX])[^\\s\\\\]+$",
+      "type": "string"
+    },
+    "RefdesTextInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "layer": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "objectKey": {
+          "$ref": "#/$defs/ObjectKey"
+        },
+        "rotation": {
+          "type": "number"
+        },
+        "textBlock": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "xDb": {
+          "type": "number"
+        },
+        "yDb": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "objectKey",
+        "xDb",
+        "yDb",
+        "rotation",
+        "layer",
+        "locked"
+      ],
+      "type": "object"
+    },
+    "StackupLayer": {
+      "additionalProperties": false,
+      "description": "Single ordered stackup layer; thicknessMm MUST be null when unconfigured.",
+      "properties": {
+        "index": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "isPositive": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "layerType": {
+          "examples": [
+            "conductor",
+            "plane",
+            "dielectric"
+          ],
+          "type": "string"
+        },
+        "material": {
+          "examples": [
+            "Copper",
+            "FR-4"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "examples": [
+            "TOP",
+            "GND1",
+            "BOTTOM"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "subclass": {
+          "examples": [
+            "ETCH/TOP"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thicknessMm": {
+          "description": "Physical thickness in millimeters, or null if unknown (NEVER fake 0).",
+          "examples": [
+            0.035,
+            0.2,
+            null
+          ],
+          "minimum": 0,
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "index",
+        "name",
+        "layerType"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://flow.boooom.cn/schemas/ir-board/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Immutable, permission-projected Allegro PCB Board IR snapshot passed to managed QuickJS/WASM sandbox plugins. Raw dbid/pointer handles are strictly forbidden; missing physical metrics such as stackup thicknessMm MUST remain null.",
+  "properties": {
+    "accuracy": {
+      "description": "Decimal places of database unit accuracy (1 design unit = 10^accuracy DB ticks).",
+      "examples": [
+        2,
+        4
+      ],
+      "maximum": 9,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "complete": {
+      "description": "Whether all requested IR slices were collected cleanly without truncation or drift.",
+      "examples": [
+        true
+      ],
+      "type": "boolean"
+    },
+    "components": {
+      "default": [],
+      "description": "Projected placed components and optional refdes text geometry.",
+      "items": {
+        "$ref": "#/$defs/BoardComponent"
+      },
+      "type": "array"
+    },
+    "designIdentity": {
+      "description": "Stable logical identity for the open PCB design instance.",
+      "examples": [
+        "board_42"
+      ],
+      "minLength": 1,
+      "type": "string"
+    },
+    "designMeta": {
+      "$ref": "#/$defs/BoardDesignMeta",
+      "description": "Board metadata including name, origin, and outline bounding box."
+    },
+    "designRevision": {
+      "description": "Board revision counter observed or reported by the EDA host.",
+      "examples": [
+        97
+      ],
+      "minimum": 0,
+      "type": "integer"
+    },
+    "diffPairs": {
+      "default": [],
+      "description": "Projected differential pair definitions.",
+      "items": {
+        "$ref": "#/$defs/BoardDiffPair"
+      },
+      "type": "array"
+    },
+    "documentEpoch": {
+      "description": "Monotonic open/reopen generation counter; reopening the same file path increments documentEpoch.",
+      "examples": [
+        3
+      ],
+      "minimum": 0,
+      "type": "integer"
+    },
+    "irVersion": {
+      "const": 1,
+      "description": "Canonical IR contract version (must be 1).",
+      "examples": [
+        1
+      ],
+      "type": "integer"
+    },
+    "nets": {
+      "default": [],
+      "description": "Projected board nets.",
+      "items": {
+        "$ref": "#/$defs/BoardNet"
+      },
+      "type": "array"
+    },
+    "revisionSource": {
+      "description": "Whether designRevision comes from an authoritative host counter ('host') or bridge-observed changes ('observed').",
+      "enum": [
+        "host",
+        "observed"
+      ],
+      "examples": [
+        "observed",
+        "host"
+      ],
+      "type": "string"
+    },
+    "selection": {
+      "default": [],
+      "description": "Logical objectKeys currently selected in the Allegro canvas.",
+      "items": {
+        "$ref": "#/$defs/ObjectKey"
+      },
+      "type": "array"
+    },
+    "sessionId": {
+      "description": "Authenticated EDA bridge session identifier.",
+      "examples": [
+        "allegro_7"
+      ],
+      "minLength": 1,
+      "type": "string"
+    },
+    "snapshotId": {
+      "description": "Unique identifier of this immutable IR snapshot.",
+      "examples": [
+        "snap_91"
+      ],
+      "minLength": 1,
+      "type": "string"
+    },
+    "stackup": {
+      "default": [],
+      "description": "Ordered physical PCB stackup layers. Missing thicknessMm MUST be null, never 0.",
+      "items": {
+        "$ref": "#/$defs/StackupLayer"
+      },
+      "type": "array"
+    },
+    "supportedFields": {
+      "default": [],
+      "description": "Explicit list of IR slices populated in this snapshot; omitted slices must not be treated as empty.",
+      "examples": [
+        [
+          "designMeta",
+          "stackup",
+          "components",
+          "vias",
+          "tracks"
+        ]
+      ],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "tracks": {
+      "default": [],
+      "description": "Projected line and arc copper routing segments.",
+      "items": {
+        "$ref": "#/$defs/BoardTrack"
+      },
+      "type": "array"
+    },
+    "units": {
+      "$ref": "#/$defs/LengthUnit",
+      "description": "Design database base length unit reported by axlDBGetDesignUnits()."
+    },
+    "vias": {
+      "default": [],
+      "description": "Projected vias with start/end layer span and padstack name.",
+      "items": {
+        "$ref": "#/$defs/BoardVia"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "irVersion",
+    "snapshotId",
+    "sessionId",
+    "designIdentity",
+    "documentEpoch",
+    "designRevision",
+    "revisionSource",
+    "units",
+    "accuracy",
+    "designMeta",
+    "complete"
+  ],
+  "title": "BoomFlow Canonical Board IR v1",
+  "type": "object"
+}

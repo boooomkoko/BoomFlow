@@ -1,0 +1,91 @@
+name: 提交 BoomFlow 插件 / Submit Plugin
+description: 向 BoomFlow 插件广场（flow.boooom.cn/plugins）提交新的官方/社区插件或版本更新
+title: "[Plugin]: "
+labels: ["plugin-submission"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢为 BoomFlow EDA 生态贡献插件！
+        请先在本地运行 `bfpm check --json` 与 `bfpm test --json` 确认零错误，然后填写下方信息。你的 GitHub 数字身份（immutable `user_id`）将自动作为发布者归属依据，无需额外注册账号。
+
+  - type: input
+    id: plugin_id
+    attributes:
+      label: 插件 ID（publisher.name）
+      description: 仅限小写 ASCII 字母、数字和连字符，例如 acme.via-helper
+      placeholder: acme.my-eda-plugin
+    validations:
+      required: true
+
+  - type: input
+    id: display_name
+    attributes:
+      label: 插件显示名称（中/英文）
+      description: 在插件广场与桌面端卡片展示的名称
+      placeholder: 例如：智能过孔助手 / Smart Via Helper
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 提交版本号（SemVer）
+      placeholder: 1.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: source_url
+    attributes:
+      label: 源码仓库或 Release / .bfpkg 地址
+      description: 请提供公开 GitHub 仓库链接（建议附带固定 commit SHA 或 Tag / Release .bfpkg 链接）
+      placeholder: https://github.com/yourname/boomflow-my-plugin
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: 插件类型
+      options:
+        - 数据资产（asset：配色 / 快捷键 / 板厂预设 / QA 阈值 / BOM 模板）
+        - 受控沙箱逻辑（managed：QuickJS-ng + 只读 IR + Plan-Preview-Apply）
+        - 原生脚本工具（script：Allegro SKILL / OrCAD Capture Tcl）
+        - WebUI 独立工作台（webui：隔离 iframe + @boomflow/sdk）
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: hosts
+    attributes:
+      label: 适用宿主环境
+      options:
+        - label: Cadence Allegro PCB Editor（SPB 16.6 – 25.1）
+        - label: Cadence OrCAD Capture（SPB 16.6 – 25.1）
+        - label: 独立运行（Standalone）
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: 功能简介与使用说明
+      description: 简述解决的 PCB/原理图痛点；可直接粘贴 16:9 演示截图到下方（将作为广场封面参考）
+      placeholder: |
+        - 解决什么问题：...
+        - 实测环境：SPB 17.2 / 24.1 ...
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前自检清单
+      options:
+        - label: 已通过 `bfpm check --json` 静态安全与 Manifest v1 校验（0 Error）
+          required: true
+        - label: 已在 `boomflow-plugin.json` 中声明合规 SPDX 开源许可证（如 MIT / Apache-2.0）
+          required: true
+        - label: 确认包内不包含任何 Cadence 专有手册、二进制或受版权保护的第三方私有文件
+          required: true
+        - label: 若包含 Allegro `.il`/`.ils` 或 Capture `.tcl`，已确认全文件纯 7-bit ASCII 编码且符合命名空间前缀规范
+          required: false

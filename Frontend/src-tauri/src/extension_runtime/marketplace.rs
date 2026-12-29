@@ -1389,33 +1389,33 @@ mod tests {
     #[test]
     fn http_relative_download_url_resolution_handles_root_and_dir_and_fallback() {
         let root_rel = resolve_http_relative_download_url(
-            "https://ota.flow.boooom.cn/plugins/index.json",
+            "https://flow.boooom.cn/plugins/index.json",
             "/plugins/packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg",
         )
         .unwrap();
         assert_eq!(
             root_rel,
-            "https://ota.flow.boooom.cn/plugins/packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg"
+            "https://flow.boooom.cn/plugins/packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg"
         );
 
         let dir_rel = resolve_http_relative_download_url(
-            "https://cdn.jsdelivr.net/gh/boooomkoko/boomflow-plugins@main/index.json",
+            "https://cdn.jsdelivr.net/gh/boooomkoko/BoomFlow@main/plugins-catalog/index.json",
             "packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg",
         )
         .unwrap();
         assert_eq!(
             dir_rel,
-            "https://cdn.jsdelivr.net/gh/boooomkoko/boomflow-plugins@main/packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg"
+            "https://cdn.jsdelivr.net/gh/boooomkoko/BoomFlow@main/plugins-catalog/packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg"
         );
 
         assert!(resolve_http_relative_download_url(
-            "https://ota.flow.boooom.cn/plugins/index.json",
+            "https://flow.boooom.cn/plugins/index.json",
             "../secrets.txt"
         )
         .is_err());
 
         assert!(resolve_http_relative_download_url(
-            "https://ota.flow.boooom.cn/plugins/index.json",
+            "https://flow.boooom.cn/plugins/index.json",
             "//evil.example/pkg.bfpkg"
         )
         .is_err());
@@ -1423,9 +1423,9 @@ mod tests {
         let source = CatalogSourceDto {
             id: "official".to_string(),
             name: "Official".to_string(),
-            index_url: "https://ota.flow.boooom.cn/plugins/index.json".to_string(),
+            index_url: "https://flow.boooom.cn/plugins/index.json".to_string(),
             fallback_url: Some(
-                "https://cdn.jsdelivr.net/gh/boooomkoko/boomflow-plugins@main/index.json"
+                "https://cdn.jsdelivr.net/gh/boooomkoko/BoomFlow@main/plugins-catalog/index.json"
                     .to_string(),
             ),
             public_key: None,
@@ -1468,11 +1468,11 @@ mod tests {
         assert_eq!(expanded.len(), 2);
         assert_eq!(
             expanded[0],
-            "https://ota.flow.boooom.cn/plugins/packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg"
+            "https://flow.boooom.cn/plugins/packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg"
         );
         assert_eq!(
             expanded[1],
-            "https://cdn.jsdelivr.net/gh/boooomkoko/boomflow-plugins@main/packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg"
+            "https://cdn.jsdelivr.net/gh/boooomkoko/BoomFlow@main/plugins-catalog/packages/boomflow.demo/1.0.0/boomflow.demo-1.0.0.bfpkg"
         );
     }
 }

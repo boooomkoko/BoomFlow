@@ -230,6 +230,7 @@ function formatSize(bytes: number): string {
 }
 
 let cachedMarketplaceData: MarketplaceListResponseDto | null = null;
+let initialRemoteSyncAttempted = false;
 
 function MarketplaceCardsSkeleton({
   count = 4,
@@ -314,23 +315,58 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
   const [newSourceFallback, setNewSourceFallback] = useState("");
   const [sourceSubmitting, setSourceSubmitting] = useState(false);
 
+  const applyMarketplaceResponse = useCallback((res: MarketplaceListResponseDto) => {
+    cachedMarketplaceData = res;
+    startTransition(() => {
+      setData(res);
+      setSelectedItem((prev) =>
+        prev
+          ? res.items.find((i) => i.id === prev.id && i.sourceId === prev.sourceId) ?? null
+          : null
+      );
+    });
+  }, []);
+
   const loadList = useCallback(
     async (forceRefresh: boolean) => {
       if (!bridgeAvailable) return;
       setLoading(true);
       try {
-        const res = forceRefresh
-          ? await boomflowApi.pluginMarketplaceRefresh({})
-          : await boomflowApi.pluginMarketplaceList({});
-        cachedMarketplaceData = res;
-        startTransition(() => {
-          setData(res);
-          setSelectedItem((prev) =>
-            prev
-              ? res.items.find((i) => i.id === prev.id && i.sourceId === prev.sourceId) ?? null
-              : null
-          );
-        });
+        if (forceRefresh) {
+          initialRemoteSyncAttempted = true;
+          const refreshed = await boomflowApi.pluginMarketplaceRefresh({});
+          applyMarketplaceResponse(refreshed);
+          return;
+        }
+
+        const localRes = await boomflowApi.pluginMarketplaceList({});
+        const hasEnabledRemoteSource = localRes.sources.some(
+          (src) => src.enabled && /^https?:\/\//i.test(src.indexUrl.trim())
+        );
+        const shouldAutoRefreshRemote =
+          !initialRemoteSyncAttempted &&
+          hasEnabledRemoteSource &&
+          (localRes.lastSyncedAtMs === null || localRes.items.length === 0);
+
+        if (shouldAutoRefreshRemote) {
+          initialRemoteSyncAttempted = true;
+          // Show cached/local items immediately when available; if completely empty, hold skeleton until remote refresh resolves.
+          if (localRes.items.length > 0) {
+            applyMarketplaceResponse(localRes);
+          }
+          try {
+            const refreshed = await boomflowApi.pluginMarketplaceRefresh({});
+            applyMarketplaceResponse(refreshed);
+          } catch (refreshErr) {
+            if (localRes.items.length === 0) {
+              applyMarketplaceResponse(localRes);
+              toast.error(errorMessage(refreshErr, tRef.current("marketplace.loadFailed")));
+            }
+          }
+          return;
+        }
+
+        applyMarketplaceResponse(localRes);
       } catch (err) {
         toast.error(errorMessage(err, tRef.current("marketplace.loadFailed")));
       } finally {
@@ -338,7 +374,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
         setLoading(false);
       }
     },
-    [bridgeAvailable]
+    [applyMarketplaceResponse, bridgeAvailable]
   );
 
   // Paint the shell & skeleton first, then fetch catalog asynchronously so tab/page transitions never stall.
