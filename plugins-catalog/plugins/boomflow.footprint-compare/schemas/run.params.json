@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Footprint Library Compare Parameters",
+  "description": "Validates two footprint library snapshot JSON objects (schema boomflow.footprint-library-snapshot/v1) and a comparison tolerance in millimeters.",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {
+      "tolMm": 0.01,
+      "oldSnapshot": {
+        "schema": "boomflow.footprint-library-snapshot/v1",
+        "items": []
+      },
+      "newSnapshot": {
+        "schema": "boomflow.footprint-library-snapshot/v1",
+        "items": []
+      }
+    }
+  ],
+  "properties": {
+    "tolMm": {
+      "type": "number",
+      "minimum": 0.0001,
+      "maximum": 1,
+      "default": 0.01,
+      "description": "Comparison tolerance in millimeters for pin offsets, outline size and origin shifts."
+    },
+    "oldSnapshot": {
+      "type": "object",
+      "description": "Old footprint library snapshot JSON exported by the BoomFlow footprint snapshot exporter."
+    },
+    "newSnapshot": {
+      "type": "object",
+      "description": "New footprint library snapshot JSON exported by the BoomFlow footprint snapshot exporter."
+    }
+  }
+}

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "serial": 5,
-  "issuedAtMs": 1798546818115,
-  "expiresAtMs": 1830082818115,
+  "serial": 6,
+  "issuedAtMs": 1798613372089,
+  "expiresAtMs": 1830149372089,
   "revocations": [],
   "plugins": [
     {
@@ -385,6 +385,128 @@
         "网络",
         "配色",
         "高亮"
+      ]
+    },
+    {
+      "id": "boomflow.footprint-compare",
+      "publisher": "boomflow",
+      "publisherId": "github:369915829",
+      "version": "0.1.1",
+      "displayName": {
+        "zh": "封装库对比",
+        "en": "Footprint Library Compare"
+      },
+      "description": {
+        "zh": "基于隔离 WebUI iframe (@boomflow/sdk) 与 QuickJS-ng 受控沙箱的封装库快照对比工作台：导入旧/新两个封装库快照 JSON（.brd 单板请先在桌面端对比工具中选择并导出快照），左侧 A/B 双库工作区卡片 + KPI，右侧检查器显示对比结论、显示图层计数、对齐与容差、引脚差异；画布支持叠加差异、只看差异、卷帘滑块、闪烁对比与并排同步 5 种模式。",
+        "en": "Isolated WebUI iframe (@boomflow/sdk) and managed QuickJS-ng workbench that compares two footprint library snapshot JSON files (.brd boards are exported to snapshots in the desktop compare tool first). Left A/B workspace cards with KPIs, right inspector with diff reasons, layer counts, alignment/tolerance and pin diffs; canvas supports overlay diff, only-diff, swipe slider, blink compare and synchronized side-by-side modes."
+      },
+      "category": "webui",
+      "slot": null,
+      "hosts": [
+        "standalone"
+      ],
+      "runtimes": [
+        "quickjs"
+      ],
+      "trustTier": "community",
+      "riskLevel": "medium",
+      "isOpaque": false,
+      "license": "MIT",
+      "repository": "https://github.com/2jvv89b9pv-ai/boomflow-footprint-compare",
+      "engines": {
+        "boomflow": ">=0.4.0",
+        "pluginApi": 1
+      },
+      "requiresCapabilities": [
+        "webui.sandbox.v1",
+        "sandbox.quickjs.v1"
+      ],
+      "permissions": [],
+      "downloadUrl": "packages/boomflow.footprint-compare/0.1.1/boomflow.footprint-compare-0.1.1.bfpkg",
+      "fallbackUrls": [],
+      "downloadSha256": "5def7c8c4929843ec2a5b42042d1f5b66a69b65ab4451519fff2e7ecf951b869",
+      "sizeBytes": 42584,
+      "qualityScore": 0,
+      "tags": [
+        "brd",
+        "compare",
+        "diff",
+        "dra",
+        "footprint",
+        "general",
+        "library",
+        "psm",
+        "quickjs",
+        "standalone",
+        "webui",
+        "单板",
+        "卷帘",
+        "对比",
+        "封装",
+        "封装库",
+        "差异",
+        "比较",
+        "闪烁"
+      ]
+    },
+    {
+      "id": "eda.gerber-viewer",
+      "publisher": "eda",
+      "publisherId": "github:186711910",
+      "version": "1.3.6",
+      "displayName": {
+        "zh": "Gerber / .art / .drl 光绘查看器",
+        "en": "Gerber / .art / .drl Viewer"
+      },
+      "description": {
+        "zh": "在 BoomFlow 内直接导入 Allegro .art / RS-274X Gerber 与 .drl / Excellon 钻孔文件，分层叠加预览、缩放平移与正负片渲染",
+        "en": "Import Allegro .art / RS-274X Gerber and .drl / Excellon NC drill files directly in BoomFlow with layered canvas viewing, zoom/pan and polarity rendering"
+      },
+      "category": "webui",
+      "slot": null,
+      "hosts": [
+        "standalone"
+      ],
+      "runtimes": [
+        "quickjs"
+      ],
+      "trustTier": "community",
+      "riskLevel": "medium",
+      "isOpaque": false,
+      "license": "MIT",
+      "repository": "https://github.com/kangroos/boomflow-gerber-viewer",
+      "engines": {
+        "boomflow": ">=0.4.3",
+        "pluginApi": 1
+      },
+      "requiresCapabilities": [
+        "webui.sandbox.v1"
+      ],
+      "permissions": [],
+      "downloadUrl": "packages/eda.gerber-viewer/1.3.6/eda.gerber-viewer-1.3.6.bfpkg",
+      "fallbackUrls": [],
+      "downloadSha256": "a58e3e6a0af20bb883db12d523e6774f0015febf8c212aa140a565630a2f4a02",
+      "sizeBytes": 44922,
+      "qualityScore": 0,
+      "tags": [
+        "art",
+        "drill",
+        "drl",
+        "excellon",
+        "gbr",
+        "general",
+        "gerber",
+        "nctape",
+        "quickjs",
+        "rs274x",
+        "standalone",
+        "viewer",
+        "webui",
+        "xln",
+        "光绘",
+        "导入",
+        "查看器",
+        "钻孔"
       ]
     }
   ]

@@ -1,0 +1,4 @@
+{
+  "title": "Footprint Library Compare",
+  "description": "Import old/new footprint library snapshot JSON files (.brd boards are exported to snapshots in the desktop compare tool first) to classify added, removed, modified, same and unindexed footprints with A/B workspaces, inspector, and overlay diff / only-diff / swipe slider / blink compare / synchronized side-by-side canvas modes."
+}

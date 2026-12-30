@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>封装库对比 — BoomFlow WebUI</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="top-bar">
+        <div class="title-block">
+          <h1 class="app-title">封装库对比 / Footprint Library Compare</h1>
+          <p class="app-subtitle">BoomFlow 封装库快照对比工作台 · 隔离 WebUI</p>
+        </div>
+        <div class="status-pills">
+          <span id="pill-host" class="pill pill-outline">Connecting…</span>
+          <span id="pill-theme" class="pill pill-muted">light · boomflow</span>
+          <span id="pill-storage" class="pill pill-muted">storage: —</span>
+        </div>
+      </header>
+
+      <div id="banner" class="banner" role="status" aria-live="polite"></div>
+
+      <main class="compare-layout">
+        <aside class="left-pane panel">
+          <section class="import-box">
+            <div class="import-row">
+              <label class="file-btn" for="file-old">
+                <span>选择旧库快照 JSON / .brd</span>
+                <input id="file-old" type="file" accept=".json,.brd,application/json" hidden />
+              </label>
+              <span id="old-file-name" class="file-name">未加载旧库</span>
+            </div>
+            <div class="import-row">
+              <label class="file-btn" for="file-new">
+                <span>选择新库快照 JSON / .brd</span>
+                <input id="file-new" type="file" accept=".json,.brd,application/json" hidden />
+              </label>
+              <span id="new-file-name" class="file-name">未加载新库</span>
+            </div>
+            <div class="import-row">
+              <button id="btn-sample" type="button" class="btn btn-secondary btn-sm">加载示例数据</button>
+              <button id="btn-reset" type="button" class="btn btn-outline btn-sm">重置</button>
+            </div>
+            <p class="brd-hint">对比 .brd 单板：请先在 BoomFlow 封装库对比桌面工具中选中 .brd 并「导出旧库/新库快照」，再把导出的 JSON 导入本插件。</p>
+            <details id="brd-help" class="brd-help">
+              <summary>如何对比 .brd 单板？</summary>
+              <ol>
+                <li>在 BoomFlow 封装库对比桌面工具中，把旧/新槽位切换到「选择 .brd 文件」并选中单板文件。</li>
+                <li>点击「导出旧库快照 / 导出新库快照」。</li>
+                <li>保存导出的 <code>*.footprint-snapshot.json</code>。</li>
+                <li>回到本插件，选择这两个 JSON 文件即可对比。</li>
+              </ol>
+            </details>
+          </section>
+
+          <section class="kpi-row" aria-label="对比统计">
+            <button type="button" class="kpi kpi-added" data-kpi="added">
+              <span class="kpi-sym">+</span>
+              <span class="kpi-label">新增</span>
+              <span id="kpi-added" class="kpi-value">0</span>
+            </button>
+            <button type="button" class="kpi kpi-removed" data-kpi="removed">
+              <span class="kpi-sym">-</span>
+              <span class="kpi-label">删除</span>
+              <span id="kpi-removed" class="kpi-value">0</span>
+            </button>
+            <button type="button" class="kpi kpi-modified" data-kpi="modified">
+              <span class="kpi-sym">~</span>
+              <span class="kpi-label">变更</span>
+              <span id="kpi-modified" class="kpi-value">0</span>
+            </button>
+            <button type="button" class="kpi kpi-same" data-kpi="same">
+              <span class="kpi-sym">=</span>
+              <span class="kpi-label">一致</span>
+              <span id="kpi-same" class="kpi-value">0</span>
+            </button>
+          </section>
+
+          <button id="unindexed-row" type="button" class="unindexed-row" hidden>
+            索引未提取 (<span id="kpi-unindexed">0</span>)
+          </button>
+
+          <input id="input-search" class="input search-input" type="search" placeholder="搜封装名..." />
+
+          <div id="filter-tabs" class="filter-tabs" role="tablist">
+            <button type="button" class="tab active" data-status="all">全部</button>
+            <button type="button" class="tab" data-status="added">新增</button>
+            <button type="button" class="tab" data-status="removed">删除</button>
+            <button type="button" class="tab" data-status="modified">变更</button>
+            <button type="button" class="tab" data-status="same">一致</button>
+          </div>
+
+          <div class="workspace-stack">
+            <section class="workspace-panel" id="workspace-a" aria-label="A 旧库工作区">
+              <header class="workspace-head">
+                <span class="workspace-badge badge-a">A</span>
+                <span class="workspace-title">旧库工作区</span>
+                <span id="a-path" class="workspace-path">未加载</span>
+              </header>
+              <div id="a-stats" class="workspace-stats">共 0 个 · 已提取 0 · 未提取 0</div>
+              <div id="a-grid" class="card-grid"></div>
+              <div id="a-empty" class="workspace-empty">导入旧库快照 JSON 后显示卡片</div>
+            </section>
+            <section class="workspace-panel" id="workspace-b" aria-label="B 新库工作区">
+              <header class="workspace-head">
+                <span class="workspace-badge badge-b">B</span>
+                <span class="workspace-title">新库工作区</span>
+                <span id="b-path" class="workspace-path">未加载</span>
+              </header>
+              <div id="b-stats" class="workspace-stats">共 0 个 · 已提取 0 · 未提取 0</div>
+              <div id="b-grid" class="card-grid"></div>
+              <div id="b-empty" class="workspace-empty">导入新库快照 JSON 后显示卡片</div>
+            </section>
+          </div>
+        </aside>
+
+        <section class="center-pane panel" aria-label="对比画布">
+          <div class="canvas-toolbar">
+            <div id="mode-tabs" class="mode-tabs" role="tablist" aria-label="视图模式">
+              <button type="button" class="tab active" data-mode="overlay">叠加差异</button>
+              <button type="button" class="tab" data-mode="only-diff">只看差异</button>
+              <button type="button" class="tab" data-mode="swipe">卷帘滑块</button>
+              <button type="button" class="tab" data-mode="blink">闪烁对比</button>
+              <button type="button" class="tab" data-mode="side-by-side">并排同步</button>
+            </div>
+            <button id="btn-same-gray" type="button" class="toggle-btn" aria-pressed="false">
+              <span class="dot dot-same"></span><span>一致置灰</span>
+            </button>
+            <div id="blink-controls" class="blink-controls" hidden>
+              <button id="btn-blink-play" type="button" class="btn btn-outline btn-sm">暂停</button>
+              <div id="blink-speed" class="seg-group" role="group" aria-label="闪烁速度">
+                <button type="button" class="seg" data-ms="1200">慢</button>
+                <button type="button" class="seg active" data-ms="700">中</button>
+                <button type="button" class="seg" data-ms="350">快</button>
+              </div>
+              <button id="btn-hold-a" type="button" class="btn btn-outline btn-sm">定格A</button>
+              <button id="btn-hold-b" type="button" class="btn btn-outline btn-sm">定格B</button>
+            </div>
+            <span class="spacer"></span>
+            <div class="zoom-group">
+              <button id="btn-zoom-out" type="button" class="btn btn-outline btn-icon" title="缩小">−</button>
+              <span id="zoom-label" class="zoom-label">100%</span>
+              <button id="btn-zoom-in" type="button" class="btn btn-outline btn-icon" title="放大">+</button>
+              <button id="btn-fit" type="button" class="btn btn-outline btn-sm">适配</button>
+            </div>
+          </div>
+
+          <div class="summary-strip">
+            <span id="summary-badge" class="badge badge-none" hidden>—</span>
+            <span id="summary-name" class="summary-name">请导入旧库 / 新库快照 JSON 后开始对比</span>
+            <span id="summary-reason" class="summary-reason"></span>
+            <span id="summary-delta" class="summary-delta"></span>
+          </div>
+
+          <div id="canvas-wrap" class="canvas-wrap">
+            <canvas id="fp-canvas" class="fp-canvas"></canvas>
+            <div class="canvas-overlay">
+              <div id="label-a" class="canvas-tag canvas-tag-a" hidden>A 旧库</div>
+              <div id="label-b" class="canvas-tag canvas-tag-b" hidden>B 新库</div>
+              <div id="label-blink" class="canvas-tag canvas-tag-blink" hidden>当前：A 旧库</div>
+              <div class="canvas-legend">
+                <span><i style="background: #f43f5e"></i>旧库独有 / 删除</span>
+                <span><i style="background: #22c55e"></i>新库新增</span>
+                <span><i style="background: #f59e0b"></i>同名变更</span>
+                <span><i style="background: rgba(148, 163, 184, 0.55)"></i>一致</span>
+              </div>
+              <div id="canvas-empty" class="canvas-empty">
+                <div class="canvas-empty-icon">▦</div>
+                <div id="canvas-empty-text" class="canvas-empty-text">请导入旧库 / 新库快照 JSON 后开始对比</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="right-pane panel" aria-label="检查器">
+          <section class="inspector-section">
+            <h2 class="inspector-title">选中封装</h2>
+            <div class="selected-head">
+              <span id="insp-name" class="selected-name">未选择</span>
+              <span id="insp-badge" class="badge badge-none" hidden>—</span>
+            </div>
+            <div class="meta-grid">
+              <div class="meta-cell"><span class="meta-label">旧库引脚</span><span id="meta-old-pins" class="meta-value">—</span></div>
+              <div class="meta-cell"><span class="meta-label">新库引脚</span><span id="meta-new-pins" class="meta-value">—</span></div>
+              <div class="meta-cell"><span class="meta-label">旧库尺寸</span><span id="meta-old-size" class="meta-value">—</span></div>
+              <div class="meta-cell"><span class="meta-label">新库尺寸</span><span id="meta-new-size" class="meta-value">—</span></div>
+            </div>
+            <div class="inspector-subtitle">对比结论 (<span id="reasons-count">0</span>)</div>
+            <ul id="reasons-list" class="reasons-list"></ul>
+          </section>
+
+          <section class="inspector-section">
+            <div class="inspector-head-row">
+              <h2 class="inspector-title">显示图层</h2>
+              <div class="link-btns">
+                <button id="btn-layers-all" type="button" class="link-btn">全选</button>
+                <button id="btn-layers-default" type="button" class="link-btn">默认</button>
+              </div>
+            </div>
+            <div id="layer-toggles" class="layer-toggles"></div>
+            <label class="toggle-item layer-toggle layer-pin-toggle">
+              <input id="opt-pin-labels" type="checkbox" checked /><span>引脚编号</span>
+            </label>
+          </section>
+
+          <section class="inspector-section">
+            <h2 class="inspector-title">对齐与容差</h2>
+            <div id="align-tabs" class="seg-group align-group" role="group" aria-label="对齐方式">
+              <button type="button" class="seg active" data-align="origin">原点</button>
+              <button type="button" class="seg" data-align="center">中心</button>
+              <button type="button" class="seg" data-align="pin1">1 脚</button>
+            </div>
+            <div class="tol-row">
+              <label for="input-tol" class="field-label">容差 mm</label>
+              <input id="input-tol" class="input tol-input" type="number" min="0.0001" max="1" step="0.001" value="0.01" />
+            </div>
+          </section>
+
+          <section class="inspector-section">
+            <h2 class="inspector-title">引脚差异</h2>
+            <div class="pin-stats">
+              <span class="pin-stat pin-stat-only-old">仅旧 <b id="pin-stat-only-old">0</b></span>
+              <span class="pin-stat pin-stat-changed">变更 <b id="pin-stat-changed">0</b></span>
+              <span class="pin-stat pin-stat-same">一致 <b id="pin-stat-same">0</b></span>
+            </div>
+            <div id="pin-diff-list" class="pin-diff-list"></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,4 @@
+{
+  "title": "Gerber / .art / .drl 光绘查看器",
+  "description": "在 BoomFlow 内直接导入 Allegro .art / RS-274X Gerber 与 .drl / Excellon 钻孔文件，分层叠加预览、缩放平移与正负片渲染"
+}

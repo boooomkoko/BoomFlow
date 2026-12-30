@@ -1,0 +1,80 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.footprint-compare",
+  "version": "0.1.1",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "封装库对比",
+    "en": "Footprint Library Compare"
+  },
+  "description": {
+    "zh": "基于隔离 WebUI iframe (@boomflow/sdk) 与 QuickJS-ng 受控沙箱的封装库快照对比工作台：导入旧/新两个封装库快照 JSON（.brd 单板请先在桌面端对比工具中选择并导出快照），左侧 A/B 双库工作区卡片 + KPI，右侧检查器显示对比结论、显示图层计数、对齐与容差、引脚差异；画布支持叠加差异、只看差异、卷帘滑块、闪烁对比与并排同步 5 种模式。",
+    "en": "Isolated WebUI iframe (@boomflow/sdk) and managed QuickJS-ng workbench that compares two footprint library snapshot JSON files (.brd boards are exported to snapshots in the desktop compare tool first). Left A/B workspace cards with KPIs, right inspector with diff reasons, layer counts, alignment/tolerance and pin diffs; canvas supports overlay diff, only-diff, swipe slider, blink compare and synchronized side-by-side modes."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/2jvv89b9pv-ai/boomflow-footprint-compare",
+  "engines": {
+    "boomflow": ">=0.4.0",
+    "pluginApi": 1
+  },
+  "requiresCapabilities": [
+    "webui.sandbox.v1",
+    "sandbox.quickjs.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:boomflow_footprint_compare_run"
+  ],
+  "permissions": {
+    "allegro.read": false,
+    "allegro.write": false,
+    "capture.read": false,
+    "capture.write": false,
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "git-compare",
+        "category": "general",
+        "workflowGroup": "qa",
+        "searchAliases": "footprint library compare diff dra psm brd 单板 卷帘 闪烁 封装库 封装 对比 差异 比较",
+        "layout": {
+          "flexFill": true,
+          "fullWidth": true
+        },
+        "renderer": "webui",
+        "entry": "ui/index.html",
+        "command": "boomflow_footprint_compare_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "boomflow_footprint_compare_run",
+        "host": "standalone",
+        "runtime": "quickjs",
+        "entry": "logic/index.js",
+        "execution": "managed",
+        "permissions": [],
+        "params": "schemas/run.params.json",
+        "ir": [],
+        "operations": [],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 15000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": []
+  }
+}

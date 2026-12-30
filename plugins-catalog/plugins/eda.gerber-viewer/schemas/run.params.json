@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "origin": {
+      "description": "Optional UI trigger tag for diagnostic logs.",
+      "type": "string"
+    }
+  },
+  "title": "Gerber Viewer Info Parameters",
+  "type": "object"
+}

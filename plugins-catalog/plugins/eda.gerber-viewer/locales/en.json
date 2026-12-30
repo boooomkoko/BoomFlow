@@ -1,0 +1,4 @@
+{
+  "title": "Gerber / .art / .drl Viewer",
+  "description": "Import Allegro .art / RS-274X Gerber and .drl / Excellon NC drill files directly in BoomFlow with layered canvas viewing, zoom/pan and polarity rendering"
+}

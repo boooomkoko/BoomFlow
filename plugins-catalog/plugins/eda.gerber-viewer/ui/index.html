@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gerber / .art / .drl 光绘查看器</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="gv-root">
+    <header class="gv-toolbar">
+      <div class="gv-brand">
+        <span class="gv-logo">▤</span>
+        <strong>Gerber / .art 查看器</strong>
+        <span class="gv-badge">RS-274X · Excellon</span>
+      </div>
+      <div class="gv-actions">
+        <button id="importBtn" class="gv-btn gv-btn-primary" type="button" title="选择 .art / Gerber / .drl 文件">导入</button>
+        <button id="fitBtn" class="gv-btn" type="button" title="适配视图 (F)">适配</button>
+        <button id="zoomInBtn" class="gv-btn gv-icon-btn" type="button" title="放大 (+)">＋</button>
+        <button id="zoomOutBtn" class="gv-btn gv-icon-btn" type="button" title="缩小 (-)">－</button>
+        <button id="rotateBtn" class="gv-btn" type="button" title="旋转 90° (R)">旋转</button>
+        <button id="mirrorBtn" class="gv-btn" type="button" title="水平镜像">镜像</button>
+        <button id="gridBtn" class="gv-btn" type="button" title="网格 (G)">网格</button>
+        <button id="unitBtn" class="gv-btn" type="button" title="切换坐标单位">mm</button>
+        <button id="compareBtn" class="gv-btn" type="button" title="两图层差异高亮 (C)" disabled>比对</button>
+        <button id="clearBtn" class="gv-btn gv-btn-ghost" type="button" title="清空所有图层">清空</button>
+        <input id="fileInput" type="file" multiple accept=".art,.gbr,.ger,.gko,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.g1,.g2,.g3,.g4,.drl,.rou,.xln,.nc,.drill,.txt" hidden />
+      </div>
+    </header>
+
+    <div class="gv-body">
+      <aside class="gv-sidebar" id="sidebar">
+        <div class="gv-sidebar-head">
+          <div class="gv-sidebar-title">
+            <span>图层</span>
+            <span class="gv-count" id="layerCount">0</span>
+          </div>
+          <label class="gv-master-toggle" id="masterToggleWrap" title="总开关：一键关闭 / 恢复所有图层">
+            <span id="masterToggleLabel">全部显示</span>
+            <input type="checkbox" id="masterToggle" checked />
+            <span class="gv-switch" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="gv-compare-bar" id="compareBar">
+          <div class="gv-compare-row">
+            <span class="gv-compare-tag gv-compare-tag-a">A</span>
+            <select id="compareA" class="gv-select" title="选择 A 层"></select>
+            <span class="gv-compare-vs">vs</span>
+            <select id="compareB" class="gv-select" title="选择 B 层"></select>
+          </div>
+          <div class="gv-compare-legend">
+            <span class="gv-legend-item"><i class="gv-swatch gv-swatch-a"></i>仅 A</span>
+            <span class="gv-legend-item"><i class="gv-swatch gv-swatch-b"></i>仅 B</span>
+            <span class="gv-legend-item"><i class="gv-swatch gv-swatch-both"></i>重合</span>
+            <button id="compareExitBtn" class="gv-compare-exit" type="button" title="退出比对">退出</button>
+          </div>
+        </div>
+        <div class="gv-layer-list" id="layerList"></div>
+        <details class="gv-details" id="details">
+          <summary>文件、D 码与刀具信息</summary>
+          <div class="gv-details-body" id="detailsBody">导入文件后显示格式、光圈或刀具信息</div>
+        </details>
+      </aside>
+
+      <section class="gv-stage" id="stage">
+        <canvas id="canvas"></canvas>
+        <div class="gv-empty" id="emptyState">
+          <div class="gv-empty-icon">▤</div>
+          <h2>拖入 .art / Gerber / .drl 文件</h2>
+          <p>支持 Allegro 光绘输出的 .art、标准 RS-274X（.gbr / .gtl / .gbl / .gts / .gbs / .gto / .gbo 等）以及 nctape 生成的 Excellon 钻孔文件（.drl / .xln / .nc），可一次导入多个图层叠加查看。</p>
+          <button id="emptyImportBtn" class="gv-btn gv-btn-primary" type="button">选择文件导入</button>
+        </div>
+        <div class="gv-drop-hint" id="dropHint">松开以导入 Gerber / 钻孔文件</div>
+      </section>
+    </div>
+
+    <footer class="gv-status">
+      <span id="cursorPos">X: — &nbsp; Y: —</span>
+      <span id="zoomText">—</span>
+      <span id="sizeText">—</span>
+      <span id="statsText">0 图元</span>
+      <span id="hostStatus" class="gv-host-status">沙箱就绪</span>
+    </footer>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

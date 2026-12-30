@@ -1,0 +1,26 @@
+{
+  "name": "footprint_compare_summary_classification",
+  "commandId": "boomflow_footprint_compare_run",
+  "description": "Offline fixture verifying added / removed / summary-changed / same-meta classification of two footprint library snapshots.",
+  "args": {
+    "tolMm": 0.01,
+    "oldSnapshot": {
+      "schema": "boomflow.footprint-library-snapshot/v1",
+      "items": [
+        { "item": { "name": "R0402", "nameKey": "r0402", "pinCount": 2, "widthMm": 2.0, "heightMm": 1.2 }, "detail": null },
+        { "item": { "name": "SOIC-8", "nameKey": "soic-8", "pinCount": 8, "widthMm": 6.0, "heightMm": 6.2 }, "detail": null },
+        { "item": { "name": "D_SOD123", "nameKey": "d_sod123", "pinCount": 2, "widthMm": 3.6, "heightMm": 1.8 }, "detail": null }
+      ]
+    },
+    "newSnapshot": {
+      "schema": "boomflow.footprint-library-snapshot/v1",
+      "items": [
+        { "item": { "name": "R0402", "nameKey": "r0402", "pinCount": 2, "widthMm": 2.0, "heightMm": 1.2 }, "detail": null },
+        { "item": { "name": "SOIC-8", "nameKey": "soic-8", "pinCount": 8, "widthMm": 6.2, "heightMm": 6.2 }, "detail": null },
+        { "item": { "name": "C0603", "nameKey": "c0603", "pinCount": 2, "widthMm": 2.6, "heightMm": 1.4 }, "detail": null }
+      ]
+    }
+  },
+  "expectOpsCount": 0,
+  "expectReportKeys": ["schema", "tolMm", "oldCount", "newCount", "added", "removed", "summaryChanged", "sameMeta"]
+}

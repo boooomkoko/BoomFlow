@@ -1,0 +1,79 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "eda.gerber-viewer",
+  "version": "1.3.6",
+  "publisher": "eda",
+  "displayName": {
+    "zh": "Gerber / .art / .drl 光绘查看器",
+    "en": "Gerber / .art / .drl Viewer"
+  },
+  "description": {
+    "zh": "在 BoomFlow 内直接导入 Allegro .art / RS-274X Gerber 与 .drl / Excellon 钻孔文件，分层叠加预览、缩放平移与正负片渲染",
+    "en": "Import Allegro .art / RS-274X Gerber and .drl / Excellon NC drill files directly in BoomFlow with layered canvas viewing, zoom/pan and polarity rendering"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/kangroos/boomflow-gerber-viewer",
+  "engines": {
+    "boomflow": ">=0.4.3",
+    "pluginApi": 1,
+    "allegro": null,
+    "capture": null
+  },
+  "requiresCapabilities": [
+    "webui.sandbox.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:eda_gerber_viewer_info"
+  ],
+  "permissions": {
+    "allegro.read": false,
+    "allegro.write": false,
+    "capture.read": false,
+    "capture.write": false,
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "layers-3",
+        "category": "general",
+        "workflowGroup": "ext",
+        "searchAliases": "gerber art drl 钻孔 drill excellon nctape xln 光绘 查看器 gbr rs274x 导入",
+        "layout": {
+          "flexFill": true,
+          "fullWidth": true
+        },
+        "renderer": "webui",
+        "entry": "ui/index.html",
+        "command": "eda_gerber_viewer_info"
+      }
+    ],
+    "commands": [
+      {
+        "id": "eda_gerber_viewer_info",
+        "host": "standalone",
+        "runtime": "quickjs",
+        "entry": "logic/index.js",
+        "execution": "managed",
+        "permissions": [],
+        "params": "schemas/run.params.json",
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 10000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": false
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": []
+  }
+}
