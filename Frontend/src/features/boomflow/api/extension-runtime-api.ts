@@ -694,6 +694,13 @@ export const extensionRuntimeApi = {
       argKey: "payload"
     }
   ),
+  pluginMarketplaceSetSourceEnabled: bindApiMethod<
+    [{ sourceId: string; enabled: boolean }],
+    CatalogSourceDto
+  >("pluginMarketplaceSetSourceEnabled", {
+    command: "plugin_marketplace_set_source_enabled",
+    argKey: "payload"
+  }),
   pluginAssetsList: bindApiMethod<[{ slot?: string }?], RegisteredAssetDto[]>(
     "pluginAssetsList",
     {

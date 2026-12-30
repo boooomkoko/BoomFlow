@@ -316,6 +316,7 @@ export const HomeView = memo(function HomeView() {
   const [selectedSearchIndex, setSelectedSearchIndex] = useState(0);
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const [marketplaceRefreshSignal, setMarketplaceRefreshSignal] = useState(0);
+  const [marketplaceRefreshing, setMarketplaceRefreshing] = useState(false);
   const [tabSlideDir, setTabSlideDir] = useState<TabSlideDirection>("none");
 
   const [hoverPreviewStore] = useState(createHoverPreviewStore);
@@ -1689,14 +1690,25 @@ export const HomeView = memo(function HomeView() {
                     type="button"
                     size="icon"
                     variant="outline"
-                    aria-label={t("marketplace.refresh")}
-                    title={t("marketplace.refresh")}
+                    disabled={!bridgeAvailable || marketplaceRefreshing}
+                    aria-busy={marketplaceRefreshing}
+                    aria-label={
+                      marketplaceRefreshing
+                        ? t("marketplace.refreshing")
+                        : t("marketplace.refresh")
+                    }
+                    title={
+                      marketplaceRefreshing
+                        ? t("marketplace.refreshing")
+                        : t("marketplace.refresh")
+                    }
                     onClick={() => setMarketplaceRefreshSignal((prev) => prev + 1)}
                   >
                     <IconPlaceholder
                       lucide="RefreshCw"
                       hugeicons="Refresh01Icon"
                       remixicon="RiRefreshLine"
+                      className={cn(marketplaceRefreshing && "animate-spin")}
                     />
                   </Button>
                 ) : (
@@ -1769,9 +1781,11 @@ export const HomeView = memo(function HomeView() {
                 )}
               >
                 <PluginMarketplaceTab
+                  active={activeTab === "marketplace"}
                   bridgeAvailable={bridgeAvailable}
                   searchQuery={activeTab === "marketplace" ? homeSearchKeyword : ""}
                   refreshSignal={marketplaceRefreshSignal}
+                  onRefreshingChange={setMarketplaceRefreshing}
                   onHoverPreview={setHoveredTool}
                 />
               </TabsContent>

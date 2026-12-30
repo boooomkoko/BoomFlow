@@ -164,6 +164,14 @@ pub struct RemoveCatalogSourcePayload {
     pub source_id: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetCatalogSourceEnabledPayload {
+    #[serde(alias = "id")]
+    pub source_id: String,
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetListPayload {
@@ -614,6 +622,22 @@ pub async fn plugin_marketplace_remove_source(
             CommandError::new("CATALOG_LOCK_POISONED", "Catalog client lock poisoned.", "")
         })?;
         cat.remove_source(&payload.source_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_marketplace_set_source_enabled(
+    app: AppHandle,
+    payload: SetCatalogSourceEnabledPayload,
+) -> CommandResult<CatalogSourceDto> {
+    run_blocking_command(move || {
+        let state = app.state::<ExtensionRuntimeState>();
+        let _ = state.storage_paths()?;
+        let mut cat = state.catalog.lock().map_err(|_| {
+            CommandError::new("CATALOG_LOCK_POISONED", "Catalog client lock poisoned.", "")
+        })?;
+        cat.set_source_enabled(&payload.source_id, payload.enabled)
     })
     .await
 }

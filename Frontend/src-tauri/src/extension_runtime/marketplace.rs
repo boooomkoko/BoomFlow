@@ -255,7 +255,9 @@ pub fn refresh_marketplace(
             }
         }
         if !source.enabled {
-            warnings.push(format!("[{}] Catalog source is disabled.", source.id));
+            if source_filter.is_some() {
+                warnings.push(format!("[{}] Catalog source is disabled.", source.id));
+            }
             continue;
         }
 
@@ -1693,6 +1695,114 @@ mod tests {
         assert_eq!(queried.items.len(), 1);
         let non_matching = list_marketplace_items(&state, Some("nonexistent"), None, None).unwrap();
         assert!(non_matching.items.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn disabled_catalog_source_is_skipped_in_list_and_refresh() {
+        let root = std::env::temp_dir().join(format!(
+            "bf_marketplace_disabled_source_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let runtime_root = root.join("runtime");
+        let resource_root = root.join("resources");
+        let catalog_dir = resource_root.join("plugins-catalog");
+        let plugin_src = root.join("src_toggle");
+        let pkg_path = catalog_dir.join("acme.toggle-1.0.0.bfpkg");
+        fs::create_dir_all(&catalog_dir).unwrap();
+
+        scaffold_plugin(&plugin_src, PluginTemplateKind::Declarative, "acme", "toggle").unwrap();
+        pack_plugin_dir(&plugin_src, &pkg_path).unwrap();
+        let pkg_sha = compute_file_sha256(&pkg_path).unwrap();
+
+        let bundle = CatalogBundle {
+            schema_version: 1,
+            serial: 1,
+            issued_at_ms: 1_000,
+            expires_at_ms: 0,
+            plugins: vec![CatalogPluginEntry {
+                id: "acme.toggle".to_string(),
+                publisher: "Acme".to_string(),
+                publisher_id: "acme".to_string(),
+                version: "1.0.0".to_string(),
+                display_name: LocalizedText::Plain("Toggle Test".to_string()),
+                description: LocalizedText::Plain("Source toggle test".to_string()),
+                category: "managed".to_string(),
+                slot: None,
+                hosts: vec!["allegro".to_string()],
+                runtimes: vec!["quickjs".to_string()],
+                trust_tier: TrustTier::Community,
+                risk_level: plugin_core::RiskLevel::Low,
+                is_opaque: false,
+                license: "MIT".to_string(),
+                repository: None,
+                engines: plugin_core::EnginesSpec {
+                    boomflow: ">=0.3.28".to_string(),
+                    plugin_api: PLUGIN_API_VERSION,
+                    allegro: None,
+                    capture: None,
+                },
+                requires_capabilities: vec![],
+                permissions: vec![],
+                download_url: "acme.toggle-1.0.0.bfpkg".to_string(),
+                fallback_urls: vec![],
+                download_sha256: pkg_sha,
+                size_bytes: fs::metadata(&pkg_path).unwrap().len(),
+                quality_score: 80.0,
+                tags: vec![],
+            }],
+            revocations: vec![],
+        };
+        fs::write(
+            catalog_dir.join("index.json"),
+            serde_json::to_vec_pretty(&bundle).unwrap(),
+        )
+        .unwrap();
+
+        let paths = PluginStoragePaths::from_root(runtime_root, "custom", true, vec![]);
+        paths.ensure_all_dirs().unwrap();
+
+        let state = ExtensionRuntimeState::new();
+        state.initialize_for_test(paths, vec![resource_root]);
+
+        // Disable official remote source so refresh stays completely offline & deterministic
+        state
+            .catalog
+            .lock()
+            .unwrap()
+            .set_source_enabled(super::super::catalog::OFFICIAL_SOURCE_ID, false)
+            .unwrap();
+
+        let listed_enabled = list_marketplace_items(&state, None, None, None).unwrap();
+        assert!(listed_enabled.items.iter().any(|i| i.entry.id == "acme.toggle"));
+
+        // Disable starter-local -> item disappears and unfiltered refresh emits no disabled warning
+        state
+            .catalog
+            .lock()
+            .unwrap()
+            .set_source_enabled(super::super::catalog::STARTER_LOCAL_SOURCE_ID, false)
+            .unwrap();
+
+        let listed_disabled = list_marketplace_items(&state, None, None, None).unwrap();
+        assert!(listed_disabled.items.is_empty());
+
+        let refreshed_disabled = refresh_marketplace(&state, None).unwrap();
+        assert!(refreshed_disabled.items.is_empty());
+        assert!(refreshed_disabled.warnings.is_empty());
+
+        // Re-enable starter-local -> item returns
+        state
+            .catalog
+            .lock()
+            .unwrap()
+            .set_source_enabled(super::super::catalog::STARTER_LOCAL_SOURCE_ID, true)
+            .unwrap();
+
+        let refreshed_reenabled = refresh_marketplace(&state, None).unwrap();
+        assert_eq!(refreshed_reenabled.items.len(), 1);
+        assert_eq!(refreshed_reenabled.items[0].entry.id, "acme.toggle");
 
         let _ = fs::remove_dir_all(&root);
     }

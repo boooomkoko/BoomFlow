@@ -12,7 +12,7 @@
 //!   via `plugin_core::verify_minisign_signature` when `public_key` is configured.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -132,6 +132,8 @@ struct PersistedCatalogSourcesFile {
     #[serde(default)]
     custom_sources: Vec<CatalogSourceDto>,
     #[serde(default)]
+    disabled_builtin_sources: BTreeSet<String>,
+    #[serde(default)]
     highest_seen_serials: BTreeMap<String, u64>,
     #[serde(default)]
     last_synced_at_ms: BTreeMap<String, u64>,
@@ -240,7 +242,10 @@ impl CatalogClient {
             index_url: OFFICIAL_PRIMARY_INDEX_URL.to_string(),
             fallback_url: Some(OFFICIAL_FALLBACK_INDEX_URL.to_string()),
             public_key: None,
-            enabled: true,
+            enabled: !self
+                .persisted
+                .disabled_builtin_sources
+                .contains(OFFICIAL_SOURCE_ID),
             is_builtin: true,
             source_type: "official".to_string(),
         });
@@ -252,7 +257,10 @@ impl CatalogClient {
                 index_url: starter_index.to_string_lossy().to_string(),
                 fallback_url: None,
                 public_key: None,
-                enabled: true,
+                enabled: !self
+                    .persisted
+                    .disabled_builtin_sources
+                    .contains(STARTER_LOCAL_SOURCE_ID),
                 is_builtin: true,
                 source_type: "local_dir".to_string(),
             });
@@ -388,6 +396,63 @@ impl CatalogClient {
             }
         }
         Ok(true)
+    }
+
+    pub fn set_source_enabled(
+        &mut self,
+        source_id: &str,
+        enabled: bool,
+    ) -> CommandResult<CatalogSourceDto> {
+        let trimmed = source_id.trim();
+        if trimmed == OFFICIAL_SOURCE_ID || trimmed == STARTER_LOCAL_SOURCE_ID {
+            let exists = self.list_sources().into_iter().any(|s| s.id == trimmed);
+            if !exists {
+                return Err(CommandError::new(
+                    "CATALOG_SOURCE_NOT_FOUND",
+                    "Catalog source was not found.",
+                    trimmed.to_string(),
+                ));
+            }
+            if enabled {
+                self.persisted.disabled_builtin_sources.remove(trimmed);
+            } else {
+                self.persisted
+                    .disabled_builtin_sources
+                    .insert(trimmed.to_string());
+            }
+            self.save_sources_file()?;
+            return self
+                .list_sources()
+                .into_iter()
+                .find(|s| s.id == trimmed)
+                .ok_or_else(|| {
+                    CommandError::new(
+                        "CATALOG_SOURCE_NOT_FOUND",
+                        "Catalog source was not found.",
+                        trimmed.to_string(),
+                    )
+                });
+        }
+
+        let updated = {
+            let Some(custom) = self
+                .persisted
+                .custom_sources
+                .iter_mut()
+                .find(|s| s.id == trimmed)
+            else {
+                return Err(CommandError::new(
+                    "CATALOG_SOURCE_NOT_FOUND",
+                    "Catalog source was not found.",
+                    trimmed.to_string(),
+                ));
+            };
+            custom.enabled = enabled;
+            custom.clone()
+        };
+
+        self.save_sources_file()?;
+        Ok(updated)
     }
 
     /// Reads the cached bundle for a source (if present on disk), checking expiry and anti-rollback.
@@ -1084,6 +1149,84 @@ mod tests {
         // Removing custom source succeeds
         assert!(reloaded.remove_source("local-share").unwrap());
         assert!(!reloaded.remove_source("local-share").unwrap());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn toggle_source_enabled_persists_for_builtin_and_custom_sources() {
+        let root = std::env::temp_dir().join(format!(
+            "bf_catalog_toggle_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let runtime_root = root.join("runtime");
+        let resource_root = root.join("resources");
+        let starter_dir = resource_root.join("plugins-catalog");
+        let custom_dir = root.join("custom-catalog");
+        fs::create_dir_all(&starter_dir).unwrap();
+        fs::create_dir_all(&custom_dir).unwrap();
+        fs::write(starter_dir.join("index.json"), sample_bundle_json(1, 0)).unwrap();
+        fs::write(custom_dir.join("index.json"), sample_bundle_json(1, 0)).unwrap();
+
+        let paths = PluginStoragePaths::from_root(runtime_root, "custom", true, vec![]);
+        paths.ensure_all_dirs().unwrap();
+
+        let mut client = CatalogClient::load_from_paths(&paths, vec![resource_root.clone()]);
+        client
+            .add_source(
+                Some("team-local".to_string()),
+                "Team Local".to_string(),
+                custom_dir.to_string_lossy().to_string(),
+                None,
+                None,
+                Some("local_dir".to_string()),
+            )
+            .unwrap();
+
+        // Disable official, starter-local, and custom source
+        assert!(!client.set_source_enabled(OFFICIAL_SOURCE_ID, false).unwrap().enabled);
+        assert!(
+            !client
+                .set_source_enabled(STARTER_LOCAL_SOURCE_ID, false)
+                .unwrap()
+                .enabled
+        );
+        assert!(!client.set_source_enabled("team-local", false).unwrap().enabled);
+
+        // Reload from disk and verify disabled state persisted
+        let mut reloaded = CatalogClient::load_from_paths(&paths, vec![resource_root.clone()]);
+        let sources = reloaded.list_sources();
+        assert!(!sources.iter().find(|s| s.id == OFFICIAL_SOURCE_ID).unwrap().enabled);
+        assert!(
+            !sources
+                .iter()
+                .find(|s| s.id == STARTER_LOCAL_SOURCE_ID)
+                .unwrap()
+                .enabled
+        );
+        assert!(!sources.iter().find(|s| s.id == "team-local").unwrap().enabled);
+
+        // Re-enable official and custom source
+        assert!(reloaded.set_source_enabled(OFFICIAL_SOURCE_ID, true).unwrap().enabled);
+        assert!(reloaded.set_source_enabled("team-local", true).unwrap().enabled);
+
+        // Unknown source returns CATALOG_SOURCE_NOT_FOUND
+        assert_eq!(
+            reloaded.set_source_enabled("missing-source", false).unwrap_err().code,
+            "CATALOG_SOURCE_NOT_FOUND"
+        );
+
+        let reloaded2 = CatalogClient::load_from_paths(&paths, vec![resource_root]);
+        let sources2 = reloaded2.list_sources();
+        assert!(sources2.iter().find(|s| s.id == OFFICIAL_SOURCE_ID).unwrap().enabled);
+        assert!(
+            !sources2
+                .iter()
+                .find(|s| s.id == STARTER_LOCAL_SOURCE_ID)
+                .unwrap()
+                .enabled
+        );
+        assert!(sources2.iter().find(|s| s.id == "team-local").unwrap().enabled);
 
         let _ = fs::remove_dir_all(&root);
     }

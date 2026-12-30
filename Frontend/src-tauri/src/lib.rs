@@ -438,6 +438,7 @@ pub fn run() {
             extension_runtime::commands::plugin_marketplace_install,
             extension_runtime::commands::plugin_marketplace_add_source,
             extension_runtime::commands::plugin_marketplace_remove_source,
+            extension_runtime::commands::plugin_marketplace_set_source_enabled,
             extension_runtime::commands::plugin_assets_list,
             extension_runtime::commands::plugin_assets_check_uninstall_refs,
             extension_runtime::commands::plugin_read_form_spec,

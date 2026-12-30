@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
 import {
   Card,
   CardAction,
@@ -23,13 +24,21 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel, FieldSet } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { Input } from "@/components/ui/input";
 import {
@@ -64,6 +73,7 @@ import {
   navigateApp,
 } from "@/features/boomflow/router";
 import { preloadTool } from "@/features/boomflow/tools";
+import { useResponsiveWide } from "@/features/boomflow/hooks/use-responsive-wide";
 import { pluginToolRouteView } from "@/features/boomflow/views/route-views";
 import { useInstalledPluginsStore } from "@/features/boomflow/stores/installed-plugins-store";
 import { resolveError } from "@/features/boomflow/utils";
@@ -85,11 +95,16 @@ const MARKETPLACE_ICON: SkillToolItem["icon"] = {
 };
 
 const OFFICIAL_PLUGIN_DEV_DOCS_URL = "https://flow.boooom.cn/docs/plugin-sdk/";
+const TOOLBAR_WIDE_BREAKPOINT_PX = 660;
+
+type MarketplaceLoadMode = "local-only" | "auto-refresh" | "force-refresh";
 
 interface PluginMarketplaceTabProps {
+  active: boolean;
   bridgeAvailable: boolean;
   searchQuery: string;
   refreshSignal: number;
+  onRefreshingChange?: (refreshing: boolean) => void;
   onHoverPreview?: (
     preview: {
       title: string;
@@ -233,7 +248,6 @@ function formatSize(bytes: number): string {
 }
 
 let cachedMarketplaceData: MarketplaceListResponseDto | null = null;
-let initialRemoteSyncAttempted = false;
 
 function MarketplaceCardsSkeleton({
   count = 4,
@@ -281,9 +295,11 @@ function MarketplaceCardsSkeleton({
 }
 
 export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
+  active,
   bridgeAvailable,
   searchQuery,
   refreshSignal,
+  onRefreshingChange,
   onHoverPreview,
 }: PluginMarketplaceTabProps) {
   const { t, i18n } = useTranslation(["home", "common", "constants"]);
@@ -292,6 +308,18 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
     tRef.current = t;
   }, [t]);
 
+  const onRefreshingChangeRef = useRef(onRefreshingChange);
+  useEffect(() => {
+    onRefreshingChangeRef.current = onRefreshingChange;
+  }, [onRefreshingChange]);
+
+  useEffect(() => {
+    return () => {
+      onRefreshingChangeRef.current?.(false);
+    };
+  }, []);
+
+  const isWideToolbar = useResponsiveWide(TOOLBAR_WIDE_BREAKPOINT_PX);
   const refreshInstalledPlugins = useInstalledPluginsStore((s) => s.refreshPlugins);
   const [data, setData] = useState<MarketplaceListResponseDto | null>(
     () => cachedMarketplaceData
@@ -317,6 +345,12 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
   const [newSourceUrl, setNewSourceUrl] = useState("");
   const [newSourceFallback, setNewSourceFallback] = useState("");
   const [sourceSubmitting, setSourceSubmitting] = useState(false);
+  const [togglingSourceId, setTogglingSourceId] = useState<string | null>(null);
+
+  const requestSeqRef = useRef(0);
+  const activeRefreshCountRef = useRef(0);
+  const wasActiveRef = useRef(false);
+  const lastRefreshSignalRef = useRef(refreshSignal);
 
   const applyMarketplaceResponse = useCallback((res: MarketplaceListResponseDto) => {
     cachedMarketplaceData = res;
@@ -331,72 +365,124 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
   }, []);
 
   const loadList = useCallback(
-    async (forceRefresh: boolean) => {
+    async (mode: MarketplaceLoadMode) => {
       if (!bridgeAvailable) return;
+      if (mode === "auto-refresh" && activeRefreshCountRef.current > 0) {
+        return;
+      }
+
+      const isRefresh = mode !== "local-only";
+      const seq = ++requestSeqRef.current;
       setLoading(true);
+      if (isRefresh) {
+        activeRefreshCountRef.current += 1;
+        onRefreshingChangeRef.current?.(true);
+      }
+
       try {
-        if (forceRefresh) {
-          initialRemoteSyncAttempted = true;
+        if (mode === "force-refresh") {
           const refreshed = await boomflowApi.pluginMarketplaceRefresh({});
+          if (seq !== requestSeqRef.current) return;
           applyMarketplaceResponse(refreshed);
           return;
         }
 
-        const localRes = await boomflowApi.pluginMarketplaceList({});
-        const hasEnabledRemoteSource = localRes.sources.some(
-          (src) => src.enabled && /^https?:\/\//i.test(src.indexUrl.trim())
-        );
-        const shouldAutoRefreshRemote =
-          !initialRemoteSyncAttempted &&
-          hasEnabledRemoteSource &&
-          (localRes.lastSyncedAtMs === null || localRes.items.length === 0);
-
-        if (shouldAutoRefreshRemote) {
-          initialRemoteSyncAttempted = true;
-          // Show cached/local items immediately when available; if completely empty, hold skeleton until remote refresh resolves.
-          if (localRes.items.length > 0) {
-            applyMarketplaceResponse(localRes);
-          }
-          try {
-            const refreshed = await boomflowApi.pluginMarketplaceRefresh({});
-            applyMarketplaceResponse(refreshed);
-          } catch (refreshErr) {
-            if (localRes.items.length === 0) {
-              applyMarketplaceResponse(localRes);
-              toast.error(errorMessage(refreshErr, tRef.current("marketplace.loadFailed")));
-            }
-          }
+        if (mode === "local-only") {
+          const localRes = await boomflowApi.pluginMarketplaceList({});
+          if (seq !== requestSeqRef.current) return;
+          applyMarketplaceResponse(localRes);
           return;
         }
 
-        applyMarketplaceResponse(localRes);
+        // auto-refresh on entering the tab:
+        // On cold start, hydrate from fast local/cached catalog first so cards appear immediately,
+        // then run a full marketplace refresh in the background.
+        let coldLocalRes: MarketplaceListResponseDto | null = null;
+        if (cachedMarketplaceData === null) {
+          coldLocalRes = await boomflowApi.pluginMarketplaceList({});
+          if (seq !== requestSeqRef.current) return;
+          if (coldLocalRes.items.length > 0) {
+            applyMarketplaceResponse(coldLocalRes);
+          }
+        }
+
+        try {
+          const refreshed = await boomflowApi.pluginMarketplaceRefresh({});
+          if (seq !== requestSeqRef.current) return;
+          applyMarketplaceResponse(refreshed);
+        } catch (refreshErr) {
+          if (seq !== requestSeqRef.current) return;
+          if (coldLocalRes && coldLocalRes.items.length === 0) {
+            applyMarketplaceResponse(coldLocalRes);
+          }
+          if (cachedMarketplaceData === null || cachedMarketplaceData.items.length === 0) {
+            toast.error(errorMessage(refreshErr, tRef.current("marketplace.loadFailed")));
+          }
+        }
       } catch (err) {
-        toast.error(errorMessage(err, tRef.current("marketplace.loadFailed")));
+        if (seq === requestSeqRef.current) {
+          toast.error(errorMessage(err, tRef.current("marketplace.loadFailed")));
+        }
       } finally {
-        setLoadAttempted(true);
-        setLoading(false);
+        if (isRefresh) {
+          activeRefreshCountRef.current = Math.max(0, activeRefreshCountRef.current - 1);
+          if (activeRefreshCountRef.current === 0) {
+            onRefreshingChangeRef.current?.(false);
+          }
+        }
+        if (seq === requestSeqRef.current) {
+          setLoadAttempted(true);
+          setLoading(false);
+        }
       }
     },
     [applyMarketplaceResponse, bridgeAvailable]
   );
 
-  // Paint the shell & skeleton first, then fetch catalog asynchronously so tab/page transitions never stall.
+  // Paint the shell first, then automatically refresh once every time the user enters this tab.
   useEffect(() => {
-    if (!bridgeAvailable) return;
-    if (refreshSignal === 0 && cachedMarketplaceData !== null) {
+    if (!active) {
+      wasActiveRef.current = false;
+      return;
+    }
+    if (!bridgeAvailable || wasActiveRef.current) {
       return;
     }
     let cancelled = false;
     const rafId = window.requestAnimationFrame(() => {
-      if (!cancelled) {
-        void loadList(refreshSignal > 0);
-      }
+      if (cancelled) return;
+      wasActiveRef.current = true;
+      void loadList("auto-refresh");
     });
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
     };
+  }, [active, bridgeAvailable, loadList]);
+
+  // Manual refresh triggered from the HomeView header button.
+  useEffect(() => {
+    if (!bridgeAvailable) return;
+    if (refreshSignal === lastRefreshSignalRef.current) return;
+    lastRefreshSignalRef.current = refreshSignal;
+    void loadList("force-refresh");
   }, [bridgeAvailable, loadList, refreshSignal]);
+
+  const sources = data?.sources ?? [];
+  const totalSourceCount = sources.length;
+  const enabledSourceCount = useMemo(
+    () => sources.filter((src) => src.enabled).length,
+    [sources]
+  );
+  const hasDisabledSources = totalSourceCount > 0 && enabledSourceCount < totalSourceCount;
+  const allSourcesDisabled = totalSourceCount > 0 && enabledSourceCount === 0;
+  const sourcesButtonTitle =
+    totalSourceCount > 0
+      ? t("marketplace.sourcesCountTip", {
+          enabled: enabledSourceCount,
+          total: totalSourceCount,
+        })
+      : t("marketplace.sources");
 
   const filteredItems = useMemo(() => {
     const items = data?.items ?? [];
@@ -448,7 +534,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
           consentConfirmed: true,
         });
         toast.success(t("marketplace.installSuccess", { id: item.id }));
-        await Promise.all([loadList(false), refreshInstalledPlugins()]);
+        await Promise.all([loadList("local-only"), refreshInstalledPlugins()]);
       } catch (err) {
         toast.error(errorMessage(err, t("marketplace.installFailed")));
       } finally {
@@ -473,7 +559,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
             toast.success(t("marketplace.disabledToast", { id: item.id }));
           }
         }
-        await Promise.all([loadList(false), refreshInstalledPlugins()]);
+        await Promise.all([loadList("local-only"), refreshInstalledPlugins()]);
       } catch (err) {
         toast.error(errorMessage(err, t("marketplace.actionFailed")));
       } finally {
@@ -488,7 +574,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
       setBusyId(item.id);
       try {
         await boomflowApi.pluginSetMcpExposure({ pluginId: item.id, enabled });
-        await loadList(false);
+        await loadList("local-only");
       } catch (err) {
         toast.error(errorMessage(err, t("marketplace.actionFailed")));
       } finally {
@@ -513,7 +599,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
         await boomflowApi.pluginUninstall({ pluginId: item.id, deleteData: false });
         toast.success(t("marketplace.uninstalledToast", { id: item.id }));
         setSelectedItem(null);
-        await Promise.all([loadList(false), refreshInstalledPlugins()]);
+        await Promise.all([loadList("local-only"), refreshInstalledPlugins()]);
       } catch (err) {
         toast.error(errorMessage(err, t("marketplace.actionFailed")));
       } finally {
@@ -546,7 +632,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
         await boomflowApi.pluginEnable({ pluginId: installed.pluginId, consentConfirmed: true });
       }
       toast.success(t("marketplace.devMountSuccess", { id: installed.pluginId }));
-      await Promise.all([loadList(false), refreshInstalledPlugins()]);
+      await Promise.all([loadList("local-only"), refreshInstalledPlugins()]);
     } catch (err) {
       toast.error(errorMessage(err, t("marketplace.devMountFailed")));
     } finally {
@@ -566,7 +652,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
       setLocalDialogOpen(false);
       setLocalInspection(null);
       setLocalInspectPath("");
-      await Promise.all([loadList(false), refreshInstalledPlugins()]);
+      await Promise.all([loadList("local-only"), refreshInstalledPlugins()]);
     } catch (err) {
       toast.error(errorMessage(err, t("marketplace.installFailed")));
     } finally {
@@ -592,7 +678,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
       setNewSourceUrl("");
       setNewSourceFallback("");
       toast.success(t("marketplace.sourceAdded"));
-      await loadList(true);
+      await loadList("force-refresh");
     } catch (err) {
       toast.error(errorMessage(err, t("marketplace.actionFailed")));
     } finally {
@@ -600,13 +686,48 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
     }
   }, [loadList, newSourceFallback, newSourceName, newSourceUrl, t]);
 
+  const handleToggleSource = useCallback(
+    async (src: CatalogSourceDto, nextEnabled: boolean) => {
+      setTogglingSourceId(src.id);
+      try {
+        const updated = await boomflowApi.pluginMarketplaceSetSourceEnabled({
+          sourceId: src.id,
+          enabled: nextEnabled,
+        });
+        setData((prev) => {
+          if (!prev) return prev;
+          const next = {
+            ...prev,
+            sources: prev.sources.map((item) =>
+              item.id === updated.id ? updated : item
+            ),
+          };
+          cachedMarketplaceData = next;
+          return next;
+        });
+        toast.success(
+          t(nextEnabled ? "marketplace.sourceEnabled" : "marketplace.sourceDisabled", {
+            name: src.name,
+          })
+        );
+        const isRemote = /^https?:\/\//i.test(src.indexUrl.trim());
+        await loadList(nextEnabled && isRemote ? "force-refresh" : "local-only");
+      } catch (err) {
+        toast.error(errorMessage(err, t("marketplace.actionFailed")));
+      } finally {
+        setTogglingSourceId(null);
+      }
+    },
+    [loadList, t]
+  );
+
   const handleRemoveSource = useCallback(
     async (src: CatalogSourceDto) => {
       setSourceSubmitting(true);
       try {
         await boomflowApi.pluginMarketplaceRemoveSource({ sourceId: src.id });
         toast.success(t("marketplace.sourceRemoved"));
-        await loadList(false);
+        await loadList("local-only");
       } catch (err) {
         toast.error(errorMessage(err, t("marketplace.actionFailed")));
       } finally {
@@ -641,7 +762,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
         </Alert>
       ) : null}
 
-      {/* Compact sm-tier filter & actions bar */}
+      {/* Compact sm-tier single-row filter & actions toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ToggleGroup
           type="single"
@@ -661,71 +782,181 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
           <ToggleGroupItem value="installed">{t("marketplace.filterInstalled")}</ToggleGroupItem>
         </ToggleGroup>
 
-        <div className="flex flex-1 flex-wrap items-center justify-between gap-1.5 sm:flex-initial sm:justify-end">
-          <div className="flex items-center gap-1.5">
+        {isWideToolbar ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ButtonGroup>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!bridgeAvailable}
+                onClick={() => void handlePickLocalPackage()}
+              >
+                <IconPlaceholder
+                  lucide="Plus"
+                  hugeicons="PlusSignIcon"
+                  remixicon="RiAddLine"
+                  aria-hidden="true"
+                />
+                <span>{t("marketplace.importLocal")}</span>
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="outline"
+                    disabled={!bridgeAvailable}
+                    aria-label={t("marketplace.moreActions")}
+                    title={t("marketplace.mountDevDir")}
+                  >
+                    <IconPlaceholder
+                      lucide="ChevronDown"
+                      hugeicons="ArrowDown01Icon"
+                      remixicon="RiArrowDownSLine"
+                      aria-hidden="true"
+                    />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuLabel>{t("marketplace.localSection")}</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    disabled={!bridgeAvailable || busyId === "__local_dev__"}
+                    onSelect={() => void handleMountLocalDevDir()}
+                  >
+                    <IconPlaceholder
+                      lucide="FolderOpen"
+                      hugeicons="FolderOpenIcon"
+                      remixicon="RiFolderOpenLine"
+                      aria-hidden="true"
+                    />
+                    <span>{t("marketplace.mountDevDir")}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </ButtonGroup>
+
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              disabled={!bridgeAvailable || loading}
-              onClick={() => void handlePickLocalPackage()}
-            >
-              <IconPlaceholder
-                lucide="Plus"
-                hugeicons="PlusSignIcon"
-                remixicon="RiAddLine"
-                aria-hidden="true"
-              />
-              <span>{t("marketplace.importLocal")}</span>
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!bridgeAvailable || loading || busyId === "__local_dev__"}
-              title={t("marketplace.mountDevDirTip")}
-              onClick={() => void handleMountLocalDevDir()}
-            >
-              <IconPlaceholder
-                lucide="FolderOpen"
-                hugeicons="FolderOpenIcon"
-                remixicon="RiFolderOpenLine"
-                aria-hidden="true"
-              />
-              <span>{t("marketplace.mountDevDir")}</span>
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
+              variant={allSourcesDisabled ? "secondary" : "outline"}
               disabled={!bridgeAvailable}
+              aria-label={sourcesButtonTitle}
+              title={sourcesButtonTitle}
               onClick={() => setSourcesDialogOpen(true)}
             >
               <IconPlaceholder
-                lucide="Wrench"
-                hugeicons="Wrench01Icon"
-                remixicon="RiToolsLine"
+                lucide="Database"
+                hugeicons="DatabaseIcon"
+                remixicon="RiDatabase2Line"
                 aria-hidden="true"
               />
               <span>{t("marketplace.sources")}</span>
+              {hasDisabledSources ? (
+                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {enabledSourceCount}/{totalSourceCount}
+                </span>
+              ) : null}
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              title={t("marketplace.pluginDevDocsTip")}
+              onClick={handleOpenPluginDevDocs}
+            >
+              <IconPlaceholder
+                lucide="ExternalLink"
+                hugeicons="LinkSquare02Icon"
+                remixicon="RiExternalLinkLine"
+                aria-hidden="true"
+              />
+              <span>{t("marketplace.pluginDevDocs")}</span>
             </Button>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            title={t("marketplace.pluginDevDocsTip")}
-            onClick={handleOpenPluginDevDocs}
-          >
-            <IconPlaceholder
-              lucide="ExternalLink"
-              hugeicons="LinkSquare02Icon"
-              remixicon="RiExternalLinkLine"
-              aria-hidden="true"
-            />
-            <span>{t("marketplace.pluginDevDocs")}</span>
-          </Button>
-        </div>
+        ) : (
+          <ButtonGroup className="shrink-0">
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="outline"
+              disabled={!bridgeAvailable}
+              aria-label={sourcesButtonTitle}
+              title={sourcesButtonTitle}
+              onClick={() => setSourcesDialogOpen(true)}
+            >
+              <IconPlaceholder
+                lucide="Database"
+                hugeicons="DatabaseIcon"
+                remixicon="RiDatabase2Line"
+                aria-hidden="true"
+              />
+            </Button>
+
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="outline"
+              aria-label={t("marketplace.pluginDevDocsMenu")}
+              title={t("marketplace.pluginDevDocsTip")}
+              onClick={handleOpenPluginDevDocs}
+            >
+              <IconPlaceholder
+                lucide="ExternalLink"
+                hugeicons="LinkSquare02Icon"
+                remixicon="RiExternalLinkLine"
+                aria-hidden="true"
+              />
+            </Button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="outline"
+                  aria-label={t("marketplace.moreActions")}
+                  title={t("marketplace.moreActions")}
+                >
+                  <IconPlaceholder
+                    lucide="MoreHorizontalIcon"
+                    hugeicons="MoreHorizontalCircle01Icon"
+                    remixicon="RiMoreLine"
+                    aria-hidden="true"
+                  />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel>{t("marketplace.localSection")}</DropdownMenuLabel>
+                <DropdownMenuItem
+                  disabled={!bridgeAvailable}
+                  onSelect={() => void handlePickLocalPackage()}
+                >
+                  <IconPlaceholder
+                    lucide="Plus"
+                    hugeicons="PlusSignIcon"
+                    remixicon="RiAddLine"
+                    aria-hidden="true"
+                  />
+                  <span>{t("marketplace.importLocalMenu")}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!bridgeAvailable || busyId === "__local_dev__"}
+                  onSelect={() => void handleMountLocalDevDir()}
+                >
+                  <IconPlaceholder
+                    lucide="FolderOpen"
+                    hugeicons="FolderOpenIcon"
+                    remixicon="RiFolderOpenLine"
+                    aria-hidden="true"
+                  />
+                  <span>{t("marketplace.mountDevDir")}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </ButtonGroup>
+        )}
       </div>
 
       {/* Plugin catalog list */}
@@ -748,10 +979,36 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
               <IconPlaceholder {...MARKETPLACE_ICON} aria-hidden="true" />
             </EmptyMedia>
             <EmptyTitle>
-              {loading ? t("marketplace.loadingTitle") : t("marketplace.emptyTitle")}
+              {loading
+                ? t("marketplace.loadingTitle")
+                : allSourcesDisabled && filter !== "installed" && !searchQuery.trim()
+                  ? t("marketplace.allSourcesDisabledTitle")
+                  : t("marketplace.emptyTitle")}
             </EmptyTitle>
-            <EmptyDescription>{t("marketplace.emptyDesc")}</EmptyDescription>
+            <EmptyDescription>
+              {allSourcesDisabled && filter !== "installed" && !searchQuery.trim()
+                ? t("marketplace.allSourcesDisabledDesc")
+                : t("marketplace.emptyDesc")}
+            </EmptyDescription>
           </EmptyHeader>
+          {allSourcesDisabled && filter !== "installed" && !searchQuery.trim() ? (
+            <EmptyContent>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSourcesDialogOpen(true)}
+              >
+                <IconPlaceholder
+                  lucide="Database"
+                  hugeicons="DatabaseIcon"
+                  remixicon="RiDatabase2Line"
+                  aria-hidden="true"
+                />
+                <span>{t("marketplace.manageSources")}</span>
+              </Button>
+            </EmptyContent>
+          ) : null}
         </Empty>
       ) : (
         <div className="home-marketplace-cards-enter grid grid-cols-1 gap-2.5 md:grid-cols-2">
@@ -1484,45 +1741,92 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
 
           <ScrollArea viewportClassName="max-h-[min(64vh,500px)] [&>div]:!block">
             <div className="space-y-3 p-1 pr-2.5">
+              {totalSourceCount > 0 ? (
+                <div className="flex items-center justify-between px-0.5 text-xs text-muted-foreground">
+                  <span>
+                    {t("marketplace.sourcesSummary", {
+                      enabled: enabledSourceCount,
+                      total: totalSourceCount,
+                    })}
+                  </span>
+                </div>
+              ) : null}
+
+              {allSourcesDisabled ? (
+                <Alert>
+                  <IconPlaceholder
+                    lucide="Info"
+                    hugeicons="InformationCircleIcon"
+                    remixicon="RiInformationLine"
+                    aria-hidden="true"
+                  />
+                  <AlertTitle>{t("marketplace.allSourcesDisabledTitle")}</AlertTitle>
+                  <AlertDescription>{t("marketplace.allSourcesDisabledDesc")}</AlertDescription>
+                </Alert>
+              ) : null}
+
               <ItemGroup className="gap-1.5">
-                {(data?.sources ?? []).map((src) => (
-                  <Item key={src.id} variant="outline" size="sm">
-                    <ItemContent className="min-w-0">
-                      <ItemTitle className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate">{src.name}</span>
-                        <Badge variant="secondary">{sourceTypeLabel(src.sourceType, t)}</Badge>
-                      </ItemTitle>
-                      <ItemDescription className="truncate font-mono text-xs">
-                        {src.indexUrl}
-                      </ItemDescription>
-                    </ItemContent>
-                    {!src.isBuiltin ? (
-                      <ItemActions>
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          disabled={sourceSubmitting}
-                          aria-label={t("marketplace.removeSource")}
-                          onClick={() => void handleRemoveSource(src)}
+                {sources.map((src) => {
+                  const sourceBusy = sourceSubmitting || togglingSourceId === src.id;
+                  return (
+                    <Item key={src.id} variant="outline" size="sm">
+                      <ItemContent
+                        className={cn(
+                          "min-w-0 transition-opacity",
+                          !src.enabled && "opacity-60"
+                        )}
+                      >
+                        <ItemTitle className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate">{src.name}</span>
+                          <Badge variant="secondary">
+                            {sourceTypeLabel(src.sourceType, t)}
+                          </Badge>
+                        </ItemTitle>
+                        <ItemDescription
+                          className="truncate font-mono text-xs"
+                          title={src.indexUrl}
                         >
-                          <IconPlaceholder
-                            lucide="Trash2"
-                            hugeicons="Delete02Icon"
-                            remixicon="RiDeleteBinLine"
-                            aria-hidden="true"
-                          />
-                        </Button>
+                          {src.indexUrl}
+                        </ItemDescription>
+                      </ItemContent>
+                      <ItemActions className="shrink-0 items-center gap-2">
+                        <Switch
+                          checked={src.enabled}
+                          disabled={sourceBusy}
+                          aria-label={t("marketplace.toggleSource", { name: src.name })}
+                          onCheckedChange={(checked) => void handleToggleSource(src, checked)}
+                        />
+                        {!src.isBuiltin ? (
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={sourceBusy}
+                            aria-label={t("marketplace.removeSource")}
+                            title={t("marketplace.removeSource")}
+                            onClick={() => void handleRemoveSource(src)}
+                          >
+                            <IconPlaceholder
+                              lucide="Trash2"
+                              hugeicons="Delete02Icon"
+                              remixicon="RiDeleteBinLine"
+                              aria-hidden="true"
+                            />
+                          </Button>
+                        ) : null}
                       </ItemActions>
-                    ) : null}
-                  </Item>
-                ))}
+                    </Item>
+                  );
+                })}
               </ItemGroup>
 
               <Separator />
 
               <FieldGroup>
                 <FieldSet>
+                  <FieldLegend variant="label">
+                    {t("marketplace.addCustomSourceLegend")}
+                  </FieldLegend>
                   <Field>
                     <FieldLabel>{t("marketplace.sourceNameLabel")}</FieldLabel>
                     <Input
