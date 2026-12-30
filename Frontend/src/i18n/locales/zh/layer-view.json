@@ -137,11 +137,11 @@
       "disabled": "已停用"
     },
     "enableLabel": "启用快速换层快捷键",
-    "enableDesc": "仅在 Allegro 或 BoomFlow 前台时拦截，同时兼容主键盘数字键(1~9/0/-/=)与右侧小键盘，智能避让 Allegro 走线/命令输入/弹窗与 env 快捷键",
+    "enableDesc": "默认关闭，按需开启；仅在 Allegro 或 BoomFlow 前台时拦截，同时兼容主键盘数字键(1~9/0/-/=)与右侧小键盘，智能避让 Allegro 走线/命令输入/弹窗与 env 快捷键",
     "scopeLabel": "生效范围",
     "scopeGlobal": "全局常驻",
     "scopeToolOnly": "仅本工具页",
-    "scopeGlobalDesc": "BoomFlow 启动即生效，切回首页或最小化也能直接按键换层",
+    "scopeGlobalDesc": "启用后随 BoomFlow 常驻生效，切回首页或最小化也能直接按键换层",
     "scopeToolOnlyDesc": "仅在停留在「快速换层」页面时启用快捷键监听",
     "presetLabel": "键位模式",
     "presets": {

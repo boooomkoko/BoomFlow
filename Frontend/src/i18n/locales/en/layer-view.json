@@ -137,11 +137,11 @@
       "disabled": "Disabled"
     },
     "enableLabel": "Enable quick layer hotkeys",
-    "enableDesc": "Intercepts only when Allegro or BoomFlow is foreground; supports top-row (1-9/0/-/=) and Numpad keys while smartly yielding to Allegro routing, command typing, dialogs, and env shortcuts",
+    "enableDesc": "Off by default; enable when needed. Intercepts only when Allegro or BoomFlow is foreground; supports top-row (1-9/0/-/=) and Numpad keys while smartly yielding to Allegro routing, command typing, dialogs, and env shortcuts",
     "scopeLabel": "Active Scope",
     "scopeGlobal": "Persistent",
     "scopeToolOnly": "This Page Only",
-    "scopeGlobalDesc": "Active immediately on BoomFlow startup, even on Home or minimized",
+    "scopeGlobalDesc": "Once enabled, stays active across BoomFlow even on Home or minimized",
     "scopeToolOnlyDesc": "Active only while viewing the Quick Layer View page",
     "presetLabel": "Keymap Mode",
     "presets": {

@@ -31,6 +31,7 @@ export interface LayerViewPrefs {
 }
 
 const STORAGE_KEY = "boomflow-layer-view-prefs-v1";
+const HOTKEY_DEFAULT_OFF_MIGRATION_KEY = "boomflow.layer-view.migrated.hotkeyDefaultOff.v1";
 
 export const DEFAULT_LAYER_HOTKEY_BINDINGS: readonly LayerViewHotkeyBindingInput[] = [
   { action: "layer:0", shortcut: "1" },
@@ -151,7 +152,7 @@ function cloneDefaultBindings(): LayerViewHotkeyBindingInput[] {
 
 function loadPrefs(): LayerViewPrefs {
   const defaults: LayerViewPrefs = {
-    hotkeyEnabled: true,
+    hotkeyEnabled: false,
     hotkeyScope: "global",
     hotkeyPreset: "smart",
     includeRefPlane: false,
@@ -165,7 +166,14 @@ function loadPrefs(): LayerViewPrefs {
   if (typeof window === "undefined") return defaults;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaults;
+    if (!raw) {
+      try {
+        window.localStorage.setItem(HOTKEY_DEFAULT_OFF_MIGRATION_KEY, "1");
+      } catch {
+        // Ignore storage quota errors
+      }
+      return defaults;
+    }
     const parsed = JSON.parse(raw) as Partial<LayerViewPrefs>;
     const savedByAction = new Map<string, string>();
     if (Array.isArray(parsed.bindings)) {
@@ -207,19 +215,56 @@ function loadPrefs(): LayerViewPrefs {
           .slice(0, 16)
       : [];
 
-    return {
-      hotkeyEnabled: typeof parsed.hotkeyEnabled === "boolean" ? parsed.hotkeyEnabled : true,
-      hotkeyScope: parsed.hotkeyScope === "tool_only" ? "tool_only" : "global",
-      hotkeyPreset: detectLayerHotkeyPreset(mergedBindings),
+    const hotkeyScope: LayerHotkeyScope =
+      parsed.hotkeyScope === "tool_only" ? "tool_only" : "global";
+    const hotkeyPreset = detectLayerHotkeyPreset(mergedBindings);
+    const signalOnly = Boolean(parsed.signalOnly);
+    const numpadPlusTen =
+      typeof parsed.numpadPlusTen === "boolean" ? parsed.numpadPlusTen : true;
+    const respectAllegroEnv =
+      typeof parsed.respectAllegroEnv === "boolean" ? parsed.respectAllegroEnv : true;
+    let hotkeyEnabled =
+      typeof parsed.hotkeyEnabled === "boolean" ? parsed.hotkeyEnabled : false;
+    let migrated = false;
+
+    if (window.localStorage.getItem(HOTKEY_DEFAULT_OFF_MIGRATION_KEY) !== "1") {
+      try {
+        window.localStorage.setItem(HOTKEY_DEFAULT_OFF_MIGRATION_KEY, "1");
+      } catch {
+        // Ignore storage quota errors
+      }
+      // Preserve existing users who actively customized hotkey settings; otherwise migrate
+      // inherited old default-on prefs to the new default-off state once.
+      const hasCustomizedHotkeySettings =
+        hotkeyPreset !== "smart" ||
+        hotkeyScope !== "global" ||
+        signalOnly ||
+        !numpadPlusTen ||
+        !respectAllegroEnv;
+      if (hotkeyEnabled && !hasCustomizedHotkeySettings) {
+        hotkeyEnabled = false;
+        migrated = true;
+      }
+    }
+
+    const loaded: LayerViewPrefs = {
+      hotkeyEnabled,
+      hotkeyScope,
+      hotkeyPreset,
       includeRefPlane: Boolean(parsed.includeRefPlane),
       syncActiveLayer: Boolean(parsed.syncActiveLayer),
-      signalOnly: Boolean(parsed.signalOnly),
-      numpadPlusTen: typeof parsed.numpadPlusTen === "boolean" ? parsed.numpadPlusTen : true,
-      respectAllegroEnv:
-        typeof parsed.respectAllegroEnv === "boolean" ? parsed.respectAllegroEnv : true,
+      signalOnly,
+      numpadPlusTen,
+      respectAllegroEnv,
       bindings: mergedBindings,
       snapshots
     };
+
+    if (migrated) {
+      persistPrefs(loaded);
+    }
+
+    return loaded;
   } catch {
     return defaults;
   }

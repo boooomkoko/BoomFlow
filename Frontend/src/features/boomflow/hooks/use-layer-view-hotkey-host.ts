@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
@@ -14,6 +14,41 @@ function isEditableElement(target: EventTarget | null): boolean {
   const tag = target.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   return target.isContentEditable;
+}
+
+function subscribeEditableFocus(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return () => {};
+  }
+  let timer: number | null = null;
+  const scheduleNotify = () => {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = null;
+      onStoreChange();
+    }, 0);
+  };
+  const onBlur = () => {
+    onStoreChange();
+    scheduleNotify();
+  };
+
+  document.addEventListener("focusin", onStoreChange, true);
+  document.addEventListener("focusout", scheduleNotify, true);
+  window.addEventListener("focus", onStoreChange);
+  window.addEventListener("blur", onBlur);
+  return () => {
+    if (timer !== null) window.clearTimeout(timer);
+    document.removeEventListener("focusin", onStoreChange, true);
+    document.removeEventListener("focusout", scheduleNotify, true);
+    window.removeEventListener("focus", onStoreChange);
+    window.removeEventListener("blur", onBlur);
+  };
+}
+
+function getEditableFocusSnapshot(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.hasFocus() && isEditableElement(document.activeElement);
 }
 
 const NUMPAD_TO_TOP_ROW_MAP: Record<string, string> = {
@@ -104,9 +139,10 @@ function matchLocalKeydownToAction(
 /**
  * App-level Allegro Quick Layer Hotkey Host.
  *
- * Mounted once in `App.tsx` so hotkeys work immediately on startup (default `global` scope)
- * without requiring the user to navigate into the Layer View tool first. Automatically pauses
- * while typing into any editable input inside BoomFlow or while recording a new shortcut.
+ * Mounted once in `App.tsx` so hotkeys stay disabled by default (opt-in) and, once enabled by
+ * the user under the `global` scope, work immediately without requiring the Layer View tool to
+ * stay open. Automatically pauses while typing into any editable input inside BoomFlow or while
+ * recording a new shortcut.
  */
 export function useLayerViewHotkeyHost(isOnLayerViewTool: boolean): void {
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
@@ -117,46 +153,25 @@ export function useLayerViewHotkeyHost(isOnLayerViewTool: boolean): void {
   const setContext = useLayerViewStore((s) => s.setContext);
   const setHotkeyStatus = useLayerViewStore((s) => s.setHotkeyStatus);
 
-  const [inputFocused, setInputFocused] = useState(false);
-  const [windowFocused, setWindowFocused] = useState(() =>
-    typeof document !== "undefined" ? document.hasFocus() : true
-  );
   const lastFiredRef = useRef<{ action: string; at: number } | null>(null);
   const localBusyRef = useRef(false);
 
-  // Track input & window focus inside BoomFlow so shortcuts never hijack typing in BoomFlow inputs,
-  // while immediately releasing the pause when the user switches over to Allegro.
-  useEffect(() => {
-    const syncActive = () => {
-      setInputFocused(document.hasFocus() && isEditableElement(document.activeElement));
-    };
-    const onFocusIn = (e: FocusEvent) => {
-      setWindowFocused(true);
-      setInputFocused(isEditableElement(e.target));
-    };
-    const onFocusOut = () => {
-      window.setTimeout(syncActive, 0);
-    };
-    const onWindowFocus = () => {
-      setWindowFocused(true);
-      syncActive();
-    };
-    const onWindowBlur = () => {
-      setWindowFocused(false);
-      setInputFocused(false);
-    };
+  const scopeAllows = prefs.hotkeyScope === "global" || isOnLayerViewTool;
+  const shouldEnable = bridgeAvailable && prefs.hotkeyEnabled && scopeAllows && allegroReady;
 
-    document.addEventListener("focusin", onFocusIn, true);
-    document.addEventListener("focusout", onFocusOut, true);
-    window.addEventListener("focus", onWindowFocus);
-    window.addEventListener("blur", onWindowBlur);
-    return () => {
-      document.removeEventListener("focusin", onFocusIn, true);
-      document.removeEventListener("focusout", onFocusOut, true);
-      window.removeEventListener("focus", onWindowFocus);
-      window.removeEventListener("blur", onWindowBlur);
-    };
-  }, []);
+  // Track input focus inside BoomFlow only while hotkeys are actively enabled so shortcuts
+  // never hijack typing in BoomFlow inputs, while incurring zero overhead when disabled.
+  const subscribeFocus = useCallback(
+    (onStoreChange: () => void) =>
+      shouldEnable ? subscribeEditableFocus(onStoreChange) : () => {},
+    [shouldEnable]
+  );
+  const boomflowInputFocused = useSyncExternalStore(
+    subscribeFocus,
+    () => (shouldEnable ? getEditableFocusSnapshot() : false),
+    () => false
+  );
+  const effectiveHookPaused = shouldEnable && (Boolean(recordingAction) || boomflowInputFocused);
 
   // Subscribe once to Rust dispatcher results (updates live UI store + deduplicated subtle toast)
   useEffect(() => {
@@ -193,10 +208,6 @@ export function useLayerViewHotkeyHost(isOnLayerViewTool: boolean): void {
     };
   }, [bridgeAvailable, setHotkeyStatus]);
 
-  const scopeAllows = prefs.hotkeyScope === "global" || isOnLayerViewTool;
-  const shouldEnable = bridgeAvailable && prefs.hotkeyEnabled && scopeAllows && allegroReady;
-  const hookPaused = Boolean(recordingAction) || (windowFocused && inputFocused);
-
   // Sync Windows WH_KEYBOARD_LL hook configuration whenever scope/prefs/allegro status change
   useEffect(() => {
     if (!bridgeAvailable) return;
@@ -211,7 +222,7 @@ export function useLayerViewHotkeyHost(isOnLayerViewTool: boolean): void {
         signalOnly: prefs.signalOnly,
         numpadPlusTen: prefs.numpadPlusTen,
         respectAllegroEnv: prefs.respectAllegroEnv,
-        paused: hookPaused,
+        paused: effectiveHookPaused,
         bindings: prefs.bindings
       })
       .then((status) => {
@@ -234,7 +245,7 @@ export function useLayerViewHotkeyHost(isOnLayerViewTool: boolean): void {
   }, [
     bridgeAvailable,
     shouldEnable,
-    hookPaused,
+    effectiveHookPaused,
     prefs.includeRefPlane,
     prefs.syncActiveLayer,
     prefs.signalOnly,

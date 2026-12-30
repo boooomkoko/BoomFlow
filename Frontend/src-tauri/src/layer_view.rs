@@ -1781,6 +1781,13 @@ fn resolve_hotkey_match(
 /// Fetches live Allegro funckeys, aliases, and conductive layer count on a background thread
 /// (zero polling timers, safe on SPB 16.6-25.1) so the keyboard hook accurately respects user env.
 pub fn refresh_env_profile_async(app: AppHandle) {
+    if LAYER_HOOK_CONFIG
+        .lock()
+        .map(|cfg| cfg.bindings.is_empty())
+        .unwrap_or(true)
+    {
+        return;
+    }
     if LAYER_ENV_REFRESHING.swap(true, Ordering::SeqCst) {
         return;
     }
