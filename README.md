@@ -403,8 +403,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.4）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.5）</strong></summary>
 
+- [v0.4.5 完整更新日志](docs/releases/v0.4.5.md)（彻底解除 WebUI 插件 `540px` 高度上限与 `max-w-5xl` 宽度限制 + 单行极简宿主栏 + 折叠日志零占位 + 移除 WebUI 页签无关底栏 + 修复 `iframe` 悬浮误弹黑色提示框 + `bfpm preview` 与窗口缩放上限同步放宽 / 上架 `boomflow.footprint-compare` v0.1.1 与 `eda.gerber-viewer` v1.3.6 两款社区 WebUI 插件 / 插件市场展示真实开发者署名并支持按作者检索 + 右上角新增「插件开发」官网文档直达按钮 + 详情弹窗高度与单行底栏布局优化 / 同步更新插件 SDK 文档与 Agent Skill 并触发官网自动部署）
 - [v0.4.4 完整更新日志](docs/releases/v0.4.4.md)（PCB 快速换层快捷键改为默认关闭按需手动开启 + 存量未自定义配置一次性平滑迁移 + 关闭态零焦点监听/零多余 `env` 同步开销 / 插件市场上架 6 款 Zanford 社区插件并暂存下架 13 款待测官方插件 / 官网部署触发工作流缺失 Token 显式告警）
 - [v0.4.3 完整更新日志](docs/releases/v0.4.3.md)（版本化 Cadence 运行时隔离 `Cadence/runtime/<id>/` + `current.txt` 原子切换与启动后空闲热迁移 / 基于租约与 `v0.4.x` SHA-256 白名单的安全清理 + NSIS 互斥锁与 `OFF-PAGE.OLB` 暂存解除升级占用阻塞 + 桥接全链路 `runtimeId` 透传 / 修复属性管理&BOM 与全站嵌套 `<ScrollArea>` 纵横向滚动条被表头与单元格遮挡无法拖拽、外层后代选择器污染导致动态溢出失效并升级滑块可见度 / 修复 Allegro 配色方案误改 `fixedPattern` 导致固定板框变虚线与固定丝印变斜纹并补齐完整调色板及 GND 配色备份还原 / 修复 Windows WebView2 `bfplugin://localhost/<nonce>/` 插件 WebUI 协议路径解析）
 - [v0.4.2 完整更新日志](docs/releases/v0.4.2.md)（插件市场默认启用并切源至官网纯静态托管 `https://flow.boooom.cn/plugins/index.json` + 首开自动刷新 / 修复本地导入 `.bfpkg` 插件不显示在「插件市场 → 已安装」的问题 / 上线标准 Agent Skill `skills/boomflow-plugin-dev/` 支持 `npx skills add boooomkoko/BoomFlow` 与 GitHub 插件投稿表单 / `bfpm pack` 自动排除 AI 规则文件、`MutationOp` 严格拒绝未知字段、模板自带离线测试夹具）
