@@ -29,12 +29,22 @@ use tauri::{AppHandle, Manager};
 use crate::error::{CommandError, CommandResult};
 
 use super::{
+    fs_proxy::{
+        infer_active_design_dir, read_clipboard_text, scoped_list_dir, scoped_read_file,
+        scoped_stat, scoped_write_file, validate_external_https_url, verify_reveal_path_allowed,
+        write_clipboard_text,
+    },
+    invoker::{cancel_inflight_command, invoke_plugin_command, PluginInvokePayload},
     ir_service::{collect_board_ir, collect_schematic_ir},
     journal::now_epoch_ms,
     mcp_gateway::constant_time_eq,
-    mutation_engine::{plan_command_with_principal, PlanCommandRequest},
+    mutation_engine::{
+        get_frozen_plan_for_plugin, highlight_items_direct, plan_command_with_principal,
+        PlanCommandRequest,
+    },
     net_proxy::{proxied_fetch, NetProxyRequest},
     paths::is_reparse_point,
+    pick_session::{cancel_pick_for_plugin, start_pick, PickStartRequest},
     registry::{verify_plugin_integrity_before_load, InstalledPluginRecord, PluginInstallStatus},
     storage_proxy::{storage_delete, storage_get, storage_list, storage_set, storage_usage},
     ExtensionRuntimeState,
@@ -45,6 +55,7 @@ pub const WEBUI_HTML_CSP: &str = "default-src 'none'; script-src 'self'; style-s
 pub const MAX_WEBUI_SESSIONS: usize = 32;
 pub const MAX_LOGS_PER_PLUGIN: usize = 200;
 pub const MAX_LOG_MESSAGE_BYTES: usize = 2 * 1024; // 2 KiB
+const MAX_REVEAL_PATHS_PER_SESSION: usize = 64;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,17 +101,18 @@ pub struct ProtocolHttpResponse {
 }
 
 #[derive(Debug, Clone)]
-struct WebUiSession {
-    session_nonce: String,
-    channel_token: String,
-    mount_generation: u64,
-    source_id: String,
-    plugin_id: String,
-    plugin_version: String,
-    package_digest: String,
-    install_dir: PathBuf,
-    file_hashes: BTreeMap<String, String>,
-    mounted_at_ms: u64,
+pub(crate) struct WebUiSession {
+    pub(crate) session_nonce: String,
+    pub(crate) channel_token: String,
+    pub(crate) mount_generation: u64,
+    pub(crate) source_id: String,
+    pub(crate) plugin_id: String,
+    pub(crate) plugin_version: String,
+    pub(crate) package_digest: String,
+    pub(crate) install_dir: PathBuf,
+    pub(crate) file_hashes: BTreeMap<String, String>,
+    pub(crate) mounted_at_ms: u64,
+    pub(crate) allowed_reveal_paths: Vec<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -214,6 +226,7 @@ impl WebUiSessionManager {
                     install_dir: PathBuf::from(&record.install_dir),
                     file_hashes: record.file_hashes.clone(),
                     mounted_at_ms: now_epoch_ms(),
+                    allowed_reveal_paths: Vec::new(),
                 },
             );
             gen
@@ -249,6 +262,19 @@ impl WebUiSessionManager {
 
     pub fn revoke_all_sessions(&mut self) {
         self.sessions.clear();
+    }
+
+    /// Records a canonical path explicitly saved by the user via `bf.dialog.saveFile`
+    /// so `bf.host.revealInExplorer` can safely open it in Windows Explorer for this session.
+    pub fn register_saved_path(&mut self, session_nonce: &str, path: PathBuf) {
+        if let Some(sess) = self.sessions.get_mut(session_nonce.trim()) {
+            if !sess.allowed_reveal_paths.iter().any(|p| p == &path) {
+                if sess.allowed_reveal_paths.len() >= MAX_REVEAL_PATHS_PER_SESSION {
+                    sess.allowed_reveal_paths.remove(0);
+                }
+                sess.allowed_reveal_paths.push(path);
+            }
+        }
     }
 
     #[cfg(test)]
@@ -520,54 +546,54 @@ impl PluginLogStore {
     }
 }
 
-/// Strictly allowlisted RPC dispatcher for isolated WebUI iframes.
-/// NEVER forwards raw Tauri commands and re-authenticates every call against the live session
-/// and live plugin registry state.
-pub fn handle_webui_rpc(
+/// Authenticates a WebUI session (`sessionNonce`, constant-time `channelToken`, exact
+/// `mountGeneration`, Safe Mode, live `Enabled` status, and unchanged package digest).
+pub(crate) fn authenticate_webui_session(
     state: &ExtensionRuntimeState,
-    req: &WebUiRpcPayload,
-) -> CommandResult<Value> {
+    session_nonce: &str,
+    channel_token: &str,
+    mount_generation: u64,
+    context_detail: &str,
+) -> CommandResult<(WebUiSession, InstalledPluginRecord)> {
     if state.is_safe_mode() {
         return Err(CommandError::new(
             "SAFE_MODE_ACTIVE",
             "WebUI RPC calls are blocked while BoomFlow is running in Safe Mode.",
-            req.method.clone(),
+            context_detail.to_string(),
         ));
     }
 
-    // 1. Validate session_nonce, constant-time channel_token, and exact mount_generation.
     let session = {
         let mgr = state.webui.lock().map_err(|_| {
             CommandError::new("WEBUI_LOCK_POISONED", "WebUI session lock poisoned.", "")
         })?;
-        let Some(sess) = mgr.sessions.get(req.session_nonce.trim()) else {
+        let Some(sess) = mgr.sessions.get(session_nonce.trim()) else {
             return Err(CommandError::new(
                 "WEBUI_SESSION_INVALID",
                 "WebUI session nonce is unknown or has been unmounted.",
                 "",
             ));
         };
-        if !constant_time_eq(req.channel_token.trim(), &sess.channel_token) {
+        if !constant_time_eq(channel_token.trim(), &sess.channel_token) {
             return Err(CommandError::new(
                 "WEBUI_TOKEN_INVALID",
                 "WebUI channel token verification failed.",
                 "",
             ));
         }
-        if req.mount_generation != sess.mount_generation {
+        if mount_generation != sess.mount_generation {
             return Err(CommandError::new(
                 "WEBUI_GENERATION_MISMATCH",
                 "Stale WebUI mount generation rejected.",
                 format!(
                     "provided={} active={}",
-                    req.mount_generation, sess.mount_generation
+                    mount_generation, sess.mount_generation
                 ),
             ));
         }
         sess.clone()
     };
 
-    // 2. Re-verify plugin is STILL Enabled, unrevoked, and unchanged in version/digest.
     let record = match lookup_enabled_plugin(state, &session.plugin_id) {
         Ok(rec)
             if rec.package_digest == session.package_digest
@@ -592,6 +618,24 @@ pub fn handle_webui_rpc(
             return Err(err);
         }
     };
+
+    Ok((session, record))
+}
+
+/// Strictly allowlisted RPC dispatcher for isolated WebUI iframes.
+/// NEVER forwards raw Tauri commands and re-authenticates every call against the live session
+/// and live plugin registry state.
+pub fn handle_webui_rpc(
+    state: &ExtensionRuntimeState,
+    req: &WebUiRpcPayload,
+) -> CommandResult<Value> {
+    let (session, record) = authenticate_webui_session(
+        state,
+        &req.session_nonce,
+        &req.channel_token,
+        req.mount_generation,
+        &req.method,
+    )?;
 
     let params = &req.params;
 
@@ -771,6 +815,427 @@ pub fn handle_webui_rpc(
                     err.to_string(),
                 )
             })
+        }
+
+        "bf.command.invoke" => {
+            if let Some(target_pid) = params.get("pluginId").and_then(Value::as_str) {
+                if !target_pid.trim().is_empty() && target_pid.trim() != session.plugin_id {
+                    return Err(CommandError::new(
+                        "WEBUI_CROSS_PLUGIN_FORBIDDEN",
+                        "WebUI plugin cannot invoke commands belonging to another plugin.",
+                        format!(
+                            "sessionPlugin={} requestedPlugin={}",
+                            session.plugin_id, target_pid
+                        ),
+                    ));
+                }
+            }
+            let command_id = require_param_str(params, "commandId")?.to_string();
+            let args = params.get("args").cloned().unwrap_or_else(|| json!({}));
+            let operation_id = params
+                .get("operationId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let expected_design = params
+                .get("expectedDesign")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let document_epoch = params.get("documentEpoch").and_then(Value::as_u64);
+            let target_pipe_name = params
+                .get("targetPipeName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+
+            let invoke_req = PluginInvokePayload {
+                plugin_id: session.plugin_id.clone(),
+                command_id,
+                args,
+                operation_id,
+                expected_design,
+                document_epoch,
+                target_pipe_name,
+            };
+            let invoke_res = invoke_plugin_command(state, &invoke_req)?;
+            serde_json::to_value(invoke_res).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize plugin command invocation result.",
+                    err.to_string(),
+                )
+            })
+        }
+
+        "bf.command.getPlan" => {
+            let plan_id = require_param_str(params, "planId")?;
+            let plan = get_frozen_plan_for_plugin(state, &session.plugin_id, plan_id)?;
+            serde_json::to_value(plan).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize frozen plugin plan.",
+                    err.to_string(),
+                )
+            })
+        }
+
+        "bf.command.requestApply" => Err(CommandError::new(
+            "WEBUI_HOST_CONFIRMATION_REQUIRED",
+            "Managed plans must be confirmed via BoomFlow's host UI PlanPreviewDialog (cannot bypass host confirmation).",
+            session.plugin_id,
+        )),
+
+        "bf.command.cancel" => {
+            let target_id = params
+                .get("operationId")
+                .and_then(Value::as_str)
+                .or_else(|| params.get("requestId").and_then(Value::as_str));
+            cancel_inflight_command(state, &session.plugin_id, target_id)
+        }
+
+        "bf.view.highlight" => {
+            let host = params
+                .get("host")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if record.manifest.permissions.is_granted("capture.read")
+                        && !record.manifest.permissions.is_granted("allegro.read")
+                    {
+                        "capture"
+                    } else {
+                        "allegro"
+                    }
+                });
+            let object_keys = extract_string_vec(params, "objectKeys");
+            let color = params
+                .get("color")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let zoom = params
+                .get("zoom")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let target_pipe_name = params
+                .get("targetPipeName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            let res = highlight_items_direct(
+                state,
+                &session.plugin_id,
+                host,
+                object_keys,
+                color,
+                zoom,
+                target_pipe_name,
+            )?;
+            serde_json::to_value(res).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize highlight result.",
+                    err.to_string(),
+                )
+            })
+        }
+
+        "bf.eda.getSessions" => {
+            let paths = state.storage_paths()?;
+            let host_filter = params
+                .get("host")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
+            let sessions = crate::bridge_pipe::discover_all_v2_sessions(&paths.discovery_dir);
+            let mut allegro_ready = false;
+            let mut capture_ready = false;
+            let mut list = Vec::new();
+            for s in sessions {
+                let host = if s.bridge == "boomflow-capture-bridge" {
+                    capture_ready = true;
+                    "capture"
+                } else if s.bridge == "boomflow-allegro-bridge" {
+                    allegro_ready = true;
+                    "allegro"
+                } else {
+                    "unknown"
+                };
+                if let Some(ref want) = host_filter {
+                    if host != want {
+                        continue;
+                    }
+                }
+                list.push(json!({
+                    "host": host,
+                    "bridge": s.bridge,
+                    "instanceId": s.instance_id,
+                    "pipeName": s.pipe_name,
+                    "pid": s.pid,
+                    "designName": s.design_name,
+                    "protocolVersion": s.protocol_version,
+                    "capabilities": s.capabilities,
+                }));
+            }
+            Ok(json!({
+                "allegroReady": allegro_ready,
+                "captureReady": capture_ready,
+                "sessions": list,
+            }))
+        }
+
+        "bf.fs.readText" => {
+            let paths = state.storage_paths()?;
+            let scope = params.get("scope").and_then(Value::as_str);
+            let raw_path = require_param_str(params, "path")?;
+            let encoding = params
+                .get("encoding")
+                .and_then(Value::as_str)
+                .unwrap_or("utf8");
+            let design_hint = params
+                .get("designDir")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .or_else(|| infer_active_design_dir(&paths, None));
+            let res = scoped_read_file(
+                &paths,
+                &record,
+                scope,
+                raw_path,
+                encoding,
+                design_hint.as_deref(),
+            )?;
+            serde_json::to_value(res).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize bf.fs.readText result.",
+                    err.to_string(),
+                )
+            })
+        }
+
+        "bf.fs.writeText" => {
+            let paths = state.storage_paths()?;
+            let scope = params.get("scope").and_then(Value::as_str);
+            let raw_path = require_param_str(params, "path")?;
+            let content = params
+                .get("content")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    CommandError::new(
+                        "WEBUI_RPC_INVALID_PARAMS",
+                        "Missing or invalid string parameter 'content'.",
+                        "content",
+                    )
+                })?;
+            let encoding = params
+                .get("encoding")
+                .and_then(Value::as_str)
+                .unwrap_or("utf8");
+            let design_hint = params
+                .get("designDir")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .or_else(|| infer_active_design_dir(&paths, None));
+            let res = scoped_write_file(
+                &paths,
+                &record,
+                scope,
+                raw_path,
+                content,
+                encoding,
+                design_hint.as_deref(),
+            )?;
+            serde_json::to_value(res).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize bf.fs.writeText result.",
+                    err.to_string(),
+                )
+            })
+        }
+
+        "bf.fs.listDir" => {
+            let paths = state.storage_paths()?;
+            let scope = params.get("scope").and_then(Value::as_str);
+            let raw_path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let design_hint = params
+                .get("designDir")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .or_else(|| infer_active_design_dir(&paths, None));
+            let entries = scoped_list_dir(
+                &paths,
+                &record,
+                scope,
+                raw_path,
+                design_hint.as_deref(),
+            )?;
+            Ok(json!({ "entries": entries }))
+        }
+
+        "bf.fs.stat" => {
+            let paths = state.storage_paths()?;
+            let scope = params.get("scope").and_then(Value::as_str);
+            let raw_path = require_param_str(params, "path")?;
+            let design_hint = params
+                .get("designDir")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .or_else(|| infer_active_design_dir(&paths, None));
+            let stat = scoped_stat(
+                &paths,
+                &record,
+                scope,
+                raw_path,
+                design_hint.as_deref(),
+            )?;
+            serde_json::to_value(stat).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize bf.fs.stat result.",
+                    err.to_string(),
+                )
+            })
+        }
+
+        "bf.clipboard.readText" => {
+            if !record.manifest.permissions.is_granted("clipboard") {
+                return Err(CommandError::new(
+                    "PLUGIN_PERMISSION_DENIED",
+                    "Plugin requires 'clipboard' permission to read system clipboard.",
+                    record.plugin_id,
+                ));
+            }
+            let text = read_clipboard_text()?;
+            Ok(json!({ "text": text }))
+        }
+
+        "bf.clipboard.writeText" => {
+            if !record.manifest.permissions.is_granted("clipboard") {
+                return Err(CommandError::new(
+                    "PLUGIN_PERMISSION_DENIED",
+                    "Plugin requires 'clipboard' permission to write system clipboard.",
+                    record.plugin_id,
+                ));
+            }
+            let text = params
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    CommandError::new(
+                        "WEBUI_RPC_INVALID_PARAMS",
+                        "Missing or invalid string parameter 'text'.",
+                        "text",
+                    )
+                })?;
+            let bytes = write_clipboard_text(text)?;
+            Ok(json!({ "ok": true, "bytesWritten": bytes }))
+        }
+
+        "bf.host.openExternal" => {
+            let raw_url = require_param_str(params, "url")?;
+            let validated_url = validate_external_https_url(raw_url)?;
+            #[cfg(not(test))]
+            {
+                #[cfg(windows)]
+                {
+                    use std::process::Command;
+                    Command::new("rundll32.exe")
+                        .args(["url.dll,FileProtocolHandler", &validated_url])
+                        .spawn()
+                        .map_err(|err| {
+                            CommandError::new(
+                                "OPEN_EXTERNAL_FAILED",
+                                "Failed to open external HTTPS URL in system browser.",
+                                err.to_string(),
+                            )
+                        })?;
+                }
+            }
+            Ok(json!({ "opened": true, "url": validated_url }))
+        }
+
+        "bf.host.revealInExplorer" => {
+            let paths = state.storage_paths()?;
+            let raw_path = require_param_str(params, "path")?;
+            let design_hint = params
+                .get("designDir")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .or_else(|| infer_active_design_dir(&paths, None));
+            let target = verify_reveal_path_allowed(
+                &paths,
+                &record,
+                raw_path,
+                &session.allowed_reveal_paths,
+                design_hint.as_deref(),
+            )?;
+            #[cfg(not(test))]
+            {
+                super::fs_proxy::reveal_path_in_explorer(&target)?;
+            }
+            let display_path = target.to_string_lossy().replace('\\', "/");
+            let clean = display_path
+                .strip_prefix("//?/")
+                .unwrap_or(&display_path)
+                .to_string();
+            Ok(json!({ "revealed": true, "path": clean }))
+        }
+
+        "bf.pick.start" => {
+            if !record.manifest.permissions.is_granted("allegro.read") {
+                return Err(CommandError::new(
+                    "PLUGIN_PERMISSION_DENIED",
+                    "Plugin requires 'allegro.read' permission to start Allegro canvas picking.",
+                    record.plugin_id,
+                ));
+            }
+            let mode = params
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or("symbol")
+                .to_string();
+            let prompt = params
+                .get("prompt")
+                .and_then(Value::as_str)
+                .map(String::from);
+            let target_pipe_name = params
+                .get("targetPipeName")
+                .and_then(Value::as_str)
+                .map(String::from);
+            let res = start_pick(
+                state,
+                &PickStartRequest {
+                    plugin_id: session.plugin_id.clone(),
+                    mode,
+                    prompt,
+                    target_pipe_name,
+                },
+            )?;
+            serde_json::to_value(res).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize bf.pick.start result.",
+                    err.to_string(),
+                )
+            })
+        }
+
+        "bf.pick.cancel" => {
+            let pick_id = require_param_str(params, "pickId")?;
+            let cancelled = cancel_pick_for_plugin(state, &session.plugin_id, pick_id)?;
+            Ok(json!({ "cancelled": cancelled, "pickId": pick_id }))
         }
 
         "bf.net.fetch" => {

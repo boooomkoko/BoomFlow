@@ -20,6 +20,7 @@ use super::{
 };
 
 pub const VALID_PICK_MODES: &[&str] = &["point", "symbol", "net", "refdes"];
+pub const PLUGIN_PICK_EVENT_CHANNEL: &str = "plugin://pick-event";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,7 +110,6 @@ impl PickSessionManager {
     /// Validates an incoming asynchronous pick result event against the active lease.
     /// Rejects unknown `pickId`, mismatched `sessionId`, or stale `documentEpoch`
     /// (cleaning up stale leases on epoch mismatch).
-    #[allow(dead_code)]
     pub fn validate_pick_event(
         &mut self,
         pick_id: &str,
@@ -308,6 +308,105 @@ pub fn cancel_pick(state: &ExtensionRuntimeState, pick_id: &str) -> CommandResul
     }
 
     Ok(true)
+}
+
+/// Cancels an active canvas pick lease only if it belongs to `plugin_id` (same-plugin isolation
+/// for WebUI RPC callers).
+pub fn cancel_pick_for_plugin(
+    state: &ExtensionRuntimeState,
+    plugin_id: &str,
+    pick_id: &str,
+) -> CommandResult<bool> {
+    let trimmed = pick_id.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    {
+        let mgr = state.picks.lock().map_err(|_| {
+            CommandError::new("PICK_MANAGER_LOCKED", "Pick session manager lock poisoned.", "")
+        })?;
+        if let Some(session_id) = mgr.by_pick_id.get(trimmed) {
+            if let Some(lease) = mgr.by_session.get(session_id) {
+                if lease.plugin_id != plugin_id {
+                    return Err(CommandError::new(
+                        "WEBUI_CROSS_PLUGIN_FORBIDDEN",
+                        "WebUI plugin cannot cancel a canvas pick lease belonging to another plugin.",
+                        format!("caller={} owner={}", plugin_id, lease.plugin_id),
+                    ));
+                }
+            }
+        }
+    }
+    cancel_pick(state, trimmed)
+}
+
+/// Processes an incoming asynchronous bridge pick event (`pick.result`, `pick.cancelled`, etc.),
+/// validates it against the active `PickLease`, consumes the lease, and returns a normalized
+/// frontend/WebUI event payload if valid.
+pub fn handle_incoming_pick_event(
+    state: &ExtensionRuntimeState,
+    envelope_session_id: &str,
+    event_name: &str,
+    payload: &Value,
+) -> Option<Value> {
+    let pick_id = payload
+        .get("pickId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let session_id = payload
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(envelope_session_id);
+    let doc_epoch = payload
+        .get("documentEpoch")
+        .and_then(Value::as_u64)
+        .filter(|&e| e > 0)
+        .unwrap_or(1);
+
+    let lease = {
+        let mut mgr = state.picks.lock().ok()?;
+        let effective_session = if session_id.is_empty() {
+            mgr.by_pick_id.get(pick_id).cloned().unwrap_or_default()
+        } else {
+            session_id.to_string()
+        };
+        let effective_epoch = if payload.get("documentEpoch").is_some() {
+            doc_epoch
+        } else {
+            mgr.by_session
+                .get(&effective_session)
+                .map(|l| l.document_epoch)
+                .unwrap_or(doc_epoch)
+        };
+        mgr.validate_pick_event(pick_id, &effective_session, effective_epoch)
+            .ok()?
+    };
+
+    let status = payload
+        .get("status")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if event_name.contains("cancel") {
+                "cancelled".to_string()
+            } else {
+                "picked".to_string()
+            }
+        });
+
+    Some(json!({
+        "pluginId": lease.plugin_id,
+        "pickId": lease.pick_id,
+        "sessionId": lease.session_id,
+        "mode": lease.mode,
+        "documentEpoch": lease.document_epoch,
+        "status": status,
+        "event": event_name,
+        "data": payload.get("data").cloned().unwrap_or_else(|| payload.clone()),
+    }))
 }
 
 #[cfg(test)]

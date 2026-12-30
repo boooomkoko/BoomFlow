@@ -536,6 +536,24 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
     }
   }, [t]);
 
+  const handleMountLocalDevDir = useCallback(async () => {
+    try {
+      const pickedDir = await boomflowApi.pickPluginDevDir();
+      if (!pickedDir) return;
+      setBusyId("__local_dev__");
+      const installed = await boomflowApi.pluginInstallDevDir({ path: pickedDir });
+      if (installed.status === "pending_consent") {
+        await boomflowApi.pluginEnable({ pluginId: installed.pluginId, consentConfirmed: true });
+      }
+      toast.success(t("marketplace.devMountSuccess", { id: installed.pluginId }));
+      await Promise.all([loadList(false), refreshInstalledPlugins()]);
+    } catch (err) {
+      toast.error(errorMessage(err, t("marketplace.devMountFailed")));
+    } finally {
+      setBusyId(null);
+    }
+  }, [loadList, refreshInstalledPlugins, t]);
+
   const handleConfirmLocalInstall = useCallback(async () => {
     if (!localInspectPath) return;
     setBusyId("__local__");
@@ -659,6 +677,22 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
                 aria-hidden="true"
               />
               <span>{t("marketplace.importLocal")}</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!bridgeAvailable || loading || busyId === "__local_dev__"}
+              title={t("marketplace.mountDevDirTip")}
+              onClick={() => void handleMountLocalDevDir()}
+            >
+              <IconPlaceholder
+                lucide="FolderOpen"
+                hugeicons="FolderOpenIcon"
+                remixicon="RiFolderOpenLine"
+                aria-hidden="true"
+              />
+              <span>{t("marketplace.mountDevDir")}</span>
             </Button>
             <Button
               type="button"

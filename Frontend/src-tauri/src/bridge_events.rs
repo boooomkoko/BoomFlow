@@ -353,6 +353,22 @@ fn run_allegro_event_loop(
                 if envelope.event == "design.changed" {
                     bridge::invalidate_allegro_session_cache();
                     crate::layer_view::refresh_env_profile_async(app_for_emit.clone());
+                } else if matches!(
+                    envelope.event.as_str(),
+                    "pick.result" | "pick.cancelled" | "pick.completed" | "plugin.pick"
+                ) {
+                    let ext_state = app_for_emit.state::<crate::extension_runtime::ExtensionRuntimeState>();
+                    if let Some(pick_evt) = crate::extension_runtime::pick_session::handle_incoming_pick_event(
+                        &ext_state,
+                        &envelope.instance_id,
+                        &envelope.event,
+                        &envelope.payload,
+                    ) {
+                        let _ = app_for_emit.emit(
+                            crate::extension_runtime::pick_session::PLUGIN_PICK_EVENT_CHANNEL,
+                            &pick_evt,
+                        );
+                    }
                 }
                 let _ = app_for_emit.emit(ALLEGRO_BRIDGE_EVENT_CHANNEL, &envelope);
             },

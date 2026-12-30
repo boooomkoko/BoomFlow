@@ -1,6 +1,7 @@
 // @boomflow/sdk/mock-host — Zero-dependency offline BoomFlow Desktop WebUI Host simulator.
 // Simulates BoomFlow's strict postMessage handshake (channelToken + mountGeneration),
-// isolated & quota-enforced bf.storage, Board/Schematic IR snapshots, theme sync, and command planning.
+// isolated & quota-enforced bf.storage, scoped bf.fs, dialogs, clipboard, EDA sessions/events,
+// canvas picking, Board/Schematic IR snapshots, theme/locale sync, and command planning/invocation.
 
 import { createBoomFlowClient } from "./index.js";
 
@@ -117,6 +118,25 @@ function projectIr(ir, projections, metadataKeys) {
   return out;
 }
 
+function normalizeMockScopedPath(scopeOpt, rawPath) {
+  const pathStr = String(rawPath ?? "").trim();
+  if (typeof scopeOpt === "string" && scopeOpt.trim()) {
+    const s = scopeOpt.trim();
+    const rel = pathStr.startsWith(`${s}/`) ? pathStr.slice(s.length + 1) : pathStr;
+    return rel ? `${s}/${rel}` : s;
+  }
+  for (const token of ["$designDir", "$pluginData", "$tempDir"]) {
+    if (pathStr === token || pathStr.startsWith(`${token}/`)) {
+      return pathStr;
+    }
+  }
+  throw {
+    code: "FS_SCOPE_REQUIRED",
+    message: "Filesystem path must start with $designDir, $pluginData, or $tempDir",
+    detail: pathStr,
+  };
+}
+
 function createVirtualWindowPair() {
   const hostListeners = new Set();
   const pluginListeners = new Set();
@@ -145,7 +165,6 @@ function createVirtualWindowPair() {
       }
     },
     postMessage(data) {
-      // Called by plugin -> delivered to hostWindow listeners with source = pluginWindow
       dispatchAsync(hostListeners, { data: cloneJson(data), source: pluginWindow, origin: "null" });
     },
   };
@@ -163,7 +182,6 @@ function createVirtualWindowPair() {
       }
     },
     postMessage(data) {
-      // Called by host -> delivered to pluginWindow listeners with source = hostWindow
       dispatchAsync(pluginListeners, { data: cloneJson(data), source: hostWindow, origin: "null" });
     },
   };
@@ -224,7 +242,7 @@ export function createMockHost(options = {}) {
     typeof options.pluginVersion === "string" ? options.pluginVersion : "1.0.0";
   const surfaceId = typeof options.surfaceId === "string" ? options.surfaceId : "main";
   const hostVersion =
-    typeof options.hostVersion === "string" ? options.hostVersion : "0.3.28-mock";
+    typeof options.hostVersion === "string" ? options.hostVersion : "0.4.5-mock";
   const storageQuotaBytes =
     typeof options.storageQuotaBytes === "number" && options.storageQuotaBytes > 0
       ? Math.floor(options.storageQuotaBytes)
@@ -242,12 +260,54 @@ export function createMockHost(options = {}) {
   let currentTheme = options.theme
     ? cloneJson(options.theme)
     : cloneJson(DEFAULT_THEME);
+  let currentLocale = typeof options.locale === "string" && options.locale.trim()
+    ? options.locale.trim()
+    : "zh";
+  let currentEdaContext = options.edaContext
+    ? cloneJson(options.edaContext)
+    : {
+        allegroReady: true,
+        captureReady: true,
+        allegroDesign: "mock_mainboard.brd",
+        captureDesign: "mock_mainboard.dsn",
+      };
+  const edaSessions = Array.isArray(options.edaSessions)
+    ? cloneJson(options.edaSessions)
+    : [
+        {
+          host: "allegro",
+          bridge: "boomflow-allegro-bridge",
+          instanceId: "allegro_mock_1",
+          pipeName: "\\\\.\\pipe\\boomflow-mock-allegro-1",
+          pid: 1001,
+          designName: "mock_mainboard.brd",
+          protocolVersion: 2,
+          capabilities: ["named-pipe-v2", "dropbox-v1"],
+        },
+        {
+          host: "capture",
+          bridge: "boomflow-capture-bridge",
+          instanceId: "capture_mock_1",
+          pipeName: "\\\\.\\pipe\\boomflow-mock-capture-1",
+          pid: 1002,
+          designName: "mock_mainboard.dsn",
+          protocolVersion: 2,
+          capabilities: ["named-pipe-v2", "dropbox-v1"],
+        },
+      ];
+
   let boardIr = options.boardIr ? cloneJson(options.boardIr) : cloneJson(DEFAULT_BOARD_IR);
   let schematicIr = options.schematicIr
     ? cloneJson(options.schematicIr)
     : cloneJson(DEFAULT_SCHEMATIC_IR);
 
   const planHandler = typeof options.planHandler === "function" ? options.planHandler : null;
+  const applyHandler = typeof options.applyHandler === "function" ? options.applyHandler : null;
+  const invokeHandler = typeof options.invokeHandler === "function" ? options.invokeHandler : null;
+  const openFileHandler =
+    typeof options.openFileHandler === "function" ? options.openFileHandler : null;
+  const saveFileHandler =
+    typeof options.saveFileHandler === "function" ? options.saveFileHandler : null;
   const fetchHandler = typeof options.fetchHandler === "function" ? options.fetchHandler : null;
 
   const storageMap = new Map();
@@ -268,7 +328,16 @@ export function createMockHost(options = {}) {
     }
   }
 
+  const virtualFiles = new Map();
+  if (options.initialFiles && typeof options.initialFiles === "object") {
+    for (const [k, v] of Object.entries(options.initialFiles)) {
+      virtualFiles.set(String(k), String(v ?? ""));
+    }
+  }
+
+  let clipboardText = typeof options.initialClipboard === "string" ? options.initialClipboard : "";
   const logs = [];
+  const toasts = [];
   const stats = {
     readyReceived: 0,
     rpcHandled: 0,
@@ -288,6 +357,8 @@ export function createMockHost(options = {}) {
       pluginVersion,
       surfaceId,
       theme: overrides.theme ?? cloneJson(currentTheme),
+      locale: overrides.locale ?? currentLocale,
+      edaContext: overrides.edaContext ?? cloneJson(currentEdaContext),
     });
   }
 
@@ -299,6 +370,41 @@ export function createMockHost(options = {}) {
       channelToken,
       mountGeneration,
       theme: cloneJson(currentTheme),
+    });
+  }
+
+  function setLocale(nextLocale) {
+    if (destroyed) return;
+    currentLocale = String(nextLocale || "zh");
+    pluginWindow.postMessage({
+      type: "bf:locale",
+      channelToken,
+      mountGeneration,
+      locale: currentLocale,
+    });
+  }
+
+  function emitEdaEvent(evt) {
+    if (destroyed) return;
+    const cloned = cloneJson(evt);
+    if (cloned && cloned.event === "eda.context.changed" && cloned.payload) {
+      currentEdaContext = cloneJson(cloned.payload);
+    }
+    pluginWindow.postMessage({
+      type: "bf:eda:event",
+      channelToken,
+      mountGeneration,
+      event: cloned,
+    });
+  }
+
+  function emitPickEvent(pick) {
+    if (destroyed) return;
+    pluginWindow.postMessage({
+      type: "bf:pick:event",
+      channelToken,
+      mountGeneration,
+      pick: cloneJson(pick),
     });
   }
 
@@ -325,14 +431,67 @@ export function createMockHost(options = {}) {
           pluginVersion,
           surfaceId,
           hostVersion,
+          locale: currentLocale,
           platform: "mock-host",
           capabilities: [
             "ui.webui.iframe.v1",
+            "webui.sandbox.v1",
+            "sdk.storage.v1",
+            "sdk.net_proxy.v1",
+            "sdk.command.invoke.v1",
+            "sdk.command.apply.v1",
+            "sdk.command.cancel.v1",
+            "sdk.view.highlight.v1",
+            "sdk.dialog.v1",
+            "sdk.fs.v1",
+            "sdk.eda.sessions.v1",
+            "sdk.eda.events.v1",
+            "sdk.clipboard.v1",
+            "sdk.ui.toast.v1",
+            "sdk.locale.v1",
+            "sdk.host.open_external.v1",
+            "sdk.pick.v1",
             "ir.board.v1",
             "ir.schematic.v1",
             "sandbox.quickjs.v1",
+            "allegro.native.skill",
+            "capture.native.tcl",
           ],
         };
+
+      case "bf.host.openExternal": {
+        const url = String(p.url ?? "").trim();
+        if (!url.startsWith("https://")) {
+          throw {
+            code: "EXTERNAL_URL_SCHEME_FORBIDDEN",
+            message: "Only https:// URLs may be opened via bf.host.openExternal",
+            detail: url,
+          };
+        }
+        return { opened: true, url };
+      }
+
+      case "bf.host.revealInExplorer":
+        return { revealed: true, path: String(p.path ?? "") };
+
+      case "bf.ui.toast": {
+        const entry = {
+          level: String(p.level || "info"),
+          message: String(p.message || ""),
+          description: typeof p.description === "string" ? p.description : undefined,
+          timestampMs: Date.now(),
+        };
+        toasts.push(entry);
+        return { shown: true };
+      }
+
+      case "bf.clipboard.readText":
+        return { text: clipboardText };
+
+      case "bf.clipboard.writeText": {
+        clipboardText = String(p.text ?? "");
+        return { ok: true, bytesWritten: measureUtf8Bytes(clipboardText) };
+      }
 
       case "bf.storage.get": {
         const key = String(p.key ?? "");
@@ -400,6 +559,124 @@ export function createMockHost(options = {}) {
           remainingBytes: Math.max(0, storageQuotaBytes - storageUsedBytes),
         };
 
+      case "bf.dialog.openFile": {
+        if (openFileHandler) {
+          return await openFileHandler(cloneJson(p));
+        }
+        return { canceled: true, files: [] };
+      }
+
+      case "bf.dialog.saveFile": {
+        if (saveFileHandler) {
+          return await saveFileHandler(cloneJson(p));
+        }
+        const content = String(p.content ?? "");
+        const defaultName = String(p.defaultName || "export.txt");
+        return {
+          canceled: false,
+          path: `mock:/${defaultName}`,
+          bytesWritten: measureUtf8Bytes(content),
+        };
+      }
+
+      case "bf.fs.readText": {
+        const scopedPath = normalizeMockScopedPath(p.scope, p.path);
+        if (!virtualFiles.has(scopedPath)) {
+          throw {
+            code: "FS_FILE_NOT_FOUND",
+            message: `Mock file not found: ${scopedPath}`,
+            detail: scopedPath,
+          };
+        }
+        const content = virtualFiles.get(scopedPath);
+        return {
+          scopedPath,
+          content,
+          encoding: String(p.encoding || "utf8"),
+          sizeBytes: measureUtf8Bytes(content),
+        };
+      }
+
+      case "bf.fs.writeText": {
+        const scopedPath = normalizeMockScopedPath(p.scope, p.path);
+        const content = String(p.content ?? "");
+        virtualFiles.set(scopedPath, content);
+        return {
+          scopedPath,
+          resolvedPath: scopedPath,
+          bytesWritten: measureUtf8Bytes(content),
+        };
+      }
+
+      case "bf.fs.listDir": {
+        const prefix = normalizeMockScopedPath(p.scope, p.path || p.scope || "$pluginData");
+        const normPrefix = prefix.endsWith("/") ? prefix : `${prefix}/`;
+        const entries = [];
+        for (const [k, v] of virtualFiles.entries()) {
+          if (k.startsWith(normPrefix)) {
+            const rest = k.slice(normPrefix.length);
+            if (rest && !rest.includes("/")) {
+              entries.push({
+                name: rest,
+                path: k,
+                isDir: false,
+                sizeBytes: measureUtf8Bytes(v),
+              });
+            }
+          }
+        }
+        entries.sort((a, b) => a.name.localeCompare(b.name));
+        return { entries };
+      }
+
+      case "bf.fs.stat": {
+        const scopedPath = normalizeMockScopedPath(p.scope, p.path);
+        const exists = virtualFiles.has(scopedPath);
+        return {
+          exists,
+          isFile: exists,
+          isDir: false,
+          sizeBytes: exists ? measureUtf8Bytes(virtualFiles.get(scopedPath)) : 0,
+          scopedPath,
+        };
+      }
+
+      case "bf.eda.getSessions": {
+        const hostFilter = typeof p.host === "string" ? p.host.trim().toLowerCase() : "";
+        const filtered = hostFilter
+          ? edaSessions.filter((s) => s.host === hostFilter)
+          : edaSessions;
+        return {
+          allegroReady: edaSessions.some((s) => s.host === "allegro"),
+          captureReady: edaSessions.some((s) => s.host === "capture"),
+          sessions: cloneJson(filtered),
+        };
+      }
+
+      case "bf.view.highlight": {
+        const keys = Array.isArray(p.objectKeys) ? p.objectKeys : [];
+        return {
+          operationId: `mock_hl_${Date.now()}`,
+          status: "committed",
+          appliedCount: 1,
+          failedCount: 0,
+          objectKeys: keys,
+          zoom: p.zoom !== false,
+        };
+      }
+
+      case "bf.pick.start":
+        return {
+          pickId: `mock_pick_${Date.now()}`,
+          status: "picking",
+          sessionId: "allegro_mock_1",
+          documentEpoch: 1,
+          mode: String(p.mode || "symbol"),
+        };
+
+      case "bf.pick.cancel":
+        return { cancelled: true, pickId: String(p.pickId ?? "") };
+
       case "bf.ir.getBoard":
         return projectIr(boardIr, p.projections, [
           "irVersion",
@@ -450,6 +727,7 @@ export function createMockHost(options = {}) {
           planId: `mock_plan_${Date.now()}`,
           commandId,
           snapshotId: boardIr.snapshotId,
+          hasWrites: false,
           operations: [],
           report: {
             mock: true,
@@ -460,6 +738,77 @@ export function createMockHost(options = {}) {
           warnings: [],
         };
       }
+
+      case "bf.command.requestApply": {
+        const planId = String(p.planId ?? "");
+        if (!planId) {
+          throw { code: "WEBUI_RPC_INVALID_PARAMS", message: "planId is required" };
+        }
+        if (applyHandler) {
+          return await applyHandler(planId, {
+            operationId: typeof p.operationId === "string" ? p.operationId : undefined,
+          });
+        }
+        return {
+          approved: true,
+          status: "committed",
+          result: {
+            operationId: typeof p.operationId === "string" ? p.operationId : `mock_apply_${Date.now()}`,
+            planId,
+            status: "committed",
+            appliedCount: 1,
+            failedCount: 0,
+          },
+        };
+      }
+
+      case "bf.command.invoke": {
+        const commandId = String(p.commandId ?? "");
+        if (!commandId) {
+          throw { code: "INVALID_COMMAND", message: "commandId is required" };
+        }
+        const args = p.args && typeof p.args === "object" ? cloneJson(p.args) : {};
+        const invokeOpts = {};
+        if (typeof p.operationId === "string" && p.operationId.trim()) {
+          invokeOpts.operationId = p.operationId.trim();
+        }
+        if (typeof p.expectedDesign === "string" && p.expectedDesign.trim()) {
+          invokeOpts.expectedDesign = p.expectedDesign.trim();
+        }
+        if (typeof p.documentEpoch === "number") {
+          invokeOpts.documentEpoch = p.documentEpoch;
+        }
+        if (typeof p.targetPipeName === "string" && p.targetPipeName.trim()) {
+          invokeOpts.targetPipeName = p.targetPipeName.trim();
+        }
+        if (invokeHandler) {
+          return await invokeHandler(commandId, args, {
+            pluginId,
+            pluginVersion,
+            boardIr: cloneJson(boardIr),
+            schematicIr: cloneJson(schematicIr),
+            options: invokeOpts,
+          });
+        }
+        return {
+          operationId: invokeOpts.operationId || `mock_op_${Date.now()}`,
+          requestId: `mock_req_${Date.now()}`,
+          status: "committed",
+          response: {
+            mock: true,
+            commandId,
+            args,
+          },
+          sessionBlocked: false,
+        };
+      }
+
+      case "bf.command.cancel":
+        return {
+          cancelled: true,
+          cancelledCount: 1,
+          requestIds: [typeof p.operationId === "string" ? p.operationId : "mock_req_1"],
+        };
 
       case "bf.net.fetch": {
         const url = String(p.url ?? "");
@@ -613,6 +962,9 @@ export function createMockHost(options = {}) {
     createClient,
     sendInit,
     setTheme: sendTheme,
+    setLocale,
+    emitEdaEvent,
+    emitPickEvent,
     setBoardIr(nextBoardIr) {
       boardIr = cloneJson(nextBoardIr);
     },
@@ -623,6 +975,7 @@ export function createMockHost(options = {}) {
     injectSpoofedMessage,
     sendRawFromPlugin,
     getLogs: () => cloneJson(logs),
+    getToasts: () => cloneJson(toasts),
     getStorageSnapshot: () => {
       const out = {};
       for (const [k, v] of storageMap.entries()) {

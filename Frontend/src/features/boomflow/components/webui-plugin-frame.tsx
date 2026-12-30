@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { listen } from "@tauri-apps/api/event";
+import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -10,9 +12,13 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   boomflowApi,
   type PluginLogEntryDto,
+  type PluginPlanDto,
+  type WebUiDialogFilterDto,
   type WebUiMountDto,
 } from "@/features/boomflow/api/boomflow-api";
+import { PlanPreviewDialog } from "@/features/boomflow/components/plan-preview-dialog";
 import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
+import { useAppStore } from "@/features/boomflow/store";
 import { resolveError } from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 
@@ -72,6 +78,43 @@ interface WebUiPluginFrameProps {
   toolbarPortalContainer?: HTMLElement | null;
   /** Whether the WebUI tab is currently active (controls portal visibility while keeping iframe mounted). */
   active?: boolean;
+  /** Non-empty when plugin was mounted from a local development folder (enables 1-click hot reload). */
+  devSourceDir?: string | null;
+  /** Optional callback triggered after a local dev reload updates plugin metadata. */
+  onDevReloaded?: () => void;
+}
+
+interface PendingWebUiApply {
+  plan: PluginPlanDto;
+  reqId: string;
+  operationId?: string;
+  mount: WebUiMountDto;
+}
+
+function sanitizeToastString(raw: unknown, maxLen: number): string {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLen);
+}
+
+function normalizeDialogFilters(raw: unknown): WebUiDialogFilterDto[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: WebUiDialogFilterDto[] = [];
+  for (const item of raw.slice(0, 16)) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const name = typeof obj.name === "string" ? obj.name.trim().slice(0, 64) : "";
+    const exts = Array.isArray(obj.extensions)
+      ? obj.extensions
+          .filter((e): e is string => typeof e === "string")
+          .map((e) => e.trim().replace(/^\./, ""))
+          .filter((e) => /^[A-Za-z0-9_-]{1,16}$/.test(e))
+          .slice(0, 24)
+      : [];
+    if (name && exts.length > 0) {
+      out.push({ name, extensions: exts });
+    }
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 export function WebUiPluginFrame({
@@ -82,12 +125,36 @@ export function WebUiPluginFrame({
   flexFill = true,
   toolbarPortalContainer,
   active = true,
+  devSourceDir,
+  onDevReloaded,
 }: WebUiPluginFrameProps) {
-  const { t } = useTranslation(["home", "common"]);
+  const { t, i18n } = useTranslation(["home", "common"]);
   const tRef = useRef(t);
   useEffect(() => {
     tRef.current = t;
   }, [t]);
+  const localeRef = useRef(i18n.language);
+  localeRef.current = i18n.language;
+
+  const bridgeStatus = useAppStore((s) => s.bridgeStatus);
+  const captureBridgeStatus = useAppStore((s) => s.captureBridgeStatus);
+  const allegroDesignName =
+    bridgeStatus?.sessions?.find((s) =>
+      bridgeStatus.selectedPort ? s.port === bridgeStatus.selectedPort : true
+    )?.designName ?? "";
+  const edaContextRef = useRef({
+    allegroReady: Boolean(bridgeStatus?.bridgeReady),
+    captureReady: Boolean(captureBridgeStatus?.bridgeReady),
+    allegroDesign: allegroDesignName,
+    captureDesign: captureBridgeStatus?.selectedDesign ?? "",
+  });
+  edaContextRef.current = {
+    allegroReady: Boolean(bridgeStatus?.bridgeReady),
+    captureReady: Boolean(captureBridgeStatus?.bridgeReady),
+    allegroDesign: allegroDesignName,
+    captureDesign: captureBridgeStatus?.selectedDesign ?? "",
+  };
+
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const activeMountRef = useRef<WebUiMountDto | null>(null);
 
@@ -96,6 +163,10 @@ export function WebUiPluginFrame({
   const [mountError, setMountError] = useState<string | null>(null);
   const [handshakeReady, setHandshakeReady] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [devReloading, setDevReloading] = useState(false);
+
+  const [pendingApply, setPendingApply] = useState<PendingWebUiApply | null>(null);
+  const [applyingPlan, setApplyingPlan] = useState(false);
 
   const activeMount = bridgeAvailable && !safeMode ? mount : null;
 
@@ -138,10 +209,55 @@ export function WebUiPluginFrame({
         pluginVersion: targetMount.pluginVersion,
         surfaceId: targetMount.surfaceId,
         theme: captureHostThemeSnapshot(),
+        locale: localeRef.current,
+        edaContext: edaContextRef.current,
       },
       "*"
     );
   }, []);
+
+  const postRpcOk = useCallback(
+    (targetMount: WebUiMountDto, reqId: string, result: unknown) => {
+      const frameWin = iframeRef.current?.contentWindow;
+      if (!frameWin || activeMountRef.current?.sessionNonce !== targetMount.sessionNonce) return;
+      frameWin.postMessage(
+        {
+          type: "bf:rpc:resp",
+          reqId,
+          channelToken: targetMount.channelToken,
+          mountGeneration: targetMount.mountGeneration,
+          ok: true,
+          result,
+        },
+        "*"
+      );
+    },
+    []
+  );
+
+  const postRpcErr = useCallback(
+    (targetMount: WebUiMountDto, reqId: string, err: unknown, fallback = "WebUI RPC failed") => {
+      const frameWin = iframeRef.current?.contentWindow;
+      if (!frameWin || activeMountRef.current?.sessionNonce !== targetMount.sessionNonce) return;
+      const meta = resolveError(err, fallback);
+      frameWin.postMessage(
+        {
+          type: "bf:rpc:resp",
+          reqId,
+          channelToken: targetMount.channelToken,
+          mountGeneration: targetMount.mountGeneration,
+          ok: false,
+          error: {
+            code: meta.code || "WEBUI_RPC_ERROR",
+            message: meta.message,
+            detail: meta.detail,
+          },
+        },
+        "*"
+      );
+    },
+    []
+  );
 
   // Mount & cleanly unmount bfplugin:// session (deferred past first paint)
   useEffect(() => {
@@ -225,7 +341,154 @@ export function WebUiPluginFrame({
         const reqId = typeof data.reqId === "string" ? data.reqId : "";
         const method = typeof data.method === "string" ? data.method : "";
         if (!reqId || !method) return;
+        const rawParams =
+          data.params && typeof data.params === "object"
+            ? (data.params as Record<string, unknown>)
+            : {};
 
+        // 1. Host-rendered native toast notification (`bf.ui.toast`)
+        if (method === "bf.ui.toast") {
+          const level = typeof rawParams.level === "string" ? rawParams.level.toLowerCase() : "info";
+          const message = sanitizeToastString(rawParams.message, 300);
+          const description = sanitizeToastString(rawParams.description, 400);
+          if (!message) {
+            postRpcErr(currentMount, reqId, {
+              code: "WEBUI_RPC_INVALID_PARAMS",
+              message: "bf.ui.toast requires a non-empty 'message'.",
+            });
+            return;
+          }
+          const opts = description ? { description } : undefined;
+          if (level === "success") toast.success(message, opts);
+          else if (level === "warning" || level === "warn") toast.warning(message, opts);
+          else if (level === "error") toast.error(message, opts);
+          else toast.info(message, opts);
+          postRpcOk(currentMount, reqId, { shown: true });
+          return;
+        }
+
+        // 2. Host-mediated native Open File dialog (`bf.dialog.openFile`)
+        if (method === "bf.dialog.openFile") {
+          const title = sanitizeToastString(rawParams.title, 120) || undefined;
+          const multiple = Boolean(rawParams.multiple);
+          const filters = normalizeDialogFilters(rawParams.filters);
+          const readContent = rawParams.readContent !== false;
+          const encoding = typeof rawParams.encoding === "string" ? rawParams.encoding : "utf8";
+
+          void boomflowApi
+            .pickWebuiOpenFiles({ title, multiple, filters })
+            .then(async (paths) => {
+              if (!paths || paths.length === 0) {
+                postRpcOk(currentMount, reqId, { canceled: true, files: [] });
+                return;
+              }
+              const res = await boomflowApi.pluginWebuiReadPickedFiles({
+                sessionNonce: currentMount.sessionNonce,
+                channelToken: currentMount.channelToken,
+                mountGeneration: currentMount.mountGeneration,
+                paths,
+                readContent,
+                encoding,
+              });
+              postRpcOk(currentMount, reqId, res);
+            })
+            .catch((err) => postRpcErr(currentMount, reqId, err, "bf.dialog.openFile failed"));
+          return;
+        }
+
+        // 3. Host-mediated native Save File dialog (`bf.dialog.saveFile`)
+        if (method === "bf.dialog.saveFile") {
+          const title = sanitizeToastString(rawParams.title, 120) || undefined;
+          const defaultName = sanitizeToastString(rawParams.defaultName, 160) || undefined;
+          const filters = normalizeDialogFilters(rawParams.filters);
+          const content = typeof rawParams.content === "string" ? rawParams.content : null;
+          const encoding = typeof rawParams.encoding === "string" ? rawParams.encoding : "utf8";
+          if (content === null) {
+            postRpcErr(currentMount, reqId, {
+              code: "WEBUI_RPC_INVALID_PARAMS",
+              message: "bf.dialog.saveFile requires a string 'content' parameter.",
+            });
+            return;
+          }
+
+          void boomflowApi
+            .pickWebuiSaveFile({ title, defaultName, filters })
+            .then(async (path) => {
+              if (!path) {
+                postRpcOk(currentMount, reqId, {
+                  canceled: true,
+                  path: null,
+                  bytesWritten: 0,
+                });
+                return;
+              }
+              const res = await boomflowApi.pluginWebuiSaveDialogFile({
+                sessionNonce: currentMount.sessionNonce,
+                channelToken: currentMount.channelToken,
+                mountGeneration: currentMount.mountGeneration,
+                path,
+                content,
+                encoding,
+              });
+              postRpcOk(currentMount, reqId, res);
+            })
+            .catch((err) => postRpcErr(currentMount, reqId, err, "bf.dialog.saveFile failed"));
+          return;
+        }
+
+        // 4. Host-mediated `Plan -> Preview -> Apply` (`bf.command.requestApply`)
+        if (method === "bf.command.requestApply") {
+          const planId = typeof rawParams.planId === "string" ? rawParams.planId.trim() : "";
+          const operationId =
+            typeof rawParams.operationId === "string" && rawParams.operationId.trim()
+              ? rawParams.operationId.trim()
+              : undefined;
+          if (!planId) {
+            postRpcErr(currentMount, reqId, {
+              code: "WEBUI_RPC_INVALID_PARAMS",
+              message: "bf.command.requestApply requires a non-empty 'planId'.",
+            });
+            return;
+          }
+
+          void boomflowApi
+            .pluginWebuiRpc({
+              sessionNonce: currentMount.sessionNonce,
+              channelToken: currentMount.channelToken,
+              mountGeneration: currentMount.mountGeneration,
+              method: "bf.command.getPlan",
+              params: { planId },
+            })
+            .then(async (planUnknown) => {
+              const plan = planUnknown as PluginPlanDto;
+              if (!plan.hasWrites) {
+                const applied = await boomflowApi.pluginApplyPlan({
+                  planId: plan.planId,
+                  confirmPlanDigest: plan.mutationDigest,
+                  operationId,
+                });
+                postRpcOk(currentMount, reqId, {
+                  approved: true,
+                  status: applied.status,
+                  result: applied,
+                });
+                return;
+              }
+              // Write-bearing plan MUST be confirmed interactively in host PlanPreviewDialog
+              setPendingApply({
+                plan,
+                reqId,
+                operationId,
+                mount: currentMount,
+              });
+            })
+            .catch((err) =>
+              postRpcErr(currentMount, reqId, err, "bf.command.requestApply failed")
+            );
+          return;
+        }
+
+        // 5. All other allowlisted `bf.*` RPCs route directly to Rust `handle_webui_rpc`
         void boomflowApi
           .pluginWebuiRpc({
             sessionNonce: currentMount.sessionNonce,
@@ -235,47 +498,211 @@ export function WebUiPluginFrame({
             params: data.params,
           })
           .then((result) => {
-            if (activeMountRef.current?.sessionNonce !== currentMount.sessionNonce) return;
-            frameWin.postMessage(
-              {
-                type: "bf:rpc:resp",
-                reqId,
-                channelToken: currentMount.channelToken,
-                mountGeneration: currentMount.mountGeneration,
-                ok: true,
-                result,
-              },
-              "*"
-            );
+            if (method === "bf.host.info" && result && typeof result === "object") {
+              postRpcOk(currentMount, reqId, {
+                ...(result as Record<string, unknown>),
+                locale: localeRef.current,
+              });
+            } else {
+              postRpcOk(currentMount, reqId, result);
+            }
             if (method === "bf.log" && logsOpen) {
               void loadLogs();
             }
           })
           .catch((err) => {
-            if (activeMountRef.current?.sessionNonce !== currentMount.sessionNonce) return;
-            const meta = resolveError(err, "WebUI RPC failed");
-            frameWin.postMessage(
-              {
-                type: "bf:rpc:resp",
-                reqId,
-                channelToken: currentMount.channelToken,
-                mountGeneration: currentMount.mountGeneration,
-                ok: false,
-                error: {
-                  code: meta.code || "WEBUI_RPC_ERROR",
-                  message: meta.message,
-                  detail: meta.detail,
-                },
-              },
-              "*"
-            );
+            postRpcErr(currentMount, reqId, err, "WebUI RPC failed");
           });
       }
     };
 
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [loadLogs, logsOpen, sendInitToFrame, sendThemeToFrame]);
+  }, [loadLogs, logsOpen, postRpcErr, postRpcOk, sendInitToFrame, sendThemeToFrame]);
+
+  // Push live locale changes into WebUI iframe
+  useEffect(() => {
+    const currentMount = activeMountRef.current;
+    const frameWin = iframeRef.current?.contentWindow;
+    if (!currentMount || !frameWin || !handshakeReady) return;
+    frameWin.postMessage(
+      {
+        type: "bf:locale",
+        channelToken: currentMount.channelToken,
+        mountGeneration: currentMount.mountGeneration,
+        locale: i18n.language,
+      },
+      "*"
+    );
+  }, [handshakeReady, i18n.language]);
+
+  // Push live EDA connection/context snapshots into WebUI iframe
+  useEffect(() => {
+    const currentMount = activeMountRef.current;
+    const frameWin = iframeRef.current?.contentWindow;
+    if (!currentMount || !frameWin || !handshakeReady) return;
+    frameWin.postMessage(
+      {
+        type: "bf:eda:event",
+        channelToken: currentMount.channelToken,
+        mountGeneration: currentMount.mountGeneration,
+        event: {
+          host: "host",
+          event: "eda.context.changed",
+          ts: Date.now(),
+          payload: {
+            allegroReady: Boolean(bridgeStatus?.bridgeReady),
+            captureReady: Boolean(captureBridgeStatus?.bridgeReady),
+            allegroDesign: allegroDesignName,
+            captureDesign: captureBridgeStatus?.selectedDesign ?? "",
+          },
+        },
+      },
+      "*"
+    );
+  }, [
+    allegroDesignName,
+    bridgeStatus?.bridgeReady,
+    captureBridgeStatus?.bridgeReady,
+    captureBridgeStatus?.selectedDesign,
+    handshakeReady,
+  ]);
+
+  // Forward live Allegro / Capture bridge events & validated canvas pick events into WebUI iframe
+  useEffect(() => {
+    if (!bridgeAvailable || !activeMount) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+
+    const pushBridgeEvent = (host: "allegro" | "capture", raw: Record<string, unknown>) => {
+      const currentMount = activeMountRef.current;
+      const frameWin = iframeRef.current?.contentWindow;
+      if (!currentMount || !frameWin) return;
+      frameWin.postMessage(
+        {
+          type: "bf:eda:event",
+          channelToken: currentMount.channelToken,
+          mountGeneration: currentMount.mountGeneration,
+          event: {
+            host,
+            event: typeof raw.event === "string" ? raw.event : `${host}.event`,
+            ts: typeof raw.ts === "number" ? raw.ts : Date.now(),
+            instanceId: typeof raw.instanceId === "string" ? raw.instanceId : "",
+            payload: raw.payload ?? {},
+          },
+        },
+        "*"
+      );
+    };
+
+    void Promise.all([
+      listen<Record<string, unknown>>("bridge://allegro-event", (ev) => {
+        if (!disposed && ev.payload) pushBridgeEvent("allegro", ev.payload);
+      }),
+      listen<Record<string, unknown>>("bridge://capture-event", (ev) => {
+        if (!disposed && ev.payload) pushBridgeEvent("capture", ev.payload);
+      }),
+      listen<Record<string, unknown>>("plugin://pick-event", (ev) => {
+        if (disposed || !ev.payload) return;
+        const currentMount = activeMountRef.current;
+        const frameWin = iframeRef.current?.contentWindow;
+        if (!currentMount || !frameWin) return;
+        if (ev.payload.pluginId !== currentMount.pluginId) return;
+        frameWin.postMessage(
+          {
+            type: "bf:pick:event",
+            channelToken: currentMount.channelToken,
+            mountGeneration: currentMount.mountGeneration,
+            pick: ev.payload,
+          },
+          "*"
+        );
+      }),
+    ])
+      .then((fns) => {
+        if (disposed) {
+          for (const fn of fns) fn();
+        } else {
+          unlisteners.push(...fns);
+        }
+      })
+      .catch(() => {
+        // Ignore listener registration errors outside Tauri runtime
+      });
+
+    return () => {
+      disposed = true;
+      for (const fn of unlisteners) fn();
+    };
+  }, [activeMount, bridgeAvailable]);
+
+  const handleConfirmPendingApply = useCallback(
+    async (plan: PluginPlanDto) => {
+      if (!pendingApply) return;
+      const target = pendingApply;
+      setApplyingPlan(true);
+      try {
+        const applied = await boomflowApi.pluginApplyPlan({
+          planId: plan.planId,
+          confirmPlanDigest: plan.mutationDigest,
+          operationId: target.operationId,
+        });
+        setPendingApply(null);
+        postRpcOk(target.mount, target.reqId, {
+          approved: true,
+          status: applied.status,
+          result: applied,
+        });
+        if (applied.status === "committed") {
+          toast.success(t("pluginTool.applySuccess", { count: applied.appliedCount }));
+        } else {
+          toast.warning(`${applied.status}: ${applied.detail}`);
+        }
+      } catch (err) {
+        setPendingApply(null);
+        postRpcErr(target.mount, target.reqId, err, t("pluginTool.applyFailed"));
+      } finally {
+        setApplyingPlan(false);
+      }
+    },
+    [pendingApply, postRpcErr, postRpcOk, t]
+  );
+
+  const handleClosePendingApply = useCallback(async () => {
+    if (!pendingApply) return;
+    const target = pendingApply;
+    setPendingApply(null);
+    try {
+      await boomflowApi.pluginDiscardPlan({ planId: target.plan.planId });
+    } catch {
+      // Ignore discard cleanup errors
+    }
+    postRpcOk(target.mount, target.reqId, {
+      approved: false,
+      status: "cancelled",
+      result: null,
+    });
+  }, [pendingApply, postRpcOk]);
+
+  const handleDevHotReload = useCallback(async () => {
+    if (!devSourceDir || devReloading) return;
+    setDevReloading(true);
+    try {
+      const res = await boomflowApi.pluginReloadDevDir({ pluginId });
+      onDevReloaded?.();
+      if (res.requiresConsent) {
+        toast.warning(t("pluginTool.webuiDevReloadConsentNeeded"));
+      } else {
+        toast.success(t("pluginTool.webuiDevReloadSuccess"));
+        setReloadNonce((n) => n + 1);
+      }
+    } catch (err) {
+      const meta = resolveError(err, t("pluginTool.webuiDevReloadFailed"));
+      toast.error(meta.detail ? `${meta.message} (${meta.detail})` : meta.message);
+    } finally {
+      setDevReloading(false);
+    }
+  }, [devReloading, devSourceDir, onDevReloaded, pluginId, t]);
 
   // Live 7-theme + dark/light CSS token observer
   useEffect(() => {
@@ -346,6 +773,24 @@ export function WebUiPluginFrame({
         />
         <span>{t("pluginTool.webuiLogsShort", { count: logs.length })}</span>
       </Button>
+      {devSourceDir ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={!bridgeAvailable || mounting || devReloading}
+          title={devSourceDir}
+          onClick={() => void handleDevHotReload()}
+        >
+          <IconPlaceholder
+            lucide="Zap"
+            hugeicons="FlashIcon"
+            remixicon="RiFlashlightLine"
+            aria-hidden="true"
+          />
+          <span>{t("pluginTool.webuiDevReload")}</span>
+        </Button>
+      ) : null}
       <Button
         type="button"
         size="sm"
@@ -484,6 +929,14 @@ export function WebUiPluginFrame({
           </ScrollArea>
         </div>
       ) : null}
+
+      <PlanPreviewDialog
+        plan={pendingApply?.plan ?? null}
+        applying={applyingPlan}
+        onClose={() => void handleClosePendingApply()}
+        onConfirmApply={(plan) => void handleConfirmPendingApply(plan)}
+        onReplan={() => void handleClosePendingApply()}
+      />
     </div>
   );
 }

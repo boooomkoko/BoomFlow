@@ -357,7 +357,12 @@ pub fn bootstrap_session_dropbox(
     session: &BridgeDiscoveryRecord,
     dropbox_dir: &Path,
 ) -> CommandResult<()> {
-    let norm = dropbox_dir.to_string_lossy().replace('\\', "/");
+    let raw = dropbox_dir.to_string_lossy();
+    let trimmed = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix("//?/"))
+        .unwrap_or(&raw);
+    let norm = trimmed.replace('\\', "/");
     let boot_req_id = format!("boot_{}", uuid::Uuid::new_v4().simple());
     if session.bridge == "boomflow-allegro-bridge" {
         let escaped = norm.replace('\\', "\\\\").replace('"', "\\\"");

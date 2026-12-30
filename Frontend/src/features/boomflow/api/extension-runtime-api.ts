@@ -1,4 +1,4 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { bindApiMethod } from "@/features/boomflow/api/transport";
 
 export type PluginRuntimeKind =
@@ -155,6 +155,7 @@ export interface InstalledPluginRecordDto {
   installDir: string;
   installedAtMs: number;
   revocationReason?: string | null;
+  devSourceDir?: string | null;
 }
 
 export interface LocalPluginInspectionDto {
@@ -428,18 +429,20 @@ export interface HookExecutionItemDto {
   error?: string | null;
 }
 
+export interface HookEnrichItemDto {
+  sourcePluginId: string;
+  label: string;
+  value: string;
+  badge?: string | null;
+  link?: string | null;
+}
+
 export interface HookExecutionReportDto {
   event: string;
   blocked: boolean;
   blockReason?: string | null;
   findings: unknown[];
-  enrichItems: Array<{
-    sourcePluginId: string;
-    label: string;
-    value: string;
-    badge?: string | null;
-    link?: string | null;
-  }>;
+  enrichItems: HookEnrichItemDto[];
   executions: HookExecutionItemDto[];
   warnings: string[];
 }
@@ -519,9 +522,71 @@ async function pickBfpkgFileTauri(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
+async function pickPluginDevDirTauri(): Promise<string | null> {
+  const selected = await open({
+    directory: true,
+    multiple: false
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export interface WebUiDialogFilterDto {
+  name: string;
+  extensions: string[];
+}
+
+async function pickWebuiOpenFilesTauri(rawOpts?: unknown): Promise<string[] | null> {
+  const opts =
+    rawOpts && typeof rawOpts === "object"
+      ? (rawOpts as { title?: string; multiple?: boolean; filters?: WebUiDialogFilterDto[] })
+      : undefined;
+  const selected: unknown = await open({
+    title: opts?.title,
+    multiple: Boolean(opts?.multiple),
+    filters: opts?.filters
+  });
+  if (typeof selected === "string") return [selected];
+  if (Array.isArray(selected)) return selected.filter((s): s is string => typeof s === "string");
+  return null;
+}
+
+async function pickWebuiSaveFileTauri(rawOpts?: unknown): Promise<string | null> {
+  const opts =
+    rawOpts && typeof rawOpts === "object"
+      ? (rawOpts as { title?: string; defaultName?: string; filters?: WebUiDialogFilterDto[] })
+      : undefined;
+  const selected = await save({
+    title: opts?.title,
+    defaultPath: opts?.defaultName,
+    filters: opts?.filters
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
 export const extensionRuntimeApi = {
   pickBfpkgFile: bindApiMethod<[], string | null>("pickBfpkgFile", {
     tauriFallback: pickBfpkgFileTauri,
+    useFallback: true,
+    fallbackValue: null
+  }),
+  pickPluginDevDir: bindApiMethod<[], string | null>("pickPluginDevDir", {
+    tauriFallback: pickPluginDevDirTauri,
+    useFallback: true,
+    fallbackValue: null
+  }),
+  pickWebuiOpenFiles: bindApiMethod<
+    [{ title?: string; multiple?: boolean; filters?: WebUiDialogFilterDto[] }?],
+    string[] | null
+  >("pickWebuiOpenFiles", {
+    tauriFallback: pickWebuiOpenFilesTauri,
+    useFallback: true,
+    fallbackValue: null
+  }),
+  pickWebuiSaveFile: bindApiMethod<
+    [{ title?: string; defaultName?: string; filters?: WebUiDialogFilterDto[] }?],
+    string | null
+  >("pickWebuiSaveFile", {
+    tauriFallback: pickWebuiSaveFileTauri,
     useFallback: true,
     fallbackValue: null
   }),
@@ -791,5 +856,83 @@ export const extensionRuntimeApi = {
       command: "plugin_get_logs",
       argKey: "payload"
     }
-  )
+  ),
+  pluginHighlightItems: bindApiMethod<
+    [
+      {
+        pluginId: string;
+        host: string;
+        objectKeys: string[];
+        color?: string;
+        zoom?: boolean;
+        targetPipeName?: string;
+      }
+    ],
+    PluginApplyResultDto
+  >("pluginHighlightItems", {
+    command: "plugin_highlight_items",
+    argKey: "payload"
+  }),
+  pluginCancelCommand: bindApiMethod<
+    [{ pluginId: string; operationId?: string; requestId?: string }],
+    { cancelled: boolean; cancelledCount: number; requestIds: string[] }
+  >("pluginCancelCommand", {
+    command: "plugin_cancel_command",
+    argKey: "payload"
+  }),
+  pluginWebuiReadPickedFiles: bindApiMethod<
+    [
+      {
+        sessionNonce: string;
+        channelToken: string;
+        mountGeneration: number;
+        paths: string[];
+        readContent?: boolean;
+        encoding?: string;
+      }
+    ],
+    {
+      canceled: boolean;
+      files: Array<{
+        name: string;
+        path: string;
+        sizeBytes: number;
+        encoding?: string;
+        content?: string;
+      }>;
+    }
+  >("pluginWebuiReadPickedFiles", {
+    command: "plugin_webui_read_picked_files",
+    argKey: "payload"
+  }),
+  pluginWebuiSaveDialogFile: bindApiMethod<
+    [
+      {
+        sessionNonce: string;
+        channelToken: string;
+        mountGeneration: number;
+        path: string;
+        content: string;
+        encoding?: string;
+      }
+    ],
+    { canceled: boolean; path: string | null; bytesWritten: number }
+  >("pluginWebuiSaveDialogFile", {
+    command: "plugin_webui_save_dialog_file",
+    argKey: "payload"
+  }),
+  pluginInstallDevDir: bindApiMethod<[{ path: string }], InstalledPluginRecordDto>(
+    "pluginInstallDevDir",
+    {
+      command: "plugin_install_dev_dir",
+      argKey: "payload"
+    }
+  ),
+  pluginReloadDevDir: bindApiMethod<
+    [{ pluginId: string }],
+    { plugin: InstalledPluginRecordDto; requiresConsent: boolean }
+  >("pluginReloadDevDir", {
+    command: "plugin_reload_dev_dir",
+    argKey: "payload"
+  })
 };

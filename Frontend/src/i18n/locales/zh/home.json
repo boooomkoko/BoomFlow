@@ -131,7 +131,11 @@
     "removeSource": "移除插件源",
     "sourceFieldsRequired": "请填写源名称与索引地址。",
     "sourceAdded": "已添加自定义插件源",
-    "sourceRemoved": "已移除自定义插件源"
+    "sourceRemoved": "已移除自定义插件源",
+    "mountDevDir": "挂载开发目录",
+    "mountDevDirTip": "直接加载本地插件源码目录（自动执行完整安全校验，支持一键热重载）",
+    "devMountSuccess": "已挂载本地开发插件：{{id}}",
+    "devMountFailed": "挂载本地开发目录失败"
   },
   "pluginTool": {
     "disabledTitle": "插件市场功能未启用",
@@ -179,6 +183,9 @@
     "actionCol": "操作",
     "locate": "定位",
     "highlightHint": "定位目标对象：{{keys}}",
+    "highlightDone": "已在 EDA 中高亮定位 {{count}} 个对象",
+    "highlightFailed": "高亮定位失败",
+    "pickReceived": "已拾取画布目标：{{value}}",
     "errHostNotRunning": "当前 {{host}} 未运行，请先启动 {{host}} 并打开设计工程后再运行此插件。",
     "errLegacyBridge": "当前 {{host}} 仍在使用旧版桥接，请前往「设置 → 修复桥接」重新部署并重启 {{host}} 以启用 v2 插件通道。",
     "tabWebui": "WebUI 工作台",
@@ -187,6 +194,10 @@
     "webuiConnected": "已握手",
     "webuiLoading": "握手中...",
     "webuiReload": "重载视图",
+    "webuiDevReload": "热重载 Dev",
+    "webuiDevReloadSuccess": "已从本地开发目录重新校验并加载插件",
+    "webuiDevReloadConsentNeeded": "权限或风险等级已变更，请前往插件市场重新确认授权后启用。",
+    "webuiDevReloadFailed": "热重载本地开发插件失败",
     "webuiMountFailed": "加载插件页面失败",
     "webuiMounting": "正在安全校验并加载插件页面...",
     "webuiUnavailable": "插件页面暂不可用（需在桌面端运行且关闭安全模式）",

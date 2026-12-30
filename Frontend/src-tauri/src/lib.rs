@@ -456,7 +456,13 @@ pub fn run() {
             extension_runtime::commands::plugin_webui_mount,
             extension_runtime::commands::plugin_webui_unmount,
             extension_runtime::commands::plugin_webui_rpc,
-            extension_runtime::commands::plugin_get_logs
+            extension_runtime::commands::plugin_get_logs,
+            extension_runtime::commands::plugin_highlight_items,
+            extension_runtime::commands::plugin_cancel_command,
+            extension_runtime::commands::plugin_webui_read_picked_files,
+            extension_runtime::commands::plugin_webui_save_dialog_file,
+            extension_runtime::commands::plugin_install_dev_dir,
+            extension_runtime::commands::plugin_reload_dev_dir
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

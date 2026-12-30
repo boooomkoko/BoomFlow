@@ -438,3 +438,172 @@ test("4. bf.ir.getBoard(), bf.ir.getSchematic(), bf.command.plan(), and bf.net.f
   client.destroy();
   host.destroy();
 });
+
+test("5. Batch 1 & 2 WebUI SDK APIs: invoke, requestApply, cancel, highlight, dialog, fs, eda, pick, clipboard, toast, locale, external", async () => {
+  const host = createMockHost({
+    pluginId: "acme.capture-toolbox",
+    pluginVersion: "1.2.0",
+    locale: "zh",
+    initialClipboard: "R1,R2,C3",
+    initialFiles: {
+      "$pluginData/seed.txt": "hello-seed",
+    },
+    invokeHandler: (commandId, args, ctx) => {
+      assert.equal(commandId, "acme_capture_run_tcl");
+      assert.equal(args.refdes, "U1");
+      assert.equal(ctx.options.operationId, "op_custom_1");
+      assert.equal(ctx.schematicIr.dsnPath, "mock_mainboard.dsn");
+      return {
+        operationId: "op_custom_1",
+        requestId: "req_tcl_77",
+        status: "committed",
+        response: { updated: 2, refdes: "U1" },
+        sessionBlocked: false,
+      };
+    },
+    openFileHandler: (opts) => {
+      assert.equal(opts.multiple, true);
+      return {
+        canceled: false,
+        files: [{ name: "bom.csv", path: "D:/proj/bom.csv", sizeBytes: 11, encoding: "utf8", content: "RefDes,Qty\n" }],
+      };
+    },
+  });
+
+  const { client, document: mockDoc } = host.createClient();
+  const localeEvents = [];
+  const edaEvents = [];
+  const pickEvents = [];
+  const unsubLocale = client.locale.onChange((loc) => localeEvents.push(loc));
+  const unsubEda = client.eda.onEvent((ev) => edaEvents.push(ev));
+  const unsubPick = client.pick.onEvent((pk) => pickEvents.push(pk));
+
+  const handshake = await client.ready();
+  assert.equal(handshake.locale, "zh");
+  assert.equal(client.locale.get(), "zh");
+  assert.equal(mockDoc.getAttribute("lang"), "zh");
+  assert.equal(client.eda.getContext().captureReady, true);
+
+  const hostInfo = await client.host.info();
+  for (const cap of [
+    "sdk.command.invoke.v1",
+    "sdk.command.apply.v1",
+    "sdk.view.highlight.v1",
+    "sdk.dialog.v1",
+    "sdk.fs.v1",
+    "sdk.eda.sessions.v1",
+    "sdk.clipboard.v1",
+    "sdk.pick.v1",
+  ]) {
+    assert.ok(hostInfo.capabilities.includes(cap), `missing capability ${cap}`);
+  }
+
+  // Native Capture Tcl invoke + cancel
+  const inv = await client.command.invoke(
+    "acme_capture_run_tcl",
+    { refdes: "U1" },
+    { operationId: "op_custom_1" }
+  );
+  assert.equal(inv.status, "committed");
+  assert.equal(inv.response.updated, 2);
+
+  const cancelRes = await client.command.cancel("op_custom_1");
+  assert.equal(cancelRes.cancelled, true);
+
+  // Managed plan + requestApply + read-only view highlight
+  const plan = await client.command.plan("acme_plan_cmd", { dryRun: true });
+  const applied = await client.command.requestApply(plan.planId);
+  assert.equal(applied.approved, true);
+  assert.equal(applied.status, "committed");
+
+  const hl = await client.view.highlight(["part/U1"], { host: "capture", zoom: true });
+  assert.equal(hl.status, "committed");
+
+  // File open/save dialogs + scoped fs
+  const opened = await client.dialog.openFile({ multiple: true });
+  assert.equal(opened.canceled, false);
+  assert.equal(opened.files[0].name, "bom.csv");
+
+  const saved = await client.dialog.saveFile({ defaultName: "report.csv", content: "a,b\n1,2\n" });
+  assert.equal(saved.canceled, false);
+  assert.ok(saved.bytesWritten > 0);
+
+  const writeRes = await client.fs.writeText("$pluginData/out.txt", "boomflow-v2");
+  assert.equal(writeRes.bytesWritten, 11);
+  const readRes = await client.fs.readText("$pluginData/out.txt");
+  assert.equal(readRes.content, "boomflow-v2");
+  const statRes = await client.fs.stat("$pluginData/out.txt");
+  assert.equal(statRes.exists, true);
+  const entries = await client.fs.listDir("$pluginData");
+  assert.ok(entries.some((e) => e.name === "out.txt"));
+  await assert.rejects(
+    async () => {
+      await client.fs.readText("C:/Windows/win.ini");
+    },
+    (err) => err instanceof BoomFlowRpcError && err.code === "FS_SCOPE_REQUIRED"
+  );
+
+  // EDA sessions + live push events
+  const sessions = await client.eda.getSessions("capture");
+  assert.equal(sessions.captureReady, true);
+  assert.equal(sessions.sessions.length, 1);
+  host.emitEdaEvent({
+    host: "capture",
+    event: "capture.select.part",
+    ts: Date.now(),
+    payload: { refdes: "U1" },
+  });
+  await flushMicrotasks();
+  assert.equal(edaEvents.length, 1);
+  assert.equal(edaEvents[0].payload.refdes, "U1");
+
+  // Canvas pick start/event/cancel
+  const pickStart = await client.pick.start("refdes", { prompt: "Pick IC" });
+  assert.equal(pickStart.status, "picking");
+  host.emitPickEvent({
+    pluginId: "acme.capture-toolbox",
+    pickId: pickStart.pickId,
+    sessionId: pickStart.sessionId,
+    mode: "refdes",
+    documentEpoch: 1,
+    status: "picked",
+    event: "pick.result",
+    data: { refdes: "U1" },
+  });
+  await flushMicrotasks();
+  assert.equal(pickEvents.length, 1);
+  assert.equal(pickEvents[0].data.refdes, "U1");
+  const pickCancel = await client.pick.cancel(pickStart.pickId);
+  assert.equal(pickCancel.cancelled, true);
+
+  // Clipboard, Toast, Locale push, External HTTPS guard & Reveal
+  assert.equal(await client.clipboard.readText(), "R1,R2,C3");
+  await client.clipboard.writeText("U1,U2");
+  assert.equal(await client.clipboard.readText(), "U1,U2");
+
+  await client.ui.toast("success", "Done", "Updated 2 parts");
+  assert.equal(host.getToasts().length, 1);
+  assert.equal(host.getToasts()[0].level, "success");
+
+  host.setLocale("en");
+  await flushMicrotasks();
+  assert.equal(client.locale.get(), "en");
+  assert.deepEqual(localeEvents, ["en"]);
+
+  const extOk = await client.host.openExternal("https://flow.boooom.cn/docs/");
+  assert.equal(extOk.opened, true);
+  await assert.rejects(
+    async () => {
+      await client.host.openExternal("file:///C:/Windows/win.ini");
+    },
+    (err) => err instanceof BoomFlowRpcError && err.code === "EXTERNAL_URL_SCHEME_FORBIDDEN"
+  );
+  const revOk = await client.host.revealInExplorer(saved.path);
+  assert.equal(revOk.revealed, true);
+
+  unsubLocale();
+  unsubEda();
+  unsubPick();
+  client.destroy();
+  host.destroy();
+});

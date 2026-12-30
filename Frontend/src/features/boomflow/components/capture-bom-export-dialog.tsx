@@ -674,6 +674,32 @@ export function CaptureBomExportDialog({
 
     setExporting(true);
     try {
+      // Run managed plugin `before:bom.export` hooks (non-blocking if none registered).
+      try {
+        const hookReport = await boomflowApi.pluginTriggerHooks({
+          event: "before:bom.export",
+          payload: {
+            designName: cleanDesignName,
+            designPath,
+            rootSchematicName,
+            format,
+            mode,
+            preset,
+            rowCount: displayRows.length,
+            fileName
+          }
+        });
+        if (hookReport?.blocked) {
+          toast.error(
+            hookReport.blockReason ||
+              t("bomExportFailed", { message: "Blocked by plugin hook (before:bom.export)" })
+          );
+          return;
+        }
+      } catch {
+        // Ignore hook check error when extension runtime is disabled or unavailable
+      }
+
       if (format === "xlsx") {
         const bytes = buildXlsxBytes(rootSchematicName || "BOM", headers, dataRows);
         await invoke("write_binary_file", {

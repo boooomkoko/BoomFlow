@@ -4,7 +4,9 @@
 
 use std::collections::HashSet;
 
-use plugin_core::{check_capabilities, ExecutionMode, PluginHost, PluginRuntime};
+use plugin_core::{
+    check_capabilities, CommandContribution, ExecutionMode, PluginHost, PluginRuntime,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -16,11 +18,14 @@ use crate::{
 
 use super::{
     dropbox::{
-        cancel_flag_path_for, cleanup_dropbox_request, generate_dropbox_handle,
+        cancel_flag_path_for, cleanup_dropbox_request, generate_dropbox_handle, write_cancel_flag,
         write_dropbox_request, DropBoxRequest,
     },
     journal::{now_epoch_ms, OperationStatus, RecoveryJournalEntry},
-    registry::{verify_plugin_integrity_before_load, PluginInstallStatus, SessionPluginState},
+    registry::{
+        verify_plugin_integrity_before_load, InstalledPluginRecord, PluginInstallStatus,
+        SessionPluginState,
+    },
     ExtensionRuntimeState,
 };
 
@@ -115,6 +120,28 @@ pub fn invoke_plugin_command(
         })?
         .clone();
 
+    let missing_cmd_caps = check_capabilities(&cmd.requires_capabilities, &capabilities);
+    if !missing_cmd_caps.is_empty() {
+        return Err(CommandError::new(
+            "PLUGIN_MISSING_CAPABILITIES",
+            "Current BoomFlow host does not provide all capabilities required by this command.",
+            missing_cmd_caps.join(", "),
+        ));
+    }
+
+    for req_perm in &cmd.permissions {
+        if !record.manifest.permissions.is_granted(req_perm) {
+            return Err(CommandError::new(
+                "PLUGIN_PERMISSION_DENIED",
+                format!(
+                    "Command '{}' requires '{}' permission which is not granted in the plugin manifest.",
+                    cmd.id, req_perm
+                ),
+                format!("plugin={} command={} permission={}", record.plugin_id, cmd.id, req_perm),
+            ));
+        }
+    }
+
     // Load-time SHA-256 verification before any execution.
     verify_plugin_integrity_before_load(&record)?;
 
@@ -181,6 +208,38 @@ pub fn invoke_plugin_command(
     }
 
     // Native SKILL / Tcl Drop-box execution over Named Pipe v2.
+    match cmd.runtime {
+        PluginRuntime::Process => {
+            return Err(CommandError::new(
+                "PLUGIN_PROCESS_UNSUPPORTED",
+                "Direct native process command invocation is not enabled in BoomFlow v1.",
+                cmd.id,
+            ));
+        }
+        PluginRuntime::None => {
+            return Err(CommandError::new(
+                "PLUGIN_COMMAND_NO_RUNTIME",
+                "Command declares runtime 'none' and cannot be directly invoked.",
+                cmd.id,
+            ));
+        }
+        PluginRuntime::Skill if cmd.host != PluginHost::Allegro => {
+            return Err(CommandError::new(
+                "PLUGIN_RUNTIME_HOST_MISMATCH",
+                "SKILL commands must target the 'allegro' host.",
+                format!("{}:{} (host={:?})", record.plugin_id, cmd.id, cmd.host),
+            ));
+        }
+        PluginRuntime::Tcl if cmd.host != PluginHost::Capture => {
+            return Err(CommandError::new(
+                "PLUGIN_RUNTIME_HOST_MISMATCH",
+                "Capture Tcl commands must target the 'capture' host.",
+                format!("{}:{} (host={:?})", record.plugin_id, cmd.id, cmd.host),
+            ));
+        }
+        _ => {}
+    }
+
     let host_name = match cmd.host {
         PluginHost::Allegro => "allegro",
         PluginHost::Capture => "capture",
@@ -275,6 +334,7 @@ pub fn invoke_plugin_command(
         }
     }
 
+    let resolved_fn = resolve_native_function_name(&record, &cmd);
     let dropbox_req = DropBoxRequest {
         protocol_version: 2,
         handle: handle.clone(),
@@ -286,7 +346,7 @@ pub fn invoke_plugin_command(
         plugin_id: record.plugin_id.clone(),
         plugin_digest: record.package_digest.clone(),
         command_id: cmd.id.clone(),
-        function: cmd.function.clone().unwrap_or_else(|| cmd.id.clone()),
+        function: resolved_fn,
         args: payload.args.clone(),
         deadline_ms,
         cancel_flag_path: cancel_flag_path_for(&paths.dropbox_dir, &request_id)
@@ -311,14 +371,15 @@ pub fn invoke_plugin_command(
 
     let entry_rel = cmd.entry.clone().unwrap_or_default();
     let fn_name = dropbox_req.function.clone();
+    let capture_reg_commands = collect_capture_plugin_commands(&record, &fn_name);
     let call_res = (|| -> CommandResult<Value> {
         let mut client =
             NamedPipeV2Client::connect(&target_session.pipe_name, DEFAULT_PIPE_CONNECT_TIMEOUT_MS)?;
         super::ir_service::bootstrap_session_dropbox(&mut client, &target_session, &paths.dropbox_dir)?;
         let reg_req_id = format!("reg_{}", uuid::Uuid::new_v4().simple());
-        let norm_plugin_dir = record.install_dir.replace('\\', "/");
+        let norm_plugin_dir = normalize_eda_path(&record.install_dir);
         let norm_entry = entry_rel.replace('\\', "/");
-        let norm_dropbox = paths.dropbox_dir.to_string_lossy().replace('\\', "/");
+        let norm_dropbox = normalize_eda_path(&paths.dropbox_dir.to_string_lossy());
         if target_session.bridge == "boomflow-allegro-bridge" && !norm_entry.is_empty() {
             let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
             let reg_cmd = format!(
@@ -344,7 +405,7 @@ pub fn invoke_plugin_command(
                     "version": record.version,
                     "pluginDir": norm_plugin_dir,
                     "entry": norm_entry,
-                    "commands": [fn_name],
+                    "commands": capture_reg_commands,
                     "dropboxDir": norm_dropbox,
                 })),
                 8_000,
@@ -398,6 +459,9 @@ pub fn invoke_plugin_command(
 
             match unwrapped {
                 Ok(data) => {
+                    if let Ok(mut ir_cache) = state.ir.lock() {
+                        ir_cache.invalidate_session(&target_session.instance_id);
+                    }
                     if let Ok(mut journal) = state.journal.lock() {
                         let _ = journal.update_status(&op_id, OperationStatus::Committed, "");
                     }
@@ -468,4 +532,124 @@ fn hash_json_value(v: &Value) -> String {
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     hex::encode(hasher.finalize())
+}
+
+fn normalize_eda_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let without_verbatim = trimmed
+        .strip_prefix(r"\\?\")
+        .or_else(|| trimmed.strip_prefix("//?/"))
+        .unwrap_or(trimmed);
+    without_verbatim.replace('\\', "/")
+}
+
+fn is_valid_tcl_leaf_ident(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Resolves the target EDA function/proc name for a native command.
+///
+/// For OrCAD Capture Tcl commands, normalizes:
+/// - `::BoomFlowPlugin::<pub>_<name>::<leaf>` -> unchanged
+/// - `BoomFlowPlugin::<pub>_<name>::<leaf>` -> prepends leading `::`
+/// - bare `<leaf>` (or omitted `function`, falling back to `cmd.id`) -> qualifies inside
+///   `::BoomFlowPlugin::<pub>_<name>::<leaf>`
+/// Any explicit foreign namespace (e.g. `::other::proc`) is preserved verbatim so Capture's
+/// `NAMESPACE_VIOLATION` guard rejects it cleanly.
+pub(crate) fn resolve_native_function_name(
+    record: &InstalledPluginRecord,
+    cmd: &CommandContribution,
+) -> String {
+    let raw = cmd
+        .function
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if cmd.host == PluginHost::Capture && cmd.runtime == PluginRuntime::Tcl {
+        let ns_prefix = format!("::BoomFlowPlugin::{}::", record.manifest.symbol_namespace_prefix());
+        let bare_ns_prefix = format!("BoomFlowPlugin::{}::", record.manifest.symbol_namespace_prefix());
+
+        match raw {
+            Some(f) if f.starts_with(&ns_prefix) => f.to_string(),
+            Some(f) if f.starts_with(&bare_ns_prefix) => format!("::{f}"),
+            Some(f) if !f.contains("::") && is_valid_tcl_leaf_ident(f) => {
+                format!("{ns_prefix}{f}")
+            }
+            Some(f) => f.to_string(),
+            None => {
+                let fallback_leaf = cmd.id.replace('-', "_");
+                if is_valid_tcl_leaf_ident(&fallback_leaf) {
+                    format!("{ns_prefix}{fallback_leaf}")
+                } else {
+                    cmd.id.clone()
+                }
+            }
+        }
+    } else {
+        raw.unwrap_or(&cmd.id).to_string()
+    }
+}
+
+/// Collects all Capture Tcl proc names declared by the same plugin (always including `active_fn`)
+/// so invoking one WebUI button command does not clobber registration of sibling commands.
+fn collect_capture_plugin_commands(
+    record: &InstalledPluginRecord,
+    active_fn: &str,
+) -> Vec<String> {
+    let ns_prefix = format!("::BoomFlowPlugin::{}::", record.manifest.symbol_namespace_prefix());
+    let mut cmds = vec![active_fn.to_string()];
+    for c in &record.manifest.contributes.commands {
+        if c.host == PluginHost::Capture
+            && c.runtime == PluginRuntime::Tcl
+            && c.execution == ExecutionMode::Native
+        {
+            let resolved = resolve_native_function_name(record, c);
+            if resolved.starts_with(&ns_prefix) && !cmds.iter().any(|existing| existing == &resolved)
+            {
+                cmds.push(resolved);
+            }
+        }
+    }
+    cmds
+}
+
+/// Signals out-of-band cancellation (`cancel_<requestId>.flag`) for an inflight native command
+/// belonging to `plugin_id`. Both Allegro SKILL and OrCAD Capture Tcl poll this flag via
+/// `bf_should_cancel()`.
+pub fn cancel_inflight_command(
+    state: &ExtensionRuntimeState,
+    plugin_id: &str,
+    target_id: Option<&str>,
+) -> CommandResult<Value> {
+    let paths = state.storage_paths()?;
+    let inflight = {
+        let reg = state.registry.lock().map_err(|_| {
+            CommandError::new("PLUGIN_REGISTRY_LOCKED", "Plugin registry lock poisoned.", "")
+        })?;
+        reg.inflight_requests_for_plugin(plugin_id)
+    };
+
+    let filter = target_id.map(str::trim).filter(|s| !s.is_empty());
+    let mut cancelled_req_ids = Vec::new();
+    for (req_id, op_id) in inflight {
+        if let Some(target) = filter {
+            if req_id != target && op_id != target {
+                continue;
+            }
+        }
+        write_cancel_flag(&paths.dropbox_dir, &req_id)?;
+        cancelled_req_ids.push(req_id);
+    }
+
+    Ok(serde_json::json!({
+        "cancelled": !cancelled_req_ids.is_empty(),
+        "cancelledCount": cancelled_req_ids.len(),
+        "requestIds": cancelled_req_ids,
+    }))
 }

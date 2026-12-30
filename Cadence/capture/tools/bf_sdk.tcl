@@ -699,6 +699,18 @@ proc ::BoomFlowPlugin::registerPlugin {pluginId version pluginDir commandsList {
     }
     set expectedNs [::BoomFlowPlugin::expectedPluginNamespace $pluginId]
     set validCmds {}
+    if {[info exists registry($pluginId)]} {
+        set prevEntry $registry($pluginId)
+        set prevVer [::BoomFlowPlugin::_kvGet $prevEntry version ""]
+        set prevDir [::BoomFlowPlugin::_kvGet $prevEntry pluginDir ""]
+        if {$prevVer eq $version && $prevDir eq $normDir} {
+            foreach prevCmd [::BoomFlowPlugin::_kvGet $prevEntry commands {}] {
+                if {[::BoomFlowPlugin::isValidPluginProc $pluginId $prevCmd] && [lsearch -exact $validCmds $prevCmd] < 0} {
+                    lappend validCmds $prevCmd
+                }
+            }
+        }
+    }
     foreach cmdProc $commandsList {
         if {![::BoomFlowPlugin::isValidPluginProc $pluginId $cmdProc]} {
             return [::BoomFlowPlugin::err "NAMESPACE_VIOLATION" \
@@ -1906,10 +1918,11 @@ proc ::BoomFlowCapture::pluginRegisterJson {paramsJson} {
         set normEntry [::BoomFlowPlugin::_normPath $entryRel]
         set normDir [::BoomFlowPlugin::_normPath $pluginDir]
         set scriptFile [file join $normDir $normEntry]
-        if {[file isfile $scriptFile]} {
-            if {[catch {source $scriptFile} srcErr]} {
-                return [::BoomFlowPlugin::err "PLUGIN_SCRIPT_LOAD_FAILED" $srcErr]
-            }
+        if {![file isfile $scriptFile]} {
+            return [::BoomFlowPlugin::err "PLUGIN_SCRIPT_NOT_FOUND" "Plugin entry script file does not exist" [::BoomFlowPlugin::jsonString $scriptFile]]
+        }
+        if {[catch {uplevel #0 [list source $scriptFile]} srcErr]} {
+            return [::BoomFlowPlugin::err "PLUGIN_SCRIPT_LOAD_FAILED" $srcErr]
         }
     }
 

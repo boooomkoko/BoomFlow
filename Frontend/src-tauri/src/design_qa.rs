@@ -1085,6 +1085,13 @@ pub fn run_rules(app: &AppHandle, payload: DesignQaRunPayload) -> CommandResult<
         results.push(rule_res);
     }
 
+    // Aggregate managed plugin `check:design_qa` hooks (non-blocking, skipped in Safe Mode).
+    if !cancelled {
+        let plugin_results =
+            collect_plugin_design_qa_results(app, &board_name, &profile_id, &waiver_map);
+        results.extend(plugin_results);
+    }
+
     let mut total_active_issues = 0usize;
     let mut total_waived_issues = 0usize;
     let mut fail_rules = 0usize;
@@ -1140,6 +1147,195 @@ pub fn run_rules(app: &AppHandle, payload: DesignQaRunPayload) -> CommandResult<
         },
     );
     Ok(report)
+}
+
+fn collect_plugin_design_qa_results(
+    app: &AppHandle,
+    board_name: &str,
+    profile_id: &str,
+    waiver_map: &HashMap<String, String>,
+) -> Vec<DesignQaRuleResult> {
+    use crate::extension_runtime::{
+        hooks::{list_hooks, trigger_hooks, TriggerHooksRequest},
+        ExtensionRuntimeState,
+    };
+
+    let ext_state = app.state::<ExtensionRuntimeState>();
+    if ext_state.is_safe_mode() {
+        return Vec::new();
+    }
+    let registered = match list_hooks(&ext_state, Some("check:design_qa")) {
+        Ok(list) if !list.is_empty() => list,
+        _ => return Vec::new(),
+    };
+    let t0 = Instant::now();
+    let report = match trigger_hooks(
+        &ext_state,
+        &TriggerHooksRequest {
+            event: "check:design_qa".to_string(),
+            payload: Some(json!({
+                "designName": board_name,
+                "profileId": profile_id,
+                "host": "allegro",
+            })),
+            ir_override: None,
+            operation_id: None,
+        },
+    ) {
+        Ok(rep) => rep,
+        Err(err) => {
+            log::warn!(
+                "[design-qa] plugin check:design_qa hook dispatch failed: {} ({})",
+                err.code,
+                err.message
+            );
+            return Vec::new();
+        }
+    };
+    let elapsed_ms = t0.elapsed().as_millis() as u64;
+
+    let mut grouped: std::collections::BTreeMap<String, Vec<DesignQaIssueItem>> =
+        std::collections::BTreeMap::new();
+    for (idx, finding) in report.findings.iter().enumerate() {
+        let raw_rule = finding
+            .get("ruleId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("plugin_qa");
+        let source_plugin = finding
+            .get("sourcePluginId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("plugin");
+        let rule_id = if raw_rule.starts_with("plugin:") {
+            raw_rule.to_string()
+        } else {
+            format!("plugin:{source_plugin}:{raw_rule}")
+        };
+        let sev_raw = finding
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("warning")
+            .trim()
+            .to_ascii_lowercase();
+        let severity = match sev_raw.as_str() {
+            "error" | "fail" | "critical" => "fail",
+            "info" => "info",
+            _ => "warn",
+        }
+        .to_string();
+        let object_key = finding
+            .get("objectKey")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let title = finding
+            .get("title")
+            .or_else(|| finding.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or(raw_rule)
+            .trim()
+            .to_string();
+        let detail = finding
+            .get("detail")
+            .or_else(|| finding.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let refdes = finding
+            .get("refdes")
+            .and_then(Value::as_str)
+            .map(String::from)
+            .or_else(|| {
+                object_key
+                    .strip_prefix("comp/")
+                    .or_else(|| object_key.strip_prefix("comp:"))
+                    .or_else(|| object_key.strip_prefix("part/"))
+                    .map(|s| s.split('#').next().unwrap_or(s).to_string())
+            });
+        let net = finding
+            .get("net")
+            .and_then(Value::as_str)
+            .map(String::from)
+            .or_else(|| {
+                object_key
+                    .strip_prefix("net/")
+                    .or_else(|| object_key.strip_prefix("net:"))
+                    .map(String::from)
+            });
+        let layer = finding
+            .get("layer")
+            .and_then(Value::as_str)
+            .map(String::from);
+
+        let item = DesignQaIssueItem {
+            id: format!("{rule_id}:{object_key}:{idx}"),
+            rule_id: rule_id.clone(),
+            severity,
+            title,
+            detail,
+            layer,
+            refdes,
+            net,
+            x: finding.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+            y: finding.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+            x_mm: finding.get("xMm").and_then(Value::as_f64).unwrap_or(0.0),
+            y_mm: finding.get("yMm").and_then(Value::as_f64).unwrap_or(0.0),
+            bbox: None,
+            fixable: false,
+            waived: false,
+            waiver_reason: None,
+        };
+        grouped.entry(rule_id).or_default().push(item);
+    }
+
+    let mut out = Vec::new();
+    if grouped.is_empty() && !registered.is_empty() {
+        for hook in registered {
+            out.push(DesignQaRuleResult {
+                rule_id: format!("plugin:{}:{}", hook.plugin_id, hook.command),
+                category: "plugin".to_string(),
+                status: "pass".to_string(),
+                duration_ms: elapsed_ms,
+                ..Default::default()
+            });
+        }
+        return out;
+    }
+
+    for (rule_id, items) in grouped {
+        let has_fail = items.iter().any(|i| i.severity == "fail");
+        let has_warn = items.iter().any(|i| i.severity == "warn");
+        let status = if has_fail {
+            "fail"
+        } else if has_warn {
+            "warn"
+        } else {
+            "pass"
+        }
+        .to_string();
+        let count = items.len();
+        let mut rule_res = DesignQaRuleResult {
+            rule_id,
+            category: "plugin".to_string(),
+            status,
+            issue_count: count,
+            active_count: count,
+            waived_count: 0,
+            returned_count: count,
+            truncated: false,
+            duration_ms: elapsed_ms,
+            error_message: None,
+            metrics: None,
+            items,
+        };
+        apply_waivers_to_rule(&mut rule_res, waiver_map);
+        out.push(rule_res);
+    }
+    out
 }
 
 pub fn focus_item(

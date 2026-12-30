@@ -23,7 +23,10 @@ import { Button } from "@/components/ui/button";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
-import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import {
+  boomflowApi,
+  type HookEnrichItemDto
+} from "@/features/boomflow/api/boomflow-api";
 import { SHADCN_ITEM_RADIUS } from "@/features/boomflow/constants";
 import {
   CAPTURE_HOVER_ALL_ORDER_STORAGE_KEY,
@@ -282,6 +285,8 @@ export function CaptureHoverCardWindow() {
   const [newPropValue, setNewPropValue] = useState("");
 
   const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
+  const [pluginEnrichments, setPluginEnrichments] = useState<HookEnrichItemDto[]>([]);
+  const enrichSeqRef = useRef(0);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const editInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -334,6 +339,39 @@ export function CaptureHoverCardWindow() {
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
+
+  // Asynchronously enrich hovered part card via managed `enrich:capture.hoverCard` plugin hooks
+  useEffect(() => {
+    const seq = ++enrichSeqRef.current;
+    if (!part || isPreview) {
+      setPluginEnrichments([]);
+      return;
+    }
+    const props = part.properties ?? {};
+    const mpn =
+      props["Manufacturer Part Number"] ??
+      props["MPN"] ??
+      props["Part Number"] ??
+      props["Mfr_Part_Number"] ??
+      "";
+    const footprint = props["PCB Footprint"] ?? "";
+    const value = props["Value"] ?? "";
+
+    void boomflowApi
+      .pluginTriggerHooks({
+        event: "enrich:capture.hoverCard",
+        payload: { mpn, footprint, value }
+      })
+      .then((rep) => {
+        if (enrichSeqRef.current !== seq) return;
+        setPluginEnrichments(Array.isArray(rep?.enrichItems) ? rep.enrichItems : []);
+      })
+      .catch(() => {
+        if (enrichSeqRef.current === seq) {
+          setPluginEnrichments([]);
+        }
+      });
+  }, [isPreview, part]);
 
   const applyCardState = useCallback((payload: CaptureHoverCardStatePayload) => {
     const nextCfg = payload.config ?? DEFAULT_FALLBACK_CONFIG;
@@ -1068,6 +1106,42 @@ export function CaptureHoverCardWindow() {
                 })}
               </SortableContext>
             </DndContext>
+            {pluginEnrichments.length > 0 ? (
+              <div className="mt-1.5 border-t border-border/70 pt-1.5">
+                <div className="flex flex-col gap-1">
+                  {pluginEnrichments.map((item, idx) => (
+                    <div
+                      key={`${item.sourcePluginId}-${item.label}-${idx}`}
+                      className={cn(
+                        "flex items-center justify-between gap-2 bg-muted/40 px-1.5 py-1 text-xs",
+                        SHADCN_ITEM_RADIUS
+                      )}
+                    >
+                      <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+                        {item.label}
+                      </span>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate font-mono text-xs text-foreground">
+                          {item.value}
+                        </span>
+                        {item.badge ? (
+                          <Badge variant="secondary" className="shrink-0">
+                            {item.badge}
+                          </Badge>
+                        ) : null}
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 font-mono text-[10px]"
+                          title={item.sourcePluginId}
+                        >
+                          {item.sourcePluginId.split(".").pop() ?? item.sourcePluginId}
+                        </Badge>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
         </ScrollArea>
       )}

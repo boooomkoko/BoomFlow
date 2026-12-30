@@ -11,7 +11,7 @@ use std::{
 };
 
 use plugin_core::{
-    safe_unpack_bfpkg, scan_plugin_dir, validate_manifest, verify_dir_file_hashes,
+    pack_plugin_dir, safe_unpack_bfpkg, scan_plugin_dir, validate_manifest, verify_dir_file_hashes,
     PluginManifest, PluginRuntime, RiskLevel, SafeUnpackLimits, ScanReport, TrustTier,
 };
 use serde::{Deserialize, Serialize};
@@ -54,6 +54,8 @@ pub struct InstalledPluginRecord {
     pub installed_at_ms: u64,
     #[serde(default)]
     pub revocation_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dev_source_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -236,6 +238,22 @@ impl PluginRegistry {
                 })
             })
             .collect()
+    }
+
+    /// Returns `(request_id, operation_id)` pairs for all currently inflight invocations of `plugin_id`.
+    pub fn inflight_requests_for_plugin(&self, plugin_id: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for map in self.sessions.values() {
+            if let Some(SessionPluginState::Inflight {
+                request_id,
+                operation_id,
+                ..
+            }) = map.get(plugin_id)
+            {
+                out.push((request_id.clone(), operation_id.clone()));
+            }
+        }
+        out
     }
 
     fn commit(&mut self, paths: &PluginStoragePaths) -> CommandResult<()> {
@@ -448,6 +466,7 @@ impl PluginRegistry {
             install_dir: target_dir.to_string_lossy().to_string(),
             installed_at_ms: now,
             revocation_reason: None,
+            dev_source_dir: None,
         };
 
         if let Some(reason) = find_revocation_reason(&self.revocations.entries, &record) {
@@ -467,6 +486,225 @@ impl PluginRegistry {
 
         self.commit(paths)?;
         Ok(record)
+    }
+
+    /// Mounts a local plugin source directory for rapid developer iteration (`source_id = "local-dev"`,
+    /// `TrustTier::Local`). Runs the EXACT same deterministic pack + manifest validation + static
+    /// security scan as `.bfpkg` installation so security gates are never bypassed.
+    pub fn install_dev_dir(
+        &mut self,
+        paths: &PluginStoragePaths,
+        source_dir: &Path,
+    ) -> CommandResult<InstalledPluginRecord> {
+        let canon_src = canonicalize_dev_source_dir(source_dir)?;
+        let (record, _escalated) = self.stage_and_commit_dev_dir(paths, &canon_src, None)?;
+        Ok(record)
+    }
+
+    /// Re-packs, re-scans, and hot-reloads an existing local dev plugin from its linked `dev_source_dir`.
+    /// Preserves `Enabled` status and prior consent ONLY when neither `risk_level` nor granted
+    /// permissions/scopes/domains escalated; otherwise transitions back to `PendingConsent`.
+    pub fn reload_dev_dir(
+        &mut self,
+        paths: &PluginStoragePaths,
+        plugin_id: &str,
+    ) -> CommandResult<(InstalledPluginRecord, bool)> {
+        let existing = self
+            .plugins
+            .iter()
+            .find(|p| p.plugin_id == plugin_id)
+            .cloned()
+            .ok_or_else(|| {
+                CommandError::new(
+                    "PLUGIN_NOT_FOUND",
+                    "Plugin is not installed.",
+                    plugin_id.to_string(),
+                )
+            })?;
+        let raw_src = existing
+            .dev_source_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                CommandError::new(
+                    "PLUGIN_NOT_DEV_LINKED",
+                    "Plugin was not mounted from a local development directory.",
+                    plugin_id.to_string(),
+                )
+            })?;
+        let canon_src = canonicalize_dev_source_dir(Path::new(raw_src))?;
+        self.stage_and_commit_dev_dir(paths, &canon_src, Some(&existing))
+    }
+
+    fn stage_and_commit_dev_dir(
+        &mut self,
+        paths: &PluginStoragePaths,
+        canon_src: &Path,
+        previous: Option<&InstalledPluginRecord>,
+    ) -> CommandResult<(InstalledPluginRecord, bool)> {
+        paths.ensure_all_dirs()?;
+        let tmp_bfpkg = paths.root_dir.join(format!(
+            ".dev_pack_{}.bfpkg",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let staging = paths
+            .root_dir
+            .join(format!(".dev_staging_{}", uuid::Uuid::new_v4().simple()));
+
+        let res = (|| -> CommandResult<(plugin_core::UnpackSummary, PluginManifest, ScanReport)> {
+            pack_plugin_dir(canon_src, &tmp_bfpkg).map_err(map_core_err)?;
+            let unpacked =
+                safe_unpack_bfpkg(&tmp_bfpkg, &staging, &SafeUnpackLimits::default())
+                    .map_err(map_core_err)?;
+            let manifest = read_manifest_from_dir(&staging)?;
+            let mut diags = validate_manifest(&manifest);
+            let scan = scan_plugin_dir(&staging).map_err(map_core_err)?;
+            diags.extend(scan.diagnostics.clone());
+
+            let errors: Vec<String> = diags
+                .iter()
+                .filter(|d| d.severity == plugin_core::DiagnosticSeverity::Error)
+                .map(|d| format!("[{}] {}", d.code, d.message))
+                .collect();
+            if !errors.is_empty() {
+                return Err(CommandError::new(
+                    "PLUGIN_VALIDATION_FAILED",
+                    "Local development plugin failed static validation.",
+                    errors.join("; "),
+                ));
+            }
+            Ok((unpacked, manifest, scan))
+        })();
+
+        let _ = fs::remove_file(&tmp_bfpkg);
+        let (unpacked, manifest, scan) = match res {
+            Ok(v) => v,
+            Err(err) => {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(err);
+            }
+        };
+
+        const DEV_SOURCE_ID: &str = "local-dev";
+        if let Some(prev) = previous {
+            if prev.plugin_id != manifest.id {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(CommandError::new(
+                    "PLUGIN_DEV_ID_CHANGED",
+                    "Plugin ID in boomflow-plugin.json changed; re-mount as a new dev plugin instead.",
+                    format!("expected={} got={}", prev.plugin_id, manifest.id),
+                ));
+            }
+        } else if let Some(existing) = self.plugins.iter().find(|p| p.plugin_id == manifest.id) {
+            if existing.source_id != DEV_SOURCE_ID {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(CommandError::new(
+                    "PLUGIN_SOURCE_CONFLICT",
+                    "A plugin with this ID is already installed from another source; uninstall it before mounting a local dev directory.",
+                    format!("id={} existingSource={}", manifest.id, existing.source_id),
+                ));
+            }
+        }
+
+        let target_dir = paths.immutable_plugin_version_dir(
+            DEV_SOURCE_ID,
+            &manifest.id,
+            &manifest.version,
+            &unpacked.package_sha256,
+        )?;
+        if let Some(parent) = target_dir.parent() {
+            fs::create_dir_all(parent).map_err(|err| {
+                let _ = fs::remove_dir_all(&staging);
+                CommandError::new(
+                    "PLUGIN_INSTALL_DIR_FAILED",
+                    "Failed to create dev plugin install directory.",
+                    err.to_string(),
+                )
+            })?;
+        }
+        if target_dir.exists() {
+            let _ = fs::remove_dir_all(&target_dir);
+        }
+        fs::rename(&staging, &target_dir).map_err(|err| {
+            let _ = fs::remove_dir_all(&staging);
+            CommandError::new(
+                "PLUGIN_INSTALL_COMMIT_FAILED",
+                "Failed to commit staged dev plugin directory.",
+                err.to_string(),
+            )
+        })?;
+
+        let now = now_epoch_ms();
+        let existing_prev = previous.or_else(|| self.plugins.iter().find(|p| p.plugin_id == manifest.id));
+        let escalated = existing_prev
+            .map(|prev| dev_reload_escalated(prev, &manifest, scan.risk_level, scan.is_opaque))
+            .unwrap_or(false);
+
+        let (status, consent_granted_at_ms, mcp_enabled) = match existing_prev {
+            Some(prev) if prev.status == PluginInstallStatus::Enabled && !escalated => (
+                PluginInstallStatus::Enabled,
+                prev.consent_granted_at_ms.or(Some(now)),
+                prev.mcp_enabled,
+            ),
+            _ if is_pure_zero_code_asset(&manifest, &scan) => {
+                (PluginInstallStatus::Enabled, Some(now), false)
+            }
+            _ => (PluginInstallStatus::PendingConsent, None, false),
+        };
+
+        let clean_src = canon_src
+            .to_string_lossy()
+            .strip_prefix(r"\\?\")
+            .map(String::from)
+            .unwrap_or_else(|| canon_src.to_string_lossy().to_string());
+
+        let old_install_dir = existing_prev.map(|p| PathBuf::from(&p.install_dir));
+        let mut record = InstalledPluginRecord {
+            source_id: DEV_SOURCE_ID.to_string(),
+            publisher_id: "local-dev".to_string(),
+            plugin_id: manifest.id.clone(),
+            version: manifest.version.clone(),
+            package_digest: unpacked.package_sha256,
+            manifest,
+            trust_tier: TrustTier::Local,
+            risk_level: scan.risk_level,
+            is_opaque: scan.is_opaque,
+            status,
+            mcp_enabled,
+            consent_granted_at_ms,
+            file_hashes: unpacked.file_hashes,
+            install_dir: target_dir.to_string_lossy().to_string(),
+            installed_at_ms: now,
+            revocation_reason: None,
+            dev_source_dir: Some(clean_src),
+        };
+
+        if let Some(reason) = find_revocation_reason(&self.revocations.entries, &record) {
+            record.status = PluginInstallStatus::Revoked;
+            record.revocation_reason = Some(reason);
+        }
+
+        if let Some(pos) = self
+            .plugins
+            .iter()
+            .position(|p| p.plugin_id == record.plugin_id)
+        {
+            self.plugins[pos] = record.clone();
+        } else {
+            self.plugins.push(record.clone());
+        }
+
+        self.commit(paths)?;
+
+        // Clean up superseded versioned directory from the previous dev reload.
+        if let Some(prev_dir) = old_install_dir {
+            if prev_dir != target_dir && prev_dir.starts_with(&paths.plugins_dir) {
+                let _ = fs::remove_dir_all(prev_dir);
+            }
+        }
+
+        Ok((record, escalated))
     }
 
     pub fn enable_plugin(
@@ -740,6 +978,66 @@ fn read_manifest_from_dir(dir: &Path) -> CommandResult<PluginManifest> {
 
 fn map_core_err(err: plugin_core::PluginCoreError) -> CommandError {
     CommandError::new(err.code(), err.to_string(), "")
+}
+
+fn canonicalize_dev_source_dir(raw: &Path) -> CommandResult<PathBuf> {
+    if !raw.is_dir() {
+        return Err(CommandError::new(
+            "PLUGIN_DEV_DIR_NOT_FOUND",
+            "Local plugin development directory does not exist.",
+            raw.to_string_lossy().to_string(),
+        ));
+    }
+    if is_reparse_point(raw) {
+        return Err(CommandError::new(
+            "PLUGIN_DEV_DIR_REPARSE_BLOCKED",
+            "Local plugin development directory must not be a symlink or junction.",
+            raw.to_string_lossy().to_string(),
+        ));
+    }
+    fs::canonicalize(raw).map_err(|err| {
+        CommandError::new(
+            "PLUGIN_DEV_DIR_INVALID",
+            "Failed to resolve local plugin development directory.",
+            err.to_string(),
+        )
+    })
+}
+
+/// Returns `true` if reloading a dev plugin increased its risk level, introduced opaque artifacts,
+/// or added any new permission / filesystem scope / network domain not previously consented.
+fn dev_reload_escalated(
+    prev: &InstalledPluginRecord,
+    next_manifest: &PluginManifest,
+    next_risk: RiskLevel,
+    next_opaque: bool,
+) -> bool {
+    if next_risk > prev.risk_level || (next_opaque && !prev.is_opaque) {
+        return true;
+    }
+    let prev_granted = prev.manifest.permissions.granted_names();
+    let next_granted = next_manifest.permissions.granted_names();
+    if !next_granted.is_subset(&prev_granted) {
+        return true;
+    }
+    for perm in &next_granted {
+        if let Some(next_grant) = next_manifest.permissions.get(perm) {
+            let prev_grant = prev.manifest.permissions.get(perm);
+            if let Some(next_scopes) = next_grant.scopes() {
+                let prev_scopes = prev_grant.and_then(|g| g.scopes()).unwrap_or(&[]);
+                if next_scopes.iter().any(|s| !prev_scopes.contains(s)) {
+                    return true;
+                }
+            }
+            if let Some(next_domains) = next_grant.domains() {
+                let prev_domains = prev_grant.and_then(|g| g.domains()).unwrap_or(&[]);
+                if next_domains.iter().any(|d| !prev_domains.contains(d)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]

@@ -1644,7 +1644,26 @@ const HARNESS_HTML_TEMPLATE: &str = r#"<!doctype html>
             let result = null;
             let error = null;
             const p = msg.params || {};
-            if (msg.method === "bf.storage.get") {
+            if (msg.method === "bf.host.info") {
+              result = {
+                pluginId: data.plugin.id,
+                pluginVersion: data.plugin.version,
+                surfaceId: surface.id,
+                hostVersion: "preview-mock",
+                capabilities: [
+                  "ui.webui.iframe.v1",
+                  "webui.sandbox.v1",
+                  "sdk.storage.v1",
+                  "sdk.net_proxy.v1",
+                  "sdk.command.invoke.v1",
+                  "ir.board.v1",
+                  "ir.schematic.v1",
+                  "sandbox.quickjs.v1",
+                  "allegro.native.skill",
+                  "capture.native.tcl"
+                ]
+              };
+            } else if (msg.method === "bf.storage.get") {
               result = Object.prototype.hasOwnProperty.call(mockStorage, p.key) ? mockStorage[p.key] : null;
             } else if (msg.method === "bf.storage.set") {
               mockStorage[String(p.key || "")] = p.value;
@@ -1660,6 +1679,49 @@ const HARNESS_HTML_TEMPLATE: &str = r#"<!doctype html>
               result = { irVersion: 1, dsnPath: "preview.dsn", rootSchematic: "SCHEMATIC1", pages: [], parts: [], complete: true };
             } else if (msg.method === "bf.command.plan") {
               result = { planId: "mock_plan_1", hasWrites: false, operations: [], previewRows: [], report: { mockHost: true } };
+            } else if (msg.method === "bf.command.invoke") {
+              result = {
+                operationId: (typeof p.operationId === "string" && p.operationId) ? p.operationId : "mock_op_1",
+                requestId: "mock_req_1",
+                status: "committed",
+                response: { mockHost: true, commandId: p.commandId || "", args: p.args || {} },
+                sessionBlocked: false
+              };
+            } else if (msg.method === "bf.command.requestApply") {
+              result = { approved: true, status: "committed", result: { planId: p.planId || "mock_plan_1", appliedCount: 1, failedCount: 0 } };
+            } else if (msg.method === "bf.command.cancel") {
+              result = { cancelled: true, cancelledCount: 1, requestIds: [] };
+            } else if (msg.method === "bf.view.highlight") {
+              result = { operationId: "mock_hl_1", status: "committed", appliedCount: 1, failedCount: 0 };
+            } else if (msg.method === "bf.eda.getSessions") {
+              result = { allegroReady: true, captureReady: true, sessions: [] };
+            } else if (msg.method === "bf.dialog.openFile") {
+              result = { canceled: true, files: [] };
+            } else if (msg.method === "bf.dialog.saveFile") {
+              result = { canceled: false, path: "mock:/" + (p.defaultName || "export.txt"), bytesWritten: String(p.content || "").length };
+            } else if (msg.method === "bf.fs.listDir") {
+              result = { entries: [] };
+            } else if (msg.method === "bf.fs.stat") {
+              result = { exists: false, isFile: false, isDir: false, sizeBytes: 0, scopedPath: String(p.path || "") };
+            } else if (msg.method === "bf.fs.readText") {
+              ok = false;
+              error = { code: "FS_FILE_NOT_FOUND", message: "No mock file in bfpm preview.", detail: String(p.path || "") };
+            } else if (msg.method === "bf.fs.writeText") {
+              result = { scopedPath: String(p.path || ""), resolvedPath: String(p.path || ""), bytesWritten: String(p.content || "").length };
+            } else if (msg.method === "bf.clipboard.readText") {
+              result = { text: "" };
+            } else if (msg.method === "bf.clipboard.writeText") {
+              result = { ok: true, bytesWritten: String(p.text || "").length };
+            } else if (msg.method === "bf.ui.toast") {
+              result = { shown: true };
+            } else if (msg.method === "bf.host.openExternal") {
+              result = { opened: true, url: String(p.url || "") };
+            } else if (msg.method === "bf.host.revealInExplorer") {
+              result = { revealed: true, path: String(p.path || "") };
+            } else if (msg.method === "bf.pick.start") {
+              result = { pickId: "mock_pick_1", status: "picking", sessionId: "allegro_mock_1", documentEpoch: 1, mode: String(p.mode || "symbol") };
+            } else if (msg.method === "bf.pick.cancel") {
+              result = { cancelled: true, pickId: String(p.pickId || "") };
             } else if (msg.method === "bf.log") {
               result = true;
             } else if (msg.method === "bf.net.fetch") {

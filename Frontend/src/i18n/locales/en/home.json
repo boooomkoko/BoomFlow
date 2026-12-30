@@ -131,7 +131,11 @@
     "removeSource": "Remove source",
     "sourceFieldsRequired": "Enter both source name and index URL.",
     "sourceAdded": "Custom catalog source added",
-    "sourceRemoved": "Custom catalog source removed"
+    "sourceRemoved": "Custom catalog source removed",
+    "mountDevDir": "Mount Dev Folder",
+    "mountDevDirTip": "Load a local plugin source directory directly with full validation and one-click hot reload",
+    "devMountSuccess": "Mounted local dev plugin: {{id}}",
+    "devMountFailed": "Failed to mount local dev directory"
   },
   "pluginTool": {
     "disabledTitle": "Plugin Marketplace Disabled",
@@ -179,6 +183,9 @@
     "actionCol": "Action",
     "locate": "Locate",
     "highlightHint": "Locate object: {{keys}}",
+    "highlightDone": "Highlighted {{count}} item(s) in EDA",
+    "highlightFailed": "Failed to highlight item(s)",
+    "pickReceived": "Picked from canvas: {{value}}",
     "errHostNotRunning": "{{host}} is not running. Launch {{host}} and open a design before running this plugin.",
     "errLegacyBridge": "{{host}} is still running a legacy v1 bridge. Go to Settings → Fix Bridge and restart {{host}} to enable the v2 plugin channel.",
     "tabWebui": "WebUI Workbench",
@@ -187,6 +194,10 @@
     "webuiConnected": "Connected",
     "webuiLoading": "Handshaking...",
     "webuiReload": "Reload",
+    "webuiDevReload": "Hot Reload Dev",
+    "webuiDevReloadSuccess": "Re-validated and hot-reloaded plugin from local dev folder",
+    "webuiDevReloadConsentNeeded": "Permissions or risk level changed; re-confirm consent in Plugins before enabling.",
+    "webuiDevReloadFailed": "Failed to hot-reload local dev plugin",
     "webuiMountFailed": "Failed to mount isolated WebUI session",
     "webuiMounting": "Verifying file digests and mounting isolated WebUI...",
     "webuiUnavailable": "Isolated WebUI unavailable (requires desktop runtime outside Safe Mode)",

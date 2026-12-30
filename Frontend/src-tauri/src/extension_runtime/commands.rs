@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use plugin_core::TrustTier;
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
@@ -18,11 +19,14 @@ use crate::{
 use super::{
     assets::{AssetUninstallRefCheckDto, RegisteredAssetDto},
     catalog::CatalogSourceDto,
+    fs_proxy::{MAX_DIALOG_READ_BYTES, MAX_DIALOG_WRITE_BYTES},
     hooks::{
         list_hooks, trigger_hooks, HookExecutionReportDto, RegisteredHookDto, TriggerHooksRequest,
     },
-    invoker::{invoke_plugin_command, PluginInvokePayload, PluginInvokeResult},
-    journal::OperationStatus,
+    invoker::{
+        cancel_inflight_command, invoke_plugin_command, PluginInvokePayload, PluginInvokeResult,
+    },
+    journal::{atomic_write_bytes, OperationStatus},
     marketplace::{
         install_from_marketplace, list_marketplace_items, refresh_marketplace,
         MarketplaceListResponse,
@@ -32,14 +36,16 @@ use super::{
         McpGatewayStatusDto, McpRotateTokenResult, McpToolInfoDto,
     },
     mutation_engine::{
-        apply_plan, discard_plan, plan_command, read_form_spec, DeclarativeFormSpecDto,
-        PlanCommandRequest, PluginApplyResultDto, PluginPlanDto,
+        apply_plan, discard_plan, highlight_items_direct, plan_command, read_form_spec,
+        DeclarativeFormSpecDto, PlanCommandRequest, PluginApplyResultDto, PluginPlanDto,
     },
+    paths::is_reparse_point,
     pick_session::{cancel_pick, start_pick, PickCancelRequest, PickStartRequest, PickStartResultDto},
     registry::{InstalledPluginRecord, LocalPluginInspection, RevocationEntry},
     virtual_form::{export_virtual_form_draft, ExportDraftRequest, VirtualFormDraftDto},
     webui::{
-        handle_webui_rpc, PluginLogEntryDto, WebUiMountDto, WebUiRpcPayload, WebUiSessionManager,
+        authenticate_webui_session, handle_webui_rpc, PluginLogEntryDto, WebUiMountDto,
+        WebUiRpcPayload, WebUiSessionManager,
     },
     ExtensionRuntimeState, PluginRuntimeOverview, SAFE_MODE_ARG,
 };
@@ -216,6 +222,59 @@ pub struct WebUiUnmountPayload {
 pub struct PluginGetLogsPayload {
     #[serde(default)]
     pub plugin_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginHighlightItemsPayload {
+    pub plugin_id: String,
+    pub host: String,
+    pub object_keys: Vec<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default = "default_true")]
+    pub zoom: bool,
+    #[serde(default)]
+    pub target_pipe_name: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginCancelCommandPayload {
+    pub plugin_id: String,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+    #[serde(default)]
+    pub request_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebUiReadPickedFilesPayload {
+    pub session_nonce: String,
+    pub channel_token: String,
+    pub mount_generation: u64,
+    pub paths: Vec<String>,
+    #[serde(default = "default_true")]
+    pub read_content: bool,
+    #[serde(default)]
+    pub encoding: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebUiSaveDialogFilePayload {
+    pub session_nonce: String,
+    pub channel_token: String,
+    pub mount_generation: u64,
+    pub path: String,
+    pub content: String,
+    #[serde(default)]
+    pub encoding: Option<String>,
 }
 
 #[tauri::command]
@@ -810,6 +869,262 @@ pub async fn plugin_get_logs(
             CommandError::new("PLUGIN_LOGS_LOCKED", "Plugin log store lock poisoned.", "")
         })?;
         Ok(logs.get_logs(p.plugin_id.as_deref()))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_highlight_items(
+    app: AppHandle,
+    payload: PluginHighlightItemsPayload,
+) -> CommandResult<PluginApplyResultDto> {
+    run_blocking_command(move || {
+        let state = app.state::<ExtensionRuntimeState>();
+        highlight_items_direct(
+            &state,
+            &payload.plugin_id,
+            &payload.host,
+            payload.object_keys,
+            payload.color,
+            payload.zoom,
+            payload.target_pipe_name.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_cancel_command(
+    app: AppHandle,
+    payload: PluginCancelCommandPayload,
+) -> CommandResult<serde_json::Value> {
+    run_blocking_command(move || {
+        let state = app.state::<ExtensionRuntimeState>();
+        let target = payload
+            .operation_id
+            .as_deref()
+            .or(payload.request_id.as_deref());
+        cancel_inflight_command(&state, &payload.plugin_id, target)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_webui_read_picked_files(
+    app: AppHandle,
+    payload: WebUiReadPickedFilesPayload,
+) -> CommandResult<serde_json::Value> {
+    run_blocking_command(move || {
+        let state = app.state::<ExtensionRuntimeState>();
+        let (_session, _record) = authenticate_webui_session(
+            &state,
+            &payload.session_nonce,
+            &payload.channel_token,
+            payload.mount_generation,
+            "bf.dialog.openFile",
+        )?;
+
+        if payload.paths.len() > 64 {
+            return Err(CommandError::new(
+                "DIALOG_TOO_MANY_FILES",
+                "At most 64 files may be opened in a single bf.dialog.openFile call.",
+                format!("{}", payload.paths.len()),
+            ));
+        }
+
+        let norm_enc = payload
+            .encoding
+            .as_deref()
+            .unwrap_or("utf8")
+            .trim()
+            .to_ascii_lowercase();
+        let mut files = Vec::new();
+        for raw_path in &payload.paths {
+            let p = PathBuf::from(raw_path.trim());
+            if !p.is_file() || is_reparse_point(&p) {
+                return Err(CommandError::new(
+                    "DIALOG_FILE_INVALID",
+                    "Picked file does not exist or is a symlink.",
+                    raw_path.clone(),
+                ));
+            }
+            let meta = std::fs::metadata(&p).map_err(|err| {
+                CommandError::new(
+                    "DIALOG_FILE_STAT_FAILED",
+                    "Failed to inspect picked file.",
+                    err.to_string(),
+                )
+            })?;
+            let size_bytes = meta.len();
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let clean_path = p.to_string_lossy().replace('\\', "/");
+
+            if !payload.read_content {
+                files.push(serde_json::json!({
+                    "name": name,
+                    "path": clean_path,
+                    "sizeBytes": size_bytes,
+                }));
+                continue;
+            }
+            if size_bytes as usize > MAX_DIALOG_READ_BYTES {
+                return Err(CommandError::new(
+                    "DIALOG_FILE_TOO_LARGE",
+                    "Picked file exceeds the 16 MiB bf.dialog.openFile read limit.",
+                    format!("{name} ({size_bytes} bytes)"),
+                ));
+            }
+            let bytes = std::fs::read(&p).map_err(|err| {
+                CommandError::new(
+                    "DIALOG_FILE_READ_FAILED",
+                    "Failed to read picked file.",
+                    err.to_string(),
+                )
+            })?;
+            let (content, out_enc) = if norm_enc == "base64" {
+                (BASE64_STANDARD.encode(&bytes), "base64")
+            } else {
+                match String::from_utf8(bytes.clone()) {
+                    Ok(text) => (text, "utf8"),
+                    Err(_) => (BASE64_STANDARD.encode(&bytes), "base64"),
+                }
+            };
+            files.push(serde_json::json!({
+                "name": name,
+                "path": clean_path,
+                "sizeBytes": bytes.len(),
+                "encoding": out_enc,
+                "content": content,
+            }));
+        }
+
+        Ok(serde_json::json!({
+            "canceled": false,
+            "files": files,
+        }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_webui_save_dialog_file(
+    app: AppHandle,
+    payload: WebUiSaveDialogFilePayload,
+) -> CommandResult<serde_json::Value> {
+    run_blocking_command(move || {
+        let state = app.state::<ExtensionRuntimeState>();
+        let (_session, _record) = authenticate_webui_session(
+            &state,
+            &payload.session_nonce,
+            &payload.channel_token,
+            payload.mount_generation,
+            "bf.dialog.saveFile",
+        )?;
+
+        let target = PathBuf::from(payload.path.trim());
+        if payload.path.trim().is_empty() || payload.path.contains('\0') {
+            return Err(CommandError::new(
+                "DIALOG_SAVE_INVALID_PATH",
+                "Save file path must not be empty.",
+                "",
+            ));
+        }
+        if target.exists() && is_reparse_point(&target) {
+            return Err(CommandError::new(
+                "DIALOG_SAVE_REPARSE_BLOCKED",
+                "Refused to overwrite a symlink or junction.",
+                payload.path.clone(),
+            ));
+        }
+
+        let norm_enc = payload
+            .encoding
+            .as_deref()
+            .unwrap_or("utf8")
+            .trim()
+            .to_ascii_lowercase();
+        let bytes = if norm_enc == "base64" {
+            BASE64_STANDARD
+                .decode(payload.content.trim())
+                .map_err(|err| {
+                    CommandError::new(
+                        "DIALOG_SAVE_INVALID_BASE64",
+                        "Failed to decode base64 payload for saveFile.",
+                        err.to_string(),
+                    )
+                })?
+        } else {
+            payload.content.as_bytes().to_vec()
+        };
+        if bytes.len() > MAX_DIALOG_WRITE_BYTES {
+            return Err(CommandError::new(
+                "DIALOG_FILE_TOO_LARGE",
+                "Save payload exceeds the 32 MiB bf.dialog.saveFile write limit.",
+                format!("{} bytes", bytes.len()),
+            ));
+        }
+
+        atomic_write_bytes(&target, &bytes)?;
+
+        if let Ok(canon) = std::fs::canonicalize(&target) {
+            if let Ok(mut mgr) = state.webui.lock() {
+                mgr.register_saved_path(&payload.session_nonce, canon);
+            }
+        }
+
+        let clean_path = target.to_string_lossy().replace('\\', "/");
+        Ok(serde_json::json!({
+            "canceled": false,
+            "path": clean_path,
+            "bytesWritten": bytes.len(),
+        }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_install_dev_dir(
+    app: AppHandle,
+    payload: PluginPathPayload,
+) -> CommandResult<InstalledPluginRecord> {
+    run_blocking_command(move || {
+        let state = app.state::<ExtensionRuntimeState>();
+        let paths = state.storage_paths()?;
+        let mut reg = state.registry.lock().map_err(|_| {
+            CommandError::new("PLUGIN_REGISTRY_LOCKED", "Plugin registry lock poisoned.", "")
+        })?;
+        reg.install_dev_dir(&paths, &PathBuf::from(payload.path.trim()))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_reload_dev_dir(
+    app: AppHandle,
+    payload: PluginIdPayload,
+) -> CommandResult<serde_json::Value> {
+    run_blocking_command(move || {
+        let state = app.state::<ExtensionRuntimeState>();
+        let paths = state.storage_paths()?;
+        let (record, requires_consent) = {
+            let mut reg = state.registry.lock().map_err(|_| {
+                CommandError::new("PLUGIN_REGISTRY_LOCKED", "Plugin registry lock poisoned.", "")
+            })?;
+            reg.reload_dev_dir(&paths, &payload.plugin_id)?
+        };
+        if let Ok(mut webui) = state.webui.lock() {
+            webui.revoke_plugin_sessions(&payload.plugin_id);
+        }
+        if let Ok(mut hooks) = state.hooks.lock() {
+            hooks.reset_plugin_failures(&payload.plugin_id);
+        }
+        Ok(serde_json::json!({
+            "plugin": record,
+            "requiresConsent": requires_consent,
+        }))
     })
     .await
 }

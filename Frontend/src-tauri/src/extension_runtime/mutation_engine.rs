@@ -1038,6 +1038,186 @@ pub fn discard_plan(state: &ExtensionRuntimeState, plan_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Returns a frozen `PluginPlanDto` strictly owned by `plugin_id` (enforcing TTL and same-plugin
+/// isolation so WebUI hosts can display `PlanPreviewDialog` before calling `apply_plan`).
+pub fn get_frozen_plan_for_plugin(
+    state: &ExtensionRuntimeState,
+    plugin_id: &str,
+    plan_id: &str,
+) -> CommandResult<PluginPlanDto> {
+    if state.is_safe_mode() {
+        return Err(CommandError::new(
+            "SAFE_MODE_ACTIVE",
+            "Plugin plans are unavailable while BoomFlow is running in Safe Mode.",
+            plan_id.to_string(),
+        ));
+    }
+    let now = now_epoch_ms();
+    let mut store = state.plans.lock().map_err(|_| {
+        CommandError::new("PLAN_STORE_LOCKED", "Frozen plan store lock poisoned.", "")
+    })?;
+    let Some(entry) = store.get(plan_id) else {
+        return Err(CommandError::new(
+            "PLAN_NOT_FOUND",
+            "Requested frozen plan does not exist or was discarded.",
+            plan_id.to_string(),
+        ));
+    };
+    if entry.plan.plugin_id != plugin_id {
+        return Err(CommandError::new(
+            "WEBUI_CROSS_PLUGIN_FORBIDDEN",
+            "Plugin cannot access a frozen plan belonging to another plugin.",
+            format!(
+                "caller={} owner={}",
+                plugin_id, entry.plan.plugin_id
+            ),
+        ));
+    }
+    if now > entry.plan.expires_at_ms {
+        store.remove(plan_id);
+        return Err(CommandError::new(
+            "PLAN_EXPIRED",
+            "Frozen plan has expired; please re-run Plan to generate a fresh preview.",
+            plan_id.to_string(),
+        ));
+    }
+    Ok(entry.plan.clone())
+}
+
+/// Executes a read-only `highlightItems.v1` view operation directly against Allegro or OrCAD Capture
+/// without requiring write permissions or confirmation dialogs.
+pub fn highlight_items_direct(
+    state: &ExtensionRuntimeState,
+    plugin_id: &str,
+    host: &str,
+    object_keys: Vec<String>,
+    color: Option<String>,
+    zoom: bool,
+    target_pipe_name: Option<&str>,
+) -> CommandResult<PluginApplyResultDto> {
+    if state.is_safe_mode() {
+        return Err(CommandError::new(
+            "SAFE_MODE_ACTIVE",
+            "Plugin highlight is paused while BoomFlow is running in Safe Mode.",
+            plugin_id.to_string(),
+        ));
+    }
+
+    let norm_host = host.trim().to_ascii_lowercase();
+    let req_perm = match norm_host.as_str() {
+        "allegro" => "allegro.read",
+        "capture" => "capture.read",
+        other => {
+            return Err(CommandError::new(
+                "HIGHLIGHT_INVALID_HOST",
+                "Highlight host must be 'allegro' or 'capture'.",
+                other.to_string(),
+            ));
+        }
+    };
+
+    let record = lookup_installed_plugin(state, plugin_id)?;
+    if record.status == PluginInstallStatus::Revoked {
+        return Err(CommandError::new(
+            "PLUGIN_REVOKED",
+            "Plugin has been revoked and cannot highlight items.",
+            record.revocation_reason.unwrap_or_default(),
+        ));
+    }
+    if record.status != PluginInstallStatus::Enabled {
+        return Err(CommandError::new(
+            "PLUGIN_NOT_ENABLED",
+            "Plugin is not enabled.",
+            format!("id={} status={:?}", record.plugin_id, record.status),
+        ));
+    }
+    if !record.manifest.permissions.is_granted(req_perm) {
+        return Err(CommandError::new(
+            "PLUGIN_PERMISSION_DENIED",
+            format!("Plugin requires '{req_perm}' permission to highlight items on '{norm_host}'."),
+            record.plugin_id,
+        ));
+    }
+    verify_plugin_integrity_before_load(&record)?;
+
+    let op = MutationOp::HighlightItemsV1 {
+        object_keys,
+        color,
+        zoom,
+    };
+    if let Err(diags) = validate_mutation_batch(&[op.clone()], 1) {
+        let errors: Vec<String> = diags
+            .iter()
+            .filter(|d| d.severity == DiagnosticSeverity::Error)
+            .map(|d| format!("[{}] {}", d.code, d.message))
+            .collect();
+        return Err(CommandError::new(
+            "HIGHLIGHT_VALIDATION_FAILED",
+            "Highlight request failed validation.",
+            errors.join("; "),
+        ));
+    }
+
+    let paths = state.storage_paths()?;
+    let session = resolve_target_v2_session(&paths, &norm_host, target_pipe_name)?;
+    let op_id = format!("hl_{}", uuid::Uuid::new_v4().simple());
+    let wire_op = serialize_op_for_host_applier(&op);
+    let apply_args = json!({
+        "planId": op_id,
+        "operationId": op_id,
+        "backupMode": "none",
+        "backupPath": "",
+        "operations": [wire_op],
+    });
+
+    let raw_frame = invoke_host_dropbox_command(
+        &paths,
+        &session,
+        &record.plugin_id,
+        "bf_host_apply_mutations_v1",
+        apply_args,
+        Some(&op_id),
+        15_000,
+    )?;
+
+    let envelope = parse_bridge_result_envelope(&raw_frame)?;
+    let ok = envelope
+        .get("ok")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if !ok {
+        let code = envelope
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Value::as_str)
+            .unwrap_or("HIGHLIGHT_FAILED");
+        let msg = envelope
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("EDA host rejected highlight request.");
+        return Err(CommandError::new(code, msg, norm_host));
+    }
+
+    Ok(PluginApplyResultDto {
+        operation_id: op_id.clone(),
+        plan_id: op_id,
+        status: "committed".to_string(),
+        applied_count: 1,
+        failed_count: 0,
+        backup_path: None,
+        session_blocked: false,
+        receipts: vec![PluginOperationReceiptDto {
+            index: 0,
+            op: "highlightItems.v1".to_string(),
+            target: op.target_key(),
+            status: "applied".to_string(),
+            message: None,
+        }],
+        detail: String::new(),
+    })
+}
+
 /// Loads and validates a plugin's Declarative Form v1 JSON safely from its immutable `install_dir`,
 /// validating relative path, reparse-point safety, file hash, and `plugin_core::validate_form_spec`.
 pub fn read_form_spec(

@@ -1082,3 +1082,843 @@ fn net_proxy_blocks_ssrf_ips_schemes_wildcards_and_revalidates_redirects() {
     let _ = server_handle.join();
     let _ = fs::remove_dir_all(&root);
 }
+
+// =============================================================================
+// 5. WebUI bf.command.invoke (Capture Native Tcl E2E) + Batch 1 & 2 RPC Suite
+// =============================================================================
+
+fn create_hybrid_capture_webui_plugin_dir(base_dir: &Path, plugin_id: &str) -> PathBuf {
+    let dir = base_dir.join(format!(
+        "src_hybrid_{}_{}",
+        plugin_id.replace('.', "_"),
+        uuid::Uuid::new_v4().simple()
+    ));
+    fs::create_dir_all(dir.join("ui")).unwrap();
+    fs::create_dir_all(dir.join("logic")).unwrap();
+    fs::create_dir_all(dir.join("tcl")).unwrap();
+
+    let manifest = json!({
+        "id": plugin_id,
+        "version": "1.0.0",
+        "publisher": "acme",
+        "displayName": { "en": "Capture WebUI Hybrid" },
+        "description": { "en": "WebUI plugin invoking native Capture Tcl commands and Batch 1/2 SDK APIs" },
+        "license": "MIT",
+        "engines": {
+            "boomflow": ">=0.4.5",
+            "pluginApi": 1,
+            "allegro": ">=16.6 <=25.1",
+            "capture": ">=16.6 <=25.1"
+        },
+        "requiresCapabilities": [
+            "ui.webui.iframe.v1",
+            "sdk.command.invoke.v1",
+            "capture.native.tcl",
+            "sandbox.quickjs.v1"
+        ],
+        "permissions": {
+            "allegro.read": "Read board IR and pick items",
+            "capture.read": "Read schematic IR and highlight parts",
+            "capture.write": "Run native Capture Tcl modifications",
+            "fs.read": { "reason": "Read plugin data and temp files", "scope": ["$pluginData", "$tempDir"] },
+            "fs.write": { "reason": "Write plugin data and temp files", "scope": ["$pluginData", "$tempDir"] },
+            "clipboard": "Copy refdes list to clipboard"
+        },
+        "contributes": {
+            "surfaces": [{
+                "type": "tool-page",
+                "id": "main",
+                "renderer": "webui",
+                "entry": "ui/index.html"
+            }],
+            "commands": [
+                {
+                    "id": "run_tcl_primary",
+                    "host": "capture",
+                    "runtime": "tcl",
+                    "entry": "tcl/main.tcl",
+                    "function": "run_primary",
+                    "execution": "native",
+                    "permissions": ["capture.read", "capture.write"]
+                },
+                {
+                    "id": "run_tcl_sibling",
+                    "host": "capture",
+                    "runtime": "tcl",
+                    "entry": "tcl/main.tcl",
+                    "function": "BoomFlowPlugin::acme_capture_hybrid::run_sibling",
+                    "execution": "native",
+                    "permissions": ["capture.read"]
+                },
+                {
+                    "id": "managed_readonly",
+                    "host": "allegro",
+                    "runtime": "quickjs",
+                    "entry": "logic/index.js",
+                    "execution": "managed",
+                    "permissions": ["allegro.read"]
+                },
+                {
+                    "id": "managed_write_prop",
+                    "host": "capture",
+                    "runtime": "quickjs",
+                    "entry": "logic/write.js",
+                    "execution": "managed",
+                    "permissions": ["capture.read", "capture.write"],
+                    "operations": ["setPartProp.v1"]
+                }
+            ]
+        }
+    });
+
+    fs::write(
+        dir.join("boomflow-plugin.json"),
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ui").join("index.html"),
+        b"<!doctype html><html><body><button id='run'>Run Tcl</button></body></html>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("tcl").join("main.tcl"),
+        b"namespace eval ::BoomFlowPlugin::acme_capture_hybrid {\n    proc run_primary {ctx} { return [::BoomFlowPlugin::ok \"{\\\"updated\\\":3}\"] }\n    proc run_sibling {ctx} { return [::BoomFlowPlugin::ok \"{\\\"sibling\\\":true}\"] }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("logic").join("index.js"),
+        b"function plan(ctx) { return { operations: [], report: { ok: true, echo: ctx.args } }; }\nmodule.exports = { plan };\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("logic").join("write.js"),
+        b"function plan(ctx) { return { operations: [{ op: 'setPartProp.v1', objectKey: 'part/U1', targetScope: 'instance', propName: 'MPN', expectExists: false, expectValue: null, newValue: 'STM32' }], report: { count: 1 } }; }\nmodule.exports = { plan };\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn resolve_native_function_name_normalizes_capture_tcl_variants() {
+    let (state, root) = new_p4_test_state();
+    let dir = create_hybrid_capture_webui_plugin_dir(&root, "acme.capture-hybrid");
+    let rec = install_plugin_dir(&state, &dir, "local", true);
+
+    let mk_cmd = |id: &str, func: Option<&str>| plugin_core::CommandContribution {
+        id: id.to_string(),
+        host: plugin_core::PluginHost::Capture,
+        runtime: plugin_core::PluginRuntime::Tcl,
+        entry: Some("tcl/main.tcl".to_string()),
+        execution: plugin_core::ExecutionMode::Native,
+        permissions: vec![],
+        function: func.map(String::from),
+        apply_function: None,
+        params: None,
+        ir: vec![],
+        operations: vec![],
+        requires_capabilities: vec![],
+        transaction: None,
+        backup: None,
+        timeout_ms: None,
+        native_command: None,
+        mcp: None,
+    };
+
+    assert_eq!(
+        super::invoker::resolve_native_function_name(
+            &rec,
+            &mk_cmd("c1", Some("::BoomFlowPlugin::acme_capture_hybrid::do_work"))
+        ),
+        "::BoomFlowPlugin::acme_capture_hybrid::do_work"
+    );
+    assert_eq!(
+        super::invoker::resolve_native_function_name(
+            &rec,
+            &mk_cmd("c2", Some("BoomFlowPlugin::acme_capture_hybrid::do_work"))
+        ),
+        "::BoomFlowPlugin::acme_capture_hybrid::do_work"
+    );
+    assert_eq!(
+        super::invoker::resolve_native_function_name(&rec, &mk_cmd("c3", Some("leaf_proc"))),
+        "::BoomFlowPlugin::acme_capture_hybrid::leaf_proc"
+    );
+    assert_eq!(
+        super::invoker::resolve_native_function_name(&rec, &mk_cmd("my-cmd", None)),
+        "::BoomFlowPlugin::acme_capture_hybrid::my_cmd"
+    );
+    // Foreign namespace preserved verbatim so Capture's NAMESPACE_VIOLATION guard catches it
+    assert_eq!(
+        super::invoker::resolve_native_function_name(&rec, &mk_cmd("c4", Some("::evil::steal"))),
+        "::evil::steal"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn webui_rpc_batch1_batch2_full_security_and_functional_suite() {
+    let (state, root) = new_p4_test_state();
+    let paths = state.storage_paths().unwrap();
+
+    let dir = create_hybrid_capture_webui_plugin_dir(&root, "acme.capture-hybrid");
+    let rec = install_plugin_dir(&state, &dir, "local", true);
+    let mount = WebUiSessionManager::mount(&state, &rec.plugin_id, None).unwrap();
+
+    // Also install a second plugin with minimal permissions to verify denial & cross-plugin isolation
+    let dir_min = create_webui_plugin_dir(
+        &root,
+        "acme.minimal-p",
+        json!({ "allegro.read": "Read board only" }),
+        &[],
+    );
+    let _rec_min = install_plugin_dir(&state, &dir_min, "local", true);
+    let mount_min = WebUiSessionManager::mount(&state, "acme.minimal-p", None).unwrap();
+
+    let call = |m: &super::webui::WebUiMountDto, method: &str, params: Value| {
+        handle_webui_rpc(
+            &state,
+            &WebUiRpcPayload {
+                session_nonce: m.session_nonce.clone(),
+                channel_token: m.channel_token.clone(),
+                mount_generation: m.mount_generation,
+                method: method.to_string(),
+                params,
+            },
+        )
+    };
+
+    // 1. bf.host.info advertises Batch 1 + Batch 2 capabilities
+    let info = call(&mount, "bf.host.info", json!({})).unwrap();
+    let caps: Vec<String> = serde_json::from_value(info["capabilities"].clone()).unwrap();
+    for cap in [
+        "sdk.command.invoke.v1",
+        "sdk.command.apply.v1",
+        "sdk.command.cancel.v1",
+        "sdk.view.highlight.v1",
+        "sdk.dialog.v1",
+        "sdk.fs.v1",
+        "sdk.eda.sessions.v1",
+        "sdk.eda.events.v1",
+        "sdk.clipboard.v1",
+        "sdk.ui.toast.v1",
+        "sdk.locale.v1",
+        "sdk.host.open_external.v1",
+        "sdk.pick.v1",
+        "dev.local_dir.v1",
+    ] {
+        assert!(caps.iter().any(|c| c == cap), "missing capability {cap}");
+    }
+
+    // 2. bf.command.invoke: cross-plugin, undeclared, read-only managed, write-proposing managed
+    assert_eq!(
+        call(
+            &mount,
+            "bf.command.invoke",
+            json!({ "pluginId": "acme.minimal-p", "commandId": "inspect_board" })
+        )
+        .unwrap_err()
+        .code,
+        "WEBUI_CROSS_PLUGIN_FORBIDDEN"
+    );
+    assert_eq!(
+        call(&mount, "bf.command.invoke", json!({ "commandId": "unknown_cmd" }))
+            .unwrap_err()
+            .code,
+        "PLUGIN_COMMAND_NOT_FOUND"
+    );
+    let ro_res = call(
+        &mount,
+        "bf.command.invoke",
+        json!({ "commandId": "managed_readonly", "args": { "x": 42 } }),
+    )
+    .unwrap();
+    assert_eq!(ro_res["status"], "committed");
+    assert_eq!(ro_res["response"]["report"]["echo"]["x"], 42);
+
+    assert_eq!(
+        call(
+            &mount,
+            "bf.command.invoke",
+            json!({ "commandId": "managed_write_prop", "args": {} })
+        )
+        .unwrap_err()
+        .code,
+        "MANAGED_PLAN_REQUIRED"
+    );
+
+    // 3. bf.command.plan -> bf.command.getPlan (same-plugin ok, cross-plugin denied) + requestApply fail-closed
+    let sch_ir = json!({
+        "irVersion": 1,
+        "host": "capture",
+        "complete": true,
+        "dsnPath": "demo.dsn",
+        "rootSchematic": "SCHEMATIC1",
+        "pages": [],
+        "parts": [{ "objectKey": "part/U1", "refdes": "U1", "hierPath": "/SCHEMATIC1/P1" }]
+    });
+    let plan = call(
+        &mount,
+        "bf.command.plan",
+        json!({ "commandId": "managed_write_prop", "args": {}, "irOverride": sch_ir }),
+    )
+    .unwrap();
+    let plan_id = plan["planId"].as_str().unwrap().to_string();
+    assert_eq!(plan["hasWrites"], true);
+
+    let fetched = call(&mount, "bf.command.getPlan", json!({ "planId": plan_id })).unwrap();
+    assert_eq!(fetched["planId"], plan_id);
+    assert_eq!(
+        call(&mount_min, "bf.command.getPlan", json!({ "planId": plan_id }))
+            .unwrap_err()
+            .code,
+        "WEBUI_CROSS_PLUGIN_FORBIDDEN"
+    );
+    assert_eq!(
+        call(&mount, "bf.command.requestApply", json!({ "planId": plan_id }))
+            .unwrap_err()
+            .code,
+        "WEBUI_HOST_CONFIRMATION_REQUIRED"
+    );
+
+    // 4. bf.view.highlight validation & permission checks
+    assert_eq!(
+        call(
+            &mount_min,
+            "bf.view.highlight",
+            json!({ "host": "capture", "objectKeys": ["part/U1"] })
+        )
+        .unwrap_err()
+        .code,
+        "PLUGIN_PERMISSION_DENIED"
+    );
+    assert_eq!(
+        call(
+            &mount,
+            "bf.view.highlight",
+            json!({ "host": "capture", "objectKeys": ["dbid:99999"] })
+        )
+        .unwrap_err()
+        .code,
+        "HIGHLIGHT_VALIDATION_FAILED"
+    );
+
+    // 5. bf.command.cancel writes out-of-band cancel flag for inflight plugin command
+    {
+        let mut reg = state.registry.lock().unwrap();
+        reg.set_session_state(
+            "capture",
+            "cap-inst-1",
+            &rec.plugin_id,
+            super::registry::SessionPluginState::Inflight {
+                request_id: "req_cancel_test_1".to_string(),
+                operation_id: "op_cancel_test_1".to_string(),
+                started_at_ms: 1000,
+            },
+        );
+    }
+    let cancel_res = call(
+        &mount,
+        "bf.command.cancel",
+        json!({ "operationId": "op_cancel_test_1" }),
+    )
+    .unwrap();
+    assert_eq!(cancel_res["cancelled"], true);
+    assert_eq!(cancel_res["cancelledCount"], 1);
+    let expected_flag = super::dropbox::cancel_flag_path_for(&paths.dropbox_dir, "req_cancel_test_1");
+    assert!(expected_flag.is_file());
+    let _ = fs::remove_file(&expected_flag);
+
+    // 6. bf.fs.* scoped filesystem proxy (read/write/list/stat + scope & traversal enforcement)
+    let wr = call(
+        &mount,
+        "bf.fs.writeText",
+        json!({ "path": "$pluginData/reports/bom.csv", "content": "RefDes,Qty\nR1,1\n" }),
+    )
+    .unwrap();
+    assert_eq!(wr["bytesWritten"], 16);
+    let rd = call(
+        &mount,
+        "bf.fs.readText",
+        json!({ "path": "$pluginData/reports/bom.csv" }),
+    )
+    .unwrap();
+    assert_eq!(rd["content"], "RefDes,Qty\nR1,1\n");
+    let st = call(
+        &mount,
+        "bf.fs.stat",
+        json!({ "path": "$pluginData/reports/bom.csv" }),
+    )
+    .unwrap();
+    assert_eq!(st["exists"], true);
+    assert_eq!(st["isFile"], true);
+    let lst = call(&mount, "bf.fs.listDir", json!({ "path": "$pluginData/reports" })).unwrap();
+    assert_eq!(lst["entries"].as_array().unwrap()[0]["name"], "bom.csv");
+
+    // Ungranted scope ($designDir), traversal (..), missing scope, and unpermitted plugin
+    assert_eq!(
+        call(&mount, "bf.fs.readText", json!({ "path": "$designDir/secret.dsn" }))
+            .unwrap_err()
+            .code,
+        "FS_SCOPE_NOT_ALLOWED"
+    );
+    assert_eq!(
+        call(&mount, "bf.fs.readText", json!({ "path": "$pluginData/../escape.txt" }))
+            .unwrap_err()
+            .code,
+        "FS_PATH_TRAVERSAL"
+    );
+    assert_eq!(
+        call(&mount, "bf.fs.readText", json!({ "path": "C:/Windows/win.ini" }))
+            .unwrap_err()
+            .code,
+        "FS_SCOPE_REQUIRED"
+    );
+    assert_eq!(
+        call(&mount_min, "bf.fs.readText", json!({ "path": "$pluginData/a.txt" }))
+            .unwrap_err()
+            .code,
+        "PLUGIN_PERMISSION_DENIED"
+    );
+
+    // 7. bf.clipboard permission enforcement
+    assert_eq!(
+        call(&mount_min, "bf.clipboard.readText", json!({}))
+            .unwrap_err()
+            .code,
+        "PLUGIN_PERMISSION_DENIED"
+    );
+    assert_eq!(
+        call(&mount_min, "bf.clipboard.writeText", json!({ "text": "x" }))
+            .unwrap_err()
+            .code,
+        "PLUGIN_PERMISSION_DENIED"
+    );
+
+    // 8. bf.host.openExternal HTTPS-only guard & bf.host.revealInExplorer allowlist guard
+    let ok_ext = call(
+        &mount,
+        "bf.host.openExternal",
+        json!({ "url": "https://flow.boooom.cn/docs/plugin-sdk/" }),
+    )
+    .unwrap();
+    assert_eq!(ok_ext["opened"], true);
+    for bad_url in [
+        "http://example.com",
+        "file:///C:/Windows/win.ini",
+        "javascript:alert(1)",
+    ] {
+        assert_eq!(
+            call(&mount, "bf.host.openExternal", json!({ "url": bad_url }))
+                .unwrap_err()
+                .code,
+            "EXTERNAL_URL_SCHEME_FORBIDDEN"
+        );
+    }
+
+    // Reveal allowed inside granted $pluginData scope, denied outside
+    let rev_scoped = call(
+        &mount,
+        "bf.host.revealInExplorer",
+        json!({ "path": "$pluginData/reports/bom.csv" }),
+    )
+    .unwrap();
+    assert_eq!(rev_scoped["revealed"], true);
+
+    let outside_file = root.join("outside_secret.txt");
+    fs::write(&outside_file, b"secret").unwrap();
+    assert_eq!(
+        call(
+            &mount,
+            "bf.host.revealInExplorer",
+            json!({ "path": outside_file.to_string_lossy().to_string() })
+        )
+        .unwrap_err()
+        .code,
+        "REVEAL_PATH_NOT_ALLOWED"
+    );
+    // Once registered as saved via bf.dialog.saveFile, reveal succeeds for this session only
+    let canon_outside = fs::canonicalize(&outside_file).unwrap();
+    state
+        .webui
+        .lock()
+        .unwrap()
+        .register_saved_path(&mount.session_nonce, canon_outside);
+    let rev_saved = call(
+        &mount,
+        "bf.host.revealInExplorer",
+        json!({ "path": outside_file.to_string_lossy().to_string() }),
+    )
+    .unwrap();
+    assert_eq!(rev_saved["revealed"], true);
+    assert_eq!(
+        call(
+            &mount_min,
+            "bf.host.revealInExplorer",
+            json!({ "path": outside_file.to_string_lossy().to_string() })
+        )
+        .unwrap_err()
+        .code,
+        "REVEAL_PATH_NOT_ALLOWED"
+    );
+
+    // 9. bf.eda.getSessions returns valid structure
+    let eda_sess = call(&mount, "bf.eda.getSessions", json!({})).unwrap();
+    assert!(eda_sess["sessions"].is_array());
+
+    // 10. Incoming pick event validation & lease consumption
+    {
+        let mut picks = state.picks.lock().unwrap();
+        picks
+            .acquire_lease(super::pick_session::PickLease {
+                pick_id: "pick_e2e_1".to_string(),
+                session_id: "allegro-e2e".to_string(),
+                pipe_name: r"\\.\pipe\boomflow-test-allegro-e2e".to_string(),
+                plugin_id: rec.plugin_id.clone(),
+                mode: "refdes".to_string(),
+                document_epoch: 2,
+                started_at_ms: 1000,
+            })
+            .unwrap();
+    }
+    let normalized_pick = super::pick_session::handle_incoming_pick_event(
+        &state,
+        "allegro-e2e",
+        "pick.result",
+        &json!({ "pickId": "pick_e2e_1", "documentEpoch": 2, "data": { "refdes": "U7" } }),
+    )
+    .unwrap();
+    assert_eq!(normalized_pick["pluginId"], rec.plugin_id);
+    assert_eq!(normalized_pick["data"]["refdes"], "U7");
+    assert!(state
+        .picks
+        .lock()
+        .unwrap()
+        .active_lease_for_session("allegro-e2e")
+        .is_none());
+
+    // 11. Local Dev Directory Mount & Hot-Reload (consent preserved vs permission escalation)
+    let dev_src = create_webui_plugin_dir(
+        &root,
+        "acme.dev-hot",
+        json!({ "allegro.read": "Read board IR" }),
+        &[],
+    );
+    let dev_installed = state
+        .registry
+        .lock()
+        .unwrap()
+        .install_dev_dir(&paths, &dev_src)
+        .unwrap();
+    assert_eq!(dev_installed.source_id, "local-dev");
+    assert!(dev_installed.dev_source_dir.is_some());
+    state
+        .registry
+        .lock()
+        .unwrap()
+        .enable_plugin(&paths, "acme.dev-hot", true)
+        .unwrap();
+
+    // Modify UI only -> hot reload preserves Enabled without re-consent
+    fs::write(
+        dev_src.join("ui").join("index.html"),
+        b"<!doctype html><html><body>Updated UI v2</body></html>",
+    )
+    .unwrap();
+    let (reloaded, escalated) = state
+        .registry
+        .lock()
+        .unwrap()
+        .reload_dev_dir(&paths, "acme.dev-hot")
+        .unwrap();
+    assert!(!escalated);
+    assert_eq!(reloaded.status, super::registry::PluginInstallStatus::Enabled);
+    assert_ne!(reloaded.package_digest, dev_installed.package_digest);
+
+    // Escalate permissions by adding capture.write -> hot reload forces PendingConsent
+    let mut mf: Value =
+        serde_json::from_slice(&fs::read(dev_src.join("boomflow-plugin.json")).unwrap()).unwrap();
+    mf["permissions"]["capture.write"] = json!("Escalated write permission");
+    fs::write(
+        dev_src.join("boomflow-plugin.json"),
+        serde_json::to_vec_pretty(&mf).unwrap(),
+    )
+    .unwrap();
+    let (reloaded_esc, escalated2) = state
+        .registry
+        .lock()
+        .unwrap()
+        .reload_dev_dir(&paths, "acme.dev-hot")
+        .unwrap();
+    assert!(escalated2);
+    assert_eq!(
+        reloaded_esc.status,
+        super::registry::PluginInstallStatus::PendingConsent
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(windows)]
+#[test]
+fn webui_bf_command_invoke_calls_capture_native_tcl_over_named_pipe_v2_e2e() {
+    use std::ffi::{c_void, OsStr};
+    use std::os::windows::ffi::OsStrExt;
+
+    const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+    const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
+    const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
+    const PIPE_WAIT: u32 = 0x0000_0000;
+    const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
+    const ERROR_PIPE_CONNECTED: u32 = 535;
+
+    #[link(name = "kernel32")]
+    #[allow(clashing_extern_declarations)]
+    extern "system" {
+        fn CreateNamedPipeW(
+            name: *const u16,
+            open_mode: u32,
+            pipe_mode: u32,
+            max_instances: u32,
+            out_buf_size: u32,
+            in_buf_size: u32,
+            default_timeout: u32,
+            security_attrs: *const c_void,
+        ) -> *mut c_void;
+        fn ConnectNamedPipe(pipe: *mut c_void, overlapped: *mut c_void) -> i32;
+        fn ReadFile(
+            file: *mut c_void,
+            buffer: *mut u8,
+            bytes_to_read: u32,
+            bytes_read: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+        fn WriteFile(
+            file: *mut c_void,
+            buffer: *const u8,
+            bytes_to_write: u32,
+            bytes_written: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+        fn FlushFileBuffers(file: *mut c_void) -> i32;
+        fn DisconnectNamedPipe(pipe: *mut c_void) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    let (state, root) = new_p4_test_state();
+    let paths = state.storage_paths().unwrap();
+    let dir = create_hybrid_capture_webui_plugin_dir(&root, "acme.capture-hybrid");
+    let rec = install_plugin_dir(&state, &dir, "local", true);
+    let mount = WebUiSessionManager::mount(&state, &rec.plugin_id, None).unwrap();
+
+    let pipe_name = format!(
+        r"\\.\pipe\boomflow-test-capture-{}",
+        uuid::Uuid::new_v4().simple()
+    );
+    let instance_id = format!("cap-e2e-{}", uuid::Uuid::new_v4().simple());
+
+    // Write discovery JSON for this mock Capture v2 session
+    let discovery_rec = json!({
+        "protocolVersion": 2,
+        "authMode": "named-pipe-sid",
+        "pipeName": pipe_name,
+        "tcpPort": 8330,
+        "bridge": "boomflow-capture-bridge",
+        "instanceId": instance_id,
+        "pid": std::process::id(),
+        "designName": "controller_rev2.dsn",
+        "capabilities": ["named-pipe-v2", "dropbox-v1"]
+    });
+    fs::write(
+        paths.discovery_dir.join("capture-e2e.json"),
+        serde_json::to_vec_pretty(&discovery_rec).unwrap(),
+    )
+    .unwrap();
+
+    // Seed IR cache for this Capture session so we verify post-invoke invalidation
+    {
+        let mut ir_cache = state.ir.lock().unwrap();
+        let snap = super::ir_service::CollectedIrSnapshot {
+            snapshot_id: "snap_seed".to_string(),
+            session_id: instance_id.clone(),
+            design_identity: "controller_rev2.dsn".to_string(),
+            document_epoch: 1,
+            design_revision: 1,
+            revision_source: "observed".to_string(),
+            host: "capture".to_string(),
+            target_pipe_name: Some(pipe_name.clone()),
+            raw: json!({ "irVersion": 1, "parts": [] }),
+            read_set_digest: "abc".to_string(),
+        };
+        ir_cache.put(
+            super::ir_service::IrCacheKey {
+                session_id: instance_id.clone(),
+                design_identity: "controller_rev2.dsn".to_string(),
+                document_epoch: 1,
+                projection_key: "*".to_string(),
+                scope_tag: "schematic".to_string(),
+            },
+            snap,
+        );
+        assert_eq!(ir_cache.len(), 1);
+    }
+
+    // Create Named Pipe BEFORE spawning server thread so connect never races
+    let wide: Vec<u16> = OsStr::new(&pipe_name).encode_wide().chain(Some(0)).collect();
+    let pipe_raw = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            1,
+            65536,
+            65536,
+            5000,
+            std::ptr::null(),
+        )
+    };
+    assert_ne!(pipe_raw, INVALID_HANDLE_VALUE, "CreateNamedPipeW failed");
+    let pipe_addr = pipe_raw as usize;
+
+    let dropbox_dir_srv = paths.dropbox_dir.clone();
+    let pipe_name_srv = pipe_name.clone();
+    let inst_srv = instance_id.clone();
+
+    let server_thread = thread::spawn(move || {
+        let h = pipe_addr as *mut c_void;
+        let connected = unsafe { ConnectNamedPipe(h, std::ptr::null_mut()) };
+        if connected == 0 {
+            let err = unsafe { GetLastError() };
+            assert_eq!(err, ERROR_PIPE_CONNECTED, "ConnectNamedPipe failed: {err}");
+        }
+
+        let write_line = |val: &Value| {
+            let mut bytes = serde_json::to_vec(val).unwrap();
+            bytes.push(b'\n');
+            let mut written: u32 = 0;
+            let ok = unsafe {
+                WriteFile(h, bytes.as_ptr(), bytes.len() as u32, &mut written, std::ptr::null_mut())
+            };
+            assert!(ok != 0 && written as usize == bytes.len());
+            unsafe {
+                FlushFileBuffers(h);
+            }
+        };
+
+        let mut buf = Vec::<u8>::new();
+        let mut read_line = || -> Value {
+            let mut tmp = [0u8; 4096];
+            loop {
+                if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                    let line: Vec<u8> = buf.drain(..=pos).collect();
+                    let s = String::from_utf8(line).unwrap();
+                    return serde_json::from_str(s.trim()).unwrap();
+                }
+                let mut n: u32 = 0;
+                let ok = unsafe {
+                    ReadFile(h, tmp.as_mut_ptr(), tmp.len() as u32, &mut n, std::ptr::null_mut())
+                };
+                assert!(ok != 0 && n > 0, "ReadFile failed on mock Capture pipe");
+                buf.extend_from_slice(&tmp[..n as usize]);
+            }
+        };
+
+        // 1. Send v2 hello frame
+        write_line(&json!({
+            "type": "hello",
+            "protocolVersion": 2,
+            "authMode": "named-pipe-sid",
+            "bridge": "boomflow-capture-bridge",
+            "instanceId": inst_srv,
+            "pid": std::process::id(),
+            "pipeName": pipe_name_srv,
+            "tcpPort": 8330,
+            "designName": "controller_rev2.dsn",
+            "capabilities": ["named-pipe-v2", "dropbox-v1"]
+        }));
+
+        // 2. Receive builtin `pluginSetDropboxDir`
+        let frame1 = read_line();
+        assert_eq!(frame1["channel"], "builtin");
+        assert_eq!(frame1["command"], "pluginSetDropboxDir");
+        write_line(&json!({
+            "id": frame1["id"],
+            "status": "OK",
+            "result": { "ok": true, "code": "OK", "data": { "dropboxDir": frame1["params"]["dropboxDir"] }, "error": null }
+        }));
+
+        // 3. Receive builtin `pluginRegister` with ALL Capture Tcl commands of the plugin
+        let frame2 = read_line();
+        assert_eq!(frame2["channel"], "builtin");
+        assert_eq!(frame2["command"], "pluginRegister");
+        let reg_cmds: Vec<String> =
+            serde_json::from_value(frame2["params"]["commands"].clone()).unwrap();
+        assert!(reg_cmds.contains(&"::BoomFlowPlugin::acme_capture_hybrid::run_primary".to_string()));
+        assert!(reg_cmds.contains(&"::BoomFlowPlugin::acme_capture_hybrid::run_sibling".to_string()));
+        write_line(&json!({
+            "id": frame2["id"],
+            "status": "OK",
+            "result": { "ok": true, "code": "OK", "data": { "registered": reg_cmds.len() }, "error": null }
+        }));
+
+        // 4. Receive `channel: "plugin"` with Drop-box handle and verify Drop-box JSON payload
+        let frame3 = read_line();
+        assert_eq!(frame3["channel"], "plugin");
+        let handle = frame3["dropboxHandle"].as_str().unwrap();
+        let req_path = dropbox_dir_srv.join(format!("{handle}.json"));
+        let dropbox_json: Value = serde_json::from_slice(&fs::read(&req_path).unwrap()).unwrap();
+        assert_eq!(
+            dropbox_json["function"],
+            "::BoomFlowPlugin::acme_capture_hybrid::run_primary"
+        );
+        assert_eq!(dropbox_json["args"]["refdes"], "U1");
+        assert_eq!(dropbox_json["args"]["action"], "annotate");
+
+        write_line(&json!({
+            "id": frame3["id"],
+            "status": "OK",
+            "result": {
+                "ok": true,
+                "code": "OK",
+                "data": { "updated": 3, "refdes": "U1", "engine": "capture-tcl" },
+                "error": null
+            }
+        }));
+
+        unsafe {
+            DisconnectNamedPipe(h);
+            CloseHandle(h);
+        }
+    });
+
+    // Trigger bf.command.invoke from the isolated WebUI RPC endpoint
+    let invoke_res = handle_webui_rpc(
+        &state,
+        &WebUiRpcPayload {
+            session_nonce: mount.session_nonce.clone(),
+            channel_token: mount.channel_token.clone(),
+            mount_generation: mount.mount_generation,
+            method: "bf.command.invoke".to_string(),
+            params: json!({
+                "commandId": "run_tcl_primary",
+                "args": { "refdes": "U1", "action": "annotate" },
+                "targetPipeName": pipe_name
+            }),
+        },
+    )
+    .unwrap();
+
+    server_thread.join().unwrap();
+
+    assert_eq!(invoke_res["status"], "committed");
+    assert_eq!(invoke_res["sessionBlocked"], false);
+    assert_eq!(invoke_res["response"]["updated"], 3);
+    assert_eq!(invoke_res["response"]["refdes"], "U1");
+    assert_eq!(invoke_res["response"]["engine"], "capture-tcl");
+
+    // Verify IR cache for this Capture session was invalidated after native command commit
+    assert_eq!(state.ir.lock().unwrap().len(), 0);
+
+    let _ = fs::remove_dir_all(&root);
+}

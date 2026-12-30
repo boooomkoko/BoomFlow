@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
+import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -353,12 +354,72 @@ export const PluginToolView = memo(function PluginToolView() {
     }
   }, [activeCommand, allegroReady, captureReady, record, t]);
 
+  // Receive validated async canvas pick events into declarative form fields
+  useEffect(() => {
+    if (!bridgeAvailable || !activePickId || !activePickField || !record) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    void listen<Record<string, unknown>>("plugin://pick-event", (ev) => {
+      if (disposed || !ev.payload) return;
+      const p = ev.payload;
+      if (p.pluginId !== record.pluginId || p.pickId !== activePickId) return;
+      const status = typeof p.status === "string" ? p.status : "picked";
+      if (status !== "cancelled") {
+        const dataObj =
+          p.data && typeof p.data === "object" ? (p.data as Record<string, unknown>) : p;
+        const pickedVal =
+          dataObj.refdes ??
+          dataObj.net ??
+          dataObj.symbol ??
+          dataObj.objectKey ??
+          dataObj.value ??
+          dataObj.point ??
+          dataObj;
+        const display =
+          typeof pickedVal === "string" ? pickedVal : JSON.stringify(pickedVal);
+        setFormValues((prev) => ({ ...prev, [activePickField]: pickedVal }));
+        toast.success(t("pluginTool.pickReceived", { value: display }));
+      }
+      setActivePickId(null);
+      setActivePickField(null);
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [activePickField, activePickId, bridgeAvailable, record, t]);
+
   const handleHighlightKeys = useCallback(
     async (objectKeys: string[]) => {
       if (!record || !activeCommand || objectKeys.length === 0) return;
-      toast.info(t("pluginTool.highlightHint", { keys: objectKeys.join(", ") }));
+      const targetHost = activeCommand.host === "capture" ? "capture" : "allegro";
+      try {
+        await boomflowApi.pluginHighlightItems({
+          pluginId: record.pluginId,
+          host: targetHost,
+          objectKeys,
+          zoom: true,
+        });
+        toast.success(t("pluginTool.highlightDone", { count: objectKeys.length }));
+      } catch (err) {
+        toast.error(
+          formatPluginError(err, t("pluginTool.highlightFailed"), t, {
+            allegroReady,
+            captureReady,
+          })
+        );
+      }
     },
-    [activeCommand, record, t]
+    [activeCommand, allegroReady, captureReady, record, t]
   );
 
   if (!pluginMarketplaceEnabled) {
@@ -641,6 +702,8 @@ export const PluginToolView = memo(function PluginToolView() {
           flexFill={isWebuiFlexFill}
           toolbarPortalContainer={commands.length > 0 ? webuiToolbarHost : undefined}
           active={surfaceTab === "webui"}
+          devSourceDir={record.devSourceDir}
+          onDevReloaded={() => void refreshPlugins()}
         />
       </div>
     );

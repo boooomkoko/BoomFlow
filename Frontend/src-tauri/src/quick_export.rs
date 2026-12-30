@@ -14,7 +14,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::{
@@ -1557,6 +1557,58 @@ fn run_pipeline(
     let pcbname = context.design_name.clone();
     let rev_clean = sanitize_tag(payload.revision.as_deref().unwrap_or(""));
     let timestamp = format_utc_timestamp_compact();
+
+    // Run managed plugin `before:gerber.export` hooks when Gerber/Drill steps are selected.
+    if steps.gerber || steps.set_gerber || steps.drill {
+        use crate::extension_runtime::{
+            hooks::{list_hooks, trigger_hooks, TriggerHooksRequest},
+            ExtensionRuntimeState,
+        };
+        let ext_state = app.state::<ExtensionRuntimeState>();
+        if !ext_state.is_safe_mode() {
+            if let Ok(hooks) = list_hooks(&ext_state, Some("before:gerber.export")) {
+                if !hooks.is_empty() {
+                    let hook_report = trigger_hooks(
+                        &ext_state,
+                        &TriggerHooksRequest {
+                            event: "before:gerber.export".to_string(),
+                            payload: Some(json!({
+                                "designName": pcbname,
+                                "designDir": context.design_dir,
+                                "outlineClass": outline_class,
+                                "steps": {
+                                    "drill": steps.drill,
+                                    "setGerber": steps.set_gerber,
+                                    "gerber": steps.gerber,
+                                    "asm": steps.asm,
+                                    "smt": steps.smt,
+                                    "pdf": steps.pdf,
+                                    "dxf": steps.dxf,
+                                    "ipc": steps.ipc,
+                                }
+                            })),
+                            ir_override: None,
+                            operation_id: None,
+                        },
+                    )?;
+                    if hook_report.blocked {
+                        let reason = hook_report
+                            .block_reason
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| {
+                                "Gerber export was blocked by a plugin hook (before:gerber.export)."
+                                    .to_string()
+                            });
+                        return Err(CommandError::new(
+                            "PLUGIN_HOOK_BLOCKED",
+                            reason,
+                            "before:gerber.export",
+                        ));
+                    }
+                }
+            }
+        }
+    }
 
     let base_output = payload
         .output_dir

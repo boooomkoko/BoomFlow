@@ -514,7 +514,8 @@ Strict WebUI sandbox invariants enforced by BoomFlow Desktop (`bfplugin://` + `<
 - Persist state ONLY via `bf.storage` — **NEVER** call `localStorage`, `sessionStorage`, or `indexedDB`.
 - Perform approved HTTPS requests ONLY via `bf.net.fetch` (with `permissions.network.domains` declared) — **NEVER** call browser `fetch`, `XMLHttpRequest`, or `WebSocket`, and NEVER target `localhost` or `127.0.0.1`.
 - **NEVER** access `window.__TAURI_INTERNALS__`, `ipc:`, or `tauri://`.
-- Trigger EDA writes ONLY via `bf.command.plan(commandId, args)` — the BoomFlow host owns `PlanPreviewDialog` confirmation and atomic `Apply`.
+- Trigger managed EDA writes ONLY via `bf.command.plan(commandId, args)` — the BoomFlow host owns `PlanPreviewDialog` confirmation and atomic `Apply`.
+- Trigger declared **native OrCAD Capture Tcl** or **Allegro SKILL** commands from WebUI buttons via `bf.command.invoke(commandId, args, options?)` (routes through BoomFlow's SHA-256 integrity check, `RecoveryJournal`, Drop-box, and Named Pipe v2 — cross-plugin and undeclared commands are strictly rejected).
 - **Full-Viewport Responsive Sizing (BoomFlow v0.4.5+)**: `WebUiPluginFrame` mounts WebUI iframes at **full workbench width and full available viewport height by default** (zero `540px` height ceiling, zero `max-w-5xl` width cap). Set `html, body { margin: 0; height: 100%; }` and use flex/grid layouts (e.g. `height: 100vh`) that scale smoothly from `400px` sidebar to maximized/4K windows. Opt out only if needed via `"layout": { "flexFill": false, "fullWidth": false }`. Always declare `"repository": "https://github.com/<owner>/<repo>"` so the Marketplace displays your developer name and repository link.
 
 ### 1. Manifest Surface & Network Declaration (`boomflow-plugin.json`)
@@ -633,11 +634,11 @@ Strict WebUI sandbox invariants enforced by BoomFlow Desktop (`bfplugin://` + `<
 
 ```javascript
 // ui/app.js — zero localStorage, zero direct fetch, zero __TAURI_INTERNALS__
-import { connectBoomFlowSdk } from "@boomflow/sdk";
+import { bf } from "@boomflow/sdk";
 
 async function bootstrap() {
   // Completes channelToken + mountGeneration handshake (bf:init / bf:ready / bf:theme)
-  const bf = await connectBoomFlowSdk();
+  await bf.ready();
 
   // 1. Live 7-style + light/dark CSS token synchronization
   const applyTheme = (theme) => {
@@ -695,6 +696,82 @@ async function bootstrap() {
 }
 
 void bootstrap();
+```
+
+### 4. Invoking Declared OrCAD Capture Native Tcl from a WebUI Button (`bf.command.invoke`)
+
+When a WebUI button needs to execute an OrCAD Capture native Tcl proc (e.g. interactive selection, custom DBO mutation, or Capture-only APIs not yet covered by `MutationOps`), declare the command in `boomflow-plugin.json` with `host: "capture"`, `runtime: "tcl"`, `execution: "native"` and call `bf.command.invoke(commandId, args, options?)`:
+
+```json
+{
+  "requiresCapabilities": ["capture.native.tcl", "webui.sandbox.v1", "sdk.command.invoke.v1"],
+  "permissions": {
+    "capture.read": "Inspect active OrCAD Capture schematic parts",
+    "capture.write": "Update schematic part properties via Capture Tcl"
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "category": "capture",
+        "renderer": "webui",
+        "entry": "ui/index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "acme_sch_tool_highlight",
+        "host": "capture",
+        "runtime": "tcl",
+        "entry": "tcl/sch_tool.tcl",
+        "execution": "native",
+        "function": "::BoomFlowPlugin::acme_sch_tool::highlight",
+        "permissions": ["capture.read"],
+        "timeoutMs": 30000
+      }
+    ]
+  }
+}
+```
+
+```tcl
+# tcl/sch_tool.tcl (Pure 7-bit ASCII, Tcl 8.4 compatible)
+namespace eval ::BoomFlowPlugin::acme_sch_tool {
+    proc highlight {argsKv} {
+        set refdes ""
+        foreach {k v} $argsKv {
+            if {$k eq "refdes"} { set refdes $v }
+        }
+        set dataJson [::BoomFlowPlugin::jsonObject [list \
+            "refdes" [::BoomFlowPlugin::jsonString $refdes] \
+            "highlighted" "true" \
+        ]]
+        return [::BoomFlowPlugin::ok $dataJson]
+    }
+}
+```
+
+```javascript
+// ui/app.js — button click invokes declared Capture native Tcl command via @boomflow/sdk
+import { bf } from "@boomflow/sdk";
+
+await bf.ready();
+
+document.getElementById("highlightBtn").addEventListener("click", async () => {
+  try {
+    const res = await bf.command.invoke(
+      "acme_sch_tool_highlight",
+      { refdes: "U1" },
+      { timeoutMs: 35000 }
+    );
+    // res = { operationId, requestId, status: "committed", response: { refdes: "U1", highlighted: true }, sessionBlocked: false }
+    await bf.log("info", `Capture Tcl finished (${res.status}): ${JSON.stringify(res.response)}`);
+  } catch (err) {
+    // err.code may be BRIDGE_V2_REQUIRED (Capture not running), PLUGIN_EXEC_ERROR, etc.
+    await bf.log("error", `Capture Tcl failed [${err.code || "ERR"}]: ${err.message}`);
+  }
+});
 ```
 
 ---

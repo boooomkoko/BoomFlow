@@ -23,6 +23,7 @@ pub mod assets;
 pub mod catalog;
 pub mod commands;
 pub mod dropbox;
+pub mod fs_proxy;
 pub mod hooks;
 pub mod invoker;
 pub mod ir_service;
@@ -351,6 +352,20 @@ impl ExtensionRuntimeState {
             "webui.sandbox.v1".to_string(),
             "sdk.storage.v1".to_string(),
             "sdk.net_proxy.v1".to_string(),
+            "sdk.command.invoke.v1".to_string(),
+            "sdk.command.apply.v1".to_string(),
+            "sdk.command.cancel.v1".to_string(),
+            "sdk.view.highlight.v1".to_string(),
+            "sdk.dialog.v1".to_string(),
+            "sdk.fs.v1".to_string(),
+            "sdk.eda.sessions.v1".to_string(),
+            "sdk.eda.events.v1".to_string(),
+            "sdk.clipboard.v1".to_string(),
+            "sdk.ui.toast.v1".to_string(),
+            "sdk.locale.v1".to_string(),
+            "sdk.host.open_external.v1".to_string(),
+            "sdk.pick.v1".to_string(),
+            "dev.local_dir.v1".to_string(),
             "sandbox.wasm.reserved_p4".to_string(),
         ]
     }

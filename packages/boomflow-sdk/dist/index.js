@@ -1,6 +1,6 @@
 // @boomflow/sdk — Zero-dependency WebUI iframe client (ES2022)
 // Implements strict postMessage handshake (channelToken + mountGeneration + event.source),
-// live shadcn CSS token theme synchronization, and correlated typed RPC calls.
+// live shadcn CSS token theme & locale sync, EDA/pick event streams, and correlated typed RPC calls.
 
 const SYNCED_CSS_VARS = [
   "--background",
@@ -25,6 +25,8 @@ const SYNCED_CSS_VARS = [
 ];
 
 const DEFAULT_RPC_TIMEOUT_MS = 15000;
+const DEFAULT_INVOKE_RPC_TIMEOUT_MS = 35000;
+const DEFAULT_INTERACTIVE_RPC_TIMEOUT_MS = 120000;
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10000;
 
 export class BoomFlowRpcError extends Error {
@@ -79,6 +81,16 @@ function normalizeThemeSnapshot(raw) {
   }
 
   return { mode, styleClass, vars };
+}
+
+function normalizeEdaContext(raw) {
+  if (!isPlainObject(raw)) return null;
+  return {
+    allegroReady: Boolean(raw.allegroReady),
+    captureReady: Boolean(raw.captureReady),
+    allegroDesign: typeof raw.allegroDesign === "string" ? raw.allegroDesign : "",
+    captureDesign: typeof raw.captureDesign === "string" ? raw.captureDesign : "",
+  };
 }
 
 export function applyThemeToDocument(theme, doc) {
@@ -157,10 +169,17 @@ export function createBoomFlowClient(options = {}) {
         : null;
 
   const targetOrigin = typeof options.targetOrigin === "string" ? options.targetOrigin : "*";
-  const defaultRpcTimeoutMs =
-    typeof options.rpcTimeoutMs === "number" && options.rpcTimeoutMs > 0
-      ? options.rpcTimeoutMs
-      : DEFAULT_RPC_TIMEOUT_MS;
+  const hasCustomRpcTimeout =
+    typeof options.rpcTimeoutMs === "number" && options.rpcTimeoutMs > 0;
+  const defaultRpcTimeoutMs = hasCustomRpcTimeout
+    ? options.rpcTimeoutMs
+    : DEFAULT_RPC_TIMEOUT_MS;
+  const defaultInvokeTimeoutMs = hasCustomRpcTimeout
+    ? options.rpcTimeoutMs
+    : DEFAULT_INVOKE_RPC_TIMEOUT_MS;
+  const defaultInteractiveTimeoutMs = hasCustomRpcTimeout
+    ? options.rpcTimeoutMs
+    : DEFAULT_INTERACTIVE_RPC_TIMEOUT_MS;
   const defaultHandshakeTimeoutMs =
     typeof options.handshakeTimeoutMs === "number" && options.handshakeTimeoutMs > 0
       ? options.handshakeTimeoutMs
@@ -178,12 +197,17 @@ export function createBoomFlowClient(options = {}) {
   let pluginVersion = null;
   let surfaceId = null;
   let currentTheme = null;
+  let currentLocale = null;
+  let currentEdaContext = null;
   let reqCounter = 0;
   let rejectedMessageCount = 0;
 
   const pendingRequests = new Map();
   const readyWaiters = new Set();
   const themeListeners = new Set();
+  const localeListeners = new Set();
+  const edaListeners = new Set();
+  const pickListeners = new Set();
 
   function recordSecurityRejection(reason, data) {
     rejectedMessageCount += 1;
@@ -204,14 +228,15 @@ export function createBoomFlowClient(options = {}) {
       surfaceId,
       mountGeneration,
       theme: currentTheme ? { ...currentTheme, vars: { ...currentTheme.vars } } : null,
+      locale: currentLocale,
+      edaContext: currentEdaContext ? { ...currentEdaContext } : null,
     };
   }
 
-  function notifyThemeListeners(theme) {
-    const snapshot = { ...theme, vars: { ...theme.vars } };
-    for (const listener of Array.from(themeListeners)) {
+  function notifyListeners(set, payload) {
+    for (const listener of Array.from(set)) {
       try {
-        listener(snapshot);
+        listener(payload);
       } catch {
         // Isolate subscriber errors
       }
@@ -224,7 +249,18 @@ export function createBoomFlowClient(options = {}) {
     if (autoSyncTheme) {
       applyThemeToDocument(normalized, targetDoc);
     }
-    notifyThemeListeners(normalized);
+    notifyListeners(themeListeners, { ...normalized, vars: { ...normalized.vars } });
+  }
+
+  function applyAndBroadcastLocale(rawLocale) {
+    if (typeof rawLocale !== "string" || !rawLocale.trim()) return;
+    const next = rawLocale.trim();
+    if (next === currentLocale) return;
+    currentLocale = next;
+    if (targetDoc && targetDoc.documentElement && typeof targetDoc.documentElement.setAttribute === "function") {
+      targetDoc.documentElement.setAttribute("lang", next);
+    }
+    notifyListeners(localeListeners, next);
   }
 
   function rejectAllPending(code, message) {
@@ -289,6 +325,15 @@ export function createBoomFlowClient(options = {}) {
       pluginId = typeof data.pluginId === "string" ? data.pluginId : pluginId;
       pluginVersion = typeof data.pluginVersion === "string" ? data.pluginVersion : pluginVersion;
       surfaceId = typeof data.surfaceId === "string" ? data.surfaceId : surfaceId;
+      if (typeof data.locale === "string" && data.locale.trim()) {
+        currentLocale = data.locale.trim();
+        if (targetDoc && targetDoc.documentElement && typeof targetDoc.documentElement.setAttribute === "function") {
+          targetDoc.documentElement.setAttribute("lang", currentLocale);
+        }
+      }
+      if (data.edaContext !== undefined) {
+        currentEdaContext = normalizeEdaContext(data.edaContext);
+      }
       handshakeReady = true;
 
       if (data.theme !== undefined) {
@@ -310,7 +355,13 @@ export function createBoomFlowClient(options = {}) {
       return;
     }
 
-    if (data.type !== "bf:theme" && data.type !== "bf:rpc:resp") {
+    if (
+      data.type !== "bf:theme" &&
+      data.type !== "bf:locale" &&
+      data.type !== "bf:eda:event" &&
+      data.type !== "bf:pick:event" &&
+      data.type !== "bf:rpc:resp"
+    ) {
       return;
     }
 
@@ -330,6 +381,28 @@ export function createBoomFlowClient(options = {}) {
 
     if (data.type === "bf:theme") {
       applyAndBroadcastTheme(data.theme);
+      return;
+    }
+
+    if (data.type === "bf:locale") {
+      applyAndBroadcastLocale(data.locale);
+      return;
+    }
+
+    if (data.type === "bf:eda:event") {
+      if (isPlainObject(data.event)) {
+        if (data.event.event === "eda.context.changed" && isPlainObject(data.event.payload)) {
+          currentEdaContext = normalizeEdaContext(data.event.payload);
+        }
+        notifyListeners(edaListeners, data.event);
+      }
+      return;
+    }
+
+    if (data.type === "bf:pick:event") {
+      if (isPlainObject(data.pick)) {
+        notifyListeners(pickListeners, data.pick);
+      }
       return;
     }
 
@@ -473,6 +546,9 @@ export function createBoomFlowClient(options = {}) {
     }
     rejectAllPending("CLIENT_DESTROYED", "BoomFlow SDK client destroyed.");
     themeListeners.clear();
+    localeListeners.clear();
+    edaListeners.clear();
+    pickListeners.clear();
   }
 
   const client = {
@@ -485,6 +561,14 @@ export function createBoomFlowClient(options = {}) {
 
     host: {
       info: () => rpc("bf.host.info", {}),
+      openExternal: (url) => rpc("bf.host.openExternal", { url }),
+      revealInExplorer: (path, designDir) => {
+        const payload = { path };
+        if (typeof designDir === "string" && designDir.trim()) {
+          payload.designDir = designDir.trim();
+        }
+        return rpc("bf.host.revealInExplorer", payload);
+      },
     },
 
     theme: {
@@ -501,6 +585,41 @@ export function createBoomFlowClient(options = {}) {
       },
     },
 
+    locale: {
+      get: () => currentLocale,
+      onChange: (listener) => {
+        if (typeof listener !== "function") {
+          throw new TypeError("bf.locale.onChange(listener) requires a function");
+        }
+        localeListeners.add(listener);
+        return () => {
+          localeListeners.delete(listener);
+        };
+      },
+    },
+
+    ui: {
+      toast: (level, message, description) => {
+        const normLevel =
+          level === "success" || level === "warning" || level === "error" ? level : "info";
+        const payload = { level: normLevel, message: String(message ?? "") };
+        if (typeof description === "string" && description.trim()) {
+          payload.description = description;
+        }
+        return rpc("bf.ui.toast", payload);
+      },
+    },
+
+    clipboard: {
+      readText: async () => {
+        const res = await rpc("bf.clipboard.readText", {});
+        if (typeof res === "string") return res;
+        if (isPlainObject(res) && typeof res.text === "string") return res.text;
+        return "";
+      },
+      writeText: (text) => rpc("bf.clipboard.writeText", { text: String(text ?? "") }),
+    },
+
     storage: {
       get: (key) => rpc("bf.storage.get", { key }),
       set: (key, value) => rpc("bf.storage.set", { key, value }),
@@ -512,6 +631,95 @@ export function createBoomFlowClient(options = {}) {
         return [];
       },
       usage: () => rpc("bf.storage.usage", {}),
+    },
+
+    dialog: {
+      openFile: (dialogOptions = {}) => {
+        const opts = isPlainObject(dialogOptions) ? dialogOptions : {};
+        const effectiveTimeout =
+          typeof opts.timeoutMs === "number" && opts.timeoutMs > 0
+            ? opts.timeoutMs
+            : defaultInteractiveTimeoutMs;
+        return rpc("bf.dialog.openFile", opts, effectiveTimeout);
+      },
+      saveFile: (dialogOptions = {}) => {
+        const opts = isPlainObject(dialogOptions) ? dialogOptions : {};
+        const effectiveTimeout =
+          typeof opts.timeoutMs === "number" && opts.timeoutMs > 0
+            ? opts.timeoutMs
+            : defaultInteractiveTimeoutMs;
+        return rpc("bf.dialog.saveFile", opts, effectiveTimeout);
+      },
+    },
+
+    fs: {
+      readText: (path, fsOptions = {}) =>
+        rpc("bf.fs.readText", {
+          path,
+          ...(isPlainObject(fsOptions) ? fsOptions : {}),
+        }),
+      writeText: (path, content, fsOptions = {}) =>
+        rpc("bf.fs.writeText", {
+          path,
+          content: String(content ?? ""),
+          ...(isPlainObject(fsOptions) ? fsOptions : {}),
+        }),
+      listDir: async (path = "", fsOptions = {}) => {
+        const res = await rpc("bf.fs.listDir", {
+          path,
+          ...(isPlainObject(fsOptions) ? fsOptions : {}),
+        });
+        if (Array.isArray(res)) return res;
+        if (isPlainObject(res) && Array.isArray(res.entries)) return res.entries;
+        return [];
+      },
+      stat: (path, fsOptions = {}) =>
+        rpc("bf.fs.stat", {
+          path,
+          ...(isPlainObject(fsOptions) ? fsOptions : {}),
+        }),
+    },
+
+    eda: {
+      getSessions: (host) =>
+        rpc("bf.eda.getSessions", typeof host === "string" && host.trim() ? { host: host.trim() } : {}),
+      getContext: () => (currentEdaContext ? { ...currentEdaContext } : null),
+      onEvent: (listener) => {
+        if (typeof listener !== "function") {
+          throw new TypeError("bf.eda.onEvent(listener) requires a function");
+        }
+        edaListeners.add(listener);
+        return () => {
+          edaListeners.delete(listener);
+        };
+      },
+    },
+
+    view: {
+      highlight: (objectKeys, highlightOptions = {}) => {
+        const opts = isPlainObject(highlightOptions) ? highlightOptions : {};
+        return rpc("bf.view.highlight", {
+          objectKeys: Array.isArray(objectKeys) ? objectKeys : [],
+          ...opts,
+        });
+      },
+    },
+
+    pick: {
+      start: (mode, pickOptions = {}) => {
+        const opts = isPlainObject(pickOptions) ? pickOptions : {};
+        return rpc("bf.pick.start", { mode, ...opts });
+      },
+      cancel: (pickId) => rpc("bf.pick.cancel", { pickId }),
+      onEvent: (listener) => {
+        if (typeof listener !== "function") {
+          throw new TypeError("bf.pick.onEvent(listener) requires a function");
+        }
+        pickListeners.add(listener);
+        return () => {
+          pickListeners.delete(listener);
+        };
+      },
     },
 
     ir: {
@@ -530,6 +738,46 @@ export function createBoomFlowClient(options = {}) {
     command: {
       plan: (commandId, args = {}) =>
         rpc("bf.command.plan", { commandId, args: args ?? {} }),
+      requestApply: (planId, applyOptions = {}) => {
+        const opts = isPlainObject(applyOptions) ? applyOptions : {};
+        const payload = { planId };
+        if (typeof opts.operationId === "string" && opts.operationId.trim()) {
+          payload.operationId = opts.operationId.trim();
+        }
+        const effectiveTimeout =
+          typeof opts.timeoutMs === "number" && opts.timeoutMs > 0
+            ? opts.timeoutMs
+            : defaultInteractiveTimeoutMs;
+        return rpc("bf.command.requestApply", payload, effectiveTimeout);
+      },
+      invoke: (commandId, args = {}, invokeOptions = {}) => {
+        const opts = isPlainObject(invokeOptions) ? invokeOptions : {};
+        const payload = { commandId, args: args ?? {} };
+        if (typeof opts.operationId === "string" && opts.operationId.trim()) {
+          payload.operationId = opts.operationId.trim();
+        }
+        if (typeof opts.expectedDesign === "string" && opts.expectedDesign.trim()) {
+          payload.expectedDesign = opts.expectedDesign.trim();
+        }
+        if (typeof opts.documentEpoch === "number" && Number.isInteger(opts.documentEpoch)) {
+          payload.documentEpoch = opts.documentEpoch;
+        }
+        if (typeof opts.targetPipeName === "string" && opts.targetPipeName.trim()) {
+          payload.targetPipeName = opts.targetPipeName.trim();
+        }
+        const effectiveTimeout =
+          typeof opts.timeoutMs === "number" && opts.timeoutMs > 0
+            ? opts.timeoutMs
+            : defaultInvokeTimeoutMs;
+        return rpc("bf.command.invoke", payload, effectiveTimeout);
+      },
+      cancel: (operationOrRequestId) => {
+        const payload = {};
+        if (typeof operationOrRequestId === "string" && operationOrRequestId.trim()) {
+          payload.operationId = operationOrRequestId.trim();
+        }
+        return rpc("bf.command.cancel", payload);
+      },
     },
 
     net: {

@@ -2,9 +2,20 @@ import type {
   BoomFlowClient,
   CreateBoomFlowClientOptions,
   DocumentLike,
+  EdaBridgeSession,
+  EdaContextSnapshot,
+  EdaEvent,
+  InvokeCommandOptions,
+  InvokeResult,
   MessageWindowLike,
   NetFetchResponse,
+  OpenFileDialogOptions,
+  OpenFileDialogResult,
+  PickEvent,
   PlanResult,
+  RequestApplyResult,
+  SaveFileDialogOptions,
+  SaveFileDialogResult,
   StorageUsage,
   ThemeSnapshot,
 } from "./index.js";
@@ -21,18 +32,38 @@ export interface CreateMockHostOptions {
   pluginVersion?: string;
   surfaceId?: string;
   hostVersion?: string;
+  locale?: string;
   channelToken?: string;
   mountGeneration?: number;
   boardIr?: Record<string, unknown>;
   schematicIr?: Record<string, unknown>;
+  edaContext?: EdaContextSnapshot;
+  edaSessions?: EdaBridgeSession[];
   theme?: ThemeSnapshot;
   storageQuotaBytes?: number;
   initialStorage?: Record<string, unknown>;
+  initialFiles?: Record<string, string>;
+  initialClipboard?: string;
   planHandler?: (
     commandId: string,
     args: Record<string, unknown>,
     context: MockHostPlanContext
   ) => Promise<PlanResult> | PlanResult;
+  applyHandler?: (
+    planId: string,
+    options: { operationId?: string }
+  ) => Promise<RequestApplyResult> | RequestApplyResult;
+  invokeHandler?: (
+    commandId: string,
+    args: Record<string, unknown>,
+    context: MockHostPlanContext & { options: InvokeCommandOptions }
+  ) => Promise<InvokeResult> | InvokeResult;
+  openFileHandler?: (
+    options: OpenFileDialogOptions
+  ) => Promise<OpenFileDialogResult> | OpenFileDialogResult;
+  saveFileHandler?: (
+    options: SaveFileDialogOptions
+  ) => Promise<SaveFileDialogResult> | SaveFileDialogResult;
   fetchHandler?: (
     url: string,
     params: Record<string, unknown>
@@ -50,6 +81,13 @@ export interface MockHostLogEntry {
   level: string;
   message: string;
   details?: unknown;
+  timestampMs: number;
+}
+
+export interface MockHostToastEntry {
+  level: string;
+  message: string;
+  description?: string;
   timestampMs: number;
 }
 
@@ -72,8 +110,13 @@ export interface MockHost {
     channelToken?: string;
     mountGeneration?: number;
     theme?: ThemeSnapshot;
+    locale?: string;
+    edaContext?: EdaContextSnapshot;
   }): void;
   setTheme(nextTheme: ThemeSnapshot): void;
+  setLocale(nextLocale: string): void;
+  emitEdaEvent(event: EdaEvent): void;
+  emitPickEvent(pick: PickEvent): void;
   setBoardIr(nextBoardIr: Record<string, unknown>): void;
   setSchematicIr(nextSchematicIr: Record<string, unknown>): void;
   remount(options?: { channelToken?: string; theme?: ThemeSnapshot }): {
@@ -86,6 +129,7 @@ export interface MockHost {
   ): void;
   sendRawFromPlugin(payload: Record<string, unknown>): void;
   getLogs(): MockHostLogEntry[];
+  getToasts(): MockHostToastEntry[];
   getStorageSnapshot(): Record<string, unknown>;
   getStorageUsage(): StorageUsage;
   getStats(): MockHostStats;
