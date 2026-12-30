@@ -381,7 +381,7 @@ BoomFlow/
 │  └─ boomflow-sdk/              # 零依赖 @boomflow/sdk（WebUI 隔离 iframe RPC + 主题同步 + 离线 Mock Host）
 ├─ plugins-catalog/              # 13 款官方首发插件源码、确定性 .bfpkg 包与校验索引（index.json）
 ├─ Backend/                      # 可选私有自托管 OTA 与插件目录服务端及内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.4.6）、架构设计文档、插件 SDK 契约（plugin-sdk/）、Cadence 参考手册与宣传图
+├─ docs/                         # 发版日志（v0.2.0–v0.4.7）、架构设计文档、插件 SDK 契约（plugin-sdk/）、Cadence 参考手册与宣传图
 └─ TODO.md                       # 近期计划、自定义 SKILL / 插件生态路线图与版本演进记录
 ```
 
@@ -403,8 +403,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.6）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.7）</strong></summary>
 
+- [v0.4.7 完整更新日志](docs/releases/v0.4.7.md)（根治多版本 Cadence 并存桥接漏挂与空 `pcbenv\allegro.ilinit` 遮蔽：`run_install` 保留严格目标校验与激活版本锁定的同时对本机全部并存 Cadence 版本批量部署启动钩子 + 升级为各版本 `<root>/share/pcb/etc/allegro.ilinit` 与用户 `pcbenv/allegro.ilinit` 双锚点同步写入并自动修复 `%APPDATA%`/`%USERPROFILE%`/`Documents`/父级 `SPB_Data\pcbenv` 与 `ALLEGRO_SITE` 下的 0 字节空文件或残留旧钩子 / 新增桌面端启动后台 `needsHookSync` 静默自愈与 `switch_cadence_version` 切版即时补齐钩子，卸载清理、诊断包采集与立创无头建库 `pcbenv` 探测对称对齐 / 探测引擎全面扩展支持 `OrCAD_X_*`、`Allegro_*`、纯版本号子目录、`Program Files (x86)`、`Cadence Switch Release` 动态注册表深度扫描与注册表实时 `CDSROOT`/`Path` 回退 / Allegro 运行时 Stub 与 `boomflow_bridge.il` 双层植入纯 ASCII 幂等静默守卫实现双锚点零重复加载、零重定义警告且保留离线手动重载与 OTA 热迁移 / 设置页新增运行中 Allegro 会话离线 `<Alert>` 原因提示与一键复制 `skill load(...)` 免重启加载命令）
 - [v0.4.6 完整更新日志](docs/releases/v0.4.6.md)（第一批 + 第二批插件开放能力全量落地：WebUI 开放 `bf.command.invoke` 直调 Capture 原生 Tcl / Allegro 原生 SKILL 与 `bf.command.cancel` 协同中断 + `bf_sdk.tcl` 多命令合并注册与纯 ASCII/Tcl 8.4 加固 / `bf.command.requestApply` 宿主 `PlanPreviewDialog` 确认闭环 + `bf.view.highlight` 免确认定位高亮与声明式结果定位修复 / `bf.dialog.openFile/saveFile` 原生文件对话框与 `$designDir`/`$pluginData`/`$tempDir` 作用域文件代理 `bf.fs.*` / `bf.eda.*` 实时会话与事件流、`bf.pick.*` + `plugin://pick-event` 异步画布拾取闭环、`bf.clipboard.*`/`bf.ui.toast`/`bf.locale.*`/`bf.host.openExternal`/`bf.host.revealInExplorer` / 全线接通 `check:design_qa`、`before:gerber.export`、`before:bom.export`、`enrich:capture.hoverCard` 四大宿主 Hook / 插件市场新增「挂载开发目录」与 WebUI 一键「热重载 Dev」 / 立创一键建库新增「原理图引脚统一设为 Passive」与「重名引脚自动追加 `_引脚号` 后缀」双持久化选项 / 社区插件 `boomflow.footprint-compare` 升级至 `v0.1.5` / `@boomflow/sdk` 升级 `v1.1.0` 并同步 `bfpm preview`、SDK 文档、Agent Skill 与官网）
 - [v0.4.5 完整更新日志](docs/releases/v0.4.5.md)（彻底解除 WebUI 插件 `540px` 高度上限与 `max-w-5xl` 宽度限制 + 单行极简宿主栏 + 折叠日志零占位 + 移除 WebUI 页签无关底栏 + 修复 `iframe` 悬浮误弹黑色提示框 + `bfpm preview` 与窗口缩放上限同步放宽 / 上架 `boomflow.footprint-compare` v0.1.1 与 `eda.gerber-viewer` v1.3.6 两款社区 WebUI 插件 / 插件市场展示真实开发者署名并支持按作者检索 + 右上角新增「插件开发」官网文档直达按钮 + 详情弹窗高度与单行底栏布局优化 / 同步更新插件 SDK 文档与 Agent Skill 并触发官网自动部署）
 - [v0.4.4 完整更新日志](docs/releases/v0.4.4.md)（PCB 快速换层快捷键改为默认关闭按需手动开启 + 存量未自定义配置一次性平滑迁移 + 关闭态零焦点监听/零多余 `env` 同步开销 / 插件市场上架 6 款 Zanford 社区插件并暂存下架 13 款待测官方插件 / 官网部署触发工作流缺失 Token 显式告警）

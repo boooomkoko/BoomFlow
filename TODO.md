@@ -1,13 +1,14 @@
 # Roadmap & TODO — BoomFlow
 
-> 最后更新：2026-12-30（当前版本：`v0.4.6`）
+> 最后更新：2026-12-30（当前版本：`v0.4.7`）
 >
 > 更多早期扩展功能构想见 [docs/feature-roadmap.md](docs/feature-roadmap.md)，插件体系设计见 [docs/plans/2026-12-27-plugin-marketplace-architecture-design.md](docs/plans/2026-12-27-plugin-marketplace-architecture-design.md)。
 
 ---
 
-## ✅ 已落地 · v0.4.2 – v0.4.6 增量交付（Shipped in v0.4.2 – v0.4.6）
+## ✅ 已落地 · v0.4.2 – v0.4.7 增量交付（Shipped in v0.4.2 – v0.4.7）
 
+- [x] **多版本 Cadence 并存双锚点桥接自愈、全系列目录探测增强与运行中会话加载引导（`v0.4.7`）**：重构 `run_install` 在保留 P1-1 目标合法性校验与激活主版本锁定的前提下，对本机全部并存 Cadence 版本批量部署启动钩子，并将 Allegro 钩子升级为各安装目录 `<root>/share/pcb/etc/allegro.ilinit` + 用户生效 `pcbenv/allegro.ilinit` 双锚点同步写入，全面覆盖 `%HOME%`、`%APPDATA%\SPB_Data`、`%USERPROFILE%\SPB_Data`、`Documents`、同级/父级 `SPB_Data` 与 `ALLEGRO_SITE` 下的 `pcbenv` 并自动修复 0 字节空 `allegro.ilinit` 遮蔽与失效旧钩子（卸载清理、只读诊断包与立创无头建库同步对齐）；新增桌面端启动后台 `needsHookSync` 静默补齐与 `switch_cadence_version` 切版即时同步；扩展 `system.rs` 与前端版本探测支持 `OrCAD_X_*`、`Allegro_*`、纯版本号子目录、`Program Files (x86)`、`Cadence Switch Release` 动态注册表深度扫描及注册表实时 `CDSROOT`/`Path` 回退；在版本化运行时 Stub 与纯 ASCII `boomflow_bridge.il` 双层植入幂等静默守卫（双锚点命中零控制台输出、零函数重定义警告、零重复桥接进程，同时保留离线手动重载与空闲 OTA 热迁移）；设置页在 Allegro 运行中且磁盘钩子已就绪但会话离线时展示原生 `<Alert>` 说明与一键复制 `skill load(...)` 免重启加载命令。
 - [x] **WebUI 全链路插件能力开放、四大宿主 Hook 实装、开发热重载与立创引脚规范化（`v0.4.6`）**：一次性落地第一批与第二批插件平台能力——WebUI 开放 `bf.command.invoke`（直调 Capture 原生 Tcl / Allegro 原生 SKILL 与只读托管命令）、`bf.command.cancel`、`bf.command.getPlan`/`requestApply`（宿主 `PlanPreviewDialog` 确认闭环）、`bf.view.highlight`（免确认高亮聚焦，同步修复声明式结果定位）、`bf.dialog.openFile/saveFile`、`bf.fs.*`（`$designDir`/`$pluginData`/`$tempDir` 作用域代理防穿越/重解析点/配额）、`bf.eda.*`、`bf.pick.*` + `plugin://pick-event` 异步画布拾取（含声明式表单回填）、`bf.clipboard.*`/`bf.ui.toast`/`bf.locale.*`/`bf.host.openExternal/revealInExplorer`；加固 `bf_sdk.tcl` 多命令合并注册、命名空间自动规范化与提交后 IR 缓存失效；全线实装 `check:design_qa`、`before:gerber.export`、`before:bom.export`、`enrich:capture.hoverCard` 四大宿主 Hook；插件市场新增「挂载开发目录」与 WebUI 顶栏一键「热重载 Dev」（无权限/风险升级免重授）；立创一键建库新增「原理图引脚统一设为 Passive」与「重名引脚自动追加 `_引脚号`」双持久化开关；社区插件 `boomflow.footprint-compare` 更新至 `v0.1.5`；`@boomflow/sdk` 升级 `v1.1.0` 并同步 `bfpm preview`、SDK 契约、Agent Skill 与官网。
 - [x] **WebUI 插件全视口布局放开、2 款社区 WebUI 插件上架与插件市场体验打磨（`v0.4.5`）**：彻底移除 `WebUiPluginFrame` 与 `bfpm preview` 的 `540px` 高度限制及 `max-w-5xl` 宽度限制，全面落地 `surface.layout` 默认全高全宽弹性布局、单行合并宿主工具栏、折叠日志零占位与移除 WebUI 页签无关底栏；修复 `GlobalTooltipBridge` 悬停 `iframe` 误弹提示框并放宽窗口逻辑缩放上限；上架 `boomflow.footprint-compare` v0.1.1 与 `eda.gerber-viewer` v1.3.6 两款社区 WebUI 插件，补齐插件市场真实开发者署名（支持按作者检索与源码仓库直达）、右上角「插件开发」官网文档入口及插件详情弹窗高度与单行底栏布局优化，同步更新插件 SDK 文档与 Agent Skill。
 - [x] **PCB 快速换层快捷键默认关闭与 6 款 Zanford 社区插件上架（`v0.4.4`）**：将快速换层快捷键默认状态改为关闭（用户按需手动开启），补充存量未自定义偏好的平滑迁移与关闭态零监听/零多余 `env` 同步优化；插件市场上架 6 款 Zanford 社区插件并暂存下架 13 款待测官方插件。
