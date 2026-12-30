@@ -621,10 +621,15 @@ body {
   cursor: pointer;
 }
 
+.toggle-btn[hidden] {
+  display: none !important;
+}
+
 .toggle-btn[aria-pressed="true"] {
   border-color: var(--primary);
-  color: var(--foreground);
-  background: var(--accent);
+  color: var(--primary-foreground, #fff);
+  background: var(--primary);
+  font-weight: 600;
 }
 
 .dot {
@@ -635,7 +640,11 @@ body {
 }
 
 .dot-same {
-  background: rgba(148, 163, 184, 0.75);
+  background: rgba(148, 163, 184, 0.9);
+}
+
+.toggle-btn[aria-pressed="true"] .dot-same {
+  background: currentColor;
 }
 
 .blink-controls {

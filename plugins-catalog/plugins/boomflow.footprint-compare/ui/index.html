@@ -27,14 +27,14 @@
           <section class="import-box">
             <div class="import-row">
               <label class="file-btn" for="file-old">
-                <span>选择旧库 .brd / .dra（可多选）/ JSON</span>
+                <span>选择旧库 .dra（可多选）/ .brd / JSON</span>
                 <input id="file-old" type="file" accept=".brd,.dra,.json,application/json" multiple hidden />
               </label>
               <span id="old-file-name" class="file-name">未加载旧库</span>
             </div>
             <div class="import-row">
               <label class="file-btn" for="file-new">
-                <span>选择新库 .brd / .dra（可多选）/ JSON</span>
+                <span>选择新库 .dra（可多选）/ .brd / JSON</span>
                 <input id="file-new" type="file" accept=".brd,.dra,.json,application/json" multiple hidden />
               </label>
               <span id="new-file-name" class="file-name">未加载新库</span>
@@ -43,13 +43,13 @@
               <button id="btn-sample" type="button" class="btn btn-secondary btn-sm">加载示例数据</button>
               <button id="btn-reset" type="button" class="btn btn-outline btn-sm">重置</button>
             </div>
-            <p class="brd-hint">直接选择 <code>.brd</code> 单板或 <code>.dra</code> 封装文件即可：插件内置本地离线解析器，自动提取封装并进入对比，无需导出快照；同一侧可<strong>多选</strong> <code>.brd</code> / <code>.dra</code> 按封装名合并去重（同名保留引脚/图形更完整者）；JSON 快照仅支持单选。</p>
+            <p class="brd-hint">直接选择 <code>.brd</code> 单板或 <code>.dra</code> 封装文件即可：插件内置本地离线解析器，自动提取封装并进入对比，无需导出快照；<code>.brd</code> 单板仅支持<strong>单选</strong>；<code>.dra</code> 可一次<strong>多选</strong>，每个 <code>.dra</code> 以文件名独立成一个封装；JSON 快照仅支持单选。</p>
             <details id="brd-help" class="brd-help">
               <summary>如何对比 .brd 单板 / .dra 封装？</summary>
               <ol>
-                <li>在旧库 / 新库槽位点击选择文件，选中 <code>.brd</code> 单板（或 <code>.dra</code> 封装文件）；同一侧可一次多选多个 <code>.brd</code> / <code>.dra</code> 合并对比。</li>
+                <li>在旧库 / 新库槽位点击选择文件：<code>.brd</code> 单板请单独选择 1 个；<code>.dra</code> 封装可一次多选多个文件。</li>
                 <li>插件在本地离线解析并提取封装（无需联网、无需导出快照；大文件可能需要数秒）。</li>
-                <li>多选时按封装名合并去重：同名封装保留引脚数更多、图形/文字更完整的一份。</li>
+                <li><code>.dra</code> 多选时按文件名主干命名并合并到同侧库，每个文件独立显示为一张封装卡片（仅同名文件会去重保留更完整者）。</li>
                 <li>两侧都加载后即可查看 KPI、A/B 工作区卡片与画布差异。</li>
                 <li>如已有导出的 <code>*.footprint-snapshot.json</code>，仍可直接导入对比（仅支持单选）。</li>
               </ol>
@@ -126,7 +126,7 @@
               <button type="button" class="tab" data-mode="blink">闪烁对比</button>
               <button type="button" class="tab" data-mode="side-by-side">并排同步</button>
             </div>
-            <button id="btn-same-gray" type="button" class="toggle-btn" aria-pressed="false">
+            <button id="btn-same-gray" type="button" class="toggle-btn" aria-pressed="false" title="一致几何置灰，差异保持彩色高亮（支持叠加差异 / 并排同步 / 卷帘滑块 / 闪烁对比）">
               <span class="dot dot-same"></span><span>一致置灰</span>
             </button>
             <div id="blink-controls" class="blink-controls" hidden>
@@ -150,7 +150,7 @@
 
           <div class="summary-strip">
             <span id="summary-badge" class="badge badge-none" hidden>—</span>
-            <span id="summary-name" class="summary-name">请加载旧库 / 新库（.brd / .dra 可多选 / JSON）后开始对比</span>
+            <span id="summary-name" class="summary-name">请加载旧库 / 新库（.dra 可多选 / .brd 单选 / JSON）后开始对比</span>
             <span id="summary-reason" class="summary-reason"></span>
             <span id="summary-delta" class="summary-delta"></span>
           </div>
@@ -169,7 +169,7 @@
               </div>
               <div id="canvas-empty" class="canvas-empty">
                 <div class="canvas-empty-icon">▦</div>
-                <div id="canvas-empty-text" class="canvas-empty-text">请加载旧库 / 新库（.brd / .dra 可多选 / JSON）后开始对比</div>
+                <div id="canvas-empty-text" class="canvas-empty-text">请加载旧库 / 新库（.dra 可多选 / .brd 单选 / JSON）后开始对比</div>
               </div>
             </div>
           </div>

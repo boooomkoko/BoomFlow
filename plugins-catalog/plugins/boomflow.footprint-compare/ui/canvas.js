@@ -19,8 +19,16 @@ export const COMPARE_COLORS = {
   onlyOld: "#f43f5e",
   onlyNew: "#22c55e",
   changed: "#f59e0b",
-  same: "rgba(148,163,184,0.55)"
+  same: "rgba(148,163,184,0.9)"
 };
+
+const GRAY_STROKE = "#94a3b8";
+const GRAY_FILL = "rgba(148,163,184,0.55)";
+
+function grayStyle(st) {
+  if (!st) return { fill: null, stroke: GRAY_STROKE };
+  return { fill: st.fill ? GRAY_FILL : null, stroke: GRAY_STROKE };
+}
 
 export const PALETTES = {
   dark: {
@@ -426,6 +434,25 @@ export function makeFitView(width, height, bbox, padding = 24) {
   };
 }
 
+// Shared view for side-by-side mode: tx/ty are a common pan offset (px) applied on top of
+// each half's own centered fit; scale fits both halves at the same zoom level.
+export function makeSideBySideFitView(width, height, oldFp, newFp, alignMode, padding = 24) {
+  if (!oldFp || !newFp) {
+    return makeFitView(width, height, unionBBox(alignedBBox(oldFp, alignMode), alignedBBox(newFp, alignMode)), padding);
+  }
+  const halfW = width / 2;
+  const fitScale = (bb) => {
+    const bw = Math.max(1e-3, bb[2] - bb[0]);
+    const bh = Math.max(1e-3, bb[3] - bb[1]);
+    const sx = Math.max(4, (halfW - padding * 2) / bw);
+    const sy = Math.max(4, (height - padding * 2) / bh);
+    return Math.min(sx, sy);
+  };
+  const sOld = fitScale(alignedBBox(oldFp, alignMode));
+  const sNew = fitScale(alignedBBox(newFp, alignMode));
+  return { scale: Math.min(sOld, sNew), tx: 0, ty: 0 };
+}
+
 function drawPolygon(ctx, pts) {
   if (!pts || pts.length < 2) return;
   ctx.beginPath();
@@ -481,7 +508,7 @@ function drawHighlights(ctx, fp, highlight, opts) {
   for (const entry of highlight.entries) {
     const isSame = entry.kind === "same";
     if (opts.sameGrayOnly) {
-      if (!isSame) continue;
+      // Gray mode: identical pins get gray rings, differing pins stay colored.
     } else if (isSame) {
       continue;
     }
@@ -503,6 +530,11 @@ function drawFootprint(ctx, fp, opts) {
   const vis = opts.layerVis || {};
   const alpha = typeof opts.alpha === "number" ? opts.alpha : 1;
   const off = opts.offset || [0, 0];
+  const gray = !!opts.sameGray;
+  const styleFor = (group) => {
+    const st = layerStyle(pal, group);
+    return gray ? grayStyle(st) : st;
+  };
   ctx.save();
   ctx.translate(off[0], off[1]);
   ctx.globalAlpha = alpha;
@@ -511,7 +543,7 @@ function drawFootprint(ctx, fp, opts) {
     // Shapes
     for (const sh of fp.shapes) {
       if (!vis[sh.group]) continue;
-      const st = layerStyle(pal, sh.group);
+      const st = styleFor(sh.group);
       if (!st) continue;
       if (st.fill) {
         drawPolygon(ctx, sh.outer);
@@ -536,8 +568,8 @@ function drawFootprint(ctx, fp, opts) {
     // Paths
     for (const pa of fp.paths) {
       if (!vis[pa.group]) continue;
-      const st = layerStyle(pal, pa.group);
-      ctx.strokeStyle = st ? st.stroke : pal.other;
+      const st = styleFor(pa.group);
+      ctx.strokeStyle = st ? st.stroke : gray ? GRAY_STROKE : pal.other;
       ctx.fillStyle = ctx.strokeStyle;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -564,7 +596,7 @@ function drawFootprint(ctx, fp, opts) {
         if (!gk || !vis[group]) continue;
         const geom = fp.geoms[gk];
         if (!geom) continue;
-        const st = layerStyle(pal, group);
+        const st = styleFor(group);
         ctx.save();
         ctx.translate(pin.x, pin.y);
         ctx.fillStyle = st.fill || st.stroke;
@@ -579,9 +611,9 @@ function drawFootprint(ctx, fp, opts) {
       }
       if (pin.hole && pin.holePts && pin.holePts.length >= 3 && vis.drill) {
         drawPolygon(ctx, pin.holePts);
-        ctx.fillStyle = pal.drillFill;
+        ctx.fillStyle = gray ? GRAY_FILL : pal.drillFill;
         ctx.fill();
-        ctx.strokeStyle = pal.drillStroke;
+        ctx.strokeStyle = gray ? GRAY_STROKE : pal.drillStroke;
         ctx.lineWidth = 0.8 / opts.pxPerMm;
         ctx.stroke();
       }
@@ -597,7 +629,7 @@ function drawFootprint(ctx, fp, opts) {
         ctx.rotate((t.r * Math.PI) / 180);
         ctx.scale(1, -1);
         ctx.font = size.toFixed(2) + "px sans-serif";
-        ctx.fillStyle = pal.textSilk;
+        ctx.fillStyle = gray ? GRAY_STROKE : pal.textSilk;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(t.text, 0, 0);
@@ -619,7 +651,7 @@ function drawFootprint(ctx, fp, opts) {
         ctx.lineWidth = 3 / opts.pxPerMm;
         ctx.strokeStyle = pal.pinLabelHalo;
         ctx.strokeText(pin.num, 0, 0);
-        ctx.fillStyle = pal.pinLabel;
+        ctx.fillStyle = gray ? GRAY_STROKE : pal.pinLabel;
         ctx.fillText(pin.num, 0, 0);
         ctx.restore();
       }
@@ -734,7 +766,13 @@ export function renderCompareCanvas(canvas, options) {
       ctx.clip();
       ctx.translate(view.tx, view.ty);
       ctx.scale(view.scale, -view.scale);
-      drawFootprint(ctx, fp, { ...base, pxPerMm: view.scale, offset: off, highlightMap: null, alpha: 1 });
+      drawFootprint(ctx, fp, {
+        ...base,
+        pxPerMm: view.scale,
+        offset: off,
+        highlightMap: options.highlightMap || null,
+        alpha: 1
+      });
       ctx.restore();
     };
     clip(0, splitX, oldFp, oldOff);
@@ -762,15 +800,17 @@ export function renderCompareCanvas(canvas, options) {
     const halfW = cssW / 2;
     const bbOld = alignedBBox(oldFp, alignMode);
     const bbNew = alignedBBox(newFp, alignMode);
-    const fitOld = makeFitView(halfW, cssH, bbOld);
-    const fitNew = makeFitView(halfW, cssH, bbNew);
-    let viewOld = fitOld;
-    let viewNew = fitNew;
-    if (options.view) {
-      const scale = options.view.scale;
-      viewOld = { scale, tx: halfW / 2 - ((bbOld[0] + bbOld[2]) / 2) * scale, ty: cssH / 2 + ((bbOld[1] + bbOld[3]) / 2) * scale };
-      viewNew = { scale, tx: halfW / 2 - ((bbNew[0] + bbNew[2]) / 2) * scale, ty: cssH / 2 + ((bbNew[1] + bbNew[3]) / 2) * scale };
-    }
+    const view = options.view || makeSideBySideFitView(cssW, cssH, oldFp, newFp, alignMode);
+    const scale = view.scale;
+    const panX = typeof view.tx === "number" ? view.tx : 0;
+    const panY = typeof view.ty === "number" ? view.ty : 0;
+    const cxOld = (bbOld[0] + bbOld[2]) / 2;
+    const cyOld = (bbOld[1] + bbOld[3]) / 2;
+    const cxNew = (bbNew[0] + bbNew[2]) / 2;
+    const cyNew = (bbNew[1] + bbNew[3]) / 2;
+    const viewOld = { scale, tx: halfW / 2 - cxOld * scale + panX, ty: cssH / 2 + cyOld * scale + panY };
+    const viewNew = { scale, tx: halfW / 2 - cxNew * scale + panX, ty: cssH / 2 + cyNew * scale + panY };
+    const hl = options.highlightMap || null;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.beginPath();
@@ -778,7 +818,7 @@ export function renderCompareCanvas(canvas, options) {
     ctx.clip();
     ctx.translate(viewOld.tx, viewOld.ty);
     ctx.scale(viewOld.scale, -viewOld.scale);
-    drawFootprint(ctx, oldFp, { ...base, pxPerMm: viewOld.scale, offset: oldOff, highlightMap: null, alpha: 1 });
+    drawFootprint(ctx, oldFp, { ...base, pxPerMm: viewOld.scale, offset: oldOff, highlightMap: hl, alpha: 1 });
     ctx.restore();
 
     ctx.save();
@@ -788,7 +828,7 @@ export function renderCompareCanvas(canvas, options) {
     ctx.clip();
     ctx.translate(halfW + viewNew.tx, viewNew.ty);
     ctx.scale(viewNew.scale, -viewNew.scale);
-    drawFootprint(ctx, newFp, { ...base, pxPerMm: viewNew.scale, offset: newOff, highlightMap: null, alpha: 1 });
+    drawFootprint(ctx, newFp, { ...base, pxPerMm: viewNew.scale, offset: newOff, highlightMap: hl, alpha: 1 });
     ctx.restore();
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -807,7 +847,7 @@ export function renderCompareCanvas(canvas, options) {
     if (!fp) return;
     const bb = unionBBox(alignedBBox(oldFp, alignMode), alignedBBox(newFp, alignMode));
     const view = options.view || makeFitView(cssW, cssH, bb);
-    drawOne(fp, view, off, { alpha: 1, highlightMap: null });
+    drawOne(fp, view, off, { alpha: 1, highlightMap: options.highlightMap || null });
     return;
   }
 

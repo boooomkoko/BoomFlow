@@ -557,9 +557,12 @@ export async function loadDraSnapshot(file, onProgress) {
     const msg = err && err.message ? err.message : String(err);
     throw new Error("解析 .dra 失败：" + msg);
   }
-  const stem = String(file.name).replace(/\.dra$/i, "");
-  const name = detail && typeof detail.name === "string" && detail.name.trim() ? detail.name.trim() : stem;
+  // The converter names the symbol after the virtual input file ("in.dra"), so every
+  // .dra would share the same name. Always use the real file stem as the footprint name.
+  const stem = String(file.name).replace(/\.dra$/i, "").trim() || "footprint";
+  const name = stem;
   const nameKey = name.toLowerCase();
+  if (detail && typeof detail === "object") detail.name = name;
   const entry = { name, nameKey, detail };
   const items = [{ item: buildItem(entry, file.name), detail }];
   return makeSnapshot(items, file.name);
@@ -600,6 +603,9 @@ export function mergeSnapshots(snapshots, libraryPath) {
 export async function loadFilesSnapshot(files, onProgress) {
   const list = Array.isArray(files) ? files.filter(Boolean) : [];
   if (list.length === 0) throw new Error("未选择文件");
+  if (list.some((f) => isBrdFileName(f.name)) && list.length > 1) {
+    throw new Error(".brd 单板仅支持单选；可单独选择 1 个 .brd，或改选多个 .dra 合并对比");
+  }
   const snapshots = [];
   for (let i = 0; i < list.length; i++) {
     const file = list[i];

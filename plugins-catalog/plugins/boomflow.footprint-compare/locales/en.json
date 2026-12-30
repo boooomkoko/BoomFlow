@@ -1,4 +1,4 @@
 {
   "title": "Footprint Library Compare",
-  "description": "Directly open old/new .brd boards, .dra footprints or snapshot JSON files (built-in offline parser, no snapshot export needed; multiple .brd/.dra files can be selected per side and merged by footprint name) to classify added, removed, modified, same and unindexed footprints with A/B workspaces, inspector, and overlay diff / only-diff / swipe slider / blink compare / synchronized side-by-side canvas modes."
+  "description": "Directly open old/new .brd boards (single select), .dra footprints (multi-select merged, each file as its own item) or snapshot JSON files (built-in offline parser, no snapshot export needed) to classify added, removed, modified, same and unindexed footprints with A/B workspaces, inspector, and overlay diff / only-diff / swipe slider / blink compare / synchronized side-by-side canvas modes; side-by-side supports left-drag panning and gray-out identical geometry works in overlay/side-by-side/swipe/blink modes."
 }

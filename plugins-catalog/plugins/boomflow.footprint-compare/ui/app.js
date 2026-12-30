@@ -20,6 +20,7 @@ import {
   defaultLayerVisibility,
   drawMiniThumbnail,
   makeFitView,
+  makeSideBySideFitView,
   renderCompareCanvas,
   unionBBox
 } from "./canvas.js";
@@ -511,7 +512,7 @@ function renderWorkspaceSide(side, gridEl, statsEl, pathEl, emptyEl) {
     pathEl.textContent = "未加载";
     statsEl.textContent = "共 0 个 · 已提取 0 · 未提取 0";
     emptyEl.style.display = "block";
-    emptyEl.textContent = side === "old" ? "加载旧库 .brd / .dra（可多选）/ JSON 后显示卡片" : "加载新库 .brd / .dra（可多选）/ JSON 后显示卡片";
+    emptyEl.textContent = side === "old" ? "加载旧库 .dra（可多选）/ .brd / JSON 后显示卡片" : "加载新库 .dra（可多选）/ .brd / JSON 后显示卡片";
     return;
   }
   const pathText = meta && meta.libraryPath ? meta.libraryPath : side === "old" ? "旧库快照" : "新库快照";
@@ -576,7 +577,7 @@ function ensureCompiled(item) {
 function renderSummary(item, pinDiff) {
   if (!state.result) {
     el.summaryBadge.hidden = true;
-    el.summaryName.textContent = "请加载旧库 / 新库（.brd / .dra 可多选 / JSON）后开始对比";
+    el.summaryName.textContent = "请加载旧库 / 新库（.dra 可多选 / .brd 单选 / JSON）后开始对比";
     el.summaryReason.textContent = "";
     el.summaryDelta.textContent = "";
     return;
@@ -757,10 +758,17 @@ function currentBBox(oldFp, newFp) {
   return unionBBox(alignedBBox(oldFp, state.alignMode), alignedBBox(newFp, state.alignMode));
 }
 
+function ensureView(oldFp, newFp, w, h) {
+  if (state.mode === "side-by-side") {
+    return makeSideBySideFitView(w, h, oldFp, newFp, state.alignMode);
+  }
+  return makeFitView(w, h, currentBBox(oldFp, newFp));
+}
+
 function fitScaleFor(oldFp, newFp) {
   const w = el.canvas.clientWidth || 600;
   const h = el.canvas.clientHeight || 400;
-  return makeFitView(w, h, currentBBox(oldFp, newFp)).scale;
+  return ensureView(oldFp, newFp, w, h).scale;
 }
 
 function updateZoomLabel(oldFp, newFp) {
@@ -794,7 +802,7 @@ function renderCanvasPanel() {
   const w = el.canvas.clientWidth || 600;
   const h = el.canvas.clientHeight || 400;
   if (!state.view && state.mode !== "swipe" && state.mode !== "blink" && hasAny) {
-    state.view = makeFitView(w, h, currentBBox(oldFp, newFp));
+    state.view = ensureView(oldFp, newFp, w, h);
   }
   renderCompareCanvas(el.canvas, {
     isDark: state.isDark,
@@ -830,7 +838,7 @@ function renderAll() {
 
 function updateModeControls() {
   el.modeTabs.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.mode));
-  el.btnSameGray.hidden = state.mode !== "overlay";
+  el.btnSameGray.hidden = state.mode === "only-diff";
   el.btnSameGray.setAttribute("aria-pressed", state.overlaySameGray ? "true" : "false");
   el.blinkControls.hidden = state.mode !== "blink";
   el.btnBlinkPlay.textContent = state.blinkPlaying ? "暂停" : "播放";
@@ -879,7 +887,7 @@ function zoomBy(factor) {
   const w = el.canvas.clientWidth || 600;
   const h = el.canvas.clientHeight || 400;
   if (!state.view) {
-    state.view = makeFitView(w, h, currentBBox(oldFp, newFp));
+    state.view = ensureView(oldFp, newFp, w, h);
   }
   const cx = w / 2;
   const cy = h / 2;
@@ -998,6 +1006,10 @@ function bindFileInput(input, side) {
     try {
       const allParsable = files.every((f) => isBrdName(f.name) || isDraName(f.name));
       if (allParsable) {
+        if (files.some((f) => isBrdName(f.name)) && files.length > 1) {
+          showBanner(".brd 单板仅支持单选；可单独选择 1 个 .brd，或改选多个 .dra 合并对比", "error");
+          return;
+        }
         input.disabled = true;
         showBanner("正在解析 " + files.length + " 个文件 …", "info");
         await new Promise((r) => setTimeout(r, 30));
@@ -1052,12 +1064,11 @@ function bindCanvasInteractions() {
         return;
       }
     }
-    if (state.mode === "side-by-side") return;
     const item = selectedItem();
     const { oldFp, newFp } = ensureCompiled(item);
     if (!oldFp && !newFp) return;
     if (!state.view) {
-      state.view = makeFitView(rect.width, rect.height, currentBBox(oldFp, newFp));
+      state.view = ensureView(oldFp, newFp, rect.width, rect.height);
     }
     dragging = { type: "pan", x: ev.clientX, y: ev.clientY, tx: state.view.tx, ty: state.view.ty };
     el.canvas.setPointerCapture(ev.pointerId);
