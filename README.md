@@ -381,7 +381,7 @@ BoomFlow/
 │  └─ boomflow-sdk/              # 零依赖 @boomflow/sdk（WebUI 隔离 iframe RPC + 主题同步 + 离线 Mock Host）
 ├─ plugins-catalog/              # 13 款官方首发插件源码、确定性 .bfpkg 包与校验索引（index.json）
 ├─ Backend/                      # 可选私有自托管 OTA 与插件目录服务端及内嵌管理控制台（Go 单二进制 + Docker / 1Panel）
-├─ docs/                         # 发版日志（v0.2.0–v0.4.1）、架构设计文档、插件 SDK 契约（plugin-sdk/）、Cadence 参考手册与宣传图
+├─ docs/                         # 发版日志（v0.2.0–v0.4.6）、架构设计文档、插件 SDK 契约（plugin-sdk/）、Cadence 参考手册与宣传图
 └─ TODO.md                       # 近期计划、自定义 SKILL / 插件生态路线图与版本演进记录
 ```
 
@@ -403,8 +403,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.5）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.6）</strong></summary>
 
+- [v0.4.6 完整更新日志](docs/releases/v0.4.6.md)（第一批 + 第二批插件开放能力全量落地：WebUI 开放 `bf.command.invoke` 直调 Capture 原生 Tcl / Allegro 原生 SKILL 与 `bf.command.cancel` 协同中断 + `bf_sdk.tcl` 多命令合并注册与纯 ASCII/Tcl 8.4 加固 / `bf.command.requestApply` 宿主 `PlanPreviewDialog` 确认闭环 + `bf.view.highlight` 免确认定位高亮与声明式结果定位修复 / `bf.dialog.openFile/saveFile` 原生文件对话框与 `$designDir`/`$pluginData`/`$tempDir` 作用域文件代理 `bf.fs.*` / `bf.eda.*` 实时会话与事件流、`bf.pick.*` + `plugin://pick-event` 异步画布拾取闭环、`bf.clipboard.*`/`bf.ui.toast`/`bf.locale.*`/`bf.host.openExternal`/`bf.host.revealInExplorer` / 全线接通 `check:design_qa`、`before:gerber.export`、`before:bom.export`、`enrich:capture.hoverCard` 四大宿主 Hook / 插件市场新增「挂载开发目录」与 WebUI 一键「热重载 Dev」 / 立创一键建库新增「原理图引脚统一设为 Passive」与「重名引脚自动追加 `_引脚号` 后缀」双持久化选项 / 社区插件 `boomflow.footprint-compare` 升级至 `v0.1.5` / `@boomflow/sdk` 升级 `v1.1.0` 并同步 `bfpm preview`、SDK 文档、Agent Skill 与官网）
 - [v0.4.5 完整更新日志](docs/releases/v0.4.5.md)（彻底解除 WebUI 插件 `540px` 高度上限与 `max-w-5xl` 宽度限制 + 单行极简宿主栏 + 折叠日志零占位 + 移除 WebUI 页签无关底栏 + 修复 `iframe` 悬浮误弹黑色提示框 + `bfpm preview` 与窗口缩放上限同步放宽 / 上架 `boomflow.footprint-compare` v0.1.1 与 `eda.gerber-viewer` v1.3.6 两款社区 WebUI 插件 / 插件市场展示真实开发者署名并支持按作者检索 + 右上角新增「插件开发」官网文档直达按钮 + 详情弹窗高度与单行底栏布局优化 / 同步更新插件 SDK 文档与 Agent Skill 并触发官网自动部署）
 - [v0.4.4 完整更新日志](docs/releases/v0.4.4.md)（PCB 快速换层快捷键改为默认关闭按需手动开启 + 存量未自定义配置一次性平滑迁移 + 关闭态零焦点监听/零多余 `env` 同步开销 / 插件市场上架 6 款 Zanford 社区插件并暂存下架 13 款待测官方插件 / 官网部署触发工作流缺失 Token 显式告警）
 - [v0.4.3 完整更新日志](docs/releases/v0.4.3.md)（版本化 Cadence 运行时隔离 `Cadence/runtime/<id>/` + `current.txt` 原子切换与启动后空闲热迁移 / 基于租约与 `v0.4.x` SHA-256 白名单的安全清理 + NSIS 互斥锁与 `OFF-PAGE.OLB` 暂存解除升级占用阻塞 + 桥接全链路 `runtimeId` 透传 / 修复属性管理&BOM 与全站嵌套 `<ScrollArea>` 纵横向滚动条被表头与单元格遮挡无法拖拽、外层后代选择器污染导致动态溢出失效并升级滑块可见度 / 修复 Allegro 配色方案误改 `fixedPattern` 导致固定板框变虚线与固定丝印变斜纹并补齐完整调色板及 GND 配色备份还原 / 修复 Windows WebView2 `bfplugin://localhost/<nonce>/` 插件 WebUI 协议路径解析）

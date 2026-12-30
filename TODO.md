@@ -1,13 +1,14 @@
 # Roadmap & TODO — BoomFlow
 
-> 最后更新：2026-12-30（当前版本：`v0.4.5`）
+> 最后更新：2026-12-30（当前版本：`v0.4.6`）
 >
 > 更多早期扩展功能构想见 [docs/feature-roadmap.md](docs/feature-roadmap.md)，插件体系设计见 [docs/plans/2026-12-27-plugin-marketplace-architecture-design.md](docs/plans/2026-12-27-plugin-marketplace-architecture-design.md)。
 
 ---
 
-## ✅ 已落地 · v0.4.2 – v0.4.5 增量交付（Shipped in v0.4.2 – v0.4.5）
+## ✅ 已落地 · v0.4.2 – v0.4.6 增量交付（Shipped in v0.4.2 – v0.4.6）
 
+- [x] **WebUI 全链路插件能力开放、四大宿主 Hook 实装、开发热重载与立创引脚规范化（`v0.4.6`）**：一次性落地第一批与第二批插件平台能力——WebUI 开放 `bf.command.invoke`（直调 Capture 原生 Tcl / Allegro 原生 SKILL 与只读托管命令）、`bf.command.cancel`、`bf.command.getPlan`/`requestApply`（宿主 `PlanPreviewDialog` 确认闭环）、`bf.view.highlight`（免确认高亮聚焦，同步修复声明式结果定位）、`bf.dialog.openFile/saveFile`、`bf.fs.*`（`$designDir`/`$pluginData`/`$tempDir` 作用域代理防穿越/重解析点/配额）、`bf.eda.*`、`bf.pick.*` + `plugin://pick-event` 异步画布拾取（含声明式表单回填）、`bf.clipboard.*`/`bf.ui.toast`/`bf.locale.*`/`bf.host.openExternal/revealInExplorer`；加固 `bf_sdk.tcl` 多命令合并注册、命名空间自动规范化与提交后 IR 缓存失效；全线实装 `check:design_qa`、`before:gerber.export`、`before:bom.export`、`enrich:capture.hoverCard` 四大宿主 Hook；插件市场新增「挂载开发目录」与 WebUI 顶栏一键「热重载 Dev」（无权限/风险升级免重授）；立创一键建库新增「原理图引脚统一设为 Passive」与「重名引脚自动追加 `_引脚号`」双持久化开关；社区插件 `boomflow.footprint-compare` 更新至 `v0.1.5`；`@boomflow/sdk` 升级 `v1.1.0` 并同步 `bfpm preview`、SDK 契约、Agent Skill 与官网。
 - [x] **WebUI 插件全视口布局放开、2 款社区 WebUI 插件上架与插件市场体验打磨（`v0.4.5`）**：彻底移除 `WebUiPluginFrame` 与 `bfpm preview` 的 `540px` 高度限制及 `max-w-5xl` 宽度限制，全面落地 `surface.layout` 默认全高全宽弹性布局、单行合并宿主工具栏、折叠日志零占位与移除 WebUI 页签无关底栏；修复 `GlobalTooltipBridge` 悬停 `iframe` 误弹提示框并放宽窗口逻辑缩放上限；上架 `boomflow.footprint-compare` v0.1.1 与 `eda.gerber-viewer` v1.3.6 两款社区 WebUI 插件，补齐插件市场真实开发者署名（支持按作者检索与源码仓库直达）、右上角「插件开发」官网文档入口及插件详情弹窗高度与单行底栏布局优化，同步更新插件 SDK 文档与 Agent Skill。
 - [x] **PCB 快速换层快捷键默认关闭与 6 款 Zanford 社区插件上架（`v0.4.4`）**：将快速换层快捷键默认状态改为关闭（用户按需手动开启），补充存量未自定义偏好的平滑迁移与关闭态零监听/零多余 `env` 同步优化；插件市场上架 6 款 Zanford 社区插件并暂存下架 13 款待测官方插件。
 - [x] **版本化 Cadence 运行时隔离与零阻塞 OTA 热迁移（`v0.4.3`）**：落地 `Cadence/runtime/<id>/Cadence/` 版本隔离目录、外层稳定 Stub 入口与 `current.txt` 原子切换，配合 NSIS `.boomflow-runtime.lock`、`OFF-PAGE.OLB` 暂存副本、`cadence_runtime.rs` 空闲热迁移与基于活跃租约/SHA-256 白名单的自动回收，以及 Allegro/Capture 桥接与 Go 原生服务全链路 `runtimeId` 追踪，彻底消除运行 Cadence 期间升级被占用的阻塞。
