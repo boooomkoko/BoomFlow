@@ -8,27 +8,31 @@ description: Build, validate, test, preview, and package BoomFlow Cadence EDA pl
 You are building a **BoomFlow Plugin** targeting **Cadence SPB 16.6 – 25.1** (Allegro PCB Editor and/or OrCAD Capture CIS).
 This skill binds you to the **complete BoomFlow Plugin SDK v1** so zero architectural, security, schema, or SPB compatibility constraints are missed.
 
-## 1. Complete SDK References (Read Before Writing Code)
+## 1. Always Fetch Latest SDK & Skill First (Mandatory Before Writing Code)
 
-Read the bundled local files under `references/` next to this `SKILL.md` first. If any reference file is not present locally, fetch it from `https://flow.boooom.cn`:
+> **Freshness First**: BoomFlow SDK, WebUI layout capabilities, SPB compatibility entries, and `bfpm` gates evolve continuously. **Before designing, writing, or updating any plugin code**, ALWAYS fetch the latest live canonical documents from `https://flow.boooom.cn/docs/plugin-sdk/` (starting with `SKILL.md`, `AGENTS.template.md`, and `llms.txt` / `llms-full.txt`, plus any needed schemas under `https://flow.boooom.cn/schemas/`).
+> - Treat the **live online version as authoritative** whenever it differs from local bundled files in `references/`.
+> - Fall back to the bundled local `references/` files **only** when the environment is offline / network-restricted.
+> - To update the locally installed skill itself, run `npx skills add boooomkoko/BoomFlow`.
 
-| Resource | Bundled Path | Online Canonical URL | Purpose |
+| Resource | Online Canonical URL (Fetch Latest First) | Bundled Offline Fallback | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Hard Rules** | `references/AGENTS.md` | `https://flow.boooom.cn/docs/plugin-sdk/AGENTS.template.md` | Mandatory architecture, ASCII, namespace, WebUI & verification gates |
-| **SDK Index** | `references/llms.txt` | `https://flow.boooom.cn/docs/plugin-sdk/llms.txt` | High-level SDK architecture & `bfpm` CLI reference |
-| **Full Context** | `references/llms-full.txt` | `https://flow.boooom.cn/docs/plugin-sdk/llms-full.txt` | Complete single-file technical contract |
-| **Cookbook** | `references/cookbook.md` | `https://flow.boooom.cn/docs/plugin-sdk/cookbook.md` | End-to-end recipes for QuickJS, IR, MutationOps, Hooks, WebUI, SKILL, Tcl |
-| **SPB API Matrix** | `references/spb-api-matrix.v1.json` | `https://flow.boooom.cn/docs/plugin-sdk/spb-api-matrix.v1.json` | SPB 16.6 – 25.1 API availability, license tier & flag compatibility |
-| **WebUI SDK Types** | `references/boomflow-sdk.d.ts` | `https://flow.boooom.cn/docs/plugin-sdk/boomflow-sdk.d.ts` | Complete `@boomflow/sdk` TypeScript API definitions |
-| **WebUI SDK Guide** | `references/boomflow-sdk.md` | `https://flow.boooom.cn/docs/plugin-sdk/boomflow-sdk.md` | `@boomflow/sdk` RPC & offline Mock Host usage |
-| **Native Host SDK** | `references/host-sdk-api.md` | `https://flow.boooom.cn/docs/plugin-sdk/host-sdk-api.md` | Public helper functions in `bf_sdk.il` & `bf_sdk.tcl` |
-| **Manifest Schema** | `references/schemas/plugin-v1.schema.json` | `https://flow.boooom.cn/schemas/plugin/v1.json` | `boomflow-plugin.json` Draft 2020-12 JSON Schema |
-| **Board IR Schema** | `references/schemas/ir-board-v1.schema.json` | `https://flow.boooom.cn/schemas/ir-board/v1.json` | Allegro Board IR v1 JSON Schema |
-| **Schematic IR Schema** | `references/schemas/ir-schematic-v1.schema.json` | `https://flow.boooom.cn/schemas/ir-schematic/v1.json` | OrCAD Capture Schematic IR v1 JSON Schema |
-| **MutationOps Schema** | `references/schemas/mutation-ops-v1.schema.json` | `https://flow.boooom.cn/schemas/mutation-ops/v1.json` | `MutationOps` v1 JSON Schema |
-| **Form Schema** | `references/schemas/declarative-form-v1.schema.json` | `https://flow.boooom.cn/schemas/declarative-form/v1.json` | Declarative Form v1 (14 controls + 4 views) JSON Schema |
+| **Skill Guide** | `https://flow.boooom.cn/docs/plugin-sdk/SKILL.md` | `SKILL.md` | Latest workflow, constraints & deliverable checklist |
+| **Hard Rules** | `https://flow.boooom.cn/docs/plugin-sdk/AGENTS.template.md` | `references/AGENTS.md` | Mandatory architecture, ASCII, namespace, WebUI & verification gates |
+| **SDK Index** | `https://flow.boooom.cn/docs/plugin-sdk/llms.txt` | `references/llms.txt` | High-level SDK architecture & `bfpm` CLI reference |
+| **Full Context** | `https://flow.boooom.cn/docs/plugin-sdk/llms-full.txt` | `references/llms-full.txt` | Complete single-file technical contract |
+| **Cookbook** | `https://flow.boooom.cn/docs/plugin-sdk/cookbook.md` | `references/cookbook.md` | End-to-end recipes for QuickJS, IR, MutationOps, Hooks, WebUI, SKILL, Tcl |
+| **SPB API Matrix** | `https://flow.boooom.cn/docs/plugin-sdk/spb-api-matrix.v1.json` | `references/spb-api-matrix.v1.json` | SPB 16.6 – 25.1 API availability, license tier & flag compatibility |
+| **WebUI SDK Types** | `https://flow.boooom.cn/docs/plugin-sdk/boomflow-sdk.d.ts` | `references/boomflow-sdk.d.ts` | Complete `@boomflow/sdk` TypeScript API definitions |
+| **WebUI SDK Guide** | `https://flow.boooom.cn/docs/plugin-sdk/boomflow-sdk.md` | `references/boomflow-sdk.md` | `@boomflow/sdk` RPC & offline Mock Host usage |
+| **Native Host SDK** | `https://flow.boooom.cn/docs/plugin-sdk/host-sdk-api.md` | `references/host-sdk-api.md` | Public helper functions in `bf_sdk.il` & `bf_sdk.tcl` |
+| **Manifest Schema** | `https://flow.boooom.cn/schemas/plugin/v1.json` | `references/schemas/plugin-v1.schema.json` | `boomflow-plugin.json` Draft 2020-12 JSON Schema |
+| **Board IR Schema** | `https://flow.boooom.cn/schemas/ir-board/v1.json` | `references/schemas/ir-board-v1.schema.json` | Allegro Board IR v1 JSON Schema |
+| **Schematic IR Schema** | `https://flow.boooom.cn/schemas/ir-schematic/v1.json` | `references/schemas/ir-schematic-v1.schema.json` | OrCAD Capture Schematic IR v1 JSON Schema |
+| **MutationOps Schema** | `https://flow.boooom.cn/schemas/mutation-ops/v1.json` | `references/schemas/mutation-ops-v1.schema.json` | `MutationOps` v1 JSON Schema |
+| **Form Schema** | `https://flow.boooom.cn/schemas/declarative-form/v1.json` | `references/schemas/declarative-form-v1.schema.json` | Declarative Form v1 (14 controls + 4 views) JSON Schema |
 
-Official 13 reference plugins source code: `https://github.com/boooomkoko/BoomFlow/tree/main/plugins-catalog/plugins`
+Community & official reference plugins source code: `https://github.com/boooomkoko/BoomFlow/tree/main/plugins-catalog/plugins` (and staged first-party examples in `plugins-catalog/staged`)
 
 ## 2. Mandatory Architecture Selection Order
 
@@ -41,10 +45,10 @@ Always choose the safest, lowest-maintenance plugin type that satisfies the user
 
 ## 3. Non-Negotiable Constraints
 
-- **Manifest filename**: MUST be `boomflow-plugin.json` with `"$schema": "https://flow.boooom.cn/schemas/plugin/v1.json"`.
+- **Manifest filename & provenance**: MUST be `boomflow-plugin.json` with `"$schema": "https://flow.boooom.cn/schemas/plugin/v1.json"`, SPDX `license`, and `repository` (`https://github.com/<owner>/<repo>` — required by `bfpm publish` and used by Marketplace to display developer attribution).
 - **Minimal permissions**: Declare only required permissions with a clear one-sentence reason; every command's `permissions` MUST be a strict subset of package `permissions`.
 - **QuickJS Sandbox**: Only `console.{log,warn,error}` and `bf.{version,toMm,fromMm,toDbUnits,fromDbUnits}` exist. NEVER reference `fs`, `os`, `process`, `fetch`, `WebSocket`, or `require`. NEVER declare `applyFunction` on managed commands. NEVER coerce missing `stackup[].thicknessMm === null` to `0`.
-- **WebUI Isolation**: Files strictly under `ui/`. Communicate exclusively via `@boomflow/sdk` (`bf.ready()`, `bf.ir.*`, `bf.command.plan()`, `bf.storage.*`, `bf.theme.*`). NEVER use `localStorage`, `sessionStorage`, `indexedDB`, direct `fetch`, `localhost`, `127.0.0.1`, `ipc:`, `tauri://`, or `__TAURI_INTERNALS__`. Must adapt cleanly to both `400px` sidebar and wide desktop widths across all 7 shadcn themes in light/dark modes.
+- **WebUI Isolation & Full-Viewport Layout**: Files strictly under `ui/`. Communicate exclusively via `@boomflow/sdk` (`bf.ready()`, `bf.ir.*`, `bf.command.plan()`, `bf.storage.*`, `bf.theme.*`). NEVER use `localStorage`, `sessionStorage`, `indexedDB`, direct `fetch`, `localhost`, `127.0.0.1`, `ipc:`, `tauri://`, or `__TAURI_INTERNALS__`. BoomFlow v0.4.5+ stretches WebUI iframes to **100% of available viewport width and height by default** (no `540px` ceiling; `layout.flexFill` & `layout.fullWidth` default to `true` for WebUI) — style `html, body { height: 100%; margin: 0; }` and adapt cleanly from `400px` sidebar to wide/maximized 2K–4K windows across all 7 shadcn themes in light/dark modes.
 - **Native SKILL & Tcl**: Pure **7-bit ASCII ONLY** in all `.il`, `.ils`, and `.tcl` files (including comments); put Chinese/English text in `locales/zh.json` and `locales/en.json`. Prefix SKILL globals with `<publisher>_<name>_` and Allegro `nativeCommand` with `bf_<publisher>_`; poll `bf_should_cancel()`. Wrap Capture Tcl inside `namespace eval ::BoomFlowPlugin::<publisher>_<name>`, keep strict **Tcl 8.4** compatibility (no `{*}`, no `clock milliseconds`), use managed DBO iterators, and NEVER call `DboTclHelper_sReleaseAllCreatedPtrs` or `DboTclHelper_sDeleteCString`.
 
 ## 4. Mandatory Build, Verification & Packaging Loop

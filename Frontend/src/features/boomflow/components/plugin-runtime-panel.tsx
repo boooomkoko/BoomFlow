@@ -48,6 +48,7 @@ import { useInstalledPluginsStore } from "@/features/boomflow/stores/installed-p
 import { resolveError } from "@/features/boomflow/utils";
 import {
   PLUGIN_ICON_TILE_CLASS,
+  resolvePluginDeveloperName,
   resolvePluginVisual,
 } from "@/features/boomflow/utils/plugin-visual";
 import { SHADCN_CONTROL_RADIUS } from "@/features/boomflow/constants";
@@ -582,6 +583,12 @@ export function PluginRuntimePanel({ bridgeAvailable }: PluginRuntimePanelProps)
                 category: hasWebui ? "webui" : firstAssetSlot ? "asset" : undefined,
                 runtimes,
               });
+              const developerName = resolvePluginDeveloperName({
+                publisher: rec.manifest.publisher,
+                publisherId: rec.publisherId,
+                repository: rec.manifest.repository,
+                trustTier: rec.trustTier,
+              });
 
               return (
                 <Item key={rec.pluginId} variant="outline" size="sm">
@@ -602,6 +609,7 @@ export function PluginRuntimePanel({ bridgeAvailable }: PluginRuntimePanelProps)
                     <ItemTitle className="flex flex-wrap items-center gap-1.5">
                       <span className="truncate">{title}</span>
                       <Badge variant="outline">v{rec.version}</Badge>
+                      <Badge variant="outline">{developerName}</Badge>
                       <Badge variant={riskBadgeVariant(rec.riskLevel)}>
                         {riskLabel(rec.riskLevel, rec.isOpaque, t)}
                       </Badge>

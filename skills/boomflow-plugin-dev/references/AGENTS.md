@@ -2,6 +2,11 @@
 
 These rules apply to all AI coding agents and human contributors working on this BoomFlow plugin.
 
+## 0. Always Fetch Latest SDK & Rules First
+- Before designing, writing, or modifying plugin code, ALWAYS fetch the latest canonical online docs from `https://flow.boooom.cn/docs/plugin-sdk/` (`SKILL.md`, `AGENTS.template.md`, `llms.txt`, `llms-full.txt`, `cookbook.md`, `spb-api-matrix.v1.json`) and schemas from `https://flow.boooom.cn/schemas/`.
+- If the live online specification differs from any local scaffolded or cached file, ALWAYS follow the live online version (fall back to local files only in offline/air-gapped environments).
+- Users can refresh the local Agent Skill at any time via `npx skills add boooomkoko/BoomFlow`.
+
 ## 1. Architecture & Sandbox First
 - Read `docs/plugin-sdk/llms.txt` (or call MCP `search_api` / `get_recipe`) before writing EDA code.
 - Prefer **managed sandbox logic** (`runtime: "quickjs"`, `execution: "managed"`) reading Canonical EDA IR and proposing `MutationOps` over writing raw native SKILL/Tcl.
@@ -29,10 +34,11 @@ These rules apply to all AI coding agents and human contributors working on this
 - Never assume every EDA host/version supports `interactive_undo`; declare honest transaction/backup requests and let the host negotiate capabilities.
 - When a write returns `Unknown`, query operation status via `operationId`; NEVER blindly retry write mutations.
 
-## 5. WebUI Isolation Rules
+## 5. WebUI Isolation & Viewport Rules
 - Only files under `ui/` are served by `bfplugin://` inside an opaque `sandbox="allow-scripts"` iframe with `connect-src 'none'`.
 - Persist state exclusively via `@boomflow/sdk` `bf.storage`. NEVER use `localStorage`, `sessionStorage`, or `indexedDB`.
 - NEVER connect to `localhost`, `127.0.0.1`, `ipc:`, `tauri://`, or `__TAURI_INTERNALS__`.
+- BoomFlow v0.4.5+ mounts `renderer: "webui"` surfaces at **full workbench width and full available viewport height by default** (no fixed `540px` height ceiling and no `1024px` width cap). Style `html, body { height: 100%; margin: 0; }` and adapt responsively from `400px` compact sidebar up to maximized/4K desktop windows. Only set `layout: { flexFill: false }` or `{ fullWidth: false }` when explicitly opting into host-scrolled or centered-width layouts.
 
 ## 6. Verification Gate
 - After every change, run `bfpm check --json` and resolve every `error` diagnostic.

@@ -1492,9 +1492,13 @@ const HARNESS_HTML_TEMPLATE: &str = r#"<!doctype html>
       white-space: pre-wrap;
     }
 
-    .bf-webui-shell { display: flex; flex-direction: column; gap: 10px; }
-    .bf-webui-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
+    .bf-webui-shell { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+    .bf-webui-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; flex-shrink: 0; }
     .bf-webui-frame-wrap {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
       border: 1px solid var(--border);
       border-radius: var(--bf-card-radius);
       overflow: hidden;
@@ -1503,9 +1507,28 @@ const HARNESS_HTML_TEMPLATE: &str = r#"<!doctype html>
     .bf-webui-iframe {
       display: block;
       width: 100%;
-      height: 540px;
+      flex: 1;
+      min-height: 360px;
+      height: clamp(640px, 72vh, 920px);
       border: 0;
       background: var(--background);
+    }
+    body.bf-single-mode,
+    body.bf-single-mode #root {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    body.bf-single-mode .bf-viewport {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 100vh;
+      box-sizing: border-box;
+    }
+    body.bf-single-mode .bf-webui-iframe {
+      height: 100%;
+      min-height: calc(100vh - 76px);
     }
   </style>
 </head>
@@ -1861,6 +1884,7 @@ const HARNESS_HTML_TEMPLATE: &str = r#"<!doctype html>
         const mode = params.get("mode") || (data.modes && data.modes[0]) || "light";
         const width = parseInt(params.get("width") || "400", 10) || 400;
         document.documentElement.className = "style-" + style + (mode === "dark" ? " dark" : "");
+        document.body.classList.add("bf-single-mode");
         root.appendChild(renderSurfaceViewport(style, mode, width));
       } else {
         document.documentElement.className = "style-nova";

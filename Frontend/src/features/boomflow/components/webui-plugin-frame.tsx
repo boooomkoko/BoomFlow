@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -70,6 +66,12 @@ interface WebUiPluginFrameProps {
   surfaceId?: string;
   bridgeAvailable: boolean;
   safeMode: boolean;
+  /** Stretch iframe to fill remaining viewport height (defaults to true; removes fixed 540px ceiling). */
+  flexFill?: boolean;
+  /** Optional portal host in parent header so TabsList and WebUI controls share a single compact row. Pass `undefined` to render inline, `null` while portal ref is mounting. */
+  toolbarPortalContainer?: HTMLElement | null;
+  /** Whether the WebUI tab is currently active (controls portal visibility while keeping iframe mounted). */
+  active?: boolean;
 }
 
 export function WebUiPluginFrame({
@@ -77,8 +79,11 @@ export function WebUiPluginFrame({
   surfaceId,
   bridgeAvailable,
   safeMode,
+  flexFill = true,
+  toolbarPortalContainer,
+  active = true,
 }: WebUiPluginFrameProps) {
-  const { t } = useTranslation(["home"]);
+  const { t } = useTranslation(["home", "common"]);
   const tRef = useRef(t);
   useEffect(() => {
     tRef.current = t;
@@ -285,42 +290,103 @@ export function WebUiPluginFrame({
     return () => observer.disconnect();
   }, [activeMount, sendThemeToFrame]);
 
+  const toggleLogs = useCallback(() => {
+    setLogsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        void loadLogs();
+      }
+      return next;
+    });
+  }, [loadLogs]);
+
+  const sandboxTooltip = activeMount
+    ? `${t("pluginTool.webuiIsolatedBadge")} · gen #${activeMount.mountGeneration}`
+    : t("pluginTool.webuiIsolatedBadge");
+
+  const toolbarActions = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Badge
+        variant="secondary"
+        className="hidden xl:inline-flex"
+        title={sandboxTooltip}
+      >
+        {t("pluginTool.webuiIsolatedBadge")}
+      </Badge>
+      <Badge
+        variant={handshakeReady ? "secondary" : "outline"}
+        title={sandboxTooltip}
+        className="gap-1.5"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            handshakeReady ? "bg-emerald-500" : "bg-muted-foreground/50"
+          )}
+        />
+        <span>
+          {handshakeReady ? t("pluginTool.webuiConnected") : t("pluginTool.webuiLoading")}
+        </span>
+      </Badge>
+      <Button
+        type="button"
+        size="sm"
+        variant={logsOpen ? "secondary" : "ghost"}
+        disabled={!bridgeAvailable}
+        aria-expanded={logsOpen}
+        onClick={toggleLogs}
+        title={t("pluginTool.webuiLogsToggle", { count: logs.length })}
+      >
+        <IconPlaceholder
+          lucide="Terminal"
+          hugeicons="ComputerTerminal01Icon"
+          remixicon="RiTerminalBoxLine"
+          aria-hidden="true"
+        />
+        <span>{t("pluginTool.webuiLogsShort", { count: logs.length })}</span>
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={!bridgeAvailable || mounting}
+        onClick={() => setReloadNonce((n) => n + 1)}
+      >
+        <IconPlaceholder
+          lucide="RefreshCw"
+          hugeicons="Refresh01Icon"
+          remixicon="RiRefreshLine"
+          aria-hidden="true"
+        />
+        <span>{t("pluginTool.webuiReload")}</span>
+      </Button>
+    </div>
+  );
+
   return (
-    <div className="space-y-2.5">
-      {/* Compact sm-tier WebUI toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant="secondary">{t("pluginTool.webuiIsolatedBadge")}</Badge>
-          <Badge variant={handshakeReady ? "secondary" : "outline"}>
-            {handshakeReady ? t("pluginTool.webuiConnected") : t("pluginTool.webuiLoading")}
+    <div
+      className={cn(
+        "flex w-full flex-col gap-2",
+        flexFill ? "min-h-0 flex-1" : "min-h-[640px]"
+      )}
+    >
+      {/* Compact sm-tier WebUI toolbar: portaled into parent Tabs bar when shared, or standalone */}
+      {toolbarPortalContainer !== undefined ? (
+        active && toolbarPortalContainer
+          ? createPortal(toolbarActions, toolbarPortalContainer)
+          : null
+      ) : (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+          <Badge variant="secondary" title={sandboxTooltip}>
+            {t("pluginTool.webuiIsolatedBadge")}
           </Badge>
-          {activeMount ? (
-            <Badge variant="outline" className="font-mono text-[10px]">
-              gen #{activeMount.mountGeneration}
-            </Badge>
-          ) : null}
+          {toolbarActions}
         </div>
-        <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={!bridgeAvailable || mounting}
-            onClick={() => setReloadNonce((n) => n + 1)}
-          >
-            <IconPlaceholder
-              lucide="RefreshCw"
-              hugeicons="Refresh01Icon"
-              remixicon="RiRefreshLine"
-              aria-hidden="true"
-            />
-            <span>{t("pluginTool.webuiReload")}</span>
-          </Button>
-        </div>
-      </div>
+      )}
 
       {mountError ? (
-        <Alert variant="destructive">
+        <Alert variant="destructive" className="shrink-0">
           <IconPlaceholder
             lucide="AlertTriangle"
             hugeicons="Alert02Icon"
@@ -333,25 +399,29 @@ export function WebUiPluginFrame({
       ) : activeMount ? (
         <div
           className={cn(
-            "w-full border border-border bg-card",
+            "flex w-full flex-col overflow-hidden border border-border bg-card",
+            flexFill ? "min-h-0 flex-1" : "min-h-[640px] flex-1",
             SHADCN_PANEL_RADIUS
           )}
         >
           <iframe
             ref={iframeRef}
             key={activeMount.sessionNonce}
-            title={`${activeMount.pluginId} (${activeMount.surfaceId})`}
+            aria-label={`${activeMount.pluginId} (${activeMount.surfaceId})`}
             src={activeMount.entryUrl}
             sandbox="allow-scripts"
             referrerPolicy="no-referrer"
             onLoad={() => sendInitToFrame(activeMount)}
-            className="block h-[540px] w-full border-0 bg-background"
+            className={cn(
+              "block h-full w-full flex-1 border-0 bg-background",
+              flexFill ? "min-h-[280px]" : "min-h-[640px]"
+            )}
           />
         </div>
       ) : (
         <div
           className={cn(
-            "flex h-48 items-center justify-center border border-border bg-muted/30 text-xs text-muted-foreground",
+            "flex min-h-[280px] flex-1 items-center justify-center border border-border bg-muted/30 text-xs text-muted-foreground",
             SHADCN_PANEL_RADIUS
           )}
         >
@@ -359,44 +429,44 @@ export function WebUiPluginFrame({
         </div>
       )}
 
-      {/* Per-plugin isolated log drawer */}
-      <Collapsible
-        open={logsOpen}
-        onOpenChange={(open) => {
-          setLogsOpen(open);
-          if (open) {
-            void loadLogs();
-          }
-        }}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <CollapsibleTrigger asChild>
-            <Button type="button" size="sm" variant="ghost">
-              <IconPlaceholder
-                lucide="Terminal"
-                hugeicons="ComputerTerminal01Icon"
-                remixicon="RiTerminalBoxLine"
-                aria-hidden="true"
-              />
-              <span>{t("pluginTool.webuiLogsToggle", { count: logs.length })}</span>
-            </Button>
-          </CollapsibleTrigger>
-          {logsOpen ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void loadLogs()}
-            >
-              {t("pluginTool.webuiRefreshLogs")}
-            </Button>
-          ) : null}
-        </div>
-        <CollapsibleContent className="pt-2">
-          <ScrollArea
-            viewportClassName="max-h-40 [&>div]:!block"
-            className={cn("border border-border bg-muted/20", SHADCN_PANEL_RADIUS)}
-          >
+      {/* Per-plugin isolated log drawer: takes 0px height when closed */}
+      {logsOpen ? (
+        <div
+          className={cn(
+            "flex shrink-0 flex-col border border-border bg-muted/20",
+            SHADCN_PANEL_RADIUS
+          )}
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-border px-2.5 py-1.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("pluginTool.webuiLogsToggle", { count: logs.length })}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void loadLogs()}
+              >
+                {t("pluginTool.webuiRefreshLogs")}
+              </Button>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={t("common:close")}
+                onClick={() => setLogsOpen(false)}
+              >
+                <IconPlaceholder
+                  lucide="X"
+                  hugeicons="Cancel01Icon"
+                  remixicon="RiCloseLine"
+                  aria-hidden="true"
+                />
+              </Button>
+            </div>
+          </div>
+          <ScrollArea viewportClassName="max-h-40 [&>div]:!block">
             <div className="space-y-1 p-2 font-mono text-[11px]">
               {logs.length === 0 ? (
                 <p className="text-muted-foreground">{t("pluginTool.webuiNoLogs")}</p>
@@ -412,8 +482,8 @@ export function WebUiPluginFrame({
               )}
             </div>
           </ScrollArea>
-        </CollapsibleContent>
-      </Collapsible>
+        </div>
+      ) : null}
     </div>
   );
 }

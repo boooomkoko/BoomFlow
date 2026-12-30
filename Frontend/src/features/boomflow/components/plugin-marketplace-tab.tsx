@@ -69,6 +69,7 @@ import { useInstalledPluginsStore } from "@/features/boomflow/stores/installed-p
 import { resolveError } from "@/features/boomflow/utils";
 import {
   PLUGIN_ICON_TILE_CLASS,
+  resolvePluginDeveloperName,
   resolvePluginVisual,
   resolvePresetSlotTarget,
   riskDotClass,
@@ -82,6 +83,8 @@ const MARKETPLACE_ICON: SkillToolItem["icon"] = {
   hugeicons: "PackageIcon",
   remixicon: "RiArchiveLine",
 };
+
+const OFFICIAL_PLUGIN_DEV_DOCS_URL = "https://flow.boooom.cn/docs/plugin-sdk/";
 
 interface PluginMarketplaceTabProps {
   bridgeAvailable: boolean;
@@ -408,9 +411,16 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
       const zhDesc = typeof item.description === "string" ? item.description : item.description.zh ?? "";
       const enDesc = typeof item.description === "string" ? item.description : item.description.en ?? "";
       const slotTarget = resolvePresetSlotTarget(item.slot);
+      const developerName = resolvePluginDeveloperName({
+        publisher: item.publisher,
+        publisherId: item.publisherId,
+        repository: item.repository,
+        trustTier: item.trustTier,
+      });
       const hay = [
         item.id,
         item.publisher,
+        developerName,
         zhName,
         enName,
         zhDesc,
@@ -588,6 +598,16 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
     [loadList, t]
   );
 
+  const handleOpenPluginDevDocs = useCallback(() => {
+    if (bridgeAvailable) {
+      void boomflowApi.openExternalUrl(OFFICIAL_PLUGIN_DEV_DOCS_URL).catch(() => {
+        window.open(OFFICIAL_PLUGIN_DEV_DOCS_URL, "_blank", "noopener,noreferrer");
+      });
+    } else {
+      window.open(OFFICIAL_PLUGIN_DEV_DOCS_URL, "_blank", "noopener,noreferrer");
+    }
+  }, [bridgeAvailable]);
+
   return (
     <div className="space-y-3" onMouseLeave={() => onHoverPreview?.(null)}>
       {data?.safeMode ? (
@@ -623,36 +643,53 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
           <ToggleGroupItem value="installed">{t("marketplace.filterInstalled")}</ToggleGroupItem>
         </ToggleGroup>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-1 flex-wrap items-center justify-between gap-1.5 sm:flex-initial sm:justify-end">
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!bridgeAvailable || loading}
+              onClick={() => void handlePickLocalPackage()}
+            >
+              <IconPlaceholder
+                lucide="Plus"
+                hugeicons="PlusSignIcon"
+                remixicon="RiAddLine"
+                aria-hidden="true"
+              />
+              <span>{t("marketplace.importLocal")}</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!bridgeAvailable}
+              onClick={() => setSourcesDialogOpen(true)}
+            >
+              <IconPlaceholder
+                lucide="Wrench"
+                hugeicons="Wrench01Icon"
+                remixicon="RiToolsLine"
+                aria-hidden="true"
+              />
+              <span>{t("marketplace.sources")}</span>
+            </Button>
+          </div>
           <Button
             type="button"
             size="sm"
             variant="outline"
-            disabled={!bridgeAvailable || loading}
-            onClick={() => void handlePickLocalPackage()}
+            title={t("marketplace.pluginDevDocsTip")}
+            onClick={handleOpenPluginDevDocs}
           >
             <IconPlaceholder
-              lucide="Plus"
-              hugeicons="PlusSignIcon"
-              remixicon="RiAddLine"
+              lucide="ExternalLink"
+              hugeicons="LinkSquare02Icon"
+              remixicon="RiExternalLinkLine"
               aria-hidden="true"
             />
-            <span>{t("marketplace.importLocal")}</span>
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={!bridgeAvailable}
-            onClick={() => setSourcesDialogOpen(true)}
-          >
-            <IconPlaceholder
-              lucide="Wrench"
-              hugeicons="Wrench01Icon"
-              remixicon="RiToolsLine"
-              aria-hidden="true"
-            />
-            <span>{t("marketplace.sources")}</span>
+            <span>{t("marketplace.pluginDevDocs")}</span>
           </Button>
         </div>
       </div>
@@ -705,6 +742,12 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
               runtimes: item.runtimes,
             });
             const hostText = hostLabel(item.hosts, t);
+            const developerName = resolvePluginDeveloperName({
+              publisher: item.publisher,
+              publisherId: item.publisherId,
+              repository: item.repository,
+              trustTier: item.trustTier,
+            });
             const slotTarget = resolvePresetSlotTarget(item.slot);
             const slotTargetToolName = slotTarget ? t(slotTarget.toolTitleKey) : null;
             const secondaryContext = slotTargetToolName
@@ -776,8 +819,19 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
                         ) : null}
                       </CardTitle>
 
-                      <CardDescription className="flex min-w-0 items-center gap-1.5 text-[11px] leading-none">
-                        <span className="truncate">{trustLabel(item.trustTier, t)}</span>
+                      <CardDescription
+                        className="flex min-w-0 items-center gap-1.5 text-[11px] leading-none"
+                        title={`${t("marketplace.developerBy", { name: developerName })} · ${trustLabel(item.trustTier, t)}`}
+                      >
+                        <span className="truncate font-medium text-foreground/75">
+                          {developerName}
+                        </span>
+                        <span aria-hidden="true" className="hidden opacity-45 sm:inline">
+                          ·
+                        </span>
+                        <span className="hidden shrink-0 sm:inline">
+                          {trustLabel(item.trustTier, t)}
+                        </span>
                         <span aria-hidden="true" className="opacity-45">
                           ·
                         </span>
@@ -997,9 +1051,9 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
           if (!open) setSelectedItem(null);
         }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <div className="flex items-center gap-3">
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader className="text-left">
+            <div className="flex items-center gap-3 pr-7">
               {selectedItem ? (() => {
                 const detailVisual = resolvePluginVisual({
                   id: selectedItem.id,
@@ -1024,15 +1078,15 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
                   </div>
                 );
               })() : null}
-              <div className="min-w-0 space-y-0.5">
-                <DialogTitle className="truncate">
+              <div className="min-w-0 flex-1 space-y-1">
+                <DialogTitle className="truncate text-[15px] leading-snug">
                   {selectedItem
                     ? resolveLocalized(selectedItem.displayName, i18n.language, selectedItem.id)
                     : ""}
                 </DialogTitle>
-                <DialogDescription className="truncate font-mono text-xs">
+                <DialogDescription className="truncate font-mono text-[11px]">
                   {selectedItem
-                    ? `${selectedItem.id} · v${selectedItem.version} · ${selectedItem.sourceName}`
+                    ? `${selectedItem.id} · v${selectedItem.version}`
                     : ""}
                 </DialogDescription>
               </div>
@@ -1040,8 +1094,8 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
           </DialogHeader>
 
           {selectedItem ? (
-            <ScrollArea viewportClassName="max-h-64 [&>div]:!block">
-              <div className="space-y-3 p-1">
+            <ScrollArea viewportClassName="max-h-[min(66vh,540px)] [&>div]:!block">
+              <div className="space-y-3 p-1 pr-2.5">
                 {selectedItem.isOpaque || selectedItem.riskLevel === "high" || selectedItem.riskLevel === "critical_opaque" ? (
                   <Alert variant="destructive">
                     <IconPlaceholder
@@ -1077,11 +1131,64 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
                     <Badge variant="outline">{slotLabel(selectedItem.slot, t)}</Badge>
                   ) : null}
                   <Badge variant="outline">{selectedItem.license}</Badge>
-                  <Badge variant="outline">{formatSize(selectedItem.sizeBytes)}</Badge>
-                  <Badge variant="outline">
-                    SHA-256: {selectedItem.downloadSha256.slice(0, 12)}
+                  <Badge variant="outline" className="font-mono tabular-nums">
+                    {formatSize(selectedItem.sizeBytes)}
                   </Badge>
                 </div>
+
+                {(() => {
+                  const developerName = resolvePluginDeveloperName({
+                    publisher: selectedItem.publisher,
+                    publisherId: selectedItem.publisherId,
+                    repository: selectedItem.repository,
+                    trustTier: selectedItem.trustTier,
+                  });
+                  const repoUrl = (selectedItem.repository ?? "").trim();
+                  const hasHttpRepo = /^https?:\/\//i.test(repoUrl);
+                  const displayRepo = hasHttpRepo
+                    ? repoUrl.replace(/^https?:\/\//i, "").replace(/\/+$/, "")
+                    : selectedItem.publisherId || selectedItem.publisher;
+                  return (
+                    <ItemGroup>
+                      <Item variant="muted" size="sm">
+                        <ItemContent className="min-w-0">
+                          <ItemTitle className="flex min-w-0 items-center gap-1.5">
+                            <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                              {t("marketplace.developerLabel")}
+                            </span>
+                            <span className="truncate">{developerName}</span>
+                          </ItemTitle>
+                          <ItemDescription
+                            className="truncate font-mono text-[11px]"
+                            title={hasHttpRepo ? repoUrl : displayRepo}
+                          >
+                            {displayRepo}
+                          </ItemDescription>
+                        </ItemContent>
+                        {hasHttpRepo ? (
+                          <ItemActions>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                void boomflowApi.openExternalUrl(repoUrl).catch(() => {});
+                              }}
+                            >
+                              <IconPlaceholder
+                                lucide="ExternalLink"
+                                hugeicons="LinkSquare02Icon"
+                                remixicon="RiExternalLinkLine"
+                                aria-hidden="true"
+                              />
+                              <span>{t("marketplace.openRepository")}</span>
+                            </Button>
+                          </ItemActions>
+                        ) : null}
+                      </Item>
+                    </ItemGroup>
+                  );
+                })()}
 
                 {(() => {
                   const target = resolvePresetSlotTarget(selectedItem.slot);
@@ -1190,49 +1297,86 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
                     </ItemGroup>
                   </>
                 ) : null}
+
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-0.5 pt-0.5 text-[11px] text-muted-foreground">
+                  <span className="truncate">{selectedItem.sourceName}</span>
+                  <span className="shrink-0 font-mono tabular-nums">
+                    SHA-256: {selectedItem.downloadSha256.slice(0, 12)}
+                  </span>
+                </div>
               </div>
             </ScrollArea>
           ) : null}
 
-          <DialogFooter>
-            {selectedItem?.installed ? (
+          <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
+            <div>
+              {selectedItem?.installed ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={busyId === selectedItem.id}
+                  onClick={() => void handleUninstallItem(selectedItem)}
+                >
+                  {t("marketplace.uninstall")}
+                </Button>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
               <Button
                 type="button"
-                variant="destructive"
-                disabled={busyId === selectedItem.id}
-                onClick={() => void handleUninstallItem(selectedItem)}
+                size="sm"
+                variant="outline"
+                onClick={() => setSelectedItem(null)}
               >
-                {t("marketplace.uninstall")}
+                {t("common:close")}
               </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setSelectedItem(null)}
-            >
-              {t("common:close")}
-            </Button>
-            {selectedItem && (!selectedItem.installed || selectedItem.updateAvailable) ? (
-              <Button
-                type="button"
-                disabled={busyId === selectedItem.id || !selectedItem.compatible}
-                onClick={() => void handleInstallItem(selectedItem)}
-              >
-                {selectedItem.updateAvailable
-                  ? t("marketplace.confirmUpdate")
-                  : t("marketplace.confirmInstall")}
-              </Button>
-            ) : null}
+              {selectedItem && (!selectedItem.installed || selectedItem.updateAvailable) ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busyId === selectedItem.id || !selectedItem.compatible}
+                  onClick={() => void handleInstallItem(selectedItem)}
+                >
+                  {selectedItem.updateAvailable
+                    ? t("marketplace.confirmUpdate")
+                    : t("marketplace.confirmInstall")}
+                </Button>
+              ) : selectedItem &&
+                selectedItem.installed &&
+                selectedItem.installedStatus === "enabled" &&
+                selectedItem.category !== "asset" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onMouseEnter={() => pluginToolRouteView.preload()}
+                  onFocus={() => pluginToolRouteView.preload()}
+                  onClick={() => {
+                    const targetId = selectedItem.id;
+                    setSelectedItem(null);
+                    navigateApp(buildPluginToolRoutePath(targetId));
+                  }}
+                >
+                  <IconPlaceholder
+                    lucide="Play"
+                    hugeicons="PlayIcon"
+                    remixicon="RiPlayLine"
+                    aria-hidden="true"
+                  />
+                  <span>{t("marketplace.openTool")}</span>
+                </Button>
+              ) : null}
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Local .bfpkg Pre-Install Consent Dialog */}
       <Dialog open={localDialogOpen} onOpenChange={setLocalDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader className="pr-7 text-left">
             <DialogTitle>{t("marketplace.localInspectTitle")}</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="truncate font-mono text-xs">
               {localInspection
                 ? `${localInspection.manifest.id} · v${localInspection.manifest.version}`
                 : ""}
@@ -1240,8 +1384,8 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
           </DialogHeader>
 
           {localInspection ? (
-            <ScrollArea viewportClassName="max-h-60 [&>div]:!block">
-              <div className="space-y-2.5 p-1">
+            <ScrollArea viewportClassName="max-h-[min(60vh,460px)] [&>div]:!block">
+              <div className="space-y-2.5 p-1 pr-2.5">
                 {localInspection.scan.isOpaque ? (
                   <Alert variant="destructive">
                     <AlertTitle>{t("marketplace.highRiskTitle")}</AlertTitle>
@@ -1272,9 +1416,10 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
             </ScrollArea>
           ) : null}
 
-          <DialogFooter>
+          <DialogFooter className="flex-row items-center justify-end gap-2">
             <Button
               type="button"
+              size="sm"
               variant="outline"
               disabled={busyId === "__local__"}
               onClick={() => setLocalDialogOpen(false)}
@@ -1283,6 +1428,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
             </Button>
             <Button
               type="button"
+              size="sm"
               disabled={
                 busyId === "__local__" || !localInspection || !localInspection.scan.ok
               }
@@ -1296,14 +1442,14 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
 
       {/* Catalog Sources Manager Dialog */}
       <Dialog open={sourcesDialogOpen} onOpenChange={setSourcesDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader className="pr-7 text-left">
             <DialogTitle>{t("marketplace.sourcesDialogTitle")}</DialogTitle>
             <DialogDescription>{t("marketplace.sourcesDialogDesc")}</DialogDescription>
           </DialogHeader>
 
-          <ScrollArea viewportClassName="max-h-64 [&>div]:!block">
-            <div className="space-y-3 p-1">
+          <ScrollArea viewportClassName="max-h-[min(64vh,500px)] [&>div]:!block">
+            <div className="space-y-3 p-1 pr-2.5">
               <ItemGroup className="gap-1.5">
                 {(data?.sources ?? []).map((src) => (
                   <Item key={src.id} variant="outline" size="sm">
@@ -1372,9 +1518,10 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
             </div>
           </ScrollArea>
 
-          <DialogFooter>
+          <DialogFooter className="flex-row items-center justify-end gap-2">
             <Button
               type="button"
+              size="sm"
               variant="outline"
               onClick={() => setSourcesDialogOpen(false)}
             >
@@ -1382,6 +1529,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
             </Button>
             <Button
               type="button"
+              size="sm"
               disabled={sourceSubmitting || !newSourceName.trim() || !newSourceUrl.trim()}
               onClick={() => void handleAddSource()}
             >

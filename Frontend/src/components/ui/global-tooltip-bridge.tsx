@@ -37,7 +37,11 @@ function findTitledAncestor(start: EventTarget | null, stopAt?: HTMLElement | nu
   let cur: Element | null = start;
   while (cur) {
     if (stopAt && cur === stopAt) return null;
-    if (cur instanceof HTMLElement && !cur.hasAttribute("data-native-title")) {
+    if (
+      cur instanceof HTMLElement &&
+      cur.tagName !== "IFRAME" &&
+      !cur.hasAttribute("data-native-title")
+    ) {
       const title = cur.getAttribute("title");
       if (title && title.trim().length > 0) {
         return cur;

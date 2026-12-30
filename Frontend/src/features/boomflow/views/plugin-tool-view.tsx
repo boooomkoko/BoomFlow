@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/empty";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { IconPlaceholder } from "@/components/ui/icons/icon-placeholder";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -32,6 +33,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import {
   boomflowApi,
   type DeclarativeFormSpecDto,
@@ -114,6 +116,7 @@ export const PluginToolView = memo(function PluginToolView() {
   );
 
   const [surfaceTab, setSurfaceTab] = useState<"webui" | "command">("webui");
+  const [webuiToolbarHost, setWebuiToolbarHost] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     setSurfaceTab(webuiSurface ? "webui" : "command");
   }, [webuiSurface, pluginId]);
@@ -415,6 +418,8 @@ export const PluginToolView = memo(function PluginToolView() {
   const title = resolvePluginText(record.manifest.displayName, i18n.language, record.pluginId);
   const desc = resolvePluginText(record.manifest.description, i18n.language, "");
   const isManaged = activeCommand?.execution === "managed";
+  const isWebuiFullWidth = webuiSurface?.layout?.fullWidth !== false;
+  const isWebuiFlexFill = webuiSurface?.layout?.flexFill !== false;
 
   const footerActions = (
     <div className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -477,123 +482,38 @@ export const PluginToolView = memo(function PluginToolView() {
     </div>
   );
 
-  return (
-    <ToolActionLayout actions={footerActions}>
-      {safeMode ? (
-        <Alert variant="destructive">
-          <IconPlaceholder
-            lucide="AlertTriangle"
-            hugeicons="Alert02Icon"
-            remixicon="RiAlertLine"
-            aria-hidden="true"
-          />
-          <AlertTitle>{t("marketplace.safeModeTitle")}</AlertTitle>
-          <AlertDescription>{t("marketplace.safeModeDesc")}</AlertDescription>
-        </Alert>
-      ) : null}
+  const safeModeAlert = safeMode ? (
+    <Alert variant="destructive" className="shrink-0">
+      <IconPlaceholder
+        lucide="AlertTriangle"
+        hugeicons="Alert02Icon"
+        remixicon="RiAlertLine"
+        aria-hidden="true"
+      />
+      <AlertTitle>{t("marketplace.safeModeTitle")}</AlertTitle>
+      <AlertDescription>{t("marketplace.safeModeDesc")}</AlertDescription>
+    </Alert>
+  ) : null;
 
-      {activeCommand && activeCommand.execution === "native" ? (
-        <Alert>
-          <IconPlaceholder
-            lucide="AlertTriangle"
-            hugeicons="Alert02Icon"
-            remixicon="RiAlertLine"
-            aria-hidden="true"
-          />
-          <AlertTitle>{t("pluginTool.nativeNoticeTitle")}</AlertTitle>
-          <AlertDescription>{t("pluginTool.nativeNoticeDesc")}</AlertDescription>
-        </Alert>
-      ) : null}
+  const nativeNoticeAlert =
+    activeCommand && activeCommand.execution === "native" ? (
+      <Alert>
+        <IconPlaceholder
+          lucide="AlertTriangle"
+          hugeicons="Alert02Icon"
+          remixicon="RiAlertLine"
+          aria-hidden="true"
+        />
+        <AlertTitle>{t("pluginTool.nativeNoticeTitle")}</AlertTitle>
+        <AlertDescription>{t("pluginTool.nativeNoticeDesc")}</AlertDescription>
+      </Alert>
+    ) : null;
 
-      {webuiSurface ? (
-        <Tabs
-          value={surfaceTab}
-          onValueChange={(v) => setSurfaceTab(v === "command" ? "command" : "webui")}
-          className="space-y-3"
-        >
-          <TabsList>
-            <TabsTrigger value="webui">{t("pluginTool.tabWebui")}</TabsTrigger>
-            {commands.length > 0 ? (
-              <TabsTrigger value="command">{t("pluginTool.tabCommand")}</TabsTrigger>
-            ) : null}
-          </TabsList>
-          <TabsContent value="webui" forceMount className="mt-0 data-[state=inactive]:hidden">
-            <WebUiPluginFrame
-              pluginId={record.pluginId}
-              surfaceId={webuiSurface.id}
-              bridgeAvailable={bridgeAvailable}
-              safeMode={safeMode}
-            />
-          </TabsContent>
-          {commands.length > 0 ? (
-            <TabsContent
-              value="command"
-              forceMount
-              className="mt-0 space-y-3 data-[state=inactive]:hidden"
-            >
-              <Card size="sm">
-                <CardHeader>
-                  <CardTitle className="flex flex-wrap items-center gap-1.5">
-                    <span>{title}</span>
-                    <Badge variant="outline">v{record.version}</Badge>
-                    <Badge variant="secondary">{activeCommand?.runtime ?? "plugin"}</Badge>
-                    <Badge variant={isManaged ? "secondary" : "destructive"}>
-                      {isManaged ? t("pluginTool.managedBadge") : t("pluginTool.nativeBadge")}
-                    </Badge>
-                  </CardTitle>
-                  {desc ? <CardDescription>{desc}</CardDescription> : null}
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  {commands.length > 1 ? (
-                    <Field>
-                      <FieldLabel>{t("pluginTool.commandSelect")}</FieldLabel>
-                      <Select value={activeCommand?.id ?? ""} onValueChange={setSelectedCommandId}>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {commands.map((cmd) => (
-                            <SelectItem key={cmd.id} value={cmd.id}>
-                              {resolvePluginText(cmd.title, i18n.language, cmd.id)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                  ) : null}
+  const commandCardAndResults = (
+    <>
+      {safeModeAlert}
+      {nativeNoticeAlert}
 
-                  {loadingForm ? (
-                    <p className="text-xs text-muted-foreground">{t("pluginTool.loadingForm")}</p>
-                  ) : formSpec ? (
-                    <DeclarativeFormRenderer
-                      spec={formSpec}
-                      values={formValues}
-                      disabled={running || safeMode}
-                      activePickField={activePickField}
-                      onStartPick={(f) => void handleStartPick(f)}
-                      onCancelPick={() => void handleCancelPick()}
-                      onChange={(key, nextVal) =>
-                        setFormValues((prev) => ({ ...prev, [key]: nextVal }))
-                      }
-                    />
-                  ) : (
-                    <Field>
-                      <FieldLabel>{t("pluginTool.jsonArgsLabel")}</FieldLabel>
-                      <Textarea
-                        rows={4}
-                        className="font-mono text-xs"
-                        value={rawArgsText}
-                        disabled={running || safeMode}
-                        onChange={(e) => setRawArgsText(e.target.value)}
-                      />
-                    </Field>
-                  )}
-                </CardContent>
-              </Card>
-            </TabsContent>
-          ) : null}
-        </Tabs>
-      ) : (
       <Card size="sm">
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-1.5">
@@ -653,7 +573,6 @@ export const PluginToolView = memo(function PluginToolView() {
           )}
         </CardContent>
       </Card>
-      )}
 
       {lastApplyResult ? (
         <Alert variant={lastApplyResult.status === "committed" ? "default" : "destructive"}>
@@ -688,17 +607,115 @@ export const PluginToolView = memo(function PluginToolView() {
           logs={[]}
         />
       ) : null}
+    </>
+  );
 
-      <PlanPreviewDialog
-        plan={pendingPlan}
-        applying={applying}
-        onClose={() => void handleDiscardPlan()}
-        onConfirmApply={(plan) => void handleConfirmApply(plan)}
-        onReplan={() => {
-          void handleDiscardPlan();
-          void handleRunOrPlan();
-        }}
-      />
+  const planDialog = (
+    <PlanPreviewDialog
+      plan={pendingPlan}
+      applying={applying}
+      onClose={() => void handleDiscardPlan()}
+      onConfirmApply={(plan) => void handleConfirmApply(plan)}
+      onReplan={() => {
+        void handleDiscardPlan();
+        void handleRunOrPlan();
+      }}
+    />
+  );
+
+  if (webuiSurface) {
+    const webuiBody = (
+      <div
+        className={cn(
+          "mx-auto flex w-full flex-col gap-2",
+          isWebuiFullWidth ? "max-w-none" : "max-w-5xl",
+          isWebuiFlexFill ? "min-h-0 flex-1" : "min-h-full"
+        )}
+      >
+        {safeModeAlert}
+        <WebUiPluginFrame
+          pluginId={record.pluginId}
+          surfaceId={webuiSurface.id}
+          bridgeAvailable={bridgeAvailable}
+          safeMode={safeMode}
+          flexFill={isWebuiFlexFill}
+          toolbarPortalContainer={commands.length > 0 ? webuiToolbarHost : undefined}
+          active={surfaceTab === "webui"}
+        />
+      </div>
+    );
+
+    if (commands.length === 0) {
+      return (
+        <div className="flex h-full min-h-0 w-full flex-1 flex-col bg-background">
+          {isWebuiFlexFill ? (
+            <div className="flex min-h-0 flex-1 flex-col p-3">{webuiBody}</div>
+          ) : (
+            <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block">
+              <div className="p-3">{webuiBody}</div>
+            </ScrollArea>
+          )}
+          {planDialog}
+        </div>
+      );
+    }
+
+    return (
+      <Tabs
+        value={surfaceTab}
+        onValueChange={(v) => setSurfaceTab(v === "command" ? "command" : "webui")}
+        className="flex h-full min-h-0 w-full flex-1 flex-col bg-background"
+      >
+        {/* Single unified top bar: TabsList on left + WebUI status/logs/reload on right */}
+        <div
+          className={cn(
+            "mx-auto flex w-full shrink-0 flex-wrap items-center justify-between gap-2 px-3 pt-3",
+            surfaceTab === "webui" && isWebuiFullWidth ? "max-w-none" : "max-w-5xl",
+            surfaceTab === "webui" ? "pb-2" : "pb-0"
+          )}
+        >
+          <TabsList>
+            <TabsTrigger value="webui">{t("pluginTool.tabWebui")}</TabsTrigger>
+            <TabsTrigger value="command">{t("pluginTool.tabCommand")}</TabsTrigger>
+          </TabsList>
+          <div ref={setWebuiToolbarHost} className="flex flex-wrap items-center gap-1.5" />
+        </div>
+
+        {/* WebUI tab: full-viewport flex-fill workbench without irrelevant command footer */}
+        <TabsContent
+          value="webui"
+          forceMount
+          className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+        >
+          {isWebuiFlexFill ? (
+            <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">{webuiBody}</div>
+          ) : (
+            <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block">
+              <div className="px-3 pb-3">{webuiBody}</div>
+            </ScrollArea>
+          )}
+        </TabsContent>
+
+        {/* Command & Plan tab: standard scrollable form with docked action footer */}
+        <TabsContent
+          value="command"
+          forceMount
+          className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
+        >
+          <ToolActionLayout actions={footerActions}>
+            {commandCardAndResults}
+          </ToolActionLayout>
+        </TabsContent>
+
+        {planDialog}
+      </Tabs>
+    );
+  }
+
+  return (
+    <ToolActionLayout actions={footerActions}>
+      {commandCardAndResults}
+      {planDialog}
     </ToolActionLayout>
   );
 });

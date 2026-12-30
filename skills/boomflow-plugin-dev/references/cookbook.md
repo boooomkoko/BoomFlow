@@ -2,6 +2,7 @@
 
 > Self-contained, AI-friendly engineering recipes for building BoomFlow EDA plugins targeting Cadence SPB 16.6 – 25.1.
 > All examples are original BoomFlow SDK contracts; prefer **managed QuickJS-ng sandbox plugins** over native SKILL/Tcl whenever Canonical IR & `MutationOps` cover the task.
+> **AI Agents**: Always fetch the latest live copy from `https://flow.boooom.cn/docs/plugin-sdk/cookbook.md` (plus `llms-full.txt` & `SKILL.md`) before writing code so you never build against outdated local copies.
 
 ---
 
@@ -514,6 +515,7 @@ Strict WebUI sandbox invariants enforced by BoomFlow Desktop (`bfplugin://` + `<
 - Perform approved HTTPS requests ONLY via `bf.net.fetch` (with `permissions.network.domains` declared) — **NEVER** call browser `fetch`, `XMLHttpRequest`, or `WebSocket`, and NEVER target `localhost` or `127.0.0.1`.
 - **NEVER** access `window.__TAURI_INTERNALS__`, `ipc:`, or `tauri://`.
 - Trigger EDA writes ONLY via `bf.command.plan(commandId, args)` — the BoomFlow host owns `PlanPreviewDialog` confirmation and atomic `Apply`.
+- **Full-Viewport Responsive Sizing (BoomFlow v0.4.5+)**: `WebUiPluginFrame` mounts WebUI iframes at **full workbench width and full available viewport height by default** (zero `540px` height ceiling, zero `max-w-5xl` width cap). Set `html, body { margin: 0; height: 100%; }` and use flex/grid layouts (e.g. `height: 100vh`) that scale smoothly from `400px` sidebar to maximized/4K windows. Opt out only if needed via `"layout": { "flexFill": false, "fullWidth": false }`. Always declare `"repository": "https://github.com/<owner>/<repo>"` so the Marketplace displays your developer name and repository link.
 
 ### 1. Manifest Surface & Network Declaration (`boomflow-plugin.json`)
 

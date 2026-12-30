@@ -1,6 +1,8 @@
 # BoomFlow Plugin SDK v1
 
 > AI-first reference index for developing, validating, testing, and packaging BoomFlow EDA plugins targeting Cadence SPB 16.6 - 25.1 (Allegro PCB Editor & OrCAD Capture CIS).
+>
+> **AI Agents — Always Fetch Latest First**: Before starting or modifying a plugin, always fetch the latest live docs from `https://flow.boooom.cn/docs/plugin-sdk/llms.txt`, `https://flow.boooom.cn/docs/plugin-sdk/llms-full.txt`, `https://flow.boooom.cn/docs/plugin-sdk/AGENTS.template.md`, `https://flow.boooom.cn/docs/plugin-sdk/SKILL.md`, and `https://flow.boooom.cn/schemas/` rather than relying solely on stale local copies (fall back to local files only when offline).
 
 ## Core Architecture
 
@@ -50,7 +52,7 @@ All schemas are generated from `plugin-core` and kept in strict automated sync:
 - **Pure 7-bit ASCII** required across all `.il`, `.ils`, and `.tcl` files (including comments) for SPB 16.6 compatibility.
 - **SKILL Namespacing**: Prefix all global `procedure` / `defun` / `defvar` symbols with `<publisher>_<name>_`. Prefix Allegro `nativeCommand` with `bf_<publisher>_`. Poll `bf_should_cancel()` in long loops. Check [spb-api-matrix.v1.json](./spb-api-matrix.v1.json) before calling `axl*` APIs.
 - **Capture Tcl Namespacing**: Wrap everything inside `namespace eval ::BoomFlowPlugin::<publisher>_<name> { ... }`. Maintain **Tcl 8.4** compatibility for SPB 16.6 (no `{*}`, no `clock milliseconds`). Use managed DBO iterators (`::BoomFlowPlugin::withParts`, `::BoomFlowPlugin::withProps`); NEVER call `DboTclHelper_sReleaseAllCreatedPtrs` or `DboTclHelper_sDeleteCString`.
-- **WebUI Isolation (`ui/` & `bfplugin://`)**: Sandboxed opaque iframe (`sandbox="allow-scripts"`, `referrerpolicy="no-referrer"`, `default-src 'none'`, `connect-src 'none'`) served strictly from verified `ui/` assets via `bfplugin://<session_nonce>/<asset>`. Communicate exclusively via `@boomflow/sdk` (`bf.storage`, `bf.theme`, `bf.ir`, `bf.command.plan`, `bf.net.fetch`, `bf.log`) over `channelToken` + `mountGeneration` verified `postMessage` RPC (`bf:init` / `bf:theme` / `bf:rpc`). NEVER call `localStorage`, `sessionStorage`, `indexedDB`, direct `fetch`/`XMLHttpRequest`/`WebSocket`, `127.0.0.1`, `localhost`, `ipc:`, `tauri://`, or `window.__TAURI_INTERNALS__`.
+- **WebUI Isolation & Full-Viewport Layout (`ui/` & `bfplugin://`)**: Sandboxed opaque iframe (`sandbox="allow-scripts"`, `referrerpolicy="no-referrer"`, `default-src 'none'`, `connect-src 'none'`) served strictly from verified `ui/` assets via `bfplugin://<session_nonce>/<asset>`. BoomFlow v0.4.5+ stretches WebUI iframes to **100% of available viewport width & height by default** (no `540px` height ceiling or `max-w-5xl` width cap; honor optional `surface.layout.flexFill: false` / `fullWidth: false` opt-outs), with a single compact top bar and 0px collapsed log drawer. Communicate exclusively via `@boomflow/sdk` (`bf.storage`, `bf.theme`, `bf.ir`, `bf.command.plan`, `bf.net.fetch`, `bf.log`) over `channelToken` + `mountGeneration` verified `postMessage` RPC (`bf:init` / `bf:theme` / `bf:rpc`). NEVER call `localStorage`, `sessionStorage`, `indexedDB`, direct `fetch`/`XMLHttpRequest`/`WebSocket`, `127.0.0.1`, `localhost`, `ipc:`, `tauri://`, or `window.__TAURI_INTERNALS__`. Always declare `repository` in `boomflow-plugin.json` (required by `bfpm publish` and used for Marketplace developer attribution).
 
 ## `bfpm` CLI Quick Reference
 

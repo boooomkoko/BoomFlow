@@ -715,7 +715,7 @@ fn apply_window_resize_easing(t: f64, easing: &str) -> f64 {
 #[tauri::command]
 pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandResult<()> {
     let width_logical = number_field(&payload, "width", COMPACT_WINDOW_WIDTH)
-        .clamp(COMPACT_WINDOW_WIDTH, 1600.0);
+        .clamp(COMPACT_WINDOW_WIDTH, 3840.0);
     let animate = bool_field(&payload, "animate", true);
     let duration_ms = (number_field(&payload, "durationMs", 190.0).clamp(0.0, 450.0)) as u64;
     let easing = payload
@@ -764,7 +764,7 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
         let current_height_logical = (inner.height as f64) / scale;
         let height_logical = explicit_height
             .unwrap_or(current_height_logical)
-            .clamp(640.0, 1400.0);
+            .clamp(640.0, 2400.0);
 
         let start_x = pos.x;
         let start_y = pos.y;

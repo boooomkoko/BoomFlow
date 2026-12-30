@@ -90,16 +90,27 @@ export interface PluginCommandContributionDto {
   } | null;
 }
 
+export interface PluginSurfaceLayoutDto {
+  flexFill?: boolean;
+  fullWidth?: boolean;
+  dockedFooter?: boolean;
+}
+
 export interface PluginSurfaceContributionDto {
   id: string;
   type: "tool-page" | "slot" | "headless" | string;
   renderer: "declarative" | "webui" | "none" | string;
   title?: PluginLocalizedTextDto | string;
+  icon?: string | null;
+  category?: string | null;
+  workflowGroup?: string | null;
+  searchAliases?: string | null;
   host?: string | null;
   entry?: string | null;
   form?: string | null;
   command?: string | null;
   slot?: string | null;
+  layout?: PluginSurfaceLayoutDto | null;
 }
 
 export interface PluginHookContributionDto {
@@ -118,6 +129,7 @@ export interface PluginManifestSummaryDto {
   displayName: PluginLocalizedTextDto | string;
   description: PluginLocalizedTextDto | string;
   license: string;
+  repository?: string | null;
   requiresCapabilities?: string[];
   contributes?: {
     commands?: PluginCommandContributionDto[];

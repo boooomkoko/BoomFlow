@@ -1,5 +1,43 @@
-import type { PluginRiskLevel } from "@/features/boomflow/api/boomflow-api";
+import type {
+  PluginRiskLevel,
+  PluginTrustTier,
+} from "@/features/boomflow/api/boomflow-api";
 import type { SkillToolItem } from "@/features/boomflow/types";
+
+const REPO_HOST_OWNER_RE =
+  /^https?:\/\/(?:www\.)?(?:github\.com|gitee\.com|gitlab\.com|codeberg\.org|bitbucket\.org)\/([^/?#]+)(?:\/|$)/i;
+
+export interface PluginDeveloperInput {
+  publisher?: string | null;
+  publisherId?: string | null;
+  repository?: string | null;
+  trustTier?: PluginTrustTier | string | null;
+}
+
+/**
+ * Resolves a human-readable developer name for plugin marketplace cards & dialogs.
+ * Official plugins show "BoomFlow"; community/third-party plugins hosted on
+ * GitHub/Gitee/GitLab/Codeberg/Bitbucket prefer the repository owner so
+ * namespace prefixes like `eda` or `boomflow` don't obscure the actual author.
+ */
+export function resolvePluginDeveloperName(input: PluginDeveloperInput): string {
+  const pub = (input.publisher ?? "").trim();
+  const pubId = (input.publisherId ?? "").trim().toLowerCase();
+  if (input.trustTier === "official" || pubId === "official:boomflow") {
+    return pub.toLowerCase() === "boomflow" || !pub ? "BoomFlow" : pub;
+  }
+
+  const repo = (input.repository ?? "").trim();
+  if (repo) {
+    const match = repo.match(REPO_HOST_OWNER_RE);
+    const owner = match?.[1]?.trim();
+    if (owner) {
+      return owner;
+    }
+  }
+
+  return pub || "Unknown";
+}
 
 export interface PluginVisualIdentity {
   icon: SkillToolItem["icon"];

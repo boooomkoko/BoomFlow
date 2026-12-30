@@ -1,6 +1,8 @@
 # BoomFlow Plugin SDK v1 — Full AI Engineering Context (`llms-full.txt`)
 
 > Complete self-contained specification for AI coding agents (Claude Code, Cursor, Antigravity, Codex, Trae) generating, validating, and testing BoomFlow EDA plugins targeting Cadence SPB 16.6 – 25.1 (Allegro PCB Editor & OrCAD Capture CIS).
+>
+> **Always Fetch Latest Online Copy First**: Before starting plugin development or editing an existing plugin, ALWAYS fetch the latest live contract from `https://flow.boooom.cn/docs/plugin-sdk/llms-full.txt` (and `SKILL.md` / `AGENTS.template.md` / `cookbook.md` / `schemas/*.json`) and prefer the live online version over any local cached copy (use local files only as an offline fallback).
 
 ---
 
@@ -177,6 +179,11 @@ Custom rich UIs (`surface.renderer: "webui"`, `surface.entry: "ui/index.html"`) 
   - `window.__TAURI_INTERNALS__` is ALWAYS `undefined` — NEVER access `__TAURI_INTERNALS__`, `tauri://`, or `ipc:`.
   - Direct `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `localhost`, and `127.0.0.1` are blocked by `connect-src 'none'` and flagged by `bfpm check`.
   - `localStorage`, `sessionStorage`, and `indexedDB` are forbidden in opaque sandboxes and flagged by `bfpm check`.
+
+### Viewport, Layout & Developer Attribution (v0.4.5+)
+- **Full-Viewport Elastic Sizing**: `WebUiPluginFrame` stretches `renderer: "webui"` iframes to **100% of available viewport width and height by default** (`flex-1 min-h-0`, no fixed `540px` height cap and no `1024px` width cap). Style `html, body { height: 100%; margin: 0; }` and build responsive layouts from `400px` compact sidebar up to maximized 2K/4K windows. Set `surface.layout.flexFill: false` or `surface.layout.fullWidth: false` only if you explicitly want host-scrolled document height or `max-w-5xl` centered width.
+- **Minimal Host Chrome**: WebUI surfaces share a single compact top row (Tabs + connection status + logs toggle + reload); the command footer (`Export Draft` / `Plan & Preview`) is hidden on the WebUI tab, and the log drawer occupies `0px` when collapsed. `bfpm preview` single-viewport mode likewise fills `100vh` without a `540px` cap.
+- **Developer Attribution**: Marketplace cards & detail dialogs display the repository owner from `boomflow-plugin.json`'s `repository` URL (e.g. `https://github.com/<owner>/<repo>` -> `<owner>`) for community plugins, falling back to `publisher`. Always declare `repository` (also required by `bfpm publish --dry-run` Gate 2).
 
 ### Handshake, Live Theme Sync & RPC Protocol
 - **Authentication**: Every `postMessage` exchange is validated by `event.source === iframe.contentWindow`, one-time `channelToken`, and `mountGeneration`. Unmounting, reloading, or revoking the plugin immediately destroys the channel.
