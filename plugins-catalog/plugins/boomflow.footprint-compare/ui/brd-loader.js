@@ -564,3 +564,63 @@ export async function loadDraSnapshot(file, onProgress) {
   const items = [{ item: buildItem(entry, file.name), detail }];
   return makeSnapshot(items, file.name);
 }
+
+function completenessScore(entry) {
+  const item = entry && entry.item ? entry.item : {};
+  const detail = entry && entry.detail ? entry.detail : {};
+  const pinCount = Number(item.pinCount) || 0;
+  const graphics =
+    (Array.isArray(detail.paths) ? detail.paths.length : 0) +
+    (Array.isArray(detail.shapes) ? detail.shapes.length : 0) +
+    (Array.isArray(detail.texts) ? detail.texts.length : 0);
+  return pinCount * 100000 + graphics;
+}
+
+// Merge multiple snapshots into one side library; duplicate footprint names keep the
+// most complete entry (more pins, then more graphics/texts), preserving first-seen order.
+export function mergeSnapshots(snapshots, libraryPath) {
+  const merged = new Map();
+  const list = Array.isArray(snapshots) ? snapshots : [];
+  for (const snap of list) {
+    const items = snap && Array.isArray(snap.items) ? snap.items : [];
+    for (const entry of items) {
+      if (!entry || !entry.item) continue;
+      const item = entry.item;
+      const key = String(item.nameKey || item.name || "").trim().toLowerCase();
+      if (!key) continue;
+      const existing = merged.get(key);
+      if (!existing || completenessScore(entry) > completenessScore(existing)) {
+        merged.set(key, entry);
+      }
+    }
+  }
+  return makeSnapshot(Array.from(merged.values()), libraryPath || "");
+}
+
+export async function loadFilesSnapshot(files, onProgress) {
+  const list = Array.isArray(files) ? files.filter(Boolean) : [];
+  if (list.length === 0) throw new Error("未选择文件");
+  const snapshots = [];
+  for (let i = 0; i < list.length; i++) {
+    const file = list[i];
+    const prefix = list.length > 1 ? "(" + (i + 1) + "/" + list.length + ") " : "";
+    const report = (msg) => {
+      if (onProgress) onProgress(prefix + msg);
+    };
+    try {
+      if (isBrdFileName(file.name)) {
+        snapshots.push(await loadBrdSnapshot(file, report));
+      } else if (isDraFileName(file.name)) {
+        snapshots.push(await loadDraSnapshot(file, report));
+      } else {
+        throw new Error("不支持的文件类型（仅支持 .brd / .dra）");
+      }
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      throw new Error("文件 " + file.name + " 解析失败：" + msg);
+    }
+  }
+  if (snapshots.length === 1) return snapshots[0];
+  const names = list.map((f) => f.name).join(" + ");
+  return mergeSnapshots(snapshots, names);
+}

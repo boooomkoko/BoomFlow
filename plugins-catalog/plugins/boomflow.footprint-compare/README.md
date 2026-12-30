@@ -3,7 +3,7 @@
 BoomFlow 插件市场 WebUI 独立工作台插件（`boomflow.footprint-compare`），把封装库对比能力带到 BoomFlow：直接选择旧/新 `.brd` 单板、单个 `.dra` 封装文件或封装库快照 JSON，按封装名分类新增 / 删除 / 变更 / 一致 / 未提取，给出差异原因，并用 5 种画布模式对比封装几何与引脚差异。
 
 - 插件 ID：`boomflow.footprint-compare`
-- 版本：`0.1.3`
+- 版本：`0.1.4`
 - 发布者：`boomflow`（`publisherId: github:369915829`）
 - 许可证：GPL-3.0-or-later（内置离线解析器基于 KiCad Allegro importer，见 `NOTICE.md`）
 - 宿主：独立运行（Standalone），无需打开 Allegro / Capture
@@ -19,9 +19,10 @@ BoomFlow 插件市场 WebUI 独立工作台插件（`boomflow.footprint-compare`
 
 ## 如何对比 `.brd` / `.dra`
 
-1. 在旧库槽位点击「选择旧库 .brd / .dra / JSON」，选中旧版 `.brd` 单板（或 `.dra` 封装、快照 JSON）。
-2. 在新库槽位点击「选择新库 .brd / .dra / JSON」，选中新版文件。
-3. 插件在本地离线解析并提取封装（无需联网、无需导出快照；大文件可能需要数秒），随后自动进入对比。
+1. 在旧库槽位点击「选择旧库 .brd / .dra（可多选）/ JSON」，选中旧版 `.brd` 单板（或 `.dra` 封装、快照 JSON）。
+2. 在新库槽位点击「选择新库 .brd / .dra（可多选）/ JSON」，选中新版文件。
+3. 同一侧可一次多选多个 `.brd` / `.dra` 文件：插件逐个解析后按封装名合并去重（同名封装保留引脚数更多、图形/文字更完整的一份）。
+4. 插件在本地离线解析并提取封装（无需联网、无需导出快照；大文件可能需要数秒），随后自动进入对比。JSON 快照仍仅支持单选。
 
 - `.brd` 单板：解析板内所有已放置封装，按封装名分组（同名取顶层实例，背面封装镜像回顶面坐标）。
 - `.dra` 单封装：直接解析为单个封装条目。
@@ -69,7 +70,7 @@ BoomFlow 插件市场 WebUI 独立工作台插件（`boomflow.footprint-compare`
 bfpm check ./ --json
 bfpm test ./ --json
 bfpm preview ./ --no-screenshot --json
-bfpm pack ./ -o dist/boomflow.footprint-compare-0.1.3.bfpkg --json
-bfpm inspect dist/boomflow.footprint-compare-0.1.3.bfpkg --json
+bfpm pack ./ -o dist/boomflow.footprint-compare-0.1.4.bfpkg --json
+bfpm inspect dist/boomflow.footprint-compare-0.1.4.bfpkg --json
 bfpm publish ./ --dry-run --out dist --publisher-id github:369915829 --json
 ```
