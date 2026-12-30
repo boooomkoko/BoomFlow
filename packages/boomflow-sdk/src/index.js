@@ -621,7 +621,19 @@ export function createBoomFlowClient(options = {}) {
     },
 
     storage: {
-      get: (key) => rpc("bf.storage.get", { key }),
+      get: async (key) => {
+        const res = await rpc("bf.storage.get", { key });
+        if (
+          isPlainObject(res) &&
+          typeof res.found === "boolean" &&
+          Object.prototype.hasOwnProperty.call(res, "value") &&
+          res.key === key &&
+          Object.keys(res).length === 3
+        ) {
+          return res.found ? res.value : null;
+        }
+        return res === undefined ? null : res;
+      },
       set: (key, value) => rpc("bf.storage.set", { key, value }),
       delete: (key) => rpc("bf.storage.delete", { key }),
       list: async () => {

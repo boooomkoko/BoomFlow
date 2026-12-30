@@ -1,72 +1,90 @@
 {
   "schemaVersion": 1,
-  "serial": 9,
-  "issuedAtMs": 1798618671957,
-  "expiresAtMs": 1830154671957,
+  "serial": 10,
+  "issuedAtMs": 1798651011650,
+  "expiresAtMs": 1830187011650,
   "revocations": [],
   "plugins": [
     {
       "id": "zanford.capture-quick-drc",
       "publisher": "zanford",
       "publisherId": "github:45144851",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "displayName": {
-        "zh": "原理图快捷 DRC 体检",
-        "en": "Schematic Quick DRC"
+        "zh": "原理图快捷工具",
+        "en": "Schematic Quick Tools"
       },
       "description": {
-        "zh": "基于 QuickJS-ng 受控沙箱的纯只读 OrCAD Capture 原理图快捷规则体检：一键核查位号重号、未编号位号 (?)、非法字符、缺失 PCB 封装及 NC/DNP 空贴清单，支持高亮定位与 Design QA 钩子联动。",
-        "en": "Managed QuickJS-ng read-only OrCAD Capture schematic rule checker detecting duplicate refdes, unannotated parts (?), illegal characters, missing PCB footprints, and NC/DNP audit lists with highlight navigation."
+        "zh": "在一个工作台中检查原理图、定位悬空引脚、预览位号与页面重标，并从 Allegro 反标位号。按前缀、逐脚网络、封装和 Value 核对，支持双端定位、快照和逐项确认。",
+        "en": "Check Capture schematics, locate open pins, preview reference and page numbering, and back-annotate Allegro references with cross-probing, snapshot and per-pin comparison."
       },
-      "category": "managed",
+      "category": "webui",
       "slot": null,
       "hosts": [
+        "allegro",
         "capture"
       ],
       "runtimes": [
-        "quickjs"
+        "quickjs",
+        "skill",
+        "tcl"
       ],
       "trustTier": "community",
-      "riskLevel": "low",
+      "riskLevel": "high",
       "isOpaque": false,
       "license": "MIT",
       "repository": "https://github.com/Zanford/boomflow-eda-plugins",
       "engines": {
-        "boomflow": ">=0.4.0",
+        "boomflow": ">=0.4.6",
         "pluginApi": 1,
-        "capture": ">=16.6 <=25.1"
+        "allegro": ">=17.4 <=25.1",
+        "capture": ">=17.4 <=25.1"
       },
       "requiresCapabilities": [
         "sandbox.quickjs.v1",
         "ir.schematic.v1",
-        "hooks.v1"
+        "hooks.v1",
+        "webui.sandbox.v1",
+        "sdk.command.invoke.v1",
+        "sdk.command.apply.v1",
+        "sdk.storage.v1",
+        "sdk.view.highlight.v1",
+        "capture.native.tcl",
+        "allegro.native.skill",
+        "ops.setPartProp.v1",
+        "sdk.eda.events.v1",
+        "sdk.dialog.v1"
       ],
       "permissions": [
-        "capture.read"
+        "allegro.read",
+        "capture.read",
+        "capture.write"
       ],
-      "downloadUrl": "packages/zanford.capture-quick-drc/1.0.0/zanford.capture-quick-drc-1.0.0.bfpkg",
+      "downloadUrl": "packages/zanford.capture-quick-drc/2.0.0/zanford.capture-quick-drc-2.0.0.bfpkg",
       "fallbackUrls": [],
-      "downloadSha256": "b33e168683eaccc13900f19c7b03dd508bd46a78436b91cb627cd8088774a9d6",
-      "sizeBytes": 7041,
+      "downloadSha256": "e5fb531eb0dd7ffc300a2333d25e7fb43d1d14eba6e04e2c0bacc1ea1ae50b1e",
+      "sizeBytes": 39350,
       "qualityScore": 0,
       "tags": [
+        "allegro",
+        "annotation",
+        "back",
         "capture",
-        "check",
-        "dnp",
         "drc",
-        "duplicate",
-        "footprint",
-        "managed",
-        "nc",
         "quick",
         "quickjs",
         "refdes",
+        "rename",
         "schematic",
-        "原理图",
-        "封装",
-        "检查",
-        "空贴",
-        "重号"
+        "skill",
+        "tcl",
+        "webui",
+        "位号重标",
+        "原理图快捷工具",
+        "反标",
+        "封装检查",
+        "未连接引脚",
+        "页面编号"
       ]
     },
     {

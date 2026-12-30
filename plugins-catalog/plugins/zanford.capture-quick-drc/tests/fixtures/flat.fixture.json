@@ -1,0 +1,40 @@
+{
+  "name": "flat_reference",
+  "commandId": "zanford_capture_quick_drc_refs",
+  "args": {
+    "design": "fixture",
+    "changes": [
+      {
+        "key": "part/inst/P1/1/12",
+        "old": "C?",
+        "next": "C10",
+        "value": "1nF",
+        "footprint": "C0402"
+      }
+    ]
+  },
+  "ir": {
+    "irVersion": 1,
+    "designIdentity": "fixture",
+    "complete": true,
+    "parts": [
+      {
+        "objectKey": "part/inst/P1/1/12",
+        "refdes": "C?",
+        "hierPath": "/",
+        "footprint": "C0402",
+        "value": "1nF",
+        "instanceProps": {
+          "Part Reference": "C?"
+        }
+      }
+    ]
+  },
+  "expectOpsCount": 1,
+  "expectOpTypes": [
+    "setPartProp.v1"
+  ],
+  "expectReportKeys": [
+    "count"
+  ]
+}

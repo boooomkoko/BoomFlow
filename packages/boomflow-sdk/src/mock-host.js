@@ -499,7 +499,11 @@ export function createMockHost(options = {}) {
           throw { code: "INVALID_KEY", message: "Storage key must be non-empty" };
         }
         const entry = storageMap.get(key);
-        return entry ? JSON.parse(entry.serialized) : null;
+        return {
+          key,
+          found: Boolean(entry),
+          value: entry ? JSON.parse(entry.serialized) : null,
+        };
       }
 
       case "bf.storage.set": {

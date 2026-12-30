@@ -607,3 +607,37 @@ test("5. Batch 1 & 2 WebUI SDK APIs: invoke, requestApply, cancel, highlight, di
   client.destroy();
   host.destroy();
 });
+
+test("10. bf.storage.get() unwraps desktop { key, found, value } envelope including falsy & nested objects", async () => {
+  const host = createMockHost({
+    pluginId: "boomflow.storage-envelope-test",
+    pluginVersion: "1.0.0",
+    storageQuotaBytes: 4096,
+  });
+
+  const { client } = host.createClient();
+  await client.ready();
+
+  // Raw RPC matches BoomFlow Desktop webui.rs shape
+  const rawMissing = await client.rpc("bf.storage.get", { key: "missing" });
+  assert.deepEqual(rawMissing, { key: "missing", found: false, value: null });
+  assert.equal(await client.storage.get("missing"), null);
+
+  // Falsy values round-trip cleanly without collapsing to null
+  await client.storage.set("flag", false);
+  await client.storage.set("zero", 0);
+  await client.storage.set("empty", "");
+  assert.equal(await client.storage.get("flag"), false);
+  assert.equal(await client.storage.get("zero"), 0);
+  assert.equal(await client.storage.get("empty"), "");
+
+  // Stored object containing { key, found, value } survives intact
+  const nested = { key: "nested", found: true, value: { path: "a.dsn", links: [1, 2] } };
+  await client.storage.set("nested", nested);
+  const rawNested = await client.rpc("bf.storage.get", { key: "nested" });
+  assert.equal(rawNested.found, true);
+  assert.deepEqual(await client.storage.get("nested"), nested);
+
+  client.destroy();
+  host.destroy();
+});
