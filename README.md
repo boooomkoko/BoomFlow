@@ -403,8 +403,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.3）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.4）</strong></summary>
 
+- [v0.4.4 完整更新日志](docs/releases/v0.4.4.md)（PCB 快速换层快捷键改为默认关闭按需手动开启 + 存量未自定义配置一次性平滑迁移 + 关闭态零焦点监听/零多余 `env` 同步开销 / 插件市场上架 6 款 Zanford 社区插件并暂存下架 13 款待测官方插件 / 官网部署触发工作流缺失 Token 显式告警）
 - [v0.4.3 完整更新日志](docs/releases/v0.4.3.md)（版本化 Cadence 运行时隔离 `Cadence/runtime/<id>/` + `current.txt` 原子切换与启动后空闲热迁移 / 基于租约与 `v0.4.x` SHA-256 白名单的安全清理 + NSIS 互斥锁与 `OFF-PAGE.OLB` 暂存解除升级占用阻塞 + 桥接全链路 `runtimeId` 透传 / 修复属性管理&BOM 与全站嵌套 `<ScrollArea>` 纵横向滚动条被表头与单元格遮挡无法拖拽、外层后代选择器污染导致动态溢出失效并升级滑块可见度 / 修复 Allegro 配色方案误改 `fixedPattern` 导致固定板框变虚线与固定丝印变斜纹并补齐完整调色板及 GND 配色备份还原 / 修复 Windows WebView2 `bfplugin://localhost/<nonce>/` 插件 WebUI 协议路径解析）
 - [v0.4.2 完整更新日志](docs/releases/v0.4.2.md)（插件市场默认启用并切源至官网纯静态托管 `https://flow.boooom.cn/plugins/index.json` + 首开自动刷新 / 修复本地导入 `.bfpkg` 插件不显示在「插件市场 → 已安装」的问题 / 上线标准 Agent Skill `skills/boomflow-plugin-dev/` 支持 `npx skills add boooomkoko/BoomFlow` 与 GitHub 插件投稿表单 / `bfpm pack` 自动排除 AI 规则文件、`MutationOp` 严格拒绝未知字段、模板自带离线测试夹具）
 - [v0.4.1 完整更新日志](docs/releases/v0.4.1.md)（新增实验性「DC IR 压降仿真」Beta 工作台：纯 ASCII Allegro SKILL 真实叠层/异形焊盘/挖空提取 `dc_ir.il` + 零外部依赖纯 Rust 2.5D FVM 电-热耦合求解器、IPC-2152 过孔载流与 KCL/能量/双网格收敛运行时自证 + 纯 Rust Earcut 带孔三角剖分与 GPU 双线性纹理真矢量 3D WebGL / 2D Canvas 云图 + 1:1 真实叠层铜厚、钻孔内径空心过孔柱与正交屏幕平面右键平移 + 双段式智能工程标尺/相对归一双色标、改板前后对比、离线 HTML 报告、3 套零 Cadence 演示/校准板及每次启动实验性免责提醒弹窗）

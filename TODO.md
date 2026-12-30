@@ -1,13 +1,14 @@
 # Roadmap & TODO — BoomFlow
 
-> 最后更新：2026-12-29（当前版本：`v0.4.3`）
+> 最后更新：2026-12-30（当前版本：`v0.4.4`）
 >
 > 更多早期扩展功能构想见 [docs/feature-roadmap.md](docs/feature-roadmap.md)，插件体系设计见 [docs/plans/2026-12-27-plugin-marketplace-architecture-design.md](docs/plans/2026-12-27-plugin-marketplace-architecture-design.md)。
 
 ---
 
-## ✅ 已落地 · v0.4.2 – v0.4.3 增量交付（Shipped in v0.4.2 – v0.4.3）
+## ✅ 已落地 · v0.4.2 – v0.4.4 增量交付（Shipped in v0.4.2 – v0.4.4）
 
+- [x] **PCB 快速换层快捷键默认关闭与 6 款 Zanford 社区插件上架（`v0.4.4`）**：将快速换层快捷键默认状态改为关闭（用户按需手动开启），补充存量未自定义偏好的平滑迁移与关闭态零监听/零多余 `env` 同步优化；插件市场上架 6 款 Zanford 社区插件并暂存下架 13 款待测官方插件。
 - [x] **版本化 Cadence 运行时隔离与零阻塞 OTA 热迁移（`v0.4.3`）**：落地 `Cadence/runtime/<id>/Cadence/` 版本隔离目录、外层稳定 Stub 入口与 `current.txt` 原子切换，配合 NSIS `.boomflow-runtime.lock`、`OFF-PAGE.OLB` 暂存副本、`cadence_runtime.rs` 空闲热迁移与基于活跃租约/SHA-256 白名单的自动回收，以及 Allegro/Capture 桥接与 Go 原生服务全链路 `runtimeId` 追踪，彻底消除运行 Cadence 期间升级被占用的阻塞。
 - [x] **属性管理&BOM 与全站嵌套 `<ScrollArea>` 滚动条修复（`v0.4.3`）**：修复 `ScrollArea` 层叠上下文导致纵/横向滚动条被粘性表头与表格单元格遮挡不可拖拽的问题，收窄 `AppContent`/`ToolActionLayout` 等外层后代选择器避免污染内层 `display: table` 尺寸监听，表格滚动条切换为 `type="auto"` 并提升浅/深色 6 主题滑块对比度。
 - [x] **Allegro 配色方案安全化与 Windows `bfplugin://` 协议路径修复（`v0.4.3`）**：移除 `color_preset.il` 对 `fixedPattern` 的改写并补齐完整调色板/背钻孔色/GND 自定义配色备份还原；修复 Windows WebView2 `bfplugin://localhost/<nonce>/<asset>` 路径解析并补齐跨平台单元测试。
