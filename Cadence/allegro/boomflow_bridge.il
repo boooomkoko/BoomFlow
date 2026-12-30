@@ -1987,7 +1987,36 @@ let((tt file port)
 		)
 	)
 )
-let((bfLoadedPath bfRet bfSimplified)
+procedure( boomflow_core_file_sig(filePath)
+let((mt sz)
+	if(stringp(filePath) && filePath != "" && isFile(filePath) then
+		mt = errset(fileTimeModified(filePath) nil)
+		sz = errset(fileLength(filePath) nil)
+		if(mt && sz && car(mt) && car(sz) then
+			sprintf(nil "%L:%L" car(mt) car(sz))
+		else
+			nil
+		)
+	else
+		nil
+	)
+)
+)
+procedure( boomflow_is_session_healthy_or_pending()
+	and(
+		boundp('boomflow_global)
+		boomflow_global->RuntimeLoaded == t
+		or(
+			boomflow_global->BridgeDeferredInitTimerId != nil
+			boomflow_global->BridgeReadyTimerId != nil
+			and(
+				boomflow_bridge_is_tcp_server_alive()
+				boomflow_global->BridgeTcpPort != nil
+			)
+		)
+	)
+)
+let((bfLoadedPath bfRet bfSimplified bfNormPath bfSig)
 	bfLoadedPath = nil
 	when(boundp('piport) && piport
 		bfRet = errset(get_filename(piport))
@@ -2001,5 +2030,19 @@ let((bfLoadedPath bfRet bfSimplified)
 			)
 		)
 	)
-	boomflow_int(bfLoadedPath)
+	bfNormPath = if(stringp(bfLoadedPath) && bfLoadedPath != "" then boomflow_bridge_norm_path_ci(bfLoadedPath) else "")
+	bfSig = boomflow_core_file_sig(bfLoadedPath)
+	unless(and(
+		bfNormPath != ""
+		bfSig != nil
+		boomflow_is_session_healthy_or_pending()
+		equal(bfNormPath boomflow_global->CoreScriptNormPath)
+		equal(bfSig boomflow_global->CoreScriptSig)
+	)
+		boomflow_int(bfLoadedPath)
+		when(boundp('boomflow_global)
+			boomflow_global->CoreScriptNormPath = bfNormPath
+			boomflow_global->CoreScriptSig = bfSig
+		)
+	)
 )

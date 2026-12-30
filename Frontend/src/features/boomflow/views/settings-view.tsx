@@ -118,6 +118,7 @@ export function SettingsView() {
   const busy = useAppStore((s) => s.busy);
   const bridgeSetupBusy = useAppStore((s) => s.bridgeSetupBusy);
   const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
+  const bridgeStatus = useAppStore((s) => s.bridgeStatus);
   const cadenceEnv = useAppStore((s) => s.cadenceEnv);
   const cadenceEnvLoading = useAppStore((s) => s.cadenceEnvLoading);
   const resourceUpdateStatus = useResourceUpdateStore((s) => s.resourceUpdateStatus);
@@ -127,6 +128,7 @@ export function SettingsView() {
   const downloadResourceUpdate = useResourceUpdateStore((s) => s.downloadResourceUpdate);
   const applyResourceUpdate = useResourceUpdateStore((s) => s.applyResourceUpdate);
   const [bridgeChecks, setBridgeChecks] = useState<DiagnoseCheck[]>([]);
+  const [boomflowMainPath, setBoomflowMainPath] = useState<string>("");
   const [searchParams] = useSearchParams();
   const requestedSection = searchParams.get("section");
   const [openSections, setOpenSections] = useState<string[]>(() =>
@@ -270,6 +272,7 @@ export function SettingsView() {
     if (!bridgeAvailable) return;
     void boomflowApi.diagnose().then((result) => {
       setBridgeChecks(Array.isArray(result.checks) ? result.checks : []);
+      setBoomflowMainPath(typeof result.boomflowMainPath === "string" ? result.boomflowMainPath : "");
     }).catch(() => { });
   };
 
@@ -300,20 +303,54 @@ export function SettingsView() {
       refreshBridgeChecks();
     }
   };
+  const allegroHookConfigured = bridgeChecks.some(
+    (check) => check.key === "boomflowMainIl" && check.ok
+  );
+  const allegroRunningOffline = Boolean(
+    bridgeStatus?.allegroRunning && !bridgeStatus?.bridgeReady
+  );
+  const manualAllegroLoadCmd = boomflowMainPath
+    ? `skill load("${boomflowMainPath.replace(/\\/g, "/").replace(/"/g, '\\"')}")`
+    : "";
+
+  const handleCopyAllegroLoadCmd = async () => {
+    if (!manualAllegroLoadCmd) return;
+    try {
+      await navigator.clipboard.writeText(manualAllegroLoadCmd);
+      toast.success(t("copyAllegroLoadCmdSuccess"), {
+        description: t("copyAllegroLoadCmdDesc"),
+      });
+    } catch {
+      toast.error(t("copyAllegroLoadCmdFailed"));
+    }
+  };
+
   const handleSetupBridge = async () => {
     try {
       const result = await setupBridge();
+      await useAppStore.getState().refreshBridgeStatus({ silent: true });
       if (result) {
+        const latestAllegroOffline = Boolean(
+          result.allegroRunning && !useAppStore.getState().bridgeStatus?.bridgeReady
+        );
+        const latestCaptureOffline = Boolean(
+          result.captureRunning && !useAppStore.getState().captureBridgeStatus?.bridgeReady
+        );
+        const baseDesc = formatInstallResult(result, t);
+        const desc =
+          latestAllegroOffline || latestCaptureOffline
+            ? `${baseDesc} ${t("installRestartRequiredHint")}`
+            : baseDesc;
         const hasWarnings =
           result.status === "completed_with_warnings" ||
           (Array.isArray(result.warnings) && result.warnings.length > 0);
         if (hasWarnings) {
           toast.warning(t("installCompletedWithWarnings"), {
-            description: formatInstallResult(result, t)
+            description: desc
           });
         } else {
           toast.success(t("installCompleted"), {
-            description: formatInstallResult(result, t)
+            description: desc
           });
         }
       }
@@ -435,6 +472,36 @@ export function SettingsView() {
                     </FieldDescription>
                   )}
                 </Field>
+
+                {allegroHookConfigured && allegroRunningOffline ? (
+                  <Alert>
+                    <IconPlaceholder
+                      lucide="Info"
+                      hugeicons="InformationCircleIcon"
+                      remixicon="RiInformationLine"
+                    />
+                    <AlertTitle>{t("allegroLiveReloadTitle")}</AlertTitle>
+                    <AlertDescription className="space-y-2">
+                      <p>{t("allegroLiveReloadDesc")}</p>
+                      {manualAllegroLoadCmd ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          onClick={() => void handleCopyAllegroLoadCmd()}
+                        >
+                          <IconPlaceholder
+                            lucide="Copy"
+                            hugeicons="Copy01Icon"
+                            remixicon="RiFileCopyLine"
+                          />
+                          {t("copyAllegroLoadCmd")}
+                        </Button>
+                      ) : null}
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
 
                 {/* Cadence 多版本自动识别与切换 */}
                 <Field>

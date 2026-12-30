@@ -229,6 +229,9 @@ export interface DiagnoseCheck {
 export interface DiagnoseResult {
   ok: boolean;
   checks: DiagnoseCheck[];
+  needsHookSync?: boolean;
+  hookSyncReason?: string;
+  boomflowMainPath?: string;
 }
 
 export interface ExportDiagnosticBundlePayload {

@@ -269,6 +269,36 @@ fn collect_all_existing_ilinit_paths(
                 .to_string(),
         );
     }
+    if let Ok(appdata) = env::var("APPDATA") {
+        let trimmed = appdata.trim().trim_matches('"');
+        if !trimmed.is_empty() {
+            raw_paths.push(
+                PathBuf::from(trimmed)
+                    .join("SPB_Data")
+                    .join("pcbenv")
+                    .join("allegro.ilinit")
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+    }
+    if let Ok(userprofile) = env::var("USERPROFILE") {
+        let trimmed = userprofile.trim().trim_matches('"');
+        if !trimmed.is_empty() {
+            for rel in [
+                PathBuf::from(trimmed)
+                    .join("SPB_Data")
+                    .join("pcbenv")
+                    .join("allegro.ilinit"),
+                PathBuf::from(trimmed)
+                    .join("Documents")
+                    .join("pcbenv")
+                    .join("allegro.ilinit"),
+            ] {
+                raw_paths.push(rel.to_string_lossy().to_string());
+            }
+        }
+    }
     if let Ok(site) = env::var("ALLEGRO_SITE") {
         let trimmed = site.trim().trim_matches('"');
         if !trimmed.is_empty() {

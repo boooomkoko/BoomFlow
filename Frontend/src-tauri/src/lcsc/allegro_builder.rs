@@ -2110,9 +2110,17 @@ fn candidate_pcbenv_dirs(cadence_root: Option<&Path>) -> Vec<PathBuf> {
             candidate_homes.push(drive_root.join("SPB_Data"));
         }
     }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        if !appdata.is_empty() {
+            candidate_homes.push(PathBuf::from(appdata).join("SPB_Data"));
+        }
+    }
     if let Some(up) = std::env::var_os("USERPROFILE") {
         if !up.is_empty() {
-            candidate_homes.push(PathBuf::from(up));
+            let up_path = PathBuf::from(up);
+            candidate_homes.push(up_path.join("SPB_Data"));
+            candidate_homes.push(up_path.join("Documents"));
+            candidate_homes.push(up_path);
         }
     }
     if let (Some(hd), Some(hp)) = (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH")) {

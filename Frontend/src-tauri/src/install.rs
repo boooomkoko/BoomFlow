@@ -672,7 +672,9 @@ struct AllegroEnvSnapshot {
     home: String,
     cdshome: String,
     userprofile: String,
+    appdata: String,
     cds_site: String,
+    allegro_site: String,
 }
 
 impl AllegroEnvSnapshot {
@@ -682,13 +684,17 @@ impl AllegroEnvSnapshot {
             home: read_env_or_registry("HOME"),
             cdshome: read_env_or_registry("CDSHOME"),
             userprofile: user_home_dir(),
+            appdata: read_env_or_registry("APPDATA"),
             cds_site: read_env_or_registry("CDS_SITE"),
+            allegro_site: read_env_or_registry("ALLEGRO_SITE"),
         }
     }
 }
 
-/// Resolves the single authoritative user `pcbenv/allegro.ilinit` that Allegro loads on startup:
-/// `ALLEGRO_PCBENV` > `HOME/pcbenv` > `CDSHOME/pcbenv` > `USERPROFILE/pcbenv`.
+/// Resolves the authoritative user `pcbenv/allegro.ilinit` that Allegro loads on startup:
+/// `ALLEGRO_PCBENV` > `HOME/pcbenv` > `CDSHOME/pcbenv` > existing modern Cadence
+/// `APPDATA/SPB_Data/pcbenv` / `USERPROFILE/SPB_Data/pcbenv` / `USERPROFILE/Documents/pcbenv` >
+/// `USERPROFILE/pcbenv`.
 fn resolve_active_user_ilinit_path(env_snap: &AllegroEnvSnapshot) -> String {
     let allegro_pcbenv = sanitize_env_dir_value(&env_snap.allegro_pcbenv);
     if !allegro_pcbenv.is_empty() {
@@ -702,11 +708,38 @@ fn resolve_active_user_ilinit_path(env_snap: &AllegroEnvSnapshot) -> String {
     if !cdshome.is_empty() {
         return to_pcbenv_ilinit_path(&cdshome);
     }
+    let appdata = sanitize_env_dir_value(&env_snap.appdata);
+    if !appdata.is_empty() {
+        let appdata_pcbenv = PathBuf::from(&appdata).join("SPB_Data").join("pcbenv");
+        if appdata_pcbenv.is_dir() {
+            return normalize_path(appdata_pcbenv.join("allegro.ilinit"));
+        }
+    }
     let userprofile = sanitize_env_dir_value(&env_snap.userprofile);
     if !userprofile.is_empty() {
+        let up = PathBuf::from(&userprofile);
+        for sub in [up.join("SPB_Data").join("pcbenv"), up.join("Documents").join("pcbenv")] {
+            if sub.is_dir() {
+                return normalize_path(sub.join("allegro.ilinit"));
+            }
+        }
         return to_pcbenv_ilinit_path(&userprofile);
     }
+    if !appdata.is_empty() {
+        return normalize_path(
+            PathBuf::from(&appdata)
+                .join("SPB_Data")
+                .join("pcbenv")
+                .join("allegro.ilinit"),
+        );
+    }
     String::new()
+}
+
+fn has_explicit_user_pcbenv_env(env_snap: &AllegroEnvSnapshot) -> bool {
+    !sanitize_env_dir_value(&env_snap.allegro_pcbenv).is_empty()
+        || !sanitize_env_dir_value(&env_snap.home).is_empty()
+        || !sanitize_env_dir_value(&env_snap.cdshome).is_empty()
 }
 
 fn to_pcbenv_ilinit_path(base_path: &str) -> String {
@@ -736,8 +769,19 @@ fn sibling_spb_data_ilinit_path(spb_root: &str) -> Option<String> {
         .file_name()
         .map(|value| value.to_string_lossy().to_string())
         .unwrap_or_default();
-    let spb_regex = Regex::new(r"(?i)^(?:SPB|OrCAD)[_-]?\d+(?:\.\d+)?.*$").expect("valid regex");
-    if spb_regex.is_match(&file_name) {
+    let spb_regex = Regex::new(
+        r"(?i)^(?:(?:SPB|OrCAD(?:[_-]?X)?|Allegro(?:[_-]?X)?)[_-]?\d+(?:\.\d+)?.*|v?\d+\.\d+(?:[_-].*)?)$",
+    )
+    .expect("valid regex");
+    let parent_is_cadence_container = base
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|n| {
+            let lower = n.to_string_lossy().to_ascii_lowercase();
+            matches!(lower.as_str(), "cadence" | "orcad")
+        })
+        .unwrap_or(false);
+    if spb_regex.is_match(&file_name) || parent_is_cadence_container {
         if let Some(parent) = base.parent() {
             return Some(normalize_path(
                 parent
@@ -748,6 +792,135 @@ fn sibling_spb_data_ilinit_path(spb_root: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Returns sibling `<parent>/SPB_Data/pcbenv/allegro.ilinit` (e.g. `D:\Cadence\SPB_Data\pcbenv`)
+/// plus drive/vendor-level `<grandparent>/SPB_Data/pcbenv/allegro.ilinit` when `<parent>` is named
+/// `Cadence` or `OrCAD` (e.g. `C:\SPB_Data\pcbenv` for `C:\Cadence\<SPB_root>`).
+fn related_spb_data_ilinit_paths(spb_root: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(direct) = sibling_spb_data_ilinit_path(spb_root) {
+        push_unique_path(&mut out, direct);
+    }
+    let trimmed = spb_root.trim();
+    if trimmed.is_empty() {
+        return out;
+    }
+    let base = PathBuf::from(trimmed);
+    if let Some(parent) = base.parent() {
+        let parent_name = parent
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if matches!(parent_name.as_str(), "cadence" | "orcad") {
+            if let Some(grandparent) = parent.parent() {
+                push_unique_path(
+                    &mut out,
+                    normalize_path(
+                        grandparent
+                            .join("SPB_Data")
+                            .join("pcbenv")
+                            .join("allegro.ilinit"),
+                    ),
+                );
+            }
+        }
+    }
+    out
+}
+
+/// Collects all plausible user `pcbenv/allegro.ilinit` locations derived from `env_snap` and
+/// `allegro_roots` (covering multi-version setups where classic releases use `HOME`/`SPB_Data\pcbenv`
+/// while newer releases use `%APPDATA%\SPB_Data\pcbenv` or `%USERPROFILE%\Documents\pcbenv`).
+fn collect_user_pcbenv_ilinit_candidates(
+    allegro_roots: &[String],
+    env_snap: &AllegroEnvSnapshot,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let active = resolve_active_user_ilinit_path(env_snap);
+    if !active.is_empty() {
+        push_unique_path(&mut out, active);
+    }
+    let allegro_pcbenv = sanitize_env_dir_value(&env_snap.allegro_pcbenv);
+    if !allegro_pcbenv.is_empty() {
+        push_unique_path(
+            &mut out,
+            normalize_path(PathBuf::from(&allegro_pcbenv).join("allegro.ilinit")),
+        );
+    }
+    for base in [&env_snap.home, &env_snap.cdshome] {
+        let cleaned = sanitize_env_dir_value(base);
+        if !cleaned.is_empty() {
+            push_unique_path(&mut out, to_pcbenv_ilinit_path(&cleaned));
+        }
+    }
+    let appdata = sanitize_env_dir_value(&env_snap.appdata);
+    if !appdata.is_empty() {
+        push_unique_path(
+            &mut out,
+            normalize_path(
+                PathBuf::from(&appdata)
+                    .join("SPB_Data")
+                    .join("pcbenv")
+                    .join("allegro.ilinit"),
+            ),
+        );
+    }
+    let userprofile = sanitize_env_dir_value(&env_snap.userprofile);
+    if !userprofile.is_empty() {
+        let up = PathBuf::from(&userprofile);
+        push_unique_path(
+            &mut out,
+            normalize_path(up.join("SPB_Data").join("pcbenv").join("allegro.ilinit")),
+        );
+        push_unique_path(
+            &mut out,
+            normalize_path(up.join("Documents").join("pcbenv").join("allegro.ilinit")),
+        );
+        push_unique_path(&mut out, to_pcbenv_ilinit_path(&userprofile));
+    }
+    for root in allegro_roots {
+        for p in related_spb_data_ilinit_paths(root) {
+            push_unique_path(&mut out, p);
+        }
+    }
+    out
+}
+
+fn collect_site_ilinit_candidates(
+    allegro_roots: &[String],
+    env_snap: &AllegroEnvSnapshot,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for root in allegro_roots {
+        if let Some(site_skill) = valid_install_site_ilinit_path(root) {
+            push_unique_path(&mut out, site_skill);
+        }
+    }
+    let cds_site = sanitize_env_dir_value(&env_snap.cds_site);
+    if !cds_site.is_empty() {
+        push_unique_path(
+            &mut out,
+            normalize_path(
+                PathBuf::from(&cds_site)
+                    .join("pcb")
+                    .join("skill")
+                    .join("allegro.ilinit"),
+            ),
+        );
+    }
+    let allegro_site = sanitize_env_dir_value(&env_snap.allegro_site);
+    if !allegro_site.is_empty() {
+        push_unique_path(
+            &mut out,
+            normalize_path(
+                PathBuf::from(&allegro_site)
+                    .join("skill")
+                    .join("allegro.ilinit"),
+            ),
+        );
+    }
+    out
 }
 
 fn add_pcbenv_ilinit_candidates(base_path: &str, target: &mut Vec<String>) {
@@ -765,7 +938,9 @@ fn add_pcbenv_ilinit_candidates(base_path: &str, target: &mut Vec<String>) {
 
 fn infer_cadence_root_structural(exe_path: &Path) -> Option<String> {
     let raw = exe_path.to_string_lossy();
-    let spb_regex = Regex::new(r"(?i)^(?:SPB|OrCAD)[_-]?\d+(?:\.\d+)?.*$").expect("valid regex");
+    let spb_regex =
+        Regex::new(r"(?i)^(?:SPB|OrCAD(?:[_-]?X)?|Allegro(?:[_-]?X)?)[_-]?\d+(?:\.\d+)?.*$")
+            .expect("valid regex");
     for segment in exe_path.components() {
         let value = segment.as_os_str().to_string_lossy().to_string();
         if spb_regex.is_match(&value) {
@@ -901,8 +1076,8 @@ fn add_ilinit_candidates_from_root(root_path: &str, target: &mut Vec<String>) {
 }
 
 /// Collects ONLY genuine Allegro-loaded `allegro.ilinit` locations matching `allegro.exe`'s
-/// built-in search order: `<SPB_root>/share/pcb/etc`, `share/local/pcb/skill` / `CDS_SITE/pcb/skill`,
-/// and user `pcbenv`.
+/// built-in search order: `<SPB_root>/share/pcb/etc`, `share/local/pcb/skill` / `CDS_SITE/pcb/skill`
+/// / `ALLEGRO_SITE/skill`, and user `pcbenv` locations.
 fn collect_valid_allegro_ilinit_candidates_with(
     allegro_exe_path: &str,
     env_snap: &AllegroEnvSnapshot,
@@ -915,31 +1090,13 @@ fn collect_valid_allegro_ilinit_candidates_with(
         if let Some(etc_ilinit) = install_etc_ilinit_path(root) {
             candidates.push(etc_ilinit);
         }
-        if let Some(site_skill) = valid_install_site_ilinit_path(root) {
-            candidates.push(site_skill);
-        }
     }
 
-    // 2. Site-wide CDS_SITE/pcb/skill/allegro.ilinit
-    if !env_snap.cds_site.trim().is_empty() {
-        candidates.push(normalize_path(
-            PathBuf::from(env_snap.cds_site.trim())
-                .join("pcb")
-                .join("skill")
-                .join("allegro.ilinit"),
-        ));
-    }
+    // 2. Site-wide share/local/pcb/skill, CDS_SITE/pcb/skill, ALLEGRO_SITE/skill
+    candidates.extend(collect_site_ilinit_candidates(&roots, env_snap));
 
-    // 3. Authoritative active user pcbenv/allegro.ilinit & sibling SPB_Data/pcbenv
-    let active_user = resolve_active_user_ilinit_path(env_snap);
-    if !active_user.is_empty() {
-        candidates.push(active_user);
-    }
-    for root in &roots {
-        if let Some(spb_data) = sibling_spb_data_ilinit_path(root) {
-            candidates.push(spb_data);
-        }
-    }
+    // 3. Authoritative active user pcbenv/allegro.ilinit & all related SPB_Data/APPDATA pcbenv slots
+    candidates.extend(collect_user_pcbenv_ilinit_candidates(&roots, env_snap));
 
     dedup_paths_preserve_order(candidates)
 }
@@ -993,6 +1150,7 @@ fn collect_installation_allegro_ilinit_candidates(
     dedup_paths_preserve_order(candidates)
 }
 
+#[cfg(test)]
 fn ilinit_file_contains_boomflow_load(path: &Path) -> bool {
     if !path.is_file() {
         return false;
@@ -1005,18 +1163,55 @@ fn ilinit_file_contains_boomflow_load(path: &Path) -> bool {
         .any(|line| !scan_boomflow_loads_on_line(line).is_empty())
 }
 
-/// Installs BoomFlow's Allegro autoload hook cleanly:
+fn is_existing_pcbenv_dir_or_ilinit(ilinit_path: &str) -> bool {
+    let p = Path::new(ilinit_path);
+    if p.is_file() {
+        return true;
+    }
+    let Some(parent) = p.parent() else {
+        return false;
+    };
+    parent.is_dir()
+}
+
+fn is_file_readonly(path: &Path) -> bool {
+    path.is_file()
+        && fs::metadata(path)
+            .map(|m| m.permissions().readonly())
+            .unwrap_or(false)
+}
+
+fn ilinit_file_has_exact_active_boomflow_load(path: &Path, expected_target: &str) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Ok((content, _, had_bom)) = read_ilinit_file(path) else {
+        return false;
+    };
+    if had_bom {
+        return false;
+    }
+    content
+        .lines()
+        .flat_map(scan_boomflow_loads_on_line)
+        .any(|m| !m.is_commented && normalize_skill_path_for_compare(&m.target_path) == expected_target)
+}
+
+/// Installs BoomFlow's Allegro autoload hook cleanly with a dual-anchor strategy:
 /// 0. Requires at least one verified existing Allegro installation root — NEVER writes a
 ///    user-level `pcbenv/allegro.ilinit` on machines with no Allegro installation.
-/// 1. Primary: write `<SPB_root>/share/pcb/etc/allegro.ilinit` for every detected SPB installation
-///    (Allegro's built-in `etc` slot — immune to `HOME`, `USERPROFILE`, `CDS_SITE`, or multi-`SPB_Data`).
-/// 2. Fallback: if any `<SPB_root>/share/pcb/etc` write fails (e.g. `Program Files` without admin
-///    privileges), write to the active user `pcbenv/allegro.ilinit` (covers all roots), or per-root
-///    `<SPB_root>/share/local/pcb/skill/allegro.ilinit` if user `pcbenv` also fails (tracking
-///    success/failure independently for every root rather than stopping after the first).
-/// 3. Deduplicate/sync secondary valid `allegro.ilinit` files that already contain a BoomFlow line:
-///    remove redundant lines once every SPB root succeeded via `share/pcb/etc`, or update in-place
-///    when running in fallback mode so Allegro never double-loads or references stale paths.
+/// 1. Primary Anchor A (Install-level): write `<SPB_root>/share/pcb/etc/allegro.ilinit` for EVERY
+///    detected SPB installation (immune to `HOME`, `USERPROFILE`, `CDS_SITE`).
+/// 2. Primary Anchor B (User-level `pcbenv`): ALSO write/update the authoritative active user
+///    `pcbenv/allegro.ilinit` (instead of stripping it!) so side-by-side multi-version setups
+///    where Windows `PATH`/`CDSROOT` points to a different version, `skill_old_ilinit` setups, or
+///    pre-existing empty `pcbenv/allegro.ilinit` files ALWAYS load BoomFlow reliably.
+///    (BoomFlow's SKILL stub/core is idempotent, so multiple `allegro.ilinit` hits in one session
+///    never double-load or spawn duplicate servers.)
+/// 3. Secondary Sync: update any other already-existing `pcbenv` directories (e.g.
+///    `%APPDATA%\SPB_Data\pcbenv` alongside `SPB_Data\pcbenv`) and any pre-existing site
+///    `allegro.ilinit` files (`share/local/pcb/skill`, `CDS_SITE/pcb/skill`, `ALLEGRO_SITE/skill`)
+///    so neither stale paths nor 0-byte empty `ilinit` files can shadow BoomFlow.
 fn install_allegro_ilinit_hooks_with(
     allegro_roots: &[String],
     boomflow_main_path: &str,
@@ -1035,7 +1230,7 @@ fn install_allegro_ilinit_hooks_with(
     let mut warnings = Vec::new();
     let mut failed_etc_roots: Vec<(String, String)> = Vec::new();
 
-    // 1. Primary install-level <SPB_root>/share/pcb/etc/allegro.ilinit
+    // 1. Primary install-level <SPB_root>/share/pcb/etc/allegro.ilinit across ALL detected roots
     for root in &existing_roots {
         if let Some(etc_ilinit) = install_etc_ilinit_path(root) {
             match upsert_boomflow_ilinit(&etc_ilinit, boomflow_main_path) {
@@ -1054,32 +1249,44 @@ fn install_allegro_ilinit_hooks_with(
     }
 
     let all_roots_patched_in_etc = failed_etc_roots.is_empty();
-    let mut user_fallback_succeeded = false;
+    let mut user_anchor_succeeded = false;
+    let mut user_anchor_error: Option<String> = None;
 
-    // 2. Fallback to active user pcbenv (and per-root share/local/pcb/skill) if any install-level
-    //    write failed.
-    if !all_roots_patched_in_etc {
-        let mut user_fallback_error: Option<String> = None;
-        let active_user = resolve_active_user_ilinit_path(env_snap);
-        if !active_user.is_empty() {
-            match upsert_boomflow_ilinit(&active_user, boomflow_main_path) {
-                Ok((status, path)) => {
+    // 2. Primary user-level pcbenv/allegro.ilinit anchor (and automatic fallback when etc is read-only).
+    //    Skip creating a brand-new non-ASCII `%USERPROFILE%\pcbenv` folder ONLY when no explicit
+    //    `ALLEGRO_PCBENV`/`HOME`/`CDSHOME` is set, the folder doesn't exist, and all `etc` writes succeeded.
+    let active_user = resolve_active_user_ilinit_path(env_snap);
+    let should_write_active_user = !active_user.is_empty()
+        && (!all_roots_patched_in_etc
+            || has_explicit_user_pcbenv_env(env_snap)
+            || is_existing_pcbenv_dir_or_ilinit(&active_user)
+            || active_user.is_ascii());
+
+    if should_write_active_user {
+        match upsert_boomflow_ilinit(&active_user, boomflow_main_path) {
+            Ok((status, path)) => {
+                on_log(format!("[install] Allegro user pcbenv ilinit ({status}): {path}"));
+                push_unique_path(&mut written_paths, path);
+                user_anchor_succeeded = true;
+            }
+            Err(error) => {
+                let err_msg = format!(
+                    "Allegro ({active_user}): {} {}",
+                    error.message, error.detail
+                );
+                if all_roots_patched_in_etc {
                     on_log(format!(
-                        "[install] Allegro user fallback ilinit ({status}): {path}"
+                        "[install] {err_msg} (covered by install-level share/pcb/etc)"
                     ));
-                    push_unique_path(&mut written_paths, path);
-                    user_fallback_succeeded = true;
-                }
-                Err(error) => {
-                    user_fallback_error = Some(format!(
-                        "Allegro ({active_user}): {} {}",
-                        error.message, error.detail
-                    ));
+                } else {
+                    user_anchor_error = Some(err_msg);
                 }
             }
         }
+    }
 
-        if user_fallback_succeeded {
+    if !all_roots_patched_in_etc {
+        if user_anchor_succeeded {
             for (_root, note) in &failed_etc_roots {
                 on_log(format!("[install] {note} (fell back cleanly to user pcbenv)"));
             }
@@ -1113,63 +1320,65 @@ fn install_allegro_ilinit_hooks_with(
                 }
             }
             if any_root_uncovered {
-                if let Some(user_err) = user_fallback_error {
+                if let Some(user_err) = user_anchor_error {
                     warnings.push(user_err);
                 }
             }
         }
     }
 
-    // 3. Keep existing secondary valid allegro.ilinit files clean (no stale paths / double-load)
-    let mut secondary_candidates = Vec::new();
-    let active_user = resolve_active_user_ilinit_path(env_snap);
-    if !active_user.is_empty() {
-        push_unique_path(&mut secondary_candidates, active_user);
-    }
-    if !env_snap.cds_site.trim().is_empty() {
-        push_unique_path(
-            &mut secondary_candidates,
-            normalize_path(
-                PathBuf::from(env_snap.cds_site.trim())
-                    .join("pcb")
-                    .join("skill")
-                    .join("allegro.ilinit"),
-            ),
-        );
-    }
-    for root in &existing_roots {
-        if let Some(spb_data) = sibling_spb_data_ilinit_path(root) {
-            push_unique_path(&mut secondary_candidates, spb_data);
-        }
-        if let Some(site_skill) = valid_install_site_ilinit_path(root) {
-            push_unique_path(&mut secondary_candidates, site_skill);
-        }
-    }
-
-    for candidate in secondary_candidates {
+    // 3. Sync any additional existing pcbenv directories (e.g. APPDATA\SPB_Data\pcbenv
+    //    alongside SPB_Data\pcbenv) and any pre-existing site allegro.ilinit files
+    //    (even if 0-byte empty, preventing skill_old_ilinit shadowing or stale BoomFlow paths).
+    for pcbenv_candidate in collect_user_pcbenv_ilinit_candidates(&existing_roots, env_snap) {
         if written_paths
             .iter()
-            .any(|p| system::paths_equal_ignore_case(p, &candidate))
+            .any(|p| system::paths_equal_ignore_case(p, &pcbenv_candidate))
         {
             continue;
         }
-        if !ilinit_file_contains_boomflow_load(Path::new(&candidate)) {
+        if !is_existing_pcbenv_dir_or_ilinit(&pcbenv_candidate) {
             continue;
         }
-        if all_roots_patched_in_etc || user_fallback_succeeded {
-            if matches!(
-                remove_boomflow_from_ilinit_for_owner(Path::new(&candidate), None),
-                HookRemovalOutcome::Removed
-            ) {
+        match upsert_boomflow_ilinit(&pcbenv_candidate, boomflow_main_path) {
+            Ok((status, path)) => {
                 on_log(format!(
-                    "[install] Deduplicated secondary allegro.ilinit: {candidate}"
+                    "[install] Synced existing pcbenv allegro.ilinit ({status}): {path}"
+                ));
+                push_unique_path(&mut written_paths, path);
+            }
+            Err(error) => {
+                on_log(format!(
+                    "[install] Skipped non-writable secondary pcbenv ({pcbenv_candidate}): {} {}",
+                    error.message, error.detail
                 ));
             }
-        } else if let Ok((status, path)) = upsert_boomflow_ilinit(&candidate, boomflow_main_path) {
-            on_log(format!(
-                "[install] Updated secondary allegro.ilinit ({status}): {path}"
-            ));
-            push_unique_path(&mut written_paths, path);
+        }
+    }
+
+    for site_candidate in collect_site_ilinit_candidates(&existing_roots, env_snap) {
+        if written_paths
+            .iter()
+            .any(|p| system::paths_equal_ignore_case(p, &site_candidate))
+        {
+            continue;
+        }
+        if !Path::new(&site_candidate).is_file() {
+            continue;
+        }
+        match upsert_boomflow_ilinit(&site_candidate, boomflow_main_path) {
+            Ok((status, path)) => {
+                on_log(format!(
+                    "[install] Synced existing site allegro.ilinit ({status}): {path}"
+                ));
+                push_unique_path(&mut written_paths, path);
+            }
+            Err(error) => {
+                on_log(format!(
+                    "[install] Skipped non-writable site allegro.ilinit ({site_candidate}): {} {}",
+                    error.message, error.detail
+                ));
+            }
         }
     }
 
@@ -1658,13 +1867,18 @@ fn check_allegro_bridge_configured_with(
     }
 
     let expected_target = normalize_skill_path_for_compare(boomflow_main_path);
+    let roots = collect_likely_allegro_roots(allegro_exe_path);
+    let user_pcbenv_candidates = collect_user_pcbenv_ilinit_candidates(&roots, env_snap);
 
+    let mut first_configured_path = None;
     let mut first_read_error = None;
     let mut first_other_load = None;
     let mut first_readable_path = None;
+    let mut first_unconfigured_writable_user_pcbenv = None;
 
     for ilinit_path in &existing_paths {
-        let (content, _encoding, had_bom) = match read_ilinit_file(Path::new(ilinit_path)) {
+        let path_obj = Path::new(ilinit_path);
+        let (content, _encoding, had_bom) = match read_ilinit_file(path_obj) {
             Ok(res) => res,
             Err(_) => {
                 if first_read_error.is_none() {
@@ -1683,22 +1897,45 @@ fn check_allegro_bridge_configured_with(
             .flat_map(scan_boomflow_loads_on_line)
             .collect();
 
-        let has_load = !had_bom
+        let has_exact_load = !had_bom
             && all_matches.iter().any(|m| {
                 !m.is_commented
                     && normalize_skill_path_for_compare(&m.target_path) == expected_target
             });
-        if has_load {
-            return (true, format!("Configured: {}", ilinit_path));
-        }
+        let has_stale_or_bom_load = !all_matches.is_empty()
+            && (had_bom
+                || all_matches.iter().any(|m| {
+                    !m.is_commented
+                        && normalize_skill_path_for_compare(&m.target_path) != expected_target
+                })
+                || !has_exact_load);
 
-        if first_other_load.is_none() && !all_matches.is_empty() {
+        if has_stale_or_bom_load && first_other_load.is_none() {
             first_other_load = Some(ilinit_path.clone());
+        }
+        if has_exact_load && first_configured_path.is_none() {
+            first_configured_path = Some(ilinit_path.clone());
+        }
+        if !has_exact_load
+            && first_unconfigured_writable_user_pcbenv.is_none()
+            && !is_file_readonly(path_obj)
+            && user_pcbenv_candidates
+                .iter()
+                .any(|u| system::paths_equal_ignore_case(u, ilinit_path))
+        {
+            first_unconfigured_writable_user_pcbenv = Some(ilinit_path.clone());
         }
     }
 
     if let Some(path) = first_other_load {
         (false, format!("Configured path is outdated: {}", path))
+    } else if let Some(pcbenv_path) = first_unconfigured_writable_user_pcbenv {
+        (
+            false,
+            format!("User pcbenv allegro.ilinit is not configured: {}", pcbenv_path),
+        )
+    } else if let Some(path) = first_configured_path {
+        (true, format!("Configured: {}", path))
     } else if let Some(path) = first_readable_path {
         (false, format!("Not configured: {}", path))
     } else if let Some(path) = first_read_error {
@@ -1706,6 +1943,94 @@ fn check_allegro_bridge_configured_with(
     } else {
         (false, "allegro.ilinit not found".to_string())
     }
+}
+
+/// Checks whether ANY discovered Cadence installation on this machine or any existing writable
+/// user `pcbenv` directory is missing BoomFlow's startup hook.
+fn check_environment_hook_sync_needed_with(
+    cadence_env: &CadenceEnvStatus,
+    boomflow_main_path: &str,
+    capture_bridge_path: &str,
+    env_snap: &AllegroEnvSnapshot,
+) -> Option<String> {
+    let allegro_script_ok =
+        !boomflow_main_path.trim().is_empty() && Path::new(boomflow_main_path).is_file();
+    let capture_script_ok =
+        !capture_bridge_path.trim().is_empty() && Path::new(capture_bridge_path).is_file();
+    let expected_allegro_target = normalize_skill_path_for_compare(boomflow_main_path);
+
+    let mut allegro_roots = Vec::new();
+    for inst in &cadence_env.installations {
+        if let Some(ref al_exe) = inst.allegro_exe {
+            if system::is_valid_allegro_executable(al_exe) && Path::new(&inst.root).is_dir() {
+                push_unique_path(&mut allegro_roots, inst.root.clone());
+                if allegro_script_ok {
+                    let (ok, msg) =
+                        check_allegro_bridge_configured_with(al_exe, boomflow_main_path, env_snap);
+                    if !ok {
+                        return Some(format!("{} Allegro: {}", inst.version, msg));
+                    }
+                    // Also check if this version's install-level share/pcb/etc is writable yet missing BoomFlow
+                    if let Some(etc_ilinit) = install_etc_ilinit_path(&inst.root) {
+                        let etc_path = Path::new(&etc_ilinit);
+                        let etc_parent_ok = etc_path.parent().is_some_and(Path::is_dir)
+                            || Path::new(&inst.root).join("share").join("pcb").is_dir();
+                        if etc_parent_ok
+                            && !is_file_readonly(etc_path)
+                            && !ilinit_file_has_exact_active_boomflow_load(
+                                etc_path,
+                                &expected_allegro_target,
+                            )
+                        {
+                            return Some(format!(
+                                "{} Allegro install hook missing: {}",
+                                inst.version, etc_ilinit
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ref cap_exe) = inst.capture_exe {
+            if capture_script_ok
+                && system::is_valid_capture_executable(cap_exe)
+                && Path::new(&inst.root).is_dir()
+            {
+                let (ok, msg) = check_capture_bridge_configured(cap_exe, capture_bridge_path);
+                if !ok {
+                    return Some(format!("{} Capture: {}", inst.version, msg));
+                }
+            }
+        }
+    }
+
+    if allegro_script_ok && !allegro_roots.is_empty() {
+        for pcbenv_ilinit in collect_user_pcbenv_ilinit_candidates(&allegro_roots, env_snap) {
+            let p = Path::new(&pcbenv_ilinit);
+            if is_existing_pcbenv_dir_or_ilinit(&pcbenv_ilinit)
+                && !is_file_readonly(p)
+                && !ilinit_file_has_exact_active_boomflow_load(p, &expected_allegro_target)
+            {
+                return Some(format!("User pcbenv hook missing: {}", pcbenv_ilinit));
+            }
+        }
+    }
+
+    None
+}
+
+pub fn check_environment_hook_sync_needed(
+    cadence_env: &CadenceEnvStatus,
+    boomflow_main_path: &str,
+    capture_bridge_path: &str,
+) -> Option<String> {
+    let env_snap = AllegroEnvSnapshot::from_system();
+    check_environment_hook_sync_needed_with(
+        cadence_env,
+        boomflow_main_path,
+        capture_bridge_path,
+        &env_snap,
+    )
 }
 
 /// 检查 Allegro ilinit 是否已配置加载 boomflow_bridge.il（仅认可 Allegro 真正加载的合法位置）
@@ -2068,7 +2393,13 @@ pub fn run_install(
 
     // If the user explicitly supplied a manual root, verify at least one valid installation exists
     // at or under that requested root (do not silently ignore a bogus folder by grabbing another drive).
-    let target_installations: Vec<CadenceInstallation> = if let Some(ref explicit_root) = req_root {
+    // Once validated, keep `active_env` pinned to the requested root while deploying startup hooks
+    // across ALL discovered Cadence versions on the machine (all side-by-side releases)
+    // so launching or switching to any installed version works immediately out of the box.
+    let (scoped_installations, target_installations): (
+        Vec<CadenceInstallation>,
+        Vec<CadenceInstallation>,
+    ) = if let Some(ref explicit_root) = req_root {
         let scoped: Vec<CadenceInstallation> = resolved_env
             .installations
             .iter()
@@ -2085,14 +2416,26 @@ pub fn run_install(
                 explicit_root.clone(),
             ));
         }
-        scoped
+        let mut all_targets = scoped.clone();
+        for inst in &resolved_env.installations {
+            if !all_targets
+                .iter()
+                .any(|existing| system::paths_equal_ignore_case(&existing.root, &inst.root))
+            {
+                all_targets.push(inst.clone());
+            }
+        }
+        (scoped, all_targets)
     } else {
-        resolved_env.installations.clone()
+        (
+            resolved_env.installations.clone(),
+            resolved_env.installations.clone(),
+        )
     };
 
     let active_env = if let Some(ref explicit_root) = req_root {
-        // Re-resolve strictly against the scoped root so active_env matches target_installations
-        if let Some(first) = target_installations.first() {
+        // Re-resolve strictly against the scoped root so active_env matches the user's selected root
+        if let Some(first) = scoped_installations.first() {
             system::resolve_cadence_env(&candidate_settings, Some(&first.root))
         } else {
             system::resolve_cadence_env(&candidate_settings, Some(explicit_root))
@@ -2552,10 +2895,8 @@ pub fn run_uninstall_cleanup(install_dir: Option<&Path>) -> UninstallCleanupSumm
 
     // 4) 环境变量、常见路径与 Windows 注册表全版本 Cadence 扫描
     let env_snap = AllegroEnvSnapshot::from_system();
-    let active_user_ilinit = resolve_active_user_ilinit_path(&env_snap);
-    if !active_user_ilinit.is_empty() {
-        ilinit_candidates.push(active_user_ilinit);
-    }
+    ilinit_candidates.extend(collect_user_pcbenv_ilinit_candidates(&[], &env_snap));
+    ilinit_candidates.extend(collect_site_ilinit_candidates(&[], &env_snap));
     for env_key in ["ALLEGRO_PCBENV", "HOME", "CDSROOT", "CDSHOME"] {
         let val = read_env_or_registry(env_key);
         if !val.trim().is_empty() {
@@ -2564,6 +2905,10 @@ pub fn run_uninstall_cleanup(install_dir: Option<&Path>) -> UninstallCleanupSumm
         }
     }
     add_pcbenv_ilinit_candidates(&user_home_dir(), &mut ilinit_candidates);
+    for drive in system::existing_fixed_drive_letters() {
+        ilinit_candidates.push(format!(r"{}:\SPB_Data\pcbenv\allegro.ilinit", drive));
+        ilinit_candidates.push(format!(r"{}:\Cadence\SPB_Data\pcbenv\allegro.ilinit", drive));
+    }
 
     for root in system::collect_common_cadence_roots() {
         add_pcbenv_ilinit_candidates(&root, &mut ilinit_candidates);
@@ -2646,9 +2991,10 @@ mod tests {
         fs::write(&pcbenv_ilinit, build_boomflow_load_line(&normalize_path(&boomflow_main)))
             .unwrap();
 
-        let (ok, message) = check_allegro_bridge_configured(
+        let (ok, message) = check_allegro_bridge_configured_with(
             &normalize_path(&allegro_exe),
             &normalize_path(&boomflow_main),
+            &AllegroEnvSnapshot::default(),
         );
 
         let _ = fs::remove_dir_all(&root);
@@ -2828,12 +3174,24 @@ mod tests {
             |_| {},
         );
         assert!(warnings.is_empty(), "unexpected warnings: {:?}", warnings);
-        assert_eq!(written, vec![normalize_path(&share_etc_ilinit)]);
+        assert_eq!(
+            written,
+            vec![
+                normalize_path(&share_etc_ilinit),
+                normalize_path(&user_ilinit)
+            ]
+        );
         assert!(ilinit_file_contains_boomflow_load(&share_etc_ilinit));
 
-        // Secondary user pcbenv kept third-party SKILL untouched and deduplicated old BoomFlow line
+        // Active user pcbenv preserved third-party SKILL untouched and updated old BoomFlow path in-place
         let user_after = fs::read_to_string(&user_ilinit).unwrap();
-        assert_eq!(user_after, "load(\"D:/ThirdParty/util.il\")\r\n");
+        assert_eq!(
+            user_after,
+            format!(
+                "load(\"D:/ThirdParty/util.il\")\r\n{}\r\n",
+                build_boomflow_load_line(&boomflow_main)
+            )
+        );
 
         // Diagnose accepts share/pcb/etc/allegro.ilinit even when HOME is empty or different
         let (ok, msg) = check_allegro_bridge_configured_with(
@@ -3343,7 +3701,7 @@ mod tests {
             |_| {},
         )
         .expect("Allegro-only install must not be blocked by missing Capture script");
-        assert_eq!(out_al.result.ilinit_paths.len(), 1);
+        assert_eq!(out_al.result.ilinit_paths.len(), 2);
         assert!(out_al.result.capture_autoload_paths.is_empty());
         assert!(!spb174.join("tools").join("capture").exists());
 
@@ -3392,19 +3750,25 @@ mod tests {
             system_default_root: String::new(),
             installations: vec![inst_cap_blocked.clone()],
         };
+        let cap_only_home = root.join("UserHomeCapOnly");
+        fs::create_dir_all(&cap_only_home).unwrap();
+        let cap_only_env_snap = AllegroEnvSnapshot {
+            home: normalize_path(&cap_only_home),
+            ..Default::default()
+        };
         let err_cap = execute_install_plan(
             &normalize_path(&main_il),
             &normalize_path(&cap_tcl),
             &normalize_path(&go_srv),
             &[inst_cap_blocked],
             &env_cap_blocked,
-            &env_snap,
+            &cap_only_env_snap,
             |_| {},
         )
         .err()
         .expect("Capture-only failure must fail instead of falling back to user Allegro hook");
         assert_eq!(err_cap.code, "BRIDGE_INSTALL_TARGET_NOT_FOUND");
-        assert!(!user_home.join("pcbenv").exists());
+        assert!(!cap_only_home.join("pcbenv").exists());
 
         // 5) P1-5: 17.4 Capture has NO hook while 24.1 Capture HAS hook -> 17.4 diagnosis MUST be false!
         let cap174 = spb174.join("tools").join("capture").join("capture.exe");
@@ -3497,5 +3861,217 @@ mod tests {
             extracted,
             "C:/Boom$QA/Boom[QA]/Boom}QA/Boom{QA}/With Spaces/capture_bridge.tcl"
         );
+    }
+
+    #[test]
+    fn side_by_side_multi_version_patches_all_roots_and_heals_empty_pcbenv_ilinit() {
+        let root = unique_temp_dir("multiver-coexist-empty-ilinit");
+        let cadence_dir = root.join("Cadence");
+        let spb_older = cadence_dir.join("SPB_17.2");
+        let spb_newer = cadence_dir.join("SPB_23.1");
+        let spb_data_pcbenv = cadence_dir.join("SPB_Data").join("pcbenv");
+        let appdata_dir = root.join("AppDataRoaming");
+        let appdata_pcbenv = appdata_dir.join("SPB_Data").join("pcbenv");
+
+        let al_older = spb_older.join("tools").join("bin").join("allegro.exe");
+        let cap_older = spb_older.join("tools").join("bin").join("capture.exe");
+        let al_newer = spb_newer.join("tools").join("bin").join("allegro.exe");
+        let cap_newer = spb_newer.join("tools").join("bin").join("capture.exe");
+        let cap_older_autoload = spb_older
+            .join("tools")
+            .join("capture")
+            .join("tclscripts")
+            .join("capAutoLoad");
+        let cap_newer_autoload = spb_newer
+            .join("tools")
+            .join("capture")
+            .join("tclscripts")
+            .join("capAutoLoad");
+
+        let resources = root.join("BoomFlow").join("Cadence");
+        let main_il = resources.join("allegro").join("boomflow_bridge.il");
+        let cap_tcl = resources.join("capture").join("capture_bridge.tcl");
+        let go_srv = resources.join("boomflow_bridge_server.exe");
+
+        for dir in [
+            al_older.parent().unwrap(),
+            al_newer.parent().unwrap(),
+            cap_older_autoload.as_path(),
+            cap_newer_autoload.as_path(),
+            spb_older.join("share").join("pcb").join("etc").as_path(),
+            spb_newer.join("share").join("pcb").join("etc").as_path(),
+            spb_older
+                .join("share")
+                .join("local")
+                .join("pcb")
+                .join("skill")
+                .as_path(),
+            spb_data_pcbenv.as_path(),
+            appdata_pcbenv.as_path(),
+            main_il.parent().unwrap(),
+            cap_tcl.parent().unwrap(),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        for file in [&al_older, &cap_older, &al_newer, &cap_newer] {
+            fs::write(file, b"").unwrap();
+        }
+        fs::write(&main_il, "; stub").unwrap();
+        fs::write(&cap_tcl, "# stub").unwrap();
+        fs::write(&go_srv, b"MZ").unwrap();
+
+        // Simulate partial multi-version state before fix:
+        // - Newer installation share/pcb/etc/allegro.ilinit and Capture autoload already patched
+        // - Older sibling installation completely unpatched + has a 0-byte empty site allegro.ilinit
+        // - Shared SPB_Data/pcbenv/allegro.ilinit exists on disk as a 0-byte EMPTY file
+        let etc_newer = spb_newer.join("share").join("pcb").join("etc").join("allegro.ilinit");
+        let etc_older = spb_older.join("share").join("pcb").join("etc").join("allegro.ilinit");
+        let empty_site_older = spb_older
+            .join("share")
+            .join("local")
+            .join("pcb")
+            .join("skill")
+            .join("allegro.ilinit");
+        let empty_pcbenv_ilinit = spb_data_pcbenv.join("allegro.ilinit");
+        let appdata_pcbenv_ilinit = appdata_pcbenv.join("allegro.ilinit");
+
+        fs::write(
+            &etc_newer,
+            format!("{}\n", build_boomflow_load_line(&normalize_path(&main_il))),
+        )
+        .unwrap();
+        upsert_capture_autoload_script(&normalize_path(&cap_newer_autoload), &normalize_path(&cap_tcl))
+            .unwrap();
+        fs::write(&empty_pcbenv_ilinit, b"").unwrap();
+        fs::write(&empty_site_older, b"").unwrap();
+
+        let env_snap = AllegroEnvSnapshot {
+            home: normalize_path(cadence_dir.join("SPB_Data")),
+            appdata: normalize_path(&appdata_dir),
+            ..Default::default()
+        };
+
+        // 1) Even though etc_newer has BoomFlow, diagnose MUST detect the empty writable pcbenv/allegro.ilinit!
+        let (ok_newer_before, msg_newer_before) = check_allegro_bridge_configured_with(
+            &normalize_path(&al_newer),
+            &normalize_path(&main_il),
+            &env_snap,
+        );
+        assert!(
+            !ok_newer_before,
+            "empty writable pcbenv/allegro.ilinit must be flagged as unconfigured: {msg_newer_before}"
+        );
+
+        let inst_newer = CadenceInstallation {
+            version: "SPB_23.1".to_string(),
+            root: normalize_path(&spb_newer),
+            allegro_exe: Some(normalize_path(&al_newer)),
+            capture_exe: Some(normalize_path(&cap_newer)),
+            has_allegro: true,
+            has_capture: true,
+            has_olb_tcl: false,
+            is_system_default: false,
+            is_active: true,
+        };
+        let inst_older = CadenceInstallation {
+            version: "SPB_17.2".to_string(),
+            root: normalize_path(&spb_older),
+            allegro_exe: Some(normalize_path(&al_older)),
+            capture_exe: Some(normalize_path(&cap_older)),
+            has_allegro: true,
+            has_capture: true,
+            has_olb_tcl: false,
+            is_system_default: true,
+            is_active: false,
+        };
+        let multi_env = CadenceEnvStatus {
+            detected: true,
+            version: "SPB_23.1".to_string(),
+            root: normalize_path(&spb_newer),
+            allegro_exe: normalize_path(&al_newer),
+            capture_exe: normalize_path(&cap_newer),
+            has_olb_tcl: false,
+            has_allegro: true,
+            has_capture: true,
+            active_root: normalize_path(&spb_newer),
+            system_default_root: normalize_path(&spb_older),
+            installations: vec![inst_newer.clone(), inst_older.clone()],
+        };
+
+        assert!(
+            check_environment_hook_sync_needed_with(
+                &multi_env,
+                &normalize_path(&main_il),
+                &normalize_path(&cap_tcl),
+                &env_snap,
+            )
+            .is_some(),
+            "unconfigured sibling SPB version and empty pcbenv must trigger hook sync"
+        );
+
+        // 2) Execute multi-version install plan while active_env is pinned to newer version
+        let output = execute_install_plan(
+            &normalize_path(&main_il),
+            &normalize_path(&cap_tcl),
+            &normalize_path(&go_srv),
+            &[inst_newer, inst_older],
+            &multi_env,
+            &env_snap,
+            |_| {},
+        )
+        .expect("multi-version install must succeed");
+
+        assert!(
+            output.result.warnings.is_empty(),
+            "unexpected warnings: {:?}",
+            output.result.warnings
+        );
+        // Active settings remain pinned strictly to the selected root
+        let patch = output.settings_patch.expect("settings patch");
+        assert_eq!(patch.cadence_root.as_deref(), Some(normalize_path(&spb_newer).as_str()));
+
+        // Every install-level, user pcbenv, APPDATA pcbenv, and pre-existing empty site ilinit now has BoomFlow!
+        for ilinit in [
+            &etc_newer,
+            &etc_older,
+            &empty_pcbenv_ilinit,
+            &appdata_pcbenv_ilinit,
+            &empty_site_older,
+        ] {
+            assert!(
+                ilinit_file_contains_boomflow_load(ilinit),
+                "expected BoomFlow load in {}",
+                ilinit.display()
+            );
+        }
+        // Both versions' Capture capAutoLoad scripts are installed
+        assert!(cap_newer_autoload.join("boomflow_autoload.tcl").is_file());
+        assert!(cap_older_autoload.join("boomflow_autoload.tcl").is_file());
+
+        // Both versions pass independent Allegro & Capture diagnosis and environment sync is clean
+        for al in [&al_newer, &al_older] {
+            let (ok, msg) = check_allegro_bridge_configured_with(
+                &normalize_path(al),
+                &normalize_path(&main_il),
+                &env_snap,
+            );
+            assert!(ok, "Allegro should be configured for {}: {msg}", al.display());
+        }
+        for cap in [&cap_newer, &cap_older] {
+            let (ok, msg) =
+                check_capture_bridge_configured(&normalize_path(cap), &normalize_path(&cap_tcl));
+            assert!(ok, "Capture should be configured for {}: {msg}", cap.display());
+        }
+        assert_eq!(
+            check_environment_hook_sync_needed_with(
+                &multi_env,
+                &normalize_path(&main_il),
+                &normalize_path(&cap_tcl),
+                &env_snap,
+            ),
+            None
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -155,7 +155,8 @@ fn try_read_directory_names(base_dir: &str) -> Vec<String> {
 }
 
 fn version_score_from_path(target_path: &str) -> i32 {
-    let regex = Regex::new(r"(?i)(?:SPB|OrCAD)[_-]?(\d+)(?:\.(\d+))?").expect("valid regex");
+    let regex = Regex::new(r"(?i)(?:SPB|OrCAD(?:[_-]?X)?|Allegro(?:[_-]?X)?)[_-]?(\d+)(?:\.(\d+))?")
+        .expect("valid regex");
     let Some(captures) = regex.captures(target_path) else {
         return 0;
     };
@@ -168,6 +169,28 @@ fn version_score_from_path(target_path: &str) -> i32 {
         .and_then(|item| item.as_str().parse::<i32>().ok())
         .unwrap_or(0);
     major * 100 + minor
+}
+
+fn version_sort_score(version_label: &str) -> i32 {
+    let strict = version_score_from_path(version_label);
+    if strict > 0 {
+        return strict;
+    }
+    let bare = Regex::new(r"^v?(\d+)\.(\d+)(?:[_-].*)?$").expect("valid regex");
+    if let Some(captures) = bare.captures(version_label.trim()) {
+        let major = captures
+            .get(1)
+            .and_then(|item| item.as_str().parse::<i32>().ok())
+            .unwrap_or(0);
+        let minor = captures
+            .get(2)
+            .and_then(|item| item.as_str().parse::<i32>().ok())
+            .unwrap_or(0);
+        if (15..=99).contains(&major) {
+            return major * 100 + minor;
+        }
+    }
+    0
 }
 
 pub fn cadence_version_from_path(target_path: &str) -> String {
@@ -209,14 +232,40 @@ pub fn discover_cadence_version() -> String {
         .unwrap_or_default()
 }
 
+fn read_registry_env_var_raw(name: &str) -> Option<String> {
+    for (hive, subkey) in [
+        (HKEY_CURRENT_USER, "Environment"),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        ),
+    ] {
+        if let Ok(key) = RegKey::predef(hive).open_subkey_with_flags(subkey, KEY_READ) {
+            if let Ok(val) = key.get_value::<String, _>(name) {
+                let trimmed = trimmed_path_candidate(&val);
+                if !trimmed.is_empty() {
+                    return Some(trimmed);
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn system_default_cadence_root() -> Option<String> {
-    let raw = std::env::var("CDSROOT").ok()?;
+    let raw = std::env::var("CDSROOT")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| read_registry_env_var_raw("CDSROOT"))?;
     let normalized = normalize_windows_path(&raw);
     if normalized.is_empty() || is_slow_or_remote_discovery_path(&normalized) {
         return None;
     }
     if let Some(root) = cadence_install_root_from_path(&normalized) {
         return Some(root);
+    }
+    if let Some(inferred) = infer_root_above_tools_dir(Path::new(&normalized)) {
+        return Some(inferred);
     }
     is_existing_directory(&normalized).then_some(normalized)
 }
@@ -234,7 +283,11 @@ pub fn discover_cadence_installations_from_paths(paths: &[String]) -> Vec<Cadenc
         if normalized.is_empty() || is_slow_or_remote_discovery_path(&normalized) {
             continue;
         }
-        collect_cadence_installation_roots_from_path(&normalized, &mut roots);
+        collect_cadence_installation_roots_from_path(
+            &normalized,
+            &mut roots,
+            &mut custom_root_keys,
+        );
         if let Some(inferred) = infer_cadence_root_from_path(&normalized) {
             custom_root_keys.insert(path_compare_key(&inferred));
             insert_root_dedup(&mut roots, inferred);
@@ -251,7 +304,7 @@ pub fn discover_cadence_installations_from_paths(paths: &[String]) -> Vec<Cadenc
         .chain(collect_common_cadence_roots())
         .chain(query_cadence_install_roots())
     {
-        collect_cadence_installation_roots_from_path(&root, &mut roots);
+        collect_cadence_installation_roots_from_path(&root, &mut roots, &mut custom_root_keys);
     }
 
     let system_default = system_default_cadence_root().unwrap_or_default();
@@ -263,8 +316,8 @@ pub fn discover_cadence_installations_from_paths(paths: &[String]) -> Vec<Cadenc
         })
         .collect::<Vec<_>>();
     installations.sort_by(|left, right| {
-        version_score_from_path(&right.version)
-            .cmp(&version_score_from_path(&left.version))
+        version_sort_score(&right.version)
+            .cmp(&version_sort_score(&left.version))
             .then_with(|| left.root.to_lowercase().cmp(&right.root.to_lowercase()))
     });
     installations
@@ -433,9 +486,49 @@ fn insert_root_dedup(target: &mut BTreeMap<String, String>, root: String) {
     target.entry(key).or_insert(normalized);
 }
 
+fn infer_root_above_tools_dir(path: &Path) -> Option<String> {
+    let mut cur = Some(path);
+    while let Some(dir) = cur {
+        if dir
+            .file_name()
+            .map(|n| n.to_string_lossy().eq_ignore_ascii_case("tools"))
+            .unwrap_or(false)
+        {
+            if let Some(parent) = dir.parent() {
+                let norm = normalize_windows_path(parent.to_string_lossy());
+                if !norm.is_empty() && is_existing_directory(&norm) {
+                    return Some(norm);
+                }
+            }
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+fn has_cadence_tools_layout(dir: &Path) -> bool {
+    const MARKER_EXES: &[&[&str]] = &[
+        &["tools", "bin", "allegro.exe"],
+        &["tools", "pcb", "bin", "allegro.exe"],
+        &["tools", "capture", "capture.exe"],
+        &["tools", "bin", "capture.exe"],
+    ];
+    for rel in MARKER_EXES {
+        let mut p = dir.to_path_buf();
+        for seg in *rel {
+            p.push(seg);
+        }
+        if p.is_file() {
+            return true;
+        }
+    }
+    false
+}
+
 fn collect_cadence_installation_roots_from_path(
     path: &str,
     target: &mut BTreeMap<String, String>,
+    custom_root_keys: &mut BTreeSet<String>,
 ) {
     let normalized = normalize_windows_path(path);
     if normalized.is_empty() {
@@ -444,6 +537,15 @@ fn collect_cadence_installation_roots_from_path(
 
     if let Some(root) = cadence_install_root_from_path(&normalized) {
         insert_root_dedup(target, root);
+        return;
+    }
+
+    if let Some(above_tools) = infer_root_above_tools_dir(Path::new(&normalized)) {
+        if has_cadence_tools_layout(Path::new(&above_tools)) {
+            custom_root_keys.insert(path_compare_key(&above_tools));
+            insert_root_dedup(target, above_tools);
+            return;
+        }
     }
 
     let root = Path::new(&normalized);
@@ -456,6 +558,13 @@ fn collect_cadence_installation_roots_from_path(
         return;
     };
 
+    if has_cadence_tools_layout(scan_dir) {
+        let direct = normalize_windows_path(scan_dir.to_string_lossy());
+        custom_root_keys.insert(path_compare_key(&direct));
+        insert_root_dedup(target, direct);
+        return;
+    }
+
     let Ok(entries) = fs::read_dir(scan_dir) else {
         return;
     };
@@ -466,10 +575,17 @@ fn collect_cadence_installation_roots_from_path(
         if !file_type.is_dir() {
             continue;
         }
+        let entry_path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if version_score_from_path(&name) > 0 {
-            let child = normalize_windows_path(entry.path().to_string_lossy());
+            let child = normalize_windows_path(entry_path.to_string_lossy());
             if is_existing_directory(&child) {
+                insert_root_dedup(target, child);
+            }
+        } else if has_cadence_tools_layout(&entry_path) {
+            let child = normalize_windows_path(entry_path.to_string_lossy());
+            if is_existing_directory(&child) {
+                custom_root_keys.insert(path_compare_key(&child));
                 insert_root_dedup(target, child);
             }
         }
@@ -553,14 +669,36 @@ fn build_cadence_installation(
     })
 }
 
+fn path_version_sort_score(target_path: &str) -> i32 {
+    let strict = version_score_from_path(target_path);
+    if strict > 0 {
+        return strict;
+    }
+    for part in target_path.replace('\\', "/").split('/') {
+        let s = version_sort_score(part);
+        if s > 0 {
+            return s;
+        }
+    }
+    0
+}
+
 fn compare_candidate_paths(left: &str, right: &str) -> std::cmp::Ordering {
-    version_score_from_path(right)
-        .cmp(&version_score_from_path(left))
+    path_version_sort_score(right)
+        .cmp(&path_version_sort_score(left))
         .then_with(|| left.cmp(right))
 }
 
 fn trimmed_path_candidate(value: &str) -> String {
     value.trim().trim_matches('"').trim().to_string()
+}
+
+fn looks_like_windows_local_path(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
 }
 
 fn collect_registry_roots_from_key(key: &RegKey, depth: usize, out: &mut Vec<String>) {
@@ -588,6 +726,20 @@ fn collect_registry_roots_from_key(key: &RegKey, depth: usize, out: &mut Vec<Str
         }
     }
 
+    // Also inspect dynamically named values (e.g. Cadence Switch Release stores entries like
+    // `"SPB 16.6" = "E:\EDA\SPB_16.6"` and `"SPB 23.1" = "D:\Cadence\SPB_23.1"`).
+    for (val_name, _) in key.enum_values().flatten() {
+        if let Ok(raw_str) = key.get_value::<String, _>(&val_name) {
+            let cleaned = trimmed_path_candidate(&raw_str);
+            if looks_like_windows_local_path(&cleaned) {
+                let normalized = normalize_windows_path(&cleaned);
+                if !normalized.is_empty() {
+                    out.push(normalized);
+                }
+            }
+        }
+    }
+
     if depth == 0 {
         return;
     }
@@ -606,7 +758,7 @@ fn collect_registry_roots(root: winreg::HKEY, path: &str) -> Vec<String> {
     };
 
     let mut out = Vec::new();
-    collect_registry_roots_from_key(&key, 2, &mut out);
+    collect_registry_roots_from_key(&key, 3, &mut out);
     out
 }
 
@@ -745,6 +897,7 @@ pub fn query_cadence_install_roots() -> Vec<String> {
             HKEY_LOCAL_MACHINE,
             r"SOFTWARE\WOW6432Node\Cadence Design Systems",
         ),
+        (HKEY_CURRENT_USER, r"Software\Cadence Design Systems"),
         (
             HKEY_CURRENT_USER,
             r"Software\Cadence Design Systems\Cadence Switch Release",
@@ -770,14 +923,37 @@ pub fn collect_env_cadence_roots() -> Vec<String> {
         "SIGRITY_EDA_DIR",
         "CDS_INST_DIR",
     ] {
-        if let Ok(value) = std::env::var(var_name) {
-            let normalized = normalize_windows_path(&value);
+        for raw_val in [
+            std::env::var(var_name).ok(),
+            read_registry_env_var_raw(var_name),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let normalized = normalize_windows_path(&raw_val);
             if !normalized.is_empty() && !is_slow_or_remote_discovery_path(&normalized) {
                 roots.insert(normalized);
             }
         }
     }
-    if let Ok(path_var) = std::env::var("PATH") {
+    let mut path_sources = Vec::new();
+    if let Ok(proc_path) = std::env::var("PATH") {
+        path_sources.push(proc_path);
+    }
+    for (hive, subkey) in [
+        (HKEY_CURRENT_USER, "Environment"),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        ),
+    ] {
+        if let Ok(key) = RegKey::predef(hive).open_subkey_with_flags(subkey, KEY_READ) {
+            if let Ok(reg_path) = key.get_value::<String, _>("Path") {
+                path_sources.push(reg_path);
+            }
+        }
+    }
+    for path_var in path_sources {
         for segment in path_var.split(';') {
             let normalized = normalize_windows_path(segment);
             if normalized.is_empty() || is_slow_or_remote_discovery_path(&normalized) {
@@ -787,6 +963,8 @@ pub fn collect_env_cadence_roots() -> Vec<String> {
             if version_score_from_path(&normalized) > 0
                 || lower.contains("cadence")
                 || lower.contains("orcad")
+                || lower.contains("allegro")
+                || lower.contains("\\spb")
             {
                 roots.insert(normalized);
             }
@@ -798,26 +976,23 @@ pub fn collect_env_cadence_roots() -> Vec<String> {
 pub fn collect_common_cadence_roots() -> Vec<String> {
     let mut roots = Vec::new();
     for drive in existing_fixed_drive_letters() {
-        let cadence_dir = format!(r"{}:\Cadence", drive);
-        if is_existing_directory(&cadence_dir) {
-            roots.push(cadence_dir);
-            for version in [
-                "SPB_16.6", "SPB_17.2", "SPB_17.4", "SPB_22.1", "SPB_23.1", "SPB_24.1", "SPB_25.1",
-            ] {
-                let candidate = format!(r"{}:\Cadence\{}", drive, version);
-                if is_existing_directory(&candidate) {
-                    roots.push(candidate);
-                }
-            }
-        }
-
-        let orcad_dir = format!(r"{}:\OrCAD", drive);
-        if is_existing_directory(&orcad_dir) {
-            roots.push(orcad_dir);
-            for version in ["OrCAD_16.6", "OrCAD_16.6_Lite"] {
-                let candidate = format!(r"{}:\OrCAD\{}", drive, version);
-                if is_existing_directory(&candidate) {
-                    roots.push(candidate);
+        for container in [
+            format!(r"{}:\Cadence", drive),
+            format!(r"{}:\OrCAD", drive),
+            format!(r"{}:\Program Files\Cadence", drive),
+            format!(r"{}:\Program Files (x86)\Cadence", drive),
+            format!(r"{}:\Program Files\OrCAD", drive),
+            format!(r"{}:\Program Files (x86)\OrCAD", drive),
+        ] {
+            if is_existing_directory(&container) {
+                roots.push(container.clone());
+                for child_name in try_read_directory_names(&container) {
+                    let candidate = format!(r"{}\{}", container, child_name);
+                    if version_score_from_path(&child_name) > 0
+                        || has_cadence_tools_layout(Path::new(&candidate))
+                    {
+                        roots.push(candidate);
+                    }
                 }
             }
         }
@@ -857,16 +1032,11 @@ fn add_allegro_candidates_from_root(root_path: &str, target: &mut BTreeSet<Strin
     );
 
     for child_name in try_read_directory_names(&normalized_root) {
-        let lower = child_name.to_lowercase();
-        if lower.starts_with("spb") || lower.starts_with("orcad") {
+        let child_dir = root.join(&child_name);
+        if version_sort_score(&child_name) > 0 || has_cadence_tools_layout(&child_dir) {
+            push_candidate(child_dir.join("tools").join("bin").join("allegro.exe"));
             push_candidate(
-                root.join(&child_name)
-                    .join("tools")
-                    .join("bin")
-                    .join("allegro.exe"),
-            );
-            push_candidate(
-                root.join(&child_name)
+                child_dir
                     .join("tools")
                     .join("pcb")
                     .join("bin")
@@ -903,20 +1073,10 @@ fn add_capture_candidates_from_root(root_path: &str, target: &mut BTreeSet<Strin
     push_candidate(root.join("tools").join("bin").join("capture.exe"));
 
     for child_name in try_read_directory_names(&normalized_root) {
-        let lower = child_name.to_lowercase();
-        if lower.starts_with("spb") || lower.starts_with("orcad") {
-            push_candidate(
-                root.join(&child_name)
-                    .join("tools")
-                    .join("capture")
-                    .join("capture.exe"),
-            );
-            push_candidate(
-                root.join(&child_name)
-                    .join("tools")
-                    .join("bin")
-                    .join("capture.exe"),
-            );
+        let child_dir = root.join(&child_name);
+        if version_sort_score(&child_name) > 0 || has_cadence_tools_layout(&child_dir) {
+            push_candidate(child_dir.join("tools").join("capture").join("capture.exe"));
+            push_candidate(child_dir.join("tools").join("bin").join("capture.exe"));
         }
     }
 }
@@ -2160,6 +2320,76 @@ mod tests {
             "CustomSuite should be discovered with version name 'CustomSuite': {:?}",
             discovered
         );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn discovers_all_multi_version_combinations_including_166_172_231_orcad_x_and_bare_version_folders() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("boomflow-all-combos-{stamp}"));
+        let cadence_parent = base.join("Cadence");
+
+        // 1) SPB 16.6 (32-bit tools\pcb\bin\allegro.exe + tools\capture\capture.exe)
+        let spb166 = cadence_parent.join("SPB_16.6");
+        // 2) Bare version folder `17.2` under Cadence\
+        let bare172 = cadence_parent.join("17.2");
+        // 3) Allegro_22.1 folder naming
+        let allegro221 = cadence_parent.join("Allegro_22.1");
+        // 4) SPB_23.1
+        let spb231 = cadence_parent.join("SPB_23.1");
+        // 5) OrCAD_X_25.1 branding folder
+        let orcadx251 = cadence_parent.join("OrCAD_X_25.1");
+        // 6) Non-suite sibling folders that MUST be ignored
+        let spb_data = cadence_parent.join("SPB_Data");
+        let lic_mgr = cadence_parent.join("LicenseManager");
+
+        fs::create_dir_all(spb166.join("tools").join("pcb").join("bin")).unwrap();
+        fs::create_dir_all(spb166.join("tools").join("capture")).unwrap();
+        fs::write(spb166.join("tools").join("pcb").join("bin").join("allegro.exe"), b"").unwrap();
+        fs::write(spb166.join("tools").join("capture").join("capture.exe"), b"").unwrap();
+
+        fs::create_dir_all(bare172.join("tools").join("bin")).unwrap();
+        fs::write(bare172.join("tools").join("bin").join("allegro.exe"), b"").unwrap();
+
+        fs::create_dir_all(allegro221.join("tools").join("bin")).unwrap();
+        fs::write(allegro221.join("tools").join("bin").join("allegro.exe"), b"").unwrap();
+
+        fs::create_dir_all(spb231.join("tools").join("bin")).unwrap();
+        fs::write(spb231.join("tools").join("bin").join("allegro.exe"), b"").unwrap();
+        fs::write(spb231.join("tools").join("bin").join("capture.exe"), b"").unwrap();
+
+        fs::create_dir_all(orcadx251.join("tools").join("bin")).unwrap();
+        fs::write(orcadx251.join("tools").join("bin").join("allegro.exe"), b"").unwrap();
+        fs::write(orcadx251.join("tools").join("bin").join("capture.exe"), b"").unwrap();
+
+        fs::create_dir_all(spb_data.join("pcbenv")).unwrap();
+        fs::create_dir_all(&lic_mgr).unwrap();
+
+        let discovered = discover_cadence_installations_from_paths(&[normalize_windows_path(
+            cadence_parent.to_string_lossy(),
+        )]);
+
+        let relevant: Vec<&CadenceInstallation> = discovered
+            .iter()
+            .filter(|i| path_is_under_root(&i.root, &cadence_parent.to_string_lossy()))
+            .collect();
+
+        assert_eq!(
+            relevant.len(),
+            5,
+            "all 5 Cadence combinations must be discovered and sorted, got: {:?}",
+            relevant
+        );
+        // Descending version order: 25.1 -> 23.1 -> 22.1 -> 17.2 -> 16.6
+        assert_eq!(relevant[0].version, "OrCAD_X_25.1");
+        assert_eq!(relevant[1].version, "SPB_23.1");
+        assert_eq!(relevant[2].version, "Allegro_22.1");
+        assert_eq!(relevant[3].version, "17.2");
+        assert_eq!(relevant[4].version, "SPB_16.6");
 
         let _ = fs::remove_dir_all(&base);
     }

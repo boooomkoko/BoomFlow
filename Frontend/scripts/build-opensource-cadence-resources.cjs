@@ -210,6 +210,7 @@ function buildAllegroStubScript() {
 ; boomflow_bridge_server.exe live under Cadence/runtime/<id>/Cadence/ so OTA
 ; updates never overwrite files locked by running Allegro sessions.
 
+unless(and(getd('boomflow_runtime_load_target) getd('boomflow_runtime_is_session_healthy))
 procedure( boomflow_stub_strip_ws(raw)
 let((s len)
 	s = if(stringp(raw) then raw else "")
@@ -403,6 +404,22 @@ prog((rtRoot entries bestId bestMtime candCore candComplete mtRet mt)
 )
 )
 
+procedure( boomflow_runtime_is_session_healthy()
+	and(
+		boundp('boomflow_global)
+		boomflow_global->RuntimeLoaded == t
+		or(
+			boomflow_global->BridgeDeferredInitTimerId != nil
+			boomflow_global->BridgeReadyTimerId != nil
+			and(
+				getd('boomflow_bridge_is_tcp_server_alive)
+				car(errset(boomflow_bridge_is_tcp_server_alive() nil)) == t
+				boomflow_global->BridgeTcpPort != nil
+			)
+		)
+	)
+)
+
 procedure( boomflow_runtime_load_target(stubRoot @optional forceReload)
 prog((pointerFile pointerSig rtId targetCore prevRtId loadRet prevRoot prevPath prevInstall prevLoaded prevSigs)
 	unless(boundp('boomflow_global)
@@ -427,9 +444,9 @@ prog((pointerFile pointerSig rtId targetCore prevRtId loadRet prevRoot prevPath 
 		return(nil)
 	)
 	prevRtId = boomflow_global->RuntimeId
-	when(!forceReload && equal(prevRtId rtId) && boomflow_global->RuntimeLoaded
+	when(!forceReload && equal(prevRtId rtId) && boomflow_runtime_is_session_healthy()
 		boomflow_global->PointerSig = pointerSig
-		return(nil)
+		return(t)
 	)
 	; The core's initialization needs provisional paths. Commit the pointer only after load.
 	prevRoot = boomflow_global->ActiveRuntimeRoot
@@ -491,6 +508,7 @@ prog((pointerFile curSig nextRt)
 	return(nil)
 )
 )
+) ; end unless stub procedures already defined
 
 let((bfStubPath bfRet bfSimp bfStubRoot)
 	bfStubPath = nil
@@ -513,7 +531,10 @@ let((bfStubPath bfRet bfSimp bfStubRoot)
 		boomflow_global->StubScriptPath = bfStubPath
 	)
 	bfStubRoot = boomflow_stub_resolve_root(or(bfStubPath boomflow_global->StubScriptPath))
-	boomflow_runtime_load_target(bfStubRoot t)
+	; Pass nil so secondary allegro.ilinit hooks (e.g. share/pcb/etc + user pcbenv) become
+	; instant no-ops when the same runtime is already healthy/scheduled, while offline sessions
+	; or newer current.txt runtime pointers still load/restart immediately.
+	boomflow_runtime_load_target(bfStubRoot nil)
 )
 `;
 }

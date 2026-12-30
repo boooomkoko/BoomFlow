@@ -7,9 +7,10 @@ use tauri::AppHandle;
 
 use crate::{
     error::{CommandError, CommandResult},
+    install,
     models::{
-        AutoDetectPayload, AutoDetectResult, CadenceEnvStatus, SettingsPatch, SettingsState,
-        SwitchCadenceVersionPayload, SystemFontFamiliesResult,
+        AutoDetectPayload, AutoDetectResult, CadenceEnvStatus, RunInstallPayload, SettingsPatch,
+        SettingsState, SwitchCadenceVersionPayload, SystemFontFamiliesResult,
     },
     settings, system,
     util::{run_blocking_command, string_field},
@@ -91,11 +92,21 @@ pub async fn switch_cadence_version(
 
         let patch = SettingsPatch {
             cadence_root: Some(matched.root.clone()),
-            allegro_exe: Some(matched.allegro_exe.unwrap_or_default()),
-            capture_exe: Some(matched.capture_exe.unwrap_or_default()),
+            allegro_exe: Some(matched.allegro_exe.clone().unwrap_or_default()),
+            capture_exe: Some(matched.capture_exe.clone().unwrap_or_default()),
             ..SettingsPatch::default()
         };
         let saved = settings::save_settings(&app, patch)?;
+        // Ensure startup hooks are deployed across the newly selected version (and any sibling
+        // SPB versions / user pcbenv) so switching between coexisting versions never leaves hooks missing.
+        let _ = install::run_install(
+            &app,
+            Some(&RunInstallPayload {
+                cadence_root: Some(matched.root),
+                allegro_exe: matched.allegro_exe,
+                capture_exe: matched.capture_exe,
+            }),
+        );
         Ok(system::resolve_cadence_env(&saved, None))
     })
     .await

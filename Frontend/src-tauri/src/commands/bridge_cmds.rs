@@ -106,15 +106,37 @@ pub async fn diagnose(app: AppHandle) -> DiagnoseResult {
             },
         ];
 
+        let hook_sync_reason = if bridge_server_ok && (boomflow_main_ok || capture_bridge_ok_file) {
+            install::check_environment_hook_sync_needed(
+                &cadence_env,
+                if boomflow_main_ok { &boomflow_main } else { "" },
+                if capture_bridge_ok_file {
+                    &capture_bridge
+                } else {
+                    ""
+                },
+            )
+        } else {
+            None
+        };
+        let normalized_main_path = boomflow_main_ok
+            .then(|| system::normalize_windows_path(&boomflow_main).replace('\\', "/"));
+
         DiagnoseResult {
             ok: checks.iter().all(|item| item.ok),
             checks,
+            needs_hook_sync: hook_sync_reason.is_some(),
+            hook_sync_reason,
+            boomflow_main_path: normalized_main_path,
         }
     })
     .await
     .unwrap_or_else(|_| DiagnoseResult {
         ok: false,
         checks: Vec::new(),
+        needs_hook_sync: false,
+        hook_sync_reason: None,
+        boomflow_main_path: None,
     })
 }
 

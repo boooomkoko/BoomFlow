@@ -132,7 +132,9 @@ function deriveCadenceRootFromExecutable(executablePath: string): string {
   if (!normalized) return "";
 
   const parts = normalized.split("/");
-  const spbIndex = parts.findIndex((part) => /^(?:SPB|OrCAD)[_-]?\d+(?:\.\d+)?(?:[_-]Lite)?$/i.test(part));
+  const spbIndex = parts.findIndex((part) =>
+    /^(?:SPB|OrCAD(?:[_-]?X)?|Allegro(?:[_-]?X)?)[_-]?\d+(?:\.\d+)?(?:[_-]Lite)?$/i.test(part)
+  );
   if (spbIndex >= 0) {
     return parts.slice(0, spbIndex + 1).join("\\");
   }

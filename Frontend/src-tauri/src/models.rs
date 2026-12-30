@@ -364,6 +364,14 @@ pub struct DiagnoseCheck {
 pub struct DiagnoseResult {
     pub ok: bool,
     pub checks: Vec<DiagnoseCheck>,
+    #[serde(default)]
+    pub needs_hook_sync: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub hook_sync_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub boomflow_main_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

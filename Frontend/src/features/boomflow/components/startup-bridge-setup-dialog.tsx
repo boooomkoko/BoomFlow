@@ -295,6 +295,29 @@ export function StartupBridgeSetupDialog({
         envFingerprintRef.current = fingerprint;
 
         if (isBridgeReadyForEnv(diagnose, cadenceEnv)) {
+          if (diagnose.needsHookSync && !isBridgeCheckedForState(fingerprint)) {
+            appendLog(
+              `[setup] Active bridge ready; syncing sibling Cadence versions / pcbenv hooks (${diagnose.hookSyncReason ?? "sync"}).`
+            );
+            try {
+              await runSetupBridge({
+                cadenceRoot: cadenceEnv?.root || undefined,
+                allegroExe: cadenceEnv?.allegroExe || undefined,
+                captureExe: cadenceEnv?.captureExe || undefined,
+                skipAutoDetect: true,
+              });
+              const updatedEnv = await boomflowApi.getCadenceEnv().catch(() => cadenceEnv);
+              const nextFingerprint = buildCadenceEnvFingerprint(updatedEnv);
+              envFingerprintRef.current = nextFingerprint;
+              rememberBridgeChecked(nextFingerprint);
+              forgetPromptDismissed();
+              void useAppStore.getState().refreshBridgeStatus({ silent: true });
+              return;
+            } catch (syncError) {
+              const resolvedSync = resolveError(syncError, "STARTUP_BRIDGE_SYNC_WARN");
+              appendLog(`[setup] Background multi-version hook sync skipped: ${resolvedSync.message}`);
+            }
+          }
           appendLog("[setup] Bridge is already configured.");
           rememberBridgeChecked(fingerprint);
           forgetPromptDismissed();
