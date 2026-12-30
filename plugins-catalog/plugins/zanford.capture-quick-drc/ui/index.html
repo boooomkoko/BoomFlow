@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>原理图快捷工具 · Schematic Quick Tools</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><strong>原理图快捷工具</strong><span id="count">等待连接</span><button id="read">读取工程</button></header>
+<nav aria-label="工具"><button data-tab="drc" aria-pressed="true">原理图 DRC</button><button data-tab="refs">位号重标</button><button data-tab="pages">页面重标</button><button data-tab="back">Allegro 反标</button></nav>
+<section id="drc">
+  <div class="line"><label><input id="online" type="checkbox" disabled>实时 DRC</label>
+  <button class="primary" id="batch">批量检查</button><button id="native">Capture 完整 DRC…</button></div>
+  <div class="line">未连接引脚 <label><input type="checkbox" id="bp" checked>批量</label><label><input type="checkbox" id="op" checked>实时</label><button id="flags">同步规则</button></div>
+</section>
+<section id="refs" hidden><div class="line">
+  <select id="order" aria-label="位号模式"><option value="all">全局连续</option><option value="sheet">按页分段</option><option value="folder">按层次分段</option></select>
+  <label>起始 <input id="start" type="number" value="1" min="0" max="999999"></label>
+  <label>段长 <input id="step" type="number" min="1" value="100"></label>
+  <label><input id="onlyQ" type="checkbox" checked>仅未编号</label><button id="number">生成预览</button>
+</div></section>
+<section id="pages" hidden><div class="line">
+  <select id="pageMode" aria-label="页面编号模式"><option value="all">全局页序</option><option value="folder">各模块独立</option></select>
+  <label>起始 <input id="first" type="number" min="0" value="1"></label>
+  <label>位数 <input id="digits" type="number" min="1" max="5" value="2"></label>
+  <button id="pagePlan">生成页名</button></div><small>可逐页自定义。仅改原理图页名，保留文件夹和层次块引用。</small></section>
+<section id="back" hidden><div class="line">
+  <select id="mode" aria-label="反标来源"><option value="infer">无快照分析</option><option value="baseline">改号前快照</option><option value="log">改号记录</option></select>
+  <button id="baseline">保存基准</button><button id="log">读取改号记录</button><button class="primary" id="diff">生成差异</button>
+</div></section>
+<div id="info" role="status" aria-live="polite">读取当前 Capture 工程后可查看检查结果和层次页面。</div>
+<div class="line tools"><input id="filter" type="search" placeholder="搜索位号、页名、封装、Value 或差异" aria-label="搜索"><label id="onlyBox" hidden><input id="only" type="checkbox">仅差异</label><button id="none" hidden>全不选</button><button id="apply" class="primary" hidden>复核所选</button></div>
+<main><div id="list"></div><aside>
+  <div class="line" id="mapBar"><select id="sheet" aria-label="原理图页面"></select><button id="minus" aria-label="缩小">−</button><button id="plus" aria-label="放大">＋</button><button id="fit">适页</button></div>
+  <div id="detail"></div>
+  <div id="map" tabindex="0" aria-label="原理图映射"></div>
+  <div id="pcb" hidden></div>
+  <div id="fields"></div>
+</aside></main>
+<dialog id="confirm"><h3 id="title"></h3><div id="changes"></div><p id="notice"></p><div class="line"><button id="cancel">取消</button><button id="accept" class="primary">确认</button></div></dialog>
+<script type="module" src="./app.js"></script></body></html>

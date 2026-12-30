@@ -1,5 +1,5 @@
 // Managed QuickJS-ng plugin: zanford.capture-quick-drc
-// Pure ES2020 read-only OrCAD Capture schematic DRC checker.
+// Read-only attribute checks for the workbench and design QA.
 // Zero external network/filesystem access.
 
 (function () {
@@ -21,6 +21,7 @@
   }
 
   function runChecks(ir, opts) {
+    if (!ir || !Array.isArray(ir.parts) || ir.complete === false) throw Error("Incomplete schematic IR");
     const parts = Array.isArray(ir && ir.parts) ? ir.parts : [];
     const checkDupRef = toBool(opts.checkDupRef, true);
     const checkUnannotated = toBool(opts.checkUnannotated, true);
