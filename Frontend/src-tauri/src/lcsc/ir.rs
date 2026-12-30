@@ -373,6 +373,10 @@ pub struct LcscGenerateOptions {
     pub name_compat_31: bool,
     #[serde(default)]
     pub encrypted_env_mode: bool,
+    #[serde(default = "default_true")]
+    pub force_passive_pins: bool,
+    #[serde(default = "default_true")]
+    pub deduplicate_pin_names: bool,
 }
 
 fn default_true() -> bool {
@@ -397,6 +401,8 @@ impl Default for LcscGenerateOptions {
             generate_devices_txt: false,
             name_compat_31: false,
             encrypted_env_mode: false,
+            force_passive_pins: true,
+            deduplicate_pin_names: true,
         }
     }
 }
@@ -526,5 +532,24 @@ mod tests {
         assert_eq!(c_json["cyMm"], -0.5);
         assert_eq!(c_json["radiusMm"], 0.1);
         assert_eq!(c_json["widthMm"], 0.1);
+    }
+
+    #[test]
+    fn generate_options_defaults_pin_normalization_flags_to_true() {
+        let from_empty: LcscGenerateOptions =
+            serde_json::from_str("{}").expect("deserialize empty options");
+        assert!(from_empty.force_passive_pins);
+        assert!(from_empty.deduplicate_pin_names);
+
+        let def = LcscGenerateOptions::default();
+        assert!(def.force_passive_pins);
+        assert!(def.deduplicate_pin_names);
+
+        let disabled: LcscGenerateOptions = serde_json::from_str(
+            r#"{"forcePassivePins":false,"deduplicatePinNames":false}"#,
+        )
+        .expect("deserialize disabled pin options");
+        assert!(!disabled.force_passive_pins);
+        assert!(!disabled.deduplicate_pin_names);
     }
 }

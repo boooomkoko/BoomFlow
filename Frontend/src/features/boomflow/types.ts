@@ -1496,6 +1496,8 @@ export interface LcscGeneratePayload {
     generateDevicesTxt: boolean;
     nameCompat31: boolean;
     encryptedEnvMode: boolean;
+    forcePassivePins: boolean;
+    deduplicatePinNames: boolean;
   };
 }
 

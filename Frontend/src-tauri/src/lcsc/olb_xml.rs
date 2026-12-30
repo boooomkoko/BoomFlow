@@ -808,4 +808,63 @@ mod tests {
         assert!(huge_xml.contains(r#"alphabeticNumbering="0" isHomogeneous="0""#));
         assert!(huge_xml.contains(r#"CellName="ESP32-S3FN8_28""#));
     }
+
+    #[test]
+    fn emits_passive_and_deduplicated_pin_names_in_xml_and_dbo_tcl() {
+        let mut comp = sample_component();
+        comp.symbol.units[0].pins.push(SymbolPinIr {
+            number: "8".to_string(),
+            name: "VDD".to_string(),
+            original_number: None,
+            hot_x: -30,
+            hot_y: 20,
+            start_x: 0,
+            start_y: 20,
+            side: "left".to_string(),
+            electrical_type: 0,
+            visible: true,
+            name_visible: true,
+            number_visible: true,
+            is_clock: false,
+            is_inverted: false,
+        });
+        comp.symbol.units[0].pins.push(SymbolPinIr {
+            number: "9".to_string(),
+            name: "TXD".to_string(),
+            original_number: None,
+            hot_x: 130,
+            hot_y: 10,
+            start_x: 100,
+            start_y: 10,
+            side: "right".to_string(),
+            electrical_type: 2,
+            visible: true,
+            name_visible: true,
+            number_visible: true,
+            is_clock: false,
+            is_inverted: false,
+        });
+
+        crate::lcsc::fixer::apply_symbol_pin_options(&mut comp, true, true);
+
+        let xml = generate_olb_xml_with_caps(
+            "test.olb",
+            "olb.xsd",
+            &[&comp],
+            &OlbXsdCaps::default(),
+        );
+        assert!(xml.contains(r#"name="VDD_1" position="0" startX="0" startY="10" type="4""#));
+        assert!(xml.contains(r#"name="VDD_8" position="1" startX="0" startY="20" type="4""#));
+        assert!(xml.contains(r#"name="TXD" position="2" startX="100" startY="10" type="4""#));
+
+        let tcl = crate::lcsc::olb_builder::generate_dbo_tcl_script(
+            Path::new("orDb_Dll_Tcl64.dll"),
+            Path::new("test.olb"),
+            &[&comp],
+            false,
+        );
+        assert!(tcl.contains(r#"bf_add_pin $mSymbol $mStatus "VDD_1" 4 "#));
+        assert!(tcl.contains(r#"bf_add_pin $mSymbol $mStatus "VDD_8" 4 "#));
+        assert!(tcl.contains(r#"bf_add_pin $mSymbol $mStatus "TXD" 4 "#));
+    }
 }

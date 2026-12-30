@@ -23,6 +23,8 @@ export interface LcscPersistedPrefs {
   generateDevicesTxt: boolean;
   nameCompat31: boolean;
   encryptedEnvMode: boolean;
+  forcePassivePins: boolean;
+  deduplicatePinNames: boolean;
 }
 
 export const DEFAULT_LCSC_PREFS: LcscPersistedPrefs = {
@@ -44,6 +46,8 @@ export const DEFAULT_LCSC_PREFS: LcscPersistedPrefs = {
   generateDevicesTxt: false,
   nameCompat31: false,
   encryptedEnvMode: false,
+  forcePassivePins: true,
+  deduplicatePinNames: true,
 };
 
 export function defaultLcscLibName(): string {
@@ -170,6 +174,8 @@ export function buildQuickPlaceGeneratePayload(
       generateDevicesTxt: false,
       nameCompat31: prefs.nameCompat31,
       encryptedEnvMode: prefs.encryptedEnvMode,
+      forcePassivePins: prefs.forcePassivePins,
+      deduplicatePinNames: prefs.deduplicatePinNames,
     },
   };
 }
@@ -209,6 +215,8 @@ export function buildLcscGeneratePayload(
       generateDevicesTxt: prefs.generateDevicesTxt,
       nameCompat31: prefs.nameCompat31,
       encryptedEnvMode: prefs.encryptedEnvMode,
+      forcePassivePins: prefs.forcePassivePins,
+      deduplicatePinNames: prefs.deduplicatePinNames,
       ...overrides,
     },
   };

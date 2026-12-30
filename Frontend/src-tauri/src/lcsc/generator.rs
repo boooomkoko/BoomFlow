@@ -189,6 +189,11 @@ pub fn run_generate_job(
         if payload.options.name_compat_31 {
             fixer::apply_compat_naming(&mut ir, true);
         }
+        fixer::apply_symbol_pin_options(
+            &mut ir,
+            payload.options.force_passive_pins,
+            payload.options.deduplicate_pin_names,
+        );
         components.push(ir);
     }
 

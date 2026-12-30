@@ -811,6 +811,32 @@ export function LcscGenerateDialog({
                       </Button>
                     </div>
                   </div>
+                  <label
+                    className="flex items-center gap-2 cursor-pointer"
+                    title="忽略立创原始引脚电气属性（如 Input、Output、Power 等），导出 OrCAD 原理图符号时统一设为 Passive。"
+                  >
+                    <Checkbox
+                      checked={prefs.forcePassivePins}
+                      onCheckedChange={(v) => patch("forcePassivePins", Boolean(v))}
+                      disabled={busy || !prefs.generateOlb}
+                    />
+                    <span className={!prefs.generateOlb ? "text-muted-foreground" : undefined}>
+                      原理图引脚属性统一设为 Passive
+                    </span>
+                  </label>
+                  <label
+                    className="flex items-center gap-2 cursor-pointer"
+                    title="跨多 Part 单元忽略大小写检测重名引脚，同名组内所有引脚均自动追加 _引脚号 后缀。"
+                  >
+                    <Checkbox
+                      checked={prefs.deduplicatePinNames}
+                      onCheckedChange={(v) => patch("deduplicatePinNames", Boolean(v))}
+                      disabled={busy || !prefs.generateOlb}
+                    />
+                    <span className={!prefs.generateOlb ? "text-muted-foreground" : undefined}>
+                      原理图重名引脚自动追加 _引脚号 后缀
+                    </span>
+                  </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <Checkbox
                       checked={prefs.bindStep3d}

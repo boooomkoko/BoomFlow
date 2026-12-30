@@ -4,8 +4,11 @@ use sha2::{Digest, Sha256};
 
 use super::ir::{
     DrillKind, FootprintDimensions, FootprintGraphic, FootprintLayer, HoleIr, LcscComponentIr,
-    PadIr, PadLayer, PadShape, RepairItem,
+    PadIr, PadLayer, PadShape, RepairItem, SymbolPinIr,
 };
+
+/// OrCAD Capture electrical pin type integer for Passive (4).
+pub const ORCAD_PIN_TYPE_PASSIVE: i32 = 4;
 
 pub fn normalize_and_repair(ir: &mut LcscComponentIr) {
     sanitize_names(ir, false);
@@ -18,6 +21,124 @@ pub fn normalize_and_repair(ir: &mut LcscComponentIr) {
 
 pub fn apply_compat_naming(ir: &mut LcscComponentIr, compat_31: bool) {
     sanitize_names(ir, compat_31);
+}
+
+pub fn apply_symbol_pin_options(
+    ir: &mut LcscComponentIr,
+    force_passive_pins: bool,
+    deduplicate_pin_names: bool,
+) {
+    if force_passive_pins {
+        force_symbol_pins_passive(ir);
+    }
+    if deduplicate_pin_names {
+        deduplicate_symbol_pin_names(ir);
+    }
+}
+
+fn force_symbol_pins_passive(ir: &mut LcscComponentIr) {
+    let mut converted = 0usize;
+    for unit in &mut ir.symbol.units {
+        for pin in &mut unit.pins {
+            if pin.electrical_type != ORCAD_PIN_TYPE_PASSIVE {
+                pin.electrical_type = ORCAD_PIN_TYPE_PASSIVE;
+                converted += 1;
+            }
+        }
+    }
+    if converted > 0 {
+        ir.repairs.push(RepairItem {
+            severity: "info".to_string(),
+            rule_code: "SYMBOL_PINS_FORCED_PASSIVE".to_string(),
+            message: format!("已将 {converted} 个原理图引脚电气属性统一设为 Passive"),
+        });
+    }
+}
+
+fn normalized_pin_base_name(pin: &SymbolPinIr) -> String {
+    let trimmed = pin.name.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_string();
+    }
+    let num = pin.number.trim();
+    if !num.is_empty() {
+        return num.to_string();
+    }
+    "PIN".to_string()
+}
+
+fn deduplicate_symbol_pin_names(ir: &mut LcscComponentIr) {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for unit in &ir.symbol.units {
+        for pin in &unit.pins {
+            let base = normalized_pin_base_name(pin);
+            *counts.entry(base.to_uppercase()).or_default() += 1;
+        }
+    }
+
+    if !counts.values().any(|&cnt| cnt > 1) {
+        return;
+    }
+
+    // Reserve all already-unique names (case-insensitive) so renamed duplicates
+    // never collide with another pin whose original name matches `<base>_<number>`.
+    let mut used_upper: BTreeSet<String> = BTreeSet::new();
+    for unit in &ir.symbol.units {
+        for pin in &unit.pins {
+            let base = normalized_pin_base_name(pin);
+            let key = base.to_uppercase();
+            if counts.get(&key).copied().unwrap_or(0) <= 1 {
+                used_upper.insert(key);
+            }
+        }
+    }
+
+    let mut renamed_pins = 0usize;
+    let mut dup_groups: BTreeSet<String> = BTreeSet::new();
+    for unit in &mut ir.symbol.units {
+        for pin in &mut unit.pins {
+            let base = normalized_pin_base_name(pin);
+            let key = base.to_uppercase();
+            if counts.get(&key).copied().unwrap_or(0) <= 1 {
+                continue;
+            }
+            dup_groups.insert(key);
+
+            let num_tag = pin.number.trim();
+            let primary_cand = if num_tag.is_empty() {
+                format!("{base}_1")
+            } else {
+                format!("{base}_{num_tag}")
+            };
+            let final_name = if used_upper.insert(primary_cand.to_uppercase()) {
+                primary_cand
+            } else {
+                let mut seq = 2usize;
+                loop {
+                    let cand = format!("{primary_cand}_{seq}");
+                    if used_upper.insert(cand.to_uppercase()) {
+                        break cand;
+                    }
+                    seq += 1;
+                }
+            };
+            if pin.name != final_name {
+                pin.name = final_name;
+                renamed_pins += 1;
+            }
+        }
+    }
+
+    if renamed_pins > 0 {
+        ir.repairs.push(RepairItem {
+            severity: "info".to_string(),
+            rule_code: "SYMBOL_PIN_NAMES_DEDUPED".to_string(),
+            message: format!(
+                "已为 {} 组共 {renamed_pins} 个重名原理图引脚自动追加 _引脚号 后缀",
+                dup_groups.len()
+            ),
+        });
+    }
 }
 
 pub fn sanitize_cadence_identifier(raw: &str, max_len: usize, fallback: &str) -> String {
@@ -1631,5 +1752,203 @@ mod tests {
         assert!(!clone3.number_visible);
         assert_eq!((clone2.hot_x, clone2.hot_y), (primary.hot_x, primary.hot_y));
         assert_eq!((clone3.hot_x, clone3.hot_y), (primary.hot_x, primary.hot_y));
+    }
+
+    #[test]
+    fn forces_all_symbol_pins_to_passive_when_enabled() {
+        use super::super::ir::{FootprintIr, SymbolIr, SymbolUnitIr};
+
+        let make_pin = |number: &str, name: &str, electrical_type: i32| SymbolPinIr {
+            number: number.to_string(),
+            name: name.to_string(),
+            original_number: None,
+            hot_x: -30,
+            hot_y: 10,
+            start_x: 0,
+            start_y: 10,
+            side: "left".to_string(),
+            electrical_type,
+            visible: true,
+            name_visible: true,
+            number_visible: true,
+            is_clock: false,
+            is_inverted: false,
+        };
+
+        let mut ir = LcscComponentIr {
+            lcsc_code: "C100001".to_string(),
+            mpn: "TEST-IC".to_string(),
+            manufacturer: "Test".to_string(),
+            description: String::new(),
+            package_raw: "SOIC-8".to_string(),
+            footprint_name: "SOIC-8".to_string(),
+            symbol_name: "TEST-IC".to_string(),
+            refdes_prefix: "U".to_string(),
+            thumb_url: String::new(),
+            product_image_url: String::new(),
+            datasheet_url: String::new(),
+            product_url: String::new(),
+            price: None,
+            stock: None,
+            symbol: SymbolIr {
+                is_heterogeneous: true,
+                units: vec![
+                    SymbolUnitIr {
+                        unit_index: 0,
+                        unit_label: "A".to_string(),
+                        bbox_mil10: [0, 0, 100, 100],
+                        graphics: Vec::new(),
+                        pins: vec![
+                            make_pin("1", "IN", 0),
+                            make_pin("2", "IO", 1),
+                            make_pin("3", "OUT", 2),
+                        ],
+                    },
+                    SymbolUnitIr {
+                        unit_index: 1,
+                        unit_label: "B".to_string(),
+                        bbox_mil10: [0, 0, 100, 100],
+                        graphics: Vec::new(),
+                        pins: vec![make_pin("4", "VDD", 7), make_pin("5", "PAS", 4)],
+                    },
+                ],
+            },
+            footprint: FootprintIr {
+                origin_x_mm: 0.0,
+                origin_y_mm: 0.0,
+                pads: Vec::new(),
+                holes: Vec::new(),
+                graphics: Vec::new(),
+                dimensions: Default::default(),
+            },
+            step_model: None,
+            repairs: Vec::new(),
+            source_attribution: String::new(),
+        };
+
+        // Disabled leaves electrical types untouched
+        apply_symbol_pin_options(&mut ir, false, false);
+        assert_eq!(ir.symbol.units[0].pins[0].electrical_type, 0);
+        assert_eq!(ir.symbol.units[1].pins[0].electrical_type, 7);
+
+        // Enabled forces every pin across all units to Passive (4)
+        apply_symbol_pin_options(&mut ir, true, false);
+        for unit in &ir.symbol.units {
+            for pin in &unit.pins {
+                assert_eq!(pin.electrical_type, ORCAD_PIN_TYPE_PASSIVE);
+            }
+        }
+        assert!(ir
+            .repairs
+            .iter()
+            .any(|r| r.rule_code == "SYMBOL_PINS_FORCED_PASSIVE"));
+    }
+
+    #[test]
+    fn deduplicates_pin_names_across_units_case_insensitively_with_collision_safety() {
+        use super::super::ir::{FootprintIr, SymbolIr, SymbolUnitIr};
+
+        let make_pin = |number: &str, name: &str| SymbolPinIr {
+            number: number.to_string(),
+            name: name.to_string(),
+            original_number: None,
+            hot_x: -30,
+            hot_y: 10,
+            start_x: 0,
+            start_y: 10,
+            side: "left".to_string(),
+            electrical_type: 4,
+            visible: true,
+            name_visible: true,
+            number_visible: true,
+            is_clock: false,
+            is_inverted: false,
+        };
+
+        let mut ir = LcscComponentIr {
+            lcsc_code: "C100002".to_string(),
+            mpn: "TEST-MULTI".to_string(),
+            manufacturer: "Test".to_string(),
+            description: String::new(),
+            package_raw: "QFN-16".to_string(),
+            footprint_name: "QFN-16".to_string(),
+            symbol_name: "TEST-MULTI".to_string(),
+            refdes_prefix: "U".to_string(),
+            thumb_url: String::new(),
+            product_image_url: String::new(),
+            datasheet_url: String::new(),
+            product_url: String::new(),
+            price: None,
+            stock: None,
+            symbol: SymbolIr {
+                is_heterogeneous: true,
+                units: vec![
+                    SymbolUnitIr {
+                        unit_index: 0,
+                        unit_label: "A".to_string(),
+                        bbox_mil10: [0, 0, 100, 100],
+                        graphics: Vec::new(),
+                        pins: vec![
+                            make_pin("1", "VDD"),
+                            make_pin("2", "CLK"),
+                            make_pin("3", "NC"),
+                            make_pin("4", "PWR"),
+                            make_pin("9", "PWR_4"), // pre-existing name colliding with PWR + pin 4
+                        ],
+                    },
+                    SymbolUnitIr {
+                        unit_index: 1,
+                        unit_label: "B".to_string(),
+                        bbox_mil10: [0, 0, 100, 100],
+                        graphics: Vec::new(),
+                        pins: vec![
+                            make_pin("8", "vdd "), // cross-unit + case-insensitive + whitespace
+                            make_pin("12", "NC"),
+                            make_pin("15", "PWR"),
+                        ],
+                    },
+                ],
+            },
+            footprint: FootprintIr {
+                origin_x_mm: 0.0,
+                origin_y_mm: 0.0,
+                pads: Vec::new(),
+                holes: Vec::new(),
+                graphics: Vec::new(),
+                dimensions: Default::default(),
+            },
+            step_model: None,
+            repairs: Vec::new(),
+            source_attribution: String::new(),
+        };
+
+        apply_symbol_pin_options(&mut ir, false, true);
+
+        let unit_a_names: Vec<&str> = ir.symbol.units[0]
+            .pins
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        let unit_b_names: Vec<&str> = ir.symbol.units[1]
+            .pins
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+
+        assert_eq!(unit_a_names, vec!["VDD_1", "CLK", "NC_3", "PWR_4_2", "PWR_4"]);
+        assert_eq!(unit_b_names, vec!["vdd_8", "NC_12", "PWR_15"]);
+
+        // Calling a second time must be a complete no-op (idempotent)
+        let repair_len = ir.repairs.len();
+        apply_symbol_pin_options(&mut ir, false, true);
+        assert_eq!(ir.repairs.len(), repair_len);
+        assert_eq!(
+            ir.symbol.units[0]
+                .pins
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["VDD_1", "CLK", "NC_3", "PWR_4_2", "PWR_4"]
+        );
     }
 }
