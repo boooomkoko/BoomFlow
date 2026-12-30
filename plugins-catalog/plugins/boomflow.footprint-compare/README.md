@@ -1,41 +1,40 @@
 # boomflow.footprint-compare — 封装库对比 / Footprint Library Compare
 
-BoomFlow 插件市场 WebUI 独立工作台插件（`boomflow.footprint-compare`），把封装库对比能力带到 BoomFlow：导入旧库与新库两个「封装库快照 JSON」，按封装名分类新增 / 删除 / 变更 / 一致 / 未提取，给出差异原因，并用 5 种画布模式对比封装几何与引脚差异。界面与 BoomFlow 封装库对比桌面工具保持一致。
+BoomFlow 插件市场 WebUI 独立工作台插件（`boomflow.footprint-compare`），把封装库对比能力带到 BoomFlow：直接选择旧/新 `.brd` 单板、单个 `.dra` 封装文件或封装库快照 JSON，按封装名分类新增 / 删除 / 变更 / 一致 / 未提取，给出差异原因，并用 5 种画布模式对比封装几何与引脚差异。
 
 - 插件 ID：`boomflow.footprint-compare`
-- 版本：`0.1.1`
+- 版本：`0.1.3`
 - 发布者：`boomflow`（`publisherId: github:369915829`）
-- 许可证：MIT
+- 许可证：GPL-3.0-or-later（内置离线解析器基于 KiCad Allegro importer，见 `NOTICE.md`）
 - 宿主：独立运行（Standalone），无需打开 Allegro / Capture
-- 权限：无文件系统、无网络、无外部进程权限（仅通过页面内文件选择器读取用户主动选择的 JSON）
+- 权限：无文件系统、无网络、无外部进程权限（仅通过页面内文件选择器读取用户主动选择的文件，解析全部在浏览器沙箱内本地完成）
 
 ## 界面
 
-- **左栏**：快照导入区（旧库/新库快照 JSON，也允许选中 `.brd` 以获得引导）；4 张 KPI 卡（`+新增 / -删除 / ~变更 /=一致`，可点击筛选）；`索引未提取 (N)` 行；搜索框；筛选 Tabs；上下两个工作区面板 **A 旧库工作区 / B 新库工作区**（统计行 + 2 列卡片网格：缩略图、状态 chip、封装名、引脚数、尺寸）。
+- **左栏**：导入区（旧库/新库支持 `.brd` 单板、单个 `.dra` 封装或快照 JSON）；4 张 KPI 卡（`+新增 / -删除 / ~变更 /=一致`，可点击筛选）；`索引未提取 (N)` 行；搜索框；筛选 Tabs；上下两个工作区面板 **A 旧库工作区 / B 新库工作区**（统计行 + 2 列卡片网格：缩略图、状态 chip、封装名、引脚数、尺寸）。
 - **中栏**：视图模式工具栏（叠加差异 / 只看差异 / 卷帘滑块 / 闪烁对比 / 并排同步）、一致置灰、闪烁控制（播放/暂停、慢 1200ms / 中 700ms / 快 350ms、定格A、定格B）、缩放与适配；摘要条（状态 + 封装名 + 原因摘要 + ΔW/ΔH）；画布（A/B 角标、图例、卷帘拖动手柄、空状态）。
 - **右栏检查器**：选中封装（名称、状态、旧/新引脚数、旧/新尺寸、对比结论列表）；显示图层（全选 / 默认、12 组图层色块 + `旧/新` 计数、引脚编号）；对齐与容差（原点 / 中心 / 1 脚 + 容差 mm）；引脚差异（仅旧 / 变更 / 一致统计 + 逐引脚列表）。
 
 配色与桌面端一致：旧库独有/删除 `#f43f5e`、新库新增 `#22c55e`、同名变更 `#f59e0b`、一致 `rgba(148,163,184,0.55)`。
 
-## 如何获得封装库快照 JSON（含 `.brd` 单板）
+## 如何对比 `.brd` / `.dra`
 
-插件运行在隔离沙箱中，不直接扫描本地目录、也不解析 `.brd` 二进制，需要先导出封装库快照：
+1. 在旧库槽位点击「选择旧库 .brd / .dra / JSON」，选中旧版 `.brd` 单板（或 `.dra` 封装、快照 JSON）。
+2. 在新库槽位点击「选择新库 .brd / .dra / JSON」，选中新版文件。
+3. 插件在本地离线解析并提取封装（无需联网、无需导出快照；大文件可能需要数秒），随后自动进入对比。
 
-1. 打开 BoomFlow 封装库对比桌面工具，选择旧库/新库（支持 `.dra` 目录，或切换为「选择 `.brd` 文件」直接选单板）。
-2. 完成扫描/索引后，点击工具栏「导出旧库快照」/「导出新库快照」。
-3. 分别保存 `<库名>.footprint-snapshot.json`。
-4. 回到本插件，分别选择旧库快照与新库快照文件即可开始对比。
+- `.brd` 单板：解析板内所有已放置封装，按封装名分组（同名取顶层实例，背面封装镜像回顶面坐标）。
+- `.dra` 单封装：直接解析为单个封装条目。
+- 仍兼容导入 `boomflow.footprint-library-snapshot/v1` 格式的 JSON 快照。
 
-在本插件文件选择器中直接选中 `.brd` 时，会显示引导横幅（不会报 JSON 解析错误），提示先在桌面工具中导出快照。
-
-快照格式（`boomflow.footprint-library-snapshot/v1`）：
+快照格式（`boomflow.footprint-library-snapshot/v1`，JSON 导入/内存解析共用）：
 
 ```json
 {
   "schema": "boomflow.footprint-library-snapshot/v1",
   "exportedAtMs": 1767225600000,
-  "toolVersion": "1.0.0",
-  "libraryPath": "D:/lib/old",
+  "toolVersion": "builtin-brd-parser",
+  "libraryPath": "board.brd",
   "itemCount": 2,
   "detailCount": 2,
   "items": [
@@ -59,7 +58,8 @@ BoomFlow 插件市场 WebUI 独立工作台插件（`boomflow.footprint-compare`
 
 ## 限制
 
-- 需要先通过配套导出功能生成快照 JSON，插件本身不解析 `.dra` / `.psm` / `.brd` 二进制文件。
+- `.brd` 解析基于 KiCad Allegro importer，仅支持其可识别的版本（如 16.6 `0x001315xx`、17.2、17.4 等；部分旧版 `0x00130100` 文件不支持），解析失败时会有明确提示。
+- 解析为纯 JS（asm.js）在主线程执行，10MB 级板文件可能需要数秒；解析期间界面会显示进度提示。
 - 详细几何差异在隔离 iframe 内本地计算；QuickJS 受控命令仅做参数校验与摘要级对比。
 - 画布为只读对比视图，不提供编辑/保存功能。
 
@@ -69,7 +69,7 @@ BoomFlow 插件市场 WebUI 独立工作台插件（`boomflow.footprint-compare`
 bfpm check ./ --json
 bfpm test ./ --json
 bfpm preview ./ --no-screenshot --json
-bfpm pack ./ -o dist/boomflow.footprint-compare-0.1.1.bfpkg --json
-bfpm inspect dist/boomflow.footprint-compare-0.1.1.bfpkg --json
+bfpm pack ./ -o dist/boomflow.footprint-compare-0.1.3.bfpkg --json
+bfpm inspect dist/boomflow.footprint-compare-0.1.3.bfpkg --json
 bfpm publish ./ --dry-run --out dist --publisher-id github:369915829 --json
 ```

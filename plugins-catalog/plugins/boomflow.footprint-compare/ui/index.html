@@ -27,15 +27,15 @@
           <section class="import-box">
             <div class="import-row">
               <label class="file-btn" for="file-old">
-                <span>选择旧库快照 JSON / .brd</span>
-                <input id="file-old" type="file" accept=".json,.brd,application/json" hidden />
+                <span>选择旧库 .brd / .dra / JSON</span>
+                <input id="file-old" type="file" accept=".brd,.dra,.json,application/json" hidden />
               </label>
               <span id="old-file-name" class="file-name">未加载旧库</span>
             </div>
             <div class="import-row">
               <label class="file-btn" for="file-new">
-                <span>选择新库快照 JSON / .brd</span>
-                <input id="file-new" type="file" accept=".json,.brd,application/json" hidden />
+                <span>选择新库 .brd / .dra / JSON</span>
+                <input id="file-new" type="file" accept=".brd,.dra,.json,application/json" hidden />
               </label>
               <span id="new-file-name" class="file-name">未加载新库</span>
             </div>
@@ -43,14 +43,14 @@
               <button id="btn-sample" type="button" class="btn btn-secondary btn-sm">加载示例数据</button>
               <button id="btn-reset" type="button" class="btn btn-outline btn-sm">重置</button>
             </div>
-            <p class="brd-hint">对比 .brd 单板：请先在 BoomFlow 封装库对比桌面工具中选中 .brd 并「导出旧库/新库快照」，再把导出的 JSON 导入本插件。</p>
+            <p class="brd-hint">直接选择 <code>.brd</code> 单板或 <code>.dra</code> 封装文件即可：插件内置本地离线解析器，自动提取封装并进入对比，无需导出快照；同时仍支持导入 JSON 快照。</p>
             <details id="brd-help" class="brd-help">
-              <summary>如何对比 .brd 单板？</summary>
+              <summary>如何对比 .brd 单板 / .dra 封装？</summary>
               <ol>
-                <li>在 BoomFlow 封装库对比桌面工具中，把旧/新槽位切换到「选择 .brd 文件」并选中单板文件。</li>
-                <li>点击「导出旧库快照 / 导出新库快照」。</li>
-                <li>保存导出的 <code>*.footprint-snapshot.json</code>。</li>
-                <li>回到本插件，选择这两个 JSON 文件即可对比。</li>
+                <li>在旧库 / 新库槽位点击选择文件，选中 <code>.brd</code> 单板（或单个 <code>.dra</code> 封装文件）。</li>
+                <li>插件在本地离线解析并提取封装（无需联网、无需导出快照；大文件可能需要数秒）。</li>
+                <li>两侧都加载后即可查看 KPI、A/B 工作区卡片与画布差异。</li>
+                <li>如已有导出的 <code>*.footprint-snapshot.json</code>，仍可直接导入对比。</li>
               </ol>
             </details>
           </section>
@@ -149,7 +149,7 @@
 
           <div class="summary-strip">
             <span id="summary-badge" class="badge badge-none" hidden>—</span>
-            <span id="summary-name" class="summary-name">请导入旧库 / 新库快照 JSON 后开始对比</span>
+            <span id="summary-name" class="summary-name">请加载旧库 / 新库（.brd / .dra / JSON）后开始对比</span>
             <span id="summary-reason" class="summary-reason"></span>
             <span id="summary-delta" class="summary-delta"></span>
           </div>
@@ -168,7 +168,7 @@
               </div>
               <div id="canvas-empty" class="canvas-empty">
                 <div class="canvas-empty-icon">▦</div>
-                <div id="canvas-empty-text" class="canvas-empty-text">请导入旧库 / 新库快照 JSON 后开始对比</div>
+                <div id="canvas-empty-text" class="canvas-empty-text">请加载旧库 / 新库（.brd / .dra / JSON）后开始对比</div>
               </div>
             </div>
           </div>

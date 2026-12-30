@@ -3,6 +3,7 @@
 // Host communication goes exclusively through ./sdk.js (@boomflow/sdk).
 
 import { bf } from "./sdk.js";
+import { loadBrdSnapshot, loadDraSnapshot } from "./brd-loader.js";
 import {
   DEFAULT_TOL_MM,
   SNAPSHOT_SCHEMA,
@@ -339,6 +340,10 @@ function isBrdName(name) {
   return typeof name === "string" && name.trim().toLowerCase().endsWith(".brd");
 }
 
+function isDraName(name) {
+  return typeof name === "string" && name.trim().toLowerCase().endsWith(".dra");
+}
+
 function applySnapshot(side, raw, fileName) {
   const check = validateSnapshot(raw);
   if (!check.ok) {
@@ -506,7 +511,7 @@ function renderWorkspaceSide(side, gridEl, statsEl, pathEl, emptyEl) {
     pathEl.textContent = "未加载";
     statsEl.textContent = "共 0 个 · 已提取 0 · 未提取 0";
     emptyEl.style.display = "block";
-    emptyEl.textContent = side === "old" ? "导入旧库快照 JSON 后显示卡片" : "导入新库快照 JSON 后显示卡片";
+    emptyEl.textContent = side === "old" ? "加载旧库 .brd / .dra / JSON 后显示卡片" : "加载新库 .brd / .dra / JSON 后显示卡片";
     return;
   }
   const pathText = meta && meta.libraryPath ? meta.libraryPath : side === "old" ? "旧库快照" : "新库快照";
@@ -571,7 +576,7 @@ function ensureCompiled(item) {
 function renderSummary(item, pinDiff) {
   if (!state.result) {
     el.summaryBadge.hidden = true;
-    el.summaryName.textContent = "请导入旧库 / 新库快照 JSON 后开始对比";
+    el.summaryName.textContent = "请加载旧库 / 新库（.brd / .dra / JSON）后开始对比";
     el.summaryReason.textContent = "";
     el.summaryDelta.textContent = "";
     return;
@@ -989,12 +994,21 @@ function bindFileInput(input, side) {
   input.addEventListener("change", async () => {
     const file = input.files && input.files[0];
     if (!file) return;
+    const label = side === "old" ? "旧库" : "新库";
     try {
-      if (isBrdName(file.name)) {
-        showBanner(
-          "检测到 .brd 单板文件：插件沙箱无法直接解析 .brd 二进制。请先在 BoomFlow 封装库对比桌面工具中选择该 .brd 并点击「导出旧库/新库快照」，再把导出的 JSON 导入本插件。",
-          "error"
-        );
+      if (isBrdName(file.name) || isDraName(file.name)) {
+        input.disabled = true;
+        const kind = isBrdName(file.name) ? ".brd 单板" : ".dra 封装";
+        showBanner("正在解析" + kind + " " + file.name + " …", "info");
+        await new Promise((r) => setTimeout(r, 30));
+        const raw = isBrdName(file.name)
+          ? await loadBrdSnapshot(file, (msg) => showBanner(msg, "info"))
+          : await loadDraSnapshot(file, (msg) => showBanner(msg, "info"));
+        if (applySnapshot(side, raw, file.name)) {
+          recompute();
+          safeLog("info", "Loaded footprint file", { side, file: file.name, items: raw.itemCount });
+          showBanner(label + "已加载：" + file.name + "（" + raw.itemCount + " 个封装）", "ok");
+        }
         return;
       }
       const raw = JSON.parse(await file.text());
@@ -1003,8 +1017,9 @@ function bindFileInput(input, side) {
         safeLog("info", "Loaded footprint snapshot", { side, file: file.name });
       }
     } catch (err) {
-      showBanner("读取快照失败：" + (err && err.message ? err.message : String(err)), "error");
+      showBanner("读取失败：" + (err && err.message ? err.message : String(err)), "error");
     } finally {
+      input.disabled = false;
       input.value = "";
     }
   });

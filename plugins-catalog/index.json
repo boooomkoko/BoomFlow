@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "serial": 6,
-  "issuedAtMs": 1798613372089,
-  "expiresAtMs": 1830149372089,
+  "serial": 7,
+  "issuedAtMs": 1798617021203,
+  "expiresAtMs": 1830153021203,
   "revocations": [],
   "plugins": [
     {
@@ -391,14 +391,14 @@
       "id": "boomflow.footprint-compare",
       "publisher": "boomflow",
       "publisherId": "github:369915829",
-      "version": "0.1.1",
+      "version": "0.1.3",
       "displayName": {
         "zh": "封装库对比",
         "en": "Footprint Library Compare"
       },
       "description": {
-        "zh": "基于隔离 WebUI iframe (@boomflow/sdk) 与 QuickJS-ng 受控沙箱的封装库快照对比工作台：导入旧/新两个封装库快照 JSON（.brd 单板请先在桌面端对比工具中选择并导出快照），左侧 A/B 双库工作区卡片 + KPI，右侧检查器显示对比结论、显示图层计数、对齐与容差、引脚差异；画布支持叠加差异、只看差异、卷帘滑块、闪烁对比与并排同步 5 种模式。",
-        "en": "Isolated WebUI iframe (@boomflow/sdk) and managed QuickJS-ng workbench that compares two footprint library snapshot JSON files (.brd boards are exported to snapshots in the desktop compare tool first). Left A/B workspace cards with KPIs, right inspector with diff reasons, layer counts, alignment/tolerance and pin diffs; canvas supports overlay diff, only-diff, swipe slider, blink compare and synchronized side-by-side modes."
+        "zh": "基于隔离 WebUI iframe (@boomflow/sdk) 与 QuickJS-ng 受控沙箱的封装库对比工作台：直接选择旧/新 .brd 单板、单个 .dra 封装或封装库快照 JSON（内置本地离线解析器，无需导出快照），左侧 A/B 双库工作区卡片 + KPI，右侧检查器显示对比结论、显示图层计数、对齐与容差、引脚差异；画布支持叠加差异、只看差异、卷帘滑块、闪烁对比与并排同步 5 种模式。",
+        "en": "Isolated WebUI iframe (@boomflow/sdk) and managed QuickJS-ng workbench that compares two footprint libraries: directly open old/new .brd boards, single .dra footprints or snapshot JSON files with a built-in offline parser (no snapshot export needed). Left A/B workspace cards with KPIs, right inspector with diff reasons, layer counts, alignment/tolerance and pin diffs; canvas supports overlay diff, only-diff, swipe slider, blink compare and synchronized side-by-side modes."
       },
       "category": "webui",
       "slot": null,
@@ -411,7 +411,7 @@
       "trustTier": "community",
       "riskLevel": "medium",
       "isOpaque": false,
-      "license": "MIT",
+      "license": "GPL-3.0-or-later",
       "repository": "https://github.com/2jvv89b9pv-ai/boomflow-footprint-compare",
       "engines": {
         "boomflow": ">=0.4.0",
@@ -422,10 +422,10 @@
         "sandbox.quickjs.v1"
       ],
       "permissions": [],
-      "downloadUrl": "packages/boomflow.footprint-compare/0.1.1/boomflow.footprint-compare-0.1.1.bfpkg",
+      "downloadUrl": "packages/boomflow.footprint-compare/0.1.3/boomflow.footprint-compare-0.1.3.bfpkg",
       "fallbackUrls": [],
-      "downloadSha256": "5def7c8c4929843ec2a5b42042d1f5b66a69b65ab4451519fff2e7ecf951b869",
-      "sizeBytes": 42584,
+      "downloadSha256": "b535858fd40de059a5fef852449a35c68d146cc095ca1bbbe5fdf25757a115c6",
+      "sizeBytes": 466275,
       "qualityScore": 0,
       "tags": [
         "brd",
