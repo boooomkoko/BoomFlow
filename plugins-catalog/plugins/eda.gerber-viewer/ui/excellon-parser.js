@@ -90,7 +90,7 @@ export function isExcellon(text, fileName = "") {
 // cannot be smaller than the tool diameter, and ;EXTENTS used only as a board
 // scale hint (often in database units such as mil or 0.01 mm, so it must never be
 // compared directly against coordinates in output units).
-function inferCoordinateFormat(lines, extents, unitScale, toolDias) {
+function inferCoordinateFormat(lines, extents, unitScale, toolDias, hintBbox) {
   const lengths = [];
   const samples = [];
   const points = [];
@@ -120,11 +120,20 @@ function inferCoordinateFormat(lines, extents, unitScale, toolDias) {
     }
   }
   if (!lengths.length) return null;
-  // LZ may omit leading zeros, so allow one extra digit beyond the longest string.
+  // Allegro nc_param with SUPPRESS-LEAD-ZEROES NO / SUPPRESS-TRAIL-ZEROES NO emits
+  // fixed-width coordinates (e.g. 5:5 = 10 digits with leading zeros). Detect that
+  // so we don't guess spurious extra digit widths for such files.
+  const lenCounts = new Map();
+  for (const l of lengths) lenCounts.set(l, (lenCounts.get(l) || 0) + 1);
+  let dominantLen = 0, dominantCount = 0;
+  for (const [l, c] of lenCounts) {
+    if (c > dominantCount || (c === dominantCount && l > dominantLen)) { dominantLen = l; dominantCount = c; }
+  }
+  const fixedWidth = dominantCount / lengths.length >= 0.95;
   const maxLen = lengths.reduce((a, b) => Math.max(a, b), 0);
-  const baseTotal = Math.max(6, Math.min(12, maxLen));
+  const baseTotal = Math.max(6, Math.min(12, fixedWidth ? dominantLen : maxLen));
   const totals = [baseTotal];
-  if (baseTotal < 12) totals.push(baseTotal + 1);
+  if (!fixedWidth && baseTotal < 12) totals.push(baseTotal + 1);
   const candidates = [];
   for (const total of totals) {
     for (let i = 2; i <= Math.min(6, total - 2); i++) {
@@ -160,10 +169,12 @@ function inferCoordinateFormat(lines, extents, unitScale, toolDias) {
     if (!(w > 0 || h > 0)) continue;
     let score = cand.extended ? 0.2 : 0;
 
-    // Consecutive points (slot endpoints or neighbouring holes) must be at least
+    // Consecutive points (slot endpoints or neighbouring holes) should be at least
     // one tool diameter apart; otherwise the chosen scale collapses distinct holes.
+    // Use the fraction of violating segments instead of a single global minimum:
+    // a few repeated/overlapping coordinates must not veto the correct format.
     if (minTool > 0 && points.length >= 2) {
-      let minSeg = Infinity;
+      const segs = [];
       for (let i = 1; i < points.length; i++) {
         const a = points[i - 1], b = points[i];
         if (a.x === null || a.y === null || b.x === null || b.y === null) continue;
@@ -173,11 +184,35 @@ function inferCoordinateFormat(lines, extents, unitScale, toolDias) {
         const by = parseCoord(b.y, cand.xInt, cand.xDec, unitScale, true);
         if (ax === null || ay === null || bx === null || by === null) continue;
         const d = Math.hypot(bx - ax, by - ay);
-        if (d > 1e-9) minSeg = Math.min(minSeg, d);
+        if (d > 1e-9) segs.push(d);
       }
-      if (Number.isFinite(minSeg) && minSeg < minTool * 0.9) {
-        score += 100 * (1 - minSeg / (minTool * 0.9));
+      if (segs.length >= 10) {
+        const limit = minTool * 0.9;
+        let bad = 0;
+        for (const d of segs) if (d < limit) bad++;
+        const badRatio = bad / segs.length;
+        if (badRatio > 0.05) score += 100 * Math.min(1, (badRatio - 0.05) / 0.35);
       }
+    }
+
+    // A collapsed scale packs all holes into an impossibly small area.
+    if (minTool > 0 && points.length >= 20 && w > 0 && h > 0) {
+      const minArea = points.length * Math.PI * (minTool / 2) ** 2 * 0.5;
+      if (w * h < minArea) score += 30 * Math.log10(minArea / (w * h));
+    }
+
+    // Cross-check against Gerber layers imported in the same batch: drill extents
+    // must be on the same physical scale as the board, never 10x/25.4x larger.
+    if (hintBbox && hintBbox.width > 0 && hintBbox.height > 0) {
+      const ratio = Math.max(w / hintBbox.width, h / hintBbox.height);
+      if (ratio > 1.25) score += 200 + 500 * Math.log10(ratio / 1.25);
+      else if (ratio < 0.5) score += 200 + 500 * Math.log10(0.5 / ratio);
+      else score -= 5;
+    } else {
+      // No Gerber reference in this batch: reject absurd board scales as a last resort.
+      const maxEdge = Math.max(w, h);
+      const limit = unitScale > 1 ? 80 : 2000; // INCH: 80 in, METRIC: 2000 mm
+      if (maxEdge > limit) score += 40 + 50 * Math.log10(maxEdge / limit);
     }
 
     if (boardHints.length) {
@@ -192,7 +227,7 @@ function inferCoordinateFormat(lines, extents, unitScale, toolDias) {
     if (score < bestScore) { best = cand; bestScore = score; }
   }
   const chosen = best || fallback;
-  return { ...chosen, warning: warn(chosen) };
+  return { ...chosen, fixedWidth, warning: warn(chosen) };
 }
 
 function parseFields(str) {
@@ -243,8 +278,60 @@ function parseCoord(raw, intDigits, decDigits, unitScale, leadingZerosStripped =
   return (neg ? -v : v) * unitScale;
 }
 
-export function parseExcellon(text, name = "unnamed.drl") {
+// Dominant integer coordinate string width in the data section. A peer format
+// from a different board (e.g. 2:4 = 6 digits vs 5:5 = 10 digits) must not be
+// inherited blindly: fixed-width coordinates shorter than the peer's total width
+// would be re-split into a completely wrong scale without a Gerber bbox to catch it.
+function dominantCoordWidth(lines) {
+  const counts = new Map();
+  let inData = false;
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (!t || t.startsWith(";")) continue;
+    const u = t.toUpperCase();
+    if (/^%$/.test(u) || /^M95\b/.test(u) || /^T\d{1,3}$/.test(u)) { inData = true; continue; }
+    if (!inData && (/^M48\b/.test(u) || /^METRIC\b/.test(u) || /^INCH/.test(u) || /^T\d{1,3}C/.test(u))) continue;
+    for (const f of parseFieldList(t)) {
+      if ((f.letter === "X" || f.letter === "Y") && /^[+-]?\d+$/.test(String(f.value))) {
+        const w = String(f.value).replace(/^[+-]/, "").length;
+        counts.set(w, (counts.get(w) || 0) + 1);
+      }
+    }
+  }
+  let bestW = 0, bestCount = 0;
+  for (const [w, c] of counts) if (c > bestCount) { bestCount = c; bestW = w; }
+  return bestW;
+}
+
+// Size of the coordinate cloud under a known fixed-point format, used to decide
+// whether a sibling drill/route file's format is physically consistent with this one.
+function bboxWithFormat(lines, xInt, xDec, unitScale, zeroMode) {
+  // Must match parseExcellon(): fixed and LZ both use leadingZerosStripped=true.
+  const lz = zeroMode !== "TZ";
+  let inData = false;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (!t || t.startsWith(";")) continue;
+    const u = t.toUpperCase();
+    if (/^%$/.test(u) || /^M95\b/.test(u) || /^T\d{1,3}$/.test(u)) { inData = true; continue; }
+    if (!inData && (/^M48\b/.test(u) || /^METRIC\b/.test(u) || /^INCH/.test(u) || /^T\d{1,3}C/.test(u))) continue;
+    for (const f of parseFieldList(t)) {
+      if (f.letter !== "X" && f.letter !== "Y") continue;
+      const v = parseCoord(f.value, xInt, xDec, unitScale, lz);
+      if (v === null) continue;
+      if (f.letter === "X") { minX = Math.min(minX, v); maxX = Math.max(maxX, v); }
+      else { minY = Math.min(minY, v); maxY = Math.max(maxY, v); }
+    }
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+  return { width: maxX - minX, height: maxY - minY };
+}
+
+export function parseExcellon(text, name = "unnamed.drl", hintBbox = null, override = null, peerFormat = null) {
   const warnings = [];
+  const hasOverride = !!(override && Number.isFinite(override.xInt) && Number.isFinite(override.xDec));
+  const forcedZero = hasOverride && ["fixed", "LZ", "TZ"].includes(override.zeroMode) ? override.zeroMode : null;
   const src = String(text || "").replace(/\r\n?/g, "\n");
   if (/[\u0000-\u0008\u000e-\u001f]/.test(src)) {
     warnings.push("Binary control bytes detected: binary Excellon is not supported");
@@ -256,8 +343,9 @@ export function parseExcellon(text, name = "unnamed.drl") {
   let unitScale = 1; // mm per Excellon coordinate unit
   let xInt = 2;
   let xDec = 4;
-  let leadingZerosStripped = true;
-  let hasExplicitFormat = false;
+  let leadingZerosStripped = forcedZero ? forcedZero !== "TZ" : true;
+  let fixedWidth = forcedZero === "fixed";
+  let hasExplicitFormat = hasOverride;
   let drillType = "";
   let extents = null;
   const toolDias = [];
@@ -267,7 +355,7 @@ export function parseExcellon(text, name = "unnamed.drl") {
     if (trimmed && !trimmed.startsWith(";") && /\bT\d{1,3}\b/.test(upperLine) && !/^M48/.test(upperLine)
       && !/^T\d{1,3}C/.test(upperLine)) break;
     const fmtMatch = /(?:FILE_FORMAT|FORMAT)\s*=?\s*\{?(\d+)\s*:\s*(\d+)/i.exec(rawLine);
-    if (fmtMatch) {
+    if (fmtMatch && !hasOverride) {
       xInt = Math.max(1, Math.min(6, parseInt(fmtMatch[1], 10)));
       xDec = Math.max(0, Math.min(6, parseInt(fmtMatch[2], 10)));
       hasExplicitFormat = true;
@@ -281,16 +369,56 @@ export function parseExcellon(text, name = "unnamed.drl") {
       const dia = parseFloat(toolDef[1]);
       if (Number.isFinite(dia) && dia > 0) toolDias.push(dia);
     }
-    if (/\bMETRIC\b/.test(upperLine)) { unit = "MM"; unitScale = 1; leadingZerosStripped = !/\bTZ\b/.test(upperLine); }
-    if (/\bINCH(?:ES)?\b/.test(upperLine)) { unit = "INCH"; unitScale = MM_PER_INCH; leadingZerosStripped = !/\bTZ\b/.test(upperLine); }
+    if (/\bMETRIC\b/.test(upperLine)) { unit = "MM"; unitScale = 1; if (!forcedZero) leadingZerosStripped = !/\bTZ\b/.test(upperLine); }
+    if (/\bINCH(?:ES)?\b/.test(upperLine)) { unit = "INCH"; unitScale = MM_PER_INCH; if (!forcedZero) leadingZerosStripped = !/\bTZ\b/.test(upperLine); }
     if (/^%/.test(trimmed) || /^M95\b/.test(upperLine)) break;
   }
-  if (!hasExplicitFormat) {
-    const inferred = inferCoordinateFormat(lines, extents, unitScale, toolDias);
-    if (inferred) {
-      xInt = inferred.xInt;
-      xDec = inferred.xDec;
-      if (inferred.warning) warnings.push(inferred.warning);
+  if (hasOverride) {
+    xInt = Math.max(1, Math.min(6, parseInt(override.xInt, 10)));
+    xDec = Math.max(0, Math.min(6, parseInt(override.xDec, 10)));
+  } else if (!hasExplicitFormat) {
+    // All drill/route files generated by the same nc_param.txt share one
+    // FILE_FORMAT. Reuse a sibling layer's (preferably user-confirmed) format
+    // unless it contradicts the Gerber board scale.
+    const peer = peerFormat && Number.isFinite(peerFormat.xInt) && Number.isFinite(peerFormat.xDec)
+      && ["fixed", "LZ", "TZ"].includes(peerFormat.zeroMode) ? peerFormat : null;
+    let usedPeer = false;
+    if (peer) {
+      const total = peer.xInt + peer.xDec;
+      const width = dominantCoordWidth(lines);
+      const widthCompatible = !width || (peer.zeroMode === "fixed"
+        ? Math.abs(width - total) <= 1
+        : width >= total - 3 && width <= total + 1);
+      const pb = widthCompatible ? bboxWithFormat(lines, peer.xInt, peer.xDec, unitScale, peer.zeroMode) : null;
+      if (pb && pb.width > 0 && pb.height > 0) {
+        // Files from one board share the same nc_param.txt format; do not let a
+        // Gerber bbox mismatch silently veto inheritance. If the resulting scale
+        // really conflicts with the board, the UI scale alert surfaces it loudly.
+        xInt = Math.max(1, Math.min(6, peer.xInt));
+        xDec = Math.max(0, Math.min(6, peer.xDec));
+        fixedWidth = peer.zeroMode === "fixed";
+        leadingZerosStripped = peer.zeroMode === "LZ";
+        warnings.push(`No ;FILE_FORMAT header; reused ${xInt}:${xDec} ${peer.zeroMode} from ${peer.source || "sibling drill file"}`);
+        if (hintBbox && hintBbox.width > 0 && hintBbox.height > 0) {
+          const ratio = Math.max(pb.width / hintBbox.width, pb.height / hintBbox.height,
+            hintBbox.width / pb.width, hintBbox.height / pb.height);
+          if (ratio > 1.5) {
+            warnings.push(`Inherited ${xInt}:${xDec} differs from Gerber board scale by ${ratio.toFixed(1)}x; check the scale alert`);
+          }
+        }
+        usedPeer = true;
+      } else if (width && !widthCompatible) {
+        warnings.push(`Skipped sibling format ${peer.xInt}:${peer.xDec} from ${peer.source || "sibling drill file"}: coordinate width ${width} incompatible`);
+      }
+    }
+    if (!usedPeer) {
+      const inferred = inferCoordinateFormat(lines, extents, unitScale, toolDias, hintBbox);
+      if (inferred) {
+        xInt = inferred.xInt;
+        xDec = inferred.xDec;
+        fixedWidth = !!inferred.fixedWidth;
+        if (inferred.warning) warnings.push(inferred.warning);
+      }
     }
   }
 
@@ -319,7 +447,7 @@ export function parseExcellon(text, name = "unnamed.drl") {
 
     if (comment) {
       const fmtMatch = /(?:FILE_FORMAT|FORMAT)\s*=?\s*\{?(\d+)\s*:\s*(\d+)/i.exec(line);
-      if (fmtMatch) {
+      if (fmtMatch && !hasOverride) {
         xInt = Math.max(1, Math.min(6, parseInt(fmtMatch[1], 10)));
         xDec = Math.max(0, Math.min(6, parseInt(fmtMatch[2], 10)));
       }
@@ -362,13 +490,13 @@ export function parseExcellon(text, name = "unnamed.drl") {
     if (/\bMETRIC\b/.test(upper)) {
       unit = "MM";
       unitScale = 1;
-      leadingZerosStripped = !/\bTZ\b/.test(upper);
+      if (!forcedZero) leadingZerosStripped = !/\bTZ\b/.test(upper);
       continue;
     }
     if (/\bINCH(?:ES)?\b/.test(upper)) {
       unit = "INCH";
       unitScale = MM_PER_INCH;
-      leadingZerosStripped = !/\bTZ\b/.test(upper);
+      if (!forcedZero) leadingZerosStripped = !/\bTZ\b/.test(upper);
       continue;
     }
 
@@ -450,6 +578,29 @@ export function parseExcellon(text, name = "unnamed.drl") {
       const tool = currentTool !== null ? getTool(currentTool) : null;
       const repeat = mainFields.R !== undefined ? Math.max(1, Math.min(1000, parseInt(mainFields.R, 10) || 1)) : 1;
 
+      // Excellon R<count>X<dx>Y<dy> drills `count` holes stepping by the RELATIVE
+      // offsets dx/dy from the current position (e.g. R10X-0000127000 = 10 holes
+      // spaced 0.127 mm to the left). It is NOT an absolute negative coordinate.
+      const isRepeatStep = repeat > 1 && arcCw === null
+        && !/^G0*0(?![0-9])/.test(upper) && !/^G0*1(?![0-9])/.test(upper)
+        && (mainFields.X !== undefined || mainFields.Y !== undefined);
+      if (isRepeatStep) {
+        const dx = mainFields.X !== undefined
+          ? parseCoord(mainFields.X, xInt, xDec, unitScale, leadingZerosStripped) : 0;
+        const dy = mainFields.Y !== undefined
+          ? parseCoord(mainFields.Y, xInt, xDec, unitScale, leadingZerosStripped) : 0;
+        if (dx !== null && dy !== null && tool) {
+          for (let k = 0; k < repeat; k++) {
+            primitives.push({ type: "flash", d: currentTool, x: curX + k * dx, y: curY + k * dy,
+              polarity: "D", tool: currentTool });
+            apertureUsage[currentTool] = (apertureUsage[currentTool] || 0) + 1;
+          }
+          curX += (repeat - 1) * dx;
+          curY += (repeat - 1) * dy;
+        }
+        continue;
+      }
+
       if (slotMode) {
         // G00 inside M15..M16 repositions to a new slot start; G01 routes to the end.
         if (/^G0*0(?![0-9])/.test(upper)) slotStart = { x: nextX, y: nextY };
@@ -530,17 +681,10 @@ export function parseExcellon(text, name = "unnamed.drl") {
           curY = ey;
         }
       } else {
-        // R repeat steps along the most recent move vector (works in both absolute and incremental modes).
-        const stepX = nextX - curX;
-        const stepY = nextY - curY;
-        for (let k = 0; k < repeat; k++) {
-          const px = nextX + k * stepX;
-          const py = nextY + k * stepY;
-          primitives.push({ type: "flash", d: currentTool, x: px, y: py, polarity: "D", tool: currentTool });
-          apertureUsage[currentTool] = (apertureUsage[currentTool] || 0) + 1;
-        }
-        curX = nextX + (repeat - 1) * stepX;
-        curY = nextY + (repeat - 1) * stepY;
+        primitives.push({ type: "flash", d: currentTool, x: nextX, y: nextY, polarity: "D", tool: currentTool });
+        apertureUsage[currentTool] = (apertureUsage[currentTool] || 0) + 1;
+        curX = nextX;
+        curY = nextY;
       }
       continue;
     }
@@ -588,7 +732,7 @@ export function parseExcellon(text, name = "unnamed.drl") {
     name,
     kind: "excellon",
     unit,
-    format: { leadingZerosStripped, incremental, xInt, xDec, yInt: xInt, yDec: xDec },
+    format: { leadingZerosStripped, fixedWidth, incremental, xInt, xDec, yInt: xInt, yDec: xDec },
     drillType,
     tools: Object.values(tools),
     apertures,

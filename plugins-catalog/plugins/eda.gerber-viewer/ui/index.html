@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Gerber / .art / .drl 光绘查看器</title>
+  <title>Gerber / .art / .drl / .rou 光绘查看器</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -15,7 +15,8 @@
         <span class="gv-badge">RS-274X · Excellon</span>
       </div>
       <div class="gv-actions">
-        <button id="importBtn" class="gv-btn gv-btn-primary" type="button" title="选择 .art / Gerber / .drl 文件">导入</button>
+        <button id="importBtn" class="gv-btn gv-btn-primary" type="button" title="选择 .art / Gerber / .drl / .rou 文件">导入</button>
+        <button id="folderBtn" class="gv-btn" type="button" title="一次导入整个光绘文件夹（递归子目录，无需 Shift 多选）">文件夹</button>
         <button id="fitBtn" class="gv-btn" type="button" title="适配视图 (F)">适配</button>
         <button id="zoomInBtn" class="gv-btn gv-icon-btn" type="button" title="放大 (+)">＋</button>
         <button id="zoomOutBtn" class="gv-btn gv-icon-btn" type="button" title="缩小 (-)">－</button>
@@ -24,8 +25,14 @@
         <button id="gridBtn" class="gv-btn" type="button" title="网格 (G)">网格</button>
         <button id="unitBtn" class="gv-btn" type="button" title="切换坐标单位">mm</button>
         <button id="compareBtn" class="gv-btn" type="button" title="两图层差异高亮 (C)" disabled>比对</button>
+        <select id="themeSelect" class="gv-select gv-theme-select" title="界面主题：跟随 BoomFlow / 浅色 / 暗黑 (T)" aria-label="界面主题">
+          <option value="auto">跟随主题</option>
+          <option value="light">浅色</option>
+          <option value="dark">暗黑</option>
+        </select>
         <button id="clearBtn" class="gv-btn gv-btn-ghost" type="button" title="清空所有图层">清空</button>
-        <input id="fileInput" type="file" multiple accept=".art,.gbr,.ger,.gko,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.g1,.g2,.g3,.g4,.drl,.rou,.xln,.nc,.drill,.txt" hidden />
+        <input id="fileInput" type="file" multiple hidden />
+        <input id="folderInput" type="file" multiple webkitdirectory hidden />
       </div>
     </header>
 
@@ -41,6 +48,10 @@
             <input type="checkbox" id="masterToggle" checked />
             <span class="gv-switch" aria-hidden="true"></span>
           </label>
+        </div>
+        <div class="gv-palette-bar" id="paletteBar">
+          <select id="colorScheme" class="gv-select" title="图层配色方案"></select>
+          <button id="recolorBtn" class="gv-btn gv-btn-mini" type="button" title="按当前配色方案重新分配所有图层颜色">重排</button>
         </div>
         <div class="gv-compare-bar" id="compareBar">
           <div class="gv-compare-row">
@@ -59,17 +70,39 @@
         <div class="gv-layer-list" id="layerList"></div>
         <details class="gv-details" id="details">
           <summary>文件、D 码与刀具信息</summary>
+          <div class="gv-scale-warning" id="scaleWarning" hidden></div>
+          <div class="gv-format-override" id="formatOverride" hidden>
+            <div class="gv-fmt-title">钻孔坐标精度 <span class="gv-fmt-hint">Allegro 常用 5:5</span></div>
+            <div class="gv-fmt-row">
+              <input id="fmtIntDec" class="gv-input" type="text" inputmode="numeric" placeholder="如 5:5" title="整数位:小数位，例如 5:5" aria-label="钻孔坐标精度，例如 5:5" />
+              <button id="fmtApplyBtn" class="gv-btn gv-btn-mini gv-btn-primary" type="button">应用</button>
+              <button id="fmtAutoBtn" class="gv-btn gv-btn-mini" type="button">恢复自动</button>
+            </div>
+            <div class="gv-fmt-msg" id="fmtOverrideMsg"></div>
+            <details class="gv-fmt-advanced" id="fmtAdvanced">
+              <summary>高级：零省略方式</summary>
+              <select id="fmtZeroMode" class="gv-select" title="零省略方式" aria-label="零省略方式">
+                <option value="fixed">定长（不省略零）</option>
+                <option value="LZ">LZ 省略前导零</option>
+                <option value="TZ">TZ 省略尾零</option>
+              </select>
+            </details>
+          </div>
           <div class="gv-details-body" id="detailsBody">导入文件后显示格式、光圈或刀具信息</div>
         </details>
       </aside>
+      <div class="gv-resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" aria-label="调整图层栏宽度" tabindex="0" title="左右拖动调整图层栏宽度（双击复位）"></div>
 
       <section class="gv-stage" id="stage">
         <canvas id="canvas"></canvas>
         <div class="gv-empty" id="emptyState">
           <div class="gv-empty-icon">▤</div>
-          <h2>拖入 .art / Gerber / .drl 文件</h2>
-          <p>支持 Allegro 光绘输出的 .art、标准 RS-274X（.gbr / .gtl / .gbl / .gts / .gbs / .gto / .gbo 等）以及 nctape 生成的 Excellon 钻孔文件（.drl / .xln / .nc），可一次导入多个图层叠加查看。</p>
-          <button id="emptyImportBtn" class="gv-btn gv-btn-primary" type="button">选择文件导入</button>
+          <h2>拖入 .art / Gerber / .drl / .rou 文件或整个文件夹</h2>
+          <p>支持 Allegro 光绘输出的 .art、标准 RS-274X（.gbr / .gtl / .gbl / .gts / .gbs / .gto / .gbo 等）、nctape 钻孔（.drl / .xln / .nc）与 ncroute 铣槽（.rou）。可直接把光绘文件夹拖进来，或点「文件夹」一次导入全部，无需 Shift / Ctrl 多选。</p>
+          <div class="gv-empty-actions">
+            <button id="emptyFolderBtn" class="gv-btn gv-btn-primary" type="button">导入整个文件夹</button>
+            <button id="emptyImportBtn" class="gv-btn" type="button">选择多个文件</button>
+          </div>
         </div>
         <div class="gv-drop-hint" id="dropHint">松开以导入 Gerber / 钻孔文件</div>
       </section>
@@ -80,6 +113,7 @@
       <span id="zoomText">—</span>
       <span id="sizeText">—</span>
       <span id="statsText">0 图元</span>
+      <button id="scaleAlert" class="gv-scale-alert" type="button" hidden title="点击查看尺度异常的钻孔层">⚠ 钻孔尺度异常</button>
       <span id="hostStatus" class="gv-host-status">沙箱就绪</span>
     </footer>
   </div>

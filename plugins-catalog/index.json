@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "serial": 13,
-  "issuedAtMs": 1798709700000,
-  "expiresAtMs": 1830245700000,
+  "serial": 14,
+  "issuedAtMs": 1798712100000,
+  "expiresAtMs": 1830248100000,
   "revocations": [],
   "plugins": [
     {
@@ -478,14 +478,14 @@
       "id": "eda.gerber-viewer",
       "publisher": "eda",
       "publisherId": "github:186711910",
-      "version": "1.3.6",
+      "version": "1.3.8",
       "displayName": {
-        "zh": "Gerber / .art / .drl 光绘查看器",
-        "en": "Gerber / .art / .drl Viewer"
+        "zh": "Gerber / .art / .drl / .rou 光绘查看器",
+        "en": "Gerber / .art / .drl / .rou Viewer"
       },
       "description": {
-        "zh": "在 BoomFlow 内直接导入 Allegro .art / RS-274X Gerber 与 .drl / Excellon 钻孔文件，分层叠加预览、缩放平移与正负片渲染",
-        "en": "Import Allegro .art / RS-274X Gerber and .drl / Excellon NC drill files directly in BoomFlow with layered canvas viewing, zoom/pan and polarity rendering"
+        "zh": "在 BoomFlow 内直接导入 Allegro .art / RS-274X Gerber 与 .drl / .rou Excellon 钻孔铣槽文件，支持整目录一次导入、分层叠加预览、缩放平移、正负片渲染与 A/B 差异高亮",
+        "en": "Import Allegro .art / RS-274X Gerber and .drl / .rou Excellon drill & route files directly in BoomFlow, with whole-folder import, layered canvas viewing, polarity rendering and A/B diff highlighting"
       },
       "category": "webui",
       "slot": null,
@@ -508,21 +508,25 @@
         "webui.sandbox.v1"
       ],
       "permissions": [],
-      "downloadUrl": "packages/eda.gerber-viewer/1.3.6/eda.gerber-viewer-1.3.6.bfpkg",
+      "downloadUrl": "packages/eda.gerber-viewer/1.3.8/eda.gerber-viewer-1.3.8.bfpkg",
       "fallbackUrls": [],
-      "downloadSha256": "a58e3e6a0af20bb883db12d523e6774f0015febf8c212aa140a565630a2f4a02",
-      "sizeBytes": 44922,
+      "downloadSha256": "a0d1d97260e9dc151c552ffc4b777bd2a94ab403f22bbc1ea45b80253cdef323",
+      "sizeBytes": 74935,
       "qualityScore": 0,
       "tags": [
         "art",
+        "diff",
         "drill",
         "drl",
         "excellon",
         "gbr",
         "general",
         "gerber",
+        "ncroute",
         "nctape",
         "quickjs",
+        "rou",
+        "route",
         "rs274x",
         "standalone",
         "viewer",
@@ -531,7 +535,9 @@
         "光绘",
         "导入",
         "查看器",
-        "钻孔"
+        "比对",
+        "钻孔",
+        "铣槽"
       ]
     },
     {
