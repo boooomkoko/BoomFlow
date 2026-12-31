@@ -25,6 +25,7 @@ pub mod commands;
 pub mod dropbox;
 pub mod fs_proxy;
 pub mod hooks;
+pub mod hotkey;
 pub mod invoker;
 pub mod ir_service;
 pub mod journal;
@@ -107,6 +108,7 @@ pub struct ExtensionRuntimeState {
     storage: Arc<Mutex<Option<PluginStoragePaths>>>,
     storage_error: Arc<Mutex<Option<String>>>,
     resource_roots: Arc<Mutex<Vec<PathBuf>>>,
+    app_handle: Arc<Mutex<Option<AppHandle>>>,
     pub registry: Arc<Mutex<PluginRegistry>>,
     pub journal: Arc<Mutex<RecoveryJournal>>,
     pub sandboxes: Arc<Mutex<SandboxRegistry>>,
@@ -130,6 +132,7 @@ impl Default for ExtensionRuntimeState {
             storage: Arc::new(Mutex::new(None)),
             storage_error: Arc::new(Mutex::new(None)),
             resource_roots: Arc::new(Mutex::new(Vec::new())),
+            app_handle: Arc::new(Mutex::new(None)),
             registry: Arc::new(Mutex::new(PluginRegistry::default())),
             journal: Arc::new(Mutex::new(RecoveryJournal::default())),
             sandboxes: Arc::new(Mutex::new(SandboxRegistry::new())),
@@ -178,7 +181,17 @@ impl ExtensionRuntimeState {
             .unwrap_or_default()
     }
 
+    pub fn app_handle(&self) -> Option<AppHandle> {
+        self.app_handle
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    }
+
     pub fn initialize(&self, app: &AppHandle) {
+        if let Ok(mut guard) = self.app_handle.lock() {
+            *guard = Some(app.clone());
+        }
         let resource_roots = collect_catalog_resource_roots(app);
         if let Ok(mut guard) = self.resource_roots.lock() {
             *guard = resource_roots.clone();
@@ -248,6 +261,7 @@ impl ExtensionRuntimeState {
     }
 
     pub fn shutdown(&self) {
+        hotkey::clear_all_sessions();
         if let Ok(mut webui) = self.webui.lock() {
             webui.revoke_all_sessions();
         }
@@ -365,6 +379,7 @@ impl ExtensionRuntimeState {
             "sdk.locale.v1".to_string(),
             "sdk.host.open_external.v1".to_string(),
             "sdk.pick.v1".to_string(),
+            "sdk.hotkey.v1".to_string(),
             "dev.local_dir.v1".to_string(),
             "sandbox.wasm.reserved_p4".to_string(),
         ]

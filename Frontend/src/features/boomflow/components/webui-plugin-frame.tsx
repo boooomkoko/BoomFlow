@@ -91,6 +91,35 @@ interface PendingWebUiApply {
   mount: WebUiMountDto;
 }
 
+interface ActiveHotkeySummary {
+  active: boolean;
+  paused: boolean;
+  boundCount: number;
+  bindings: Array<{ action: string; shortcut: string; label?: string }>;
+}
+
+function parseHotkeySummary(raw: unknown): ActiveHotkeySummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const boundCount = typeof obj.boundCount === "number" ? obj.boundCount : 0;
+  const bindings = Array.isArray(obj.bindings)
+    ? obj.bindings
+        .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === "object"))
+        .map((b) => ({
+          action: typeof b.action === "string" ? b.action : "",
+          shortcut: typeof b.shortcut === "string" ? b.shortcut : "",
+          label: typeof b.label === "string" && b.label.trim() ? b.label.trim() : undefined,
+        }))
+        .filter((b) => Boolean(b.action && b.shortcut))
+    : [];
+  return {
+    active: Boolean(obj.active),
+    paused: Boolean(obj.paused),
+    boundCount: boundCount > 0 ? boundCount : bindings.length,
+    bindings,
+  };
+}
+
 function sanitizeToastString(raw: unknown, maxLen: number): string {
   if (typeof raw !== "string") return "";
   return raw.replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLen);
@@ -167,6 +196,7 @@ export function WebUiPluginFrame({
 
   const [pendingApply, setPendingApply] = useState<PendingWebUiApply | null>(null);
   const [applyingPlan, setApplyingPlan] = useState(false);
+  const [hotkeySummary, setHotkeySummary] = useState<ActiveHotkeySummary | null>(null);
 
   const activeMount = bridgeAvailable && !safeMode ? mount : null;
 
@@ -272,6 +302,7 @@ export function WebUiPluginFrame({
       setMounting(true);
       setMountError(null);
       setHandshakeReady(false);
+      setHotkeySummary(null);
 
       void boomflowApi
         .pluginWebuiMount({ pluginId, surfaceId })
@@ -509,6 +540,14 @@ export function WebUiPluginFrame({
             if (method === "bf.log" && logsOpen) {
               void loadLogs();
             }
+            if (
+              method === "bf.hotkey.sync" ||
+              method === "bf.hotkey.clear" ||
+              method === "bf.hotkey.setPaused" ||
+              method === "bf.hotkey.status"
+            ) {
+              setHotkeySummary(parseHotkeySummary(result));
+            }
           })
           .catch((err) => {
             postRpcErr(currentMount, reqId, err, "WebUI RPC failed");
@@ -614,6 +653,32 @@ export function WebUiPluginFrame({
             channelToken: currentMount.channelToken,
             mountGeneration: currentMount.mountGeneration,
             pick: ev.payload,
+          },
+          "*"
+        );
+      }),
+      listen<Record<string, unknown>>("plugin://hotkey-event", (ev) => {
+        if (disposed || !ev.payload) return;
+        const currentMount = activeMountRef.current;
+        const frameWin = iframeRef.current?.contentWindow;
+        if (!currentMount || !frameWin) return;
+        if (
+          ev.payload.sessionNonce !== currentMount.sessionNonce ||
+          ev.payload.pluginId !== currentMount.pluginId
+        ) {
+          return;
+        }
+        frameWin.postMessage(
+          {
+            type: "bf:hotkey:event",
+            channelToken: currentMount.channelToken,
+            mountGeneration: currentMount.mountGeneration,
+            hotkey: {
+              action: typeof ev.payload.action === "string" ? ev.payload.action : "",
+              shortcut: typeof ev.payload.shortcut === "string" ? ev.payload.shortcut : "",
+              source: typeof ev.payload.source === "string" ? ev.payload.source : "cadence",
+              ts: typeof ev.payload.ts === "number" ? ev.payload.ts : Date.now(),
+            },
           },
           "*"
         );
@@ -731,6 +796,13 @@ export function WebUiPluginFrame({
     ? `${t("pluginTool.webuiIsolatedBadge")} · gen #${activeMount.mountGeneration}`
     : t("pluginTool.webuiIsolatedBadge");
 
+  const hotkeyTooltip =
+    hotkeySummary && hotkeySummary.bindings.length > 0
+      ? hotkeySummary.bindings
+          .map((b) => (b.label ? `${b.label}: ${b.shortcut}` : `${b.action}: ${b.shortcut}`))
+          .join(" | ")
+      : undefined;
+
   const toolbarActions = (
     <div className="flex flex-wrap items-center gap-1.5">
       <Badge
@@ -740,6 +812,29 @@ export function WebUiPluginFrame({
       >
         {t("pluginTool.webuiIsolatedBadge")}
       </Badge>
+      {hotkeySummary && hotkeySummary.boundCount > 0 ? (
+        <Badge
+          variant={hotkeySummary.active ? "secondary" : "outline"}
+          title={hotkeyTooltip}
+          className="gap-1.5"
+        >
+          <IconPlaceholder
+            lucide="Keyboard"
+            hugeicons="KeyboardIcon"
+            remixicon="RiKeyboardLine"
+            aria-hidden="true"
+            className="size-3 shrink-0"
+          />
+          <span>
+            {t(
+              hotkeySummary.paused
+                ? "pluginTool.webuiHotkeysPaused"
+                : "pluginTool.webuiHotkeysActive",
+              { count: hotkeySummary.boundCount }
+            )}
+          </span>
+        </Badge>
+      ) : null}
       <Badge
         variant={handshakeReady ? "secondary" : "outline"}
         title={sandboxTooltip}

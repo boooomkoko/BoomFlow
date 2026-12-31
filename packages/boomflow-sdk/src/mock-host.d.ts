@@ -5,6 +5,7 @@ import type {
   EdaBridgeSession,
   EdaContextSnapshot,
   EdaEvent,
+  HotkeyEvent,
   InvokeCommandOptions,
   InvokeResult,
   MessageWindowLike,
@@ -117,6 +118,7 @@ export interface MockHost {
   setLocale(nextLocale: string): void;
   emitEdaEvent(event: EdaEvent): void;
   emitPickEvent(pick: PickEvent): void;
+  emitHotkeyEvent(hotkey: Partial<HotkeyEvent> & { action: string; shortcut: string }): void;
   setBoardIr(nextBoardIr: Record<string, unknown>): void;
   setSchematicIr(nextSchematicIr: Record<string, unknown>): void;
   remount(options?: { channelToken?: string; theme?: ThemeSnapshot }): {

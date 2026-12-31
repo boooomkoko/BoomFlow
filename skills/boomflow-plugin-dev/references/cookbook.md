@@ -774,6 +774,40 @@ document.getElementById("highlightBtn").addEventListener("click", async () => {
 });
 ```
 
+### 7. Window-Scoped EDA Hotkeys (`bf.hotkey.*`, `sdk.hotkey.v1`)
+
+Instead of relying on iframe `document.addEventListener("keydown")` (which stops firing as soon as focus moves into OrCAD Capture or Allegro), register window-scoped hotkeys via `bf.hotkey.sync(...)`. BoomFlow intercepts shortcuts **only** when the declared EDA window (`capture`, `allegro`, `cadence`) and/or `boomflow` is in the foreground, blocks reserved OS/editing shortcuts (`Win+*`, `Alt+F4`, `Alt+Tab`, bare `Ctrl+C/V/X/Z/Y/A/S`, bare printable keys), and automatically releases all bindings when the plugin unmounts, reloads, disables, or exits:
+
+```javascript
+import { bf } from "@boomflow/sdk";
+
+await bf.ready();
+
+const status = await bf.hotkey.sync({
+  enabled: true,
+  scope: "capture", // "capture" | "allegro" | "cadence" | "boomflow"
+  includeBoomflow: true,
+  bindings: [
+    { action: "mark", shortcut: "Alt+N", label: "Mark NC" },
+    { action: "clear", shortcut: "Alt+P", label: "Clear NC" },
+    { action: "toggle", shortcut: "Alt+Q", label: "Toggle NC" },
+  ],
+});
+if (status.conflicts.length > 0) {
+  await bf.ui.toast("warning", status.warning || "Shortcut overlaps with a built-in hotkey.");
+}
+
+// Fires even when OrCAD Capture has OS focus (no need to click BoomFlow first)
+const unsub = bf.hotkey.onTrigger(async ({ action, shortcut, source }) => {
+  await bf.log("info", `Hotkey ${shortcut} (${action}) triggered from ${source}`);
+  await bf.command.invoke("nc_variant_nc", { mode: action });
+});
+
+// Temporarily pause interception while recording a new custom shortcut in UI
+await bf.hotkey.setPaused(true);
+// ... capture new key combo, then call bf.hotkey.sync(...) which automatically resumes
+```
+
 ---
 
 ## Recipe 11: Multi-Theme Layout Preview (`bfpm preview`) & Pre-Publish Dry-Run (`bfpm publish --dry-run`)

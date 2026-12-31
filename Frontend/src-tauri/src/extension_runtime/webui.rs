@@ -34,6 +34,11 @@ use super::{
         scoped_stat, scoped_write_file, validate_external_https_url, verify_reveal_path_allowed,
         write_clipboard_text,
     },
+    hotkey::{
+        clear_all_sessions as clear_all_plugin_hotkeys, clear_session_hotkeys, get_session_status,
+        set_session_paused, sync_session_hotkeys, unregister_plugin as unregister_plugin_hotkeys,
+        unregister_session as unregister_session_hotkeys, PluginHotkeySyncPayload,
+    },
     invoker::{cancel_inflight_command, invoke_plugin_command, PluginInvokePayload},
     ir_service::{collect_board_ir, collect_schematic_ir},
     journal::now_epoch_ms,
@@ -210,6 +215,7 @@ impl WebUiSessionManager {
                     .map(|s| s.session_nonce.clone())
                 {
                     mgr.sessions.remove(&oldest_nonce);
+                    unregister_session_hotkeys(&oldest_nonce);
                 }
             }
 
@@ -251,17 +257,21 @@ impl WebUiSessionManager {
     }
 
     pub fn unmount(&mut self, session_nonce: &str) -> bool {
-        self.sessions.remove(session_nonce.trim()).is_some()
+        let removed = self.sessions.remove(session_nonce.trim()).is_some();
+        unregister_session_hotkeys(session_nonce);
+        removed
     }
 
     pub fn revoke_plugin_sessions(&mut self, plugin_id: &str) -> usize {
         let before = self.sessions.len();
         self.sessions.retain(|_, s| s.plugin_id != plugin_id);
+        unregister_plugin_hotkeys(plugin_id);
         before.saturating_sub(self.sessions.len())
     }
 
     pub fn revoke_all_sessions(&mut self) {
         self.sessions.clear();
+        clear_all_plugin_hotkeys();
     }
 
     /// Records a canonical path explicitly saved by the user via `bf.dialog.saveFile`
@@ -1236,6 +1246,76 @@ pub fn handle_webui_rpc(
             let pick_id = require_param_str(params, "pickId")?;
             let cancelled = cancel_pick_for_plugin(state, &session.plugin_id, pick_id)?;
             Ok(json!({ "cancelled": cancelled, "pickId": pick_id }))
+        }
+
+        "bf.hotkey.sync" => {
+            let payload: PluginHotkeySyncPayload =
+                serde_json::from_value(params.clone()).map_err(|err| {
+                    CommandError::new(
+                        "WEBUI_RPC_INVALID_PARAMS",
+                        "Invalid parameters for bf.hotkey.sync.",
+                        err.to_string(),
+                    )
+                })?;
+            let app_opt = state.app_handle();
+            let status = sync_session_hotkeys(
+                app_opt.as_ref(),
+                &session.session_nonce,
+                &session.plugin_id,
+                payload,
+            )?;
+            serde_json::to_value(status).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize bf.hotkey.sync status.",
+                    err.to_string(),
+                )
+            })
+        }
+
+        "bf.hotkey.clear" => {
+            let app_opt = state.app_handle();
+            let status = clear_session_hotkeys(app_opt.as_ref(), &session.session_nonce)?;
+            serde_json::to_value(status).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize bf.hotkey.clear status.",
+                    err.to_string(),
+                )
+            })
+        }
+
+        "bf.hotkey.setPaused" => {
+            let paused = params
+                .get("paused")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| {
+                    CommandError::new(
+                        "WEBUI_RPC_INVALID_PARAMS",
+                        "Missing boolean parameter 'paused' for bf.hotkey.setPaused.",
+                        "paused",
+                    )
+                })?;
+            let app_opt = state.app_handle();
+            let status = set_session_paused(app_opt.as_ref(), &session.session_nonce, paused)?;
+            serde_json::to_value(status).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize bf.hotkey.setPaused status.",
+                    err.to_string(),
+                )
+            })
+        }
+
+        "bf.hotkey.status" => {
+            let status = get_session_status(&session.session_nonce)?;
+            serde_json::to_value(status).map_err(|err| {
+                CommandError::new(
+                    "WEBUI_RPC_SERIALIZE_FAILED",
+                    "Failed to serialize bf.hotkey.status result.",
+                    err.to_string(),
+                )
+            })
         }
 
         "bf.net.fetch" => {

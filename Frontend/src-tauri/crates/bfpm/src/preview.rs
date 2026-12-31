@@ -1656,6 +1656,7 @@ const HARNESS_HTML_TEMPLATE: &str = r#"<!doctype html>
                   "sdk.storage.v1",
                   "sdk.net_proxy.v1",
                   "sdk.command.invoke.v1",
+                  "sdk.hotkey.v1",
                   "ir.board.v1",
                   "ir.schematic.v1",
                   "sandbox.quickjs.v1",
@@ -1722,6 +1723,15 @@ const HARNESS_HTML_TEMPLATE: &str = r#"<!doctype html>
               result = { pickId: "mock_pick_1", status: "picking", sessionId: "allegro_mock_1", documentEpoch: 1, mode: String(p.mode || "symbol") };
             } else if (msg.method === "bf.pick.cancel") {
               result = { cancelled: true, pickId: String(p.pickId || "") };
+            } else if (msg.method === "bf.hotkey.sync") {
+              const binds = Array.isArray(p.bindings) ? p.bindings : [];
+              result = { active: p.enabled === true && binds.length > 0, supported: true, paused: false, scope: String(p.scope || "cadence"), includeBoomflow: p.includeBoomflow !== false, boundCount: binds.length, bindings: binds, conflicts: [], warning: null };
+            } else if (msg.method === "bf.hotkey.clear") {
+              result = { active: false, supported: true, paused: false, scope: "cadence", includeBoomflow: true, boundCount: 0, bindings: [], conflicts: [], warning: null };
+            } else if (msg.method === "bf.hotkey.setPaused") {
+              result = { active: false, supported: true, paused: Boolean(p.paused), scope: "cadence", includeBoomflow: true, boundCount: 0, bindings: [], conflicts: [], warning: null };
+            } else if (msg.method === "bf.hotkey.status") {
+              result = { active: false, supported: true, paused: false, scope: "cadence", includeBoomflow: true, boundCount: 0, bindings: [], conflicts: [], warning: null };
             } else if (msg.method === "bf.log") {
               result = true;
             } else if (msg.method === "bf.net.fetch") {

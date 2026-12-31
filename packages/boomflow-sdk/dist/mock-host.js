@@ -336,6 +336,13 @@ export function createMockHost(options = {}) {
   }
 
   let clipboardText = typeof options.initialClipboard === "string" ? options.initialClipboard : "";
+  let hotkeyState = {
+    enabled: false,
+    paused: false,
+    scope: "cadence",
+    includeBoomflow: true,
+    bindings: [],
+  };
   const logs = [];
   const toasts = [];
   const stats = {
@@ -408,6 +415,34 @@ export function createMockHost(options = {}) {
     });
   }
 
+  function emitHotkeyEvent(hotkey) {
+    if (destroyed) return;
+    pluginWindow.postMessage({
+      type: "bf:hotkey:event",
+      channelToken,
+      mountGeneration,
+      hotkey: cloneJson({
+        ts: Date.now(),
+        source: "capture",
+        ...hotkey,
+      }),
+    });
+  }
+
+  function getHotkeyStatusSnapshot() {
+    return {
+      active: hotkeyState.enabled && !hotkeyState.paused && hotkeyState.bindings.length > 0,
+      supported: true,
+      paused: hotkeyState.paused,
+      scope: hotkeyState.scope,
+      includeBoomflow: hotkeyState.includeBoomflow,
+      boundCount: hotkeyState.bindings.length,
+      bindings: cloneJson(hotkeyState.bindings),
+      conflicts: [],
+      warning: null,
+    };
+  }
+
   function remount(nextOptions = {}) {
     mountGeneration += 1;
     channelToken =
@@ -451,6 +486,7 @@ export function createMockHost(options = {}) {
             "sdk.locale.v1",
             "sdk.host.open_external.v1",
             "sdk.pick.v1",
+            "sdk.hotkey.v1",
             "ir.board.v1",
             "ir.schematic.v1",
             "sandbox.quickjs.v1",
@@ -680,6 +716,58 @@ export function createMockHost(options = {}) {
 
       case "bf.pick.cancel":
         return { cancelled: true, pickId: String(p.pickId ?? "") };
+
+      case "bf.hotkey.sync": {
+        const scopeRaw = typeof p.scope === "string" && p.scope.trim() ? p.scope.trim().toLowerCase() : "cadence";
+        if (!["capture", "allegro", "cadence", "boomflow"].includes(scopeRaw)) {
+          throw {
+            code: "HOTKEY_INVALID_SCOPE",
+            message: "Invalid plugin hotkey scope",
+            detail: scopeRaw,
+          };
+        }
+        const rawBindings = Array.isArray(p.bindings) ? p.bindings : [];
+        const normalized = [];
+        for (const item of rawBindings) {
+          if (!item || typeof item !== "object") continue;
+          const action = String(item.action ?? "").trim();
+          const shortcut = String(item.shortcut ?? "").trim();
+          if (!shortcut) continue;
+          if (!action) {
+            throw { code: "HOTKEY_INVALID_ACTION", message: "Hotkey action is required" };
+          }
+          const entry = { action, shortcut };
+          if (typeof item.label === "string" && item.label.trim()) {
+            entry.label = item.label.trim();
+          }
+          normalized.push(entry);
+        }
+        hotkeyState = {
+          enabled: p.enabled === true,
+          paused: false,
+          scope: scopeRaw,
+          includeBoomflow: scopeRaw === "boomflow" ? true : p.includeBoomflow !== false,
+          bindings: normalized,
+        };
+        return getHotkeyStatusSnapshot();
+      }
+
+      case "bf.hotkey.clear":
+        hotkeyState = {
+          enabled: false,
+          paused: false,
+          scope: "cadence",
+          includeBoomflow: true,
+          bindings: [],
+        };
+        return getHotkeyStatusSnapshot();
+
+      case "bf.hotkey.setPaused":
+        hotkeyState = { ...hotkeyState, paused: Boolean(p.paused) };
+        return getHotkeyStatusSnapshot();
+
+      case "bf.hotkey.status":
+        return getHotkeyStatusSnapshot();
 
       case "bf.ir.getBoard":
         return projectIr(boardIr, p.projections, [
@@ -969,6 +1057,7 @@ export function createMockHost(options = {}) {
     setLocale,
     emitEdaEvent,
     emitPickEvent,
+    emitHotkeyEvent,
     setBoardIr(nextBoardIr) {
       boardIr = cloneJson(nextBoardIr);
     },

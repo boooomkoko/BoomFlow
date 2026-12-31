@@ -641,3 +641,85 @@ test("10. bf.storage.get() unwraps desktop { key, found, value } envelope includ
   client.destroy();
   host.destroy();
 });
+
+test("11. bf.hotkey.sync/setPaused/status/clear/onTrigger and spoofed bf:hotkey:event rejection", async () => {
+  const rejections = [];
+  const host = createMockHost({
+    pluginId: "fyqflow.capture-nc-variant-bom",
+    pluginVersion: "1.0.1",
+  });
+
+  const { client } = host.createClient({
+    onSecurityReject: (info) => rejections.push(info.reason),
+  });
+  await client.ready();
+
+  const info = await client.host.info();
+  assert.ok(info.capabilities.includes("sdk.hotkey.v1"));
+
+  const triggers = [];
+  const unsub = client.hotkey.onTrigger((ev) => triggers.push(ev));
+
+  const synced = await client.hotkey.sync({
+    enabled: true,
+    scope: "capture",
+    includeBoomflow: true,
+    bindings: [
+      { action: "mark", shortcut: "Alt+N", label: "Mark NC" },
+      { action: "clear", shortcut: "Alt+P", label: "Clear NC" },
+      { action: "toggle", shortcut: "Alt+Q", label: "Toggle NC" },
+    ],
+  });
+  assert.equal(synced.active, true);
+  assert.equal(synced.scope, "capture");
+  assert.equal(synced.boundCount, 3);
+  assert.equal(synced.paused, false);
+
+  // Legitimate host event reaches listener
+  host.emitHotkeyEvent({ action: "mark", shortcut: "Alt+N", source: "capture" });
+  await flushMicrotasks();
+  assert.equal(triggers.length, 1);
+  assert.equal(triggers[0].action, "mark");
+  assert.equal(triggers[0].shortcut, "Alt+N");
+  assert.equal(triggers[0].source, "capture");
+
+  // Spoofed bf:hotkey:event with wrong channelToken must be rejected
+  host.injectSpoofedMessage({
+    type: "bf:hotkey:event",
+    channelToken: "wrong_token",
+    mountGeneration: host.mountGeneration,
+    hotkey: { action: "clear", shortcut: "Alt+P", source: "capture", ts: Date.now() },
+  });
+  await flushMicrotasks();
+  assert.equal(triggers.length, 1);
+  assert.ok(rejections.includes("MISMATCHED_CHANNEL_TOKEN"));
+
+  // Pause & status
+  const paused = await client.hotkey.setPaused(true);
+  assert.equal(paused.paused, true);
+  assert.equal(paused.active, false);
+  const queried = await client.hotkey.status();
+  assert.equal(queried.paused, true);
+  assert.equal(queried.boundCount, 3);
+
+  // Invalid unscoped global scope rejected
+  await assert.rejects(
+    async () => {
+      await client.hotkey.sync({
+        enabled: true,
+        scope: "global",
+        bindings: [{ action: "mark", shortcut: "Alt+N" }],
+      });
+    },
+    (err) => err instanceof BoomFlowRpcError && err.code === "HOTKEY_INVALID_SCOPE"
+  );
+
+  // Clear releases all bindings
+  const cleared = await client.hotkey.clear();
+  assert.equal(cleared.active, false);
+  assert.equal(cleared.boundCount, 0);
+
+  unsub();
+  client.destroy();
+  host.destroy();
+});

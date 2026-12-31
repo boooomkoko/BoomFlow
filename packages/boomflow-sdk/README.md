@@ -19,6 +19,7 @@ Zero-dependency ES2022 WebUI iframe SDK and offline Mock Host for BoomFlow Deskt
   - `bf.eda.getSessions(host?)` / `getContext()` / `onEvent(listener)` (live Allegro & Capture session discovery + event stream)
   - `bf.view.highlight(objectKeys, options?)` (read-only EDA highlight & zoom)
   - `bf.pick.start(mode, options?)` / `cancel(pickId)` / `onEvent(listener)` (async Allegro canvas picking)
+  - `bf.hotkey.sync(options)` / `clear()` / `setPaused(paused)` / `status()` / `onTrigger(listener)` (window-scoped Capture/Allegro/BoomFlow hotkeys — triggers directly while the EDA window has focus; auto-cleans on unmount)
   - `bf.ir.getBoard(projections?)` / `bf.ir.getSchematic(projections?)`
   - `bf.command.plan(commandId, args?)` / `requestApply(planId, options?)` (host-confirmed `Plan -> Preview -> Apply`)
   - `bf.command.invoke(commandId, args?, options?)` / `cancel(operationOrRequestId?)` (declared native OrCAD Capture Tcl / Allegro SKILL commands, or read-only managed commands)

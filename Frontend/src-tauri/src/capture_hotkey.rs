@@ -29,9 +29,9 @@ use crate::{
 
 pub const CAPTURE_NC_HOTKEY_EVENT: &str = "capture-nc:hotkey";
 
-const MOD_CTRL: u8 = 0x01;
-const MOD_ALT: u8 = 0x02;
-const MOD_SHIFT: u8 = 0x04;
+pub const MOD_CTRL: u8 = 0x01;
+pub const MOD_ALT: u8 = 0x02;
+pub const MOD_SHIFT: u8 = 0x04;
 const TRIGGER_DEBOUNCE: Duration = Duration::from_millis(240);
 
 #[derive(Debug, Clone, Deserialize)]
@@ -689,6 +689,22 @@ mod win_hook {
             }
         }
     }
+}
+
+/// Returns currently active `(action, canonical_shortcut)` pairs when Capture NC hotkeys are enabled.
+pub fn active_bindings_snapshot() -> Vec<(String, String)> {
+    if HOOK_PAUSED.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    HOOK_CONFIG
+        .lock()
+        .map(|cfg| {
+            cfg.bindings
+                .iter()
+                .map(|b| (b.action.clone(), b.parsed.canonical.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Immediately pauses the Capture NC keyboard hook and signals its message loop to unhook

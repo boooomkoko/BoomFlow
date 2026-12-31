@@ -208,6 +208,7 @@ export function createBoomFlowClient(options = {}) {
   const localeListeners = new Set();
   const edaListeners = new Set();
   const pickListeners = new Set();
+  const hotkeyListeners = new Set();
 
   function recordSecurityRejection(reason, data) {
     rejectedMessageCount += 1;
@@ -360,6 +361,7 @@ export function createBoomFlowClient(options = {}) {
       data.type !== "bf:locale" &&
       data.type !== "bf:eda:event" &&
       data.type !== "bf:pick:event" &&
+      data.type !== "bf:hotkey:event" &&
       data.type !== "bf:rpc:resp"
     ) {
       return;
@@ -402,6 +404,13 @@ export function createBoomFlowClient(options = {}) {
     if (data.type === "bf:pick:event") {
       if (isPlainObject(data.pick)) {
         notifyListeners(pickListeners, data.pick);
+      }
+      return;
+    }
+
+    if (data.type === "bf:hotkey:event") {
+      if (isPlainObject(data.hotkey)) {
+        notifyListeners(hotkeyListeners, data.hotkey);
       }
       return;
     }
@@ -549,6 +558,7 @@ export function createBoomFlowClient(options = {}) {
     localeListeners.clear();
     edaListeners.clear();
     pickListeners.clear();
+    hotkeyListeners.clear();
   }
 
   const client = {
@@ -730,6 +740,33 @@ export function createBoomFlowClient(options = {}) {
         pickListeners.add(listener);
         return () => {
           pickListeners.delete(listener);
+        };
+      },
+    },
+
+    hotkey: {
+      sync: (hotkeyOptions = {}) => {
+        const opts = isPlainObject(hotkeyOptions) ? hotkeyOptions : {};
+        const payload = {
+          enabled: opts.enabled === true,
+          includeBoomflow: opts.includeBoomflow !== false,
+          bindings: Array.isArray(opts.bindings) ? opts.bindings : [],
+        };
+        if (typeof opts.scope === "string" && opts.scope.trim()) {
+          payload.scope = opts.scope.trim();
+        }
+        return rpc("bf.hotkey.sync", payload);
+      },
+      clear: () => rpc("bf.hotkey.clear", {}),
+      setPaused: (paused) => rpc("bf.hotkey.setPaused", { paused: Boolean(paused) }),
+      status: () => rpc("bf.hotkey.status", {}),
+      onTrigger: (listener) => {
+        if (typeof listener !== "function") {
+          throw new TypeError("bf.hotkey.onTrigger(listener) requires a function");
+        }
+        hotkeyListeners.add(listener);
+        return () => {
+          hotkeyListeners.delete(listener);
         };
       },
     },

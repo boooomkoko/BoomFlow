@@ -1922,3 +1922,155 @@ fn webui_bf_command_invoke_calls_capture_native_tcl_over_named_pipe_v2_e2e() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn webui_hotkey_rpc_sync_conflict_pause_and_unmount_cleanup() {
+    let (state, root) = new_p4_test_state();
+    let dir_a = create_webui_plugin_dir(
+        &root,
+        "acme.hotkey-a",
+        json!({ "allegro.read": "Read", "capture.read": "Read" }),
+        &[],
+    );
+    let dir_b = create_webui_plugin_dir(
+        &root,
+        "acme.hotkey-b",
+        json!({ "allegro.read": "Read", "capture.read": "Read" }),
+        &[],
+    );
+    install_plugin_dir(&state, &dir_a, "local", true);
+    install_plugin_dir(&state, &dir_b, "local", true);
+
+    let mount_a = WebUiSessionManager::mount(&state, "acme.hotkey-a", None).unwrap();
+    let mount_b = WebUiSessionManager::mount(&state, "acme.hotkey-b", None).unwrap();
+
+    let call = |m: &super::webui::WebUiMountDto, method: &str, params: Value| {
+        handle_webui_rpc(
+            &state,
+            &WebUiRpcPayload {
+                session_nonce: m.session_nonce.clone(),
+                channel_token: m.channel_token.clone(),
+                mount_generation: m.mount_generation,
+                method: method.to_string(),
+                params,
+            },
+        )
+    };
+
+    // 1. Host info advertises sdk.hotkey.v1
+    let info = call(&mount_a, "bf.host.info", json!({})).unwrap();
+    assert!(
+        info["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("sdk.hotkey.v1"))
+    );
+
+    // 2. Reserved & bare shortcuts are strictly rejected
+    let err_reserved = call(
+        &mount_a,
+        "bf.hotkey.sync",
+        json!({
+            "enabled": true,
+            "scope": "capture",
+            "bindings": [{ "action": "copy", "shortcut": "Ctrl+C" }]
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(err_reserved.code, "HOTKEY_INVALID_SHORTCUT");
+
+    let err_scope = call(
+        &mount_a,
+        "bf.hotkey.sync",
+        json!({
+            "enabled": true,
+            "scope": "global",
+            "bindings": [{ "action": "mark", "shortcut": "Alt+N" }]
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(err_scope.code, "HOTKEY_INVALID_SCOPE");
+
+    // 3. Valid window-scoped bindings register cleanly
+    let synced = call(
+        &mount_a,
+        "bf.hotkey.sync",
+        json!({
+            "enabled": true,
+            "scope": "capture",
+            "includeBoomflow": true,
+            "bindings": [
+                { "action": "mark", "shortcut": "alt+n", "label": "Mark NC" },
+                { "action": "clear", "shortcut": "alt+p", "label": "Clear NC" },
+                { "action": "toggle", "shortcut": "ctrl+shift+q" }
+            ]
+        }),
+    )
+    .unwrap();
+    assert_eq!(synced["boundCount"], 3);
+    assert_eq!(synced["scope"], "capture");
+    assert_eq!(synced["includeBoomflow"], true);
+    assert_eq!(synced["paused"], false);
+    assert_eq!(synced["bindings"][0]["shortcut"], "Alt+N");
+    assert_eq!(synced["bindings"][2]["shortcut"], "Ctrl+Shift+Q");
+
+    // 4. Another mounted plugin attempting the same shortcut on overlapping scope gets HOTKEY_CONFLICT
+    let err_conflict = call(
+        &mount_b,
+        "bf.hotkey.sync",
+        json!({
+            "enabled": true,
+            "scope": "cadence",
+            "bindings": [{ "action": "other_mark", "shortcut": "Alt+N" }]
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(err_conflict.code, "HOTKEY_CONFLICT");
+
+    // Non-overlapping scope (allegro without BoomFlow) is allowed
+    let non_overlap = call(
+        &mount_b,
+        "bf.hotkey.sync",
+        json!({
+            "enabled": true,
+            "scope": "allegro",
+            "includeBoomflow": false,
+            "bindings": [{ "action": "pcb_mark", "shortcut": "Alt+N" }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(non_overlap["boundCount"], 1);
+
+    // 5. Pause & resume work cleanly
+    let paused = call(&mount_a, "bf.hotkey.setPaused", json!({ "paused": true })).unwrap();
+    assert_eq!(paused["paused"], true);
+    assert_eq!(paused["active"], false);
+    let resumed = call(&mount_a, "bf.hotkey.setPaused", json!({ "paused": false })).unwrap();
+    assert_eq!(resumed["paused"], false);
+
+    // 6. Unmounting session A immediately releases its bindings so session B can claim Alt+N on capture
+    assert!(state.webui.lock().unwrap().unmount(&mount_a.session_nonce));
+    let status_after_unmount = super::hotkey::get_session_status(&mount_a.session_nonce).unwrap();
+    assert_eq!(status_after_unmount.bound_count, 0);
+
+    let rebind_b = call(
+        &mount_b,
+        "bf.hotkey.sync",
+        json!({
+            "enabled": true,
+            "scope": "capture",
+            "bindings": [{ "action": "mark", "shortcut": "Alt+N" }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(rebind_b["boundCount"], 1);
+
+    // 7. bf.hotkey.clear removes session B bindings
+    let cleared = call(&mount_b, "bf.hotkey.clear", json!({})).unwrap();
+    assert_eq!(cleared["boundCount"], 0);
+    assert_eq!(cleared["active"], false);
+
+    state.webui.lock().unwrap().revoke_all_sessions();
+    let _ = fs::remove_dir_all(&root);
+}

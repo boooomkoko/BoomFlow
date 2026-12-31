@@ -398,6 +398,7 @@ pub fn prepare_for_exit(app: &AppHandle, is_restart: bool) {
     remove_tray_once(app);
     crate::layer_view::signal_hotkey_shutdown_now();
     crate::capture_hotkey::signal_hotkey_shutdown_now();
+    crate::extension_runtime::hotkey::signal_hotkey_shutdown_now();
     release_single_instance_once(app);
 
     if !is_restart {

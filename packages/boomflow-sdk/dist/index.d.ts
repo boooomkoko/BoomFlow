@@ -261,6 +261,52 @@ export interface PickStartResult {
   mode: string;
 }
 
+export type HotkeyScope = "capture" | "allegro" | "cadence" | "boomflow";
+
+export interface HotkeyBindingInput {
+  action: string;
+  shortcut: string;
+  label?: string;
+}
+
+export interface HotkeySyncOptions {
+  enabled: boolean;
+  scope?: HotkeyScope;
+  includeBoomflow?: boolean;
+  bindings: HotkeyBindingInput[];
+}
+
+export interface HotkeyBinding {
+  action: string;
+  shortcut: string;
+  label?: string;
+}
+
+export interface HotkeyConflict {
+  action: string;
+  shortcut: string;
+  owner: string;
+}
+
+export interface HotkeyStatus {
+  active: boolean;
+  supported: boolean;
+  paused: boolean;
+  scope: HotkeyScope;
+  includeBoomflow: boolean;
+  boundCount: number;
+  bindings: HotkeyBinding[];
+  conflicts: HotkeyConflict[];
+  warning?: string | null;
+}
+
+export interface HotkeyEvent {
+  action: string;
+  shortcut: string;
+  source: "capture" | "allegro" | "boomflow" | string;
+  ts: number;
+}
+
 export type ToastLevel = "info" | "success" | "warning" | "error";
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -378,6 +424,14 @@ export interface BoomFlowClient {
     start(mode: PickMode, options?: PickStartOptions): Promise<PickStartResult>;
     cancel(pickId: string): Promise<{ cancelled: boolean; pickId: string }>;
     onEvent(listener: (event: PickEvent) => void): () => void;
+  };
+
+  hotkey: {
+    sync(options: HotkeySyncOptions): Promise<HotkeyStatus>;
+    clear(): Promise<HotkeyStatus>;
+    setPaused(paused: boolean): Promise<HotkeyStatus>;
+    status(): Promise<HotkeyStatus>;
+    onTrigger(listener: (event: HotkeyEvent) => void): () => void;
   };
 
   ir: {

@@ -212,6 +212,8 @@
     "tabWebui": "WebUI 工作台",
     "tabCommand": "命令与计划",
     "webuiIsolatedBadge": "bfplugin:// 隔离沙箱",
+    "webuiHotkeysActive": "快捷键 ×{{count}}",
+    "webuiHotkeysPaused": "快捷键已暂停 ({{count}})",
     "webuiConnected": "已握手",
     "webuiLoading": "握手中...",
     "webuiReload": "重载视图",

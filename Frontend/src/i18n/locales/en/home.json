@@ -212,6 +212,8 @@
     "tabWebui": "WebUI Workbench",
     "tabCommand": "Command & Plan",
     "webuiIsolatedBadge": "bfplugin:// Isolated",
+    "webuiHotkeysActive": "Hotkeys ×{{count}}",
+    "webuiHotkeysPaused": "Hotkeys Paused ({{count}})",
     "webuiConnected": "Connected",
     "webuiLoading": "Handshaking...",
     "webuiReload": "Reload",
