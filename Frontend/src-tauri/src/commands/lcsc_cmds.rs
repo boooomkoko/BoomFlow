@@ -202,6 +202,11 @@ pub async fn search_external(payload: Value) -> CommandResult<Value> {
             .and_then(Value::as_u64)
             .map(|value| value as usize)
             .unwrap_or(10);
+        let page = payload
+            .get("page")
+            .and_then(Value::as_u64)
+            .map(|value| value as usize)
+            .unwrap_or(1);
         let selected_sources = payload
             .get("sources")
             .and_then(Value::as_array)
@@ -212,7 +217,8 @@ pub async fn search_external(payload: Value) -> CommandResult<Value> {
             .filter(|value| !value.is_empty())
             .collect::<Vec<_>>();
 
-        let response = external_search::search_external(&query, &selected_sources, limit);
+        let response =
+            external_search::search_external_paged(&query, &selected_sources, limit, page);
         serde_json::to_value(response).map_err(|error| {
             CommandError::new(
                 "EXTERNAL_SEARCH_SERIALIZE_FAILED",

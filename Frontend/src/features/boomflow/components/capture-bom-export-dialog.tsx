@@ -27,6 +27,10 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
+import {
+  MultiKeywordFilterChips,
+  MultiKeywordSearchInput
+} from "@/features/boomflow/components/multi-keyword-search-bar";
 import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import {
   adaptBomTemplateAsset,
@@ -46,6 +50,11 @@ import {
   type BomMatrixColumn,
   type BomNcMode
 } from "@/features/boomflow/lib/bom-export";
+import {
+  matchesMultiKeywordQuery,
+  parseMultiKeywordQuery,
+  type SearchableRecord
+} from "@/features/boomflow/lib/multi-keyword-filter";
 import { useAppStore } from "@/features/boomflow/store";
 import type { CapturePropertyManagerItem } from "@/features/boomflow/types";
 import { cn } from "@/lib/utils";
@@ -531,17 +540,52 @@ export function CaptureBomExportDialog({
     });
   }, [activeSourceItems, effectiveColumns, getCellDisplayValue, mode, ncMode, separator]);
 
+  const knownBomSearchFields = useMemo(() => {
+    const names = new Set<string>([
+      ...effectiveColumns,
+      getHeaderLabel(BOM_FIXED_COL_REFDES),
+      getHeaderLabel(BOM_FIXED_COL_QTY)
+    ]);
+    for (const col of effectiveColumns) {
+      names.add(getHeaderLabel(col));
+    }
+    return Array.from(names);
+  }, [effectiveColumns, getHeaderLabel]);
+
+  const parsedBomSearch = useMemo(
+    () => parseMultiKeywordQuery(bomSearch, knownBomSearchFields),
+    [bomSearch, knownBomSearchFields]
+  );
+
   const displayRows = useMemo(() => {
-    const q = bomSearch.trim().toLowerCase();
-    if (!q) return bomResult.rows;
+    if (parsedBomSearch.branches.length === 0) return bomResult.rows;
+    const refHeaderLow = getHeaderLabel(BOM_FIXED_COL_REFDES).toLowerCase();
+    const qtyHeaderLow = getHeaderLabel(BOM_FIXED_COL_QTY).toLowerCase();
+
     return bomResult.rows.filter((row) => {
-      if (row.refdesText.toLowerCase().includes(q)) return true;
+      const individualRefs = row.refdesEntries.map((entry) => entry.refdes);
+      const refCandidates = [...individualRefs, row.refdesText];
+      const values: string[] = [...individualRefs, row.refdesText];
+      const fields: Record<string, string[]> = {
+        "part reference": refCandidates,
+        [refHeaderLow]: refCandidates,
+        quantity: [String(row.quantity)],
+        [qtyHeaderLow]: [String(row.quantity)]
+      };
       for (const col of effectiveColumns) {
-        if ((row.values[col] ?? "").toLowerCase().includes(q)) return true;
+        const val = row.values[col] ?? "";
+        if (val) values.push(val);
+        const colLow = col.toLowerCase();
+        fields[colLow] = [val];
+        const aliasLow = getHeaderLabel(col).toLowerCase();
+        if (!(aliasLow in fields)) {
+          fields[aliasLow] = [val];
+        }
       }
-      return false;
+      const record: SearchableRecord = { values, fields };
+      return matchesMultiKeywordQuery(record, parsedBomSearch);
     });
-  }, [bomResult.rows, bomSearch, effectiveColumns]);
+  }, [bomResult.rows, effectiveColumns, getHeaderLabel, parsedBomSearch]);
 
   const handleToggleColumn = useCallback(
     (colName: string) => {
@@ -1215,36 +1259,20 @@ export function CaptureBomExportDialog({
           </Popover>
 
           {/* Search inside BOM preview */}
-          <div className="relative min-w-0 flex-1" style={{ minWidth: 110 }}>
-            <IconPlaceholder
-              lucide="Search"
-              hugeicons="Search01Icon"
-              remixicon="RiSearchLine"
-              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              value={bomSearch}
-              onChange={(e) => setBomSearch(e.target.value)}
-              placeholder={t("bomSearchPlaceholder")}
-              className="pl-8 pr-7 text-xs"
-            />
-            {bomSearch ? (
-              <button
-                type="button"
-                onClick={() => setBomSearch("")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                aria-label="Clear search"
-              >
-                <IconPlaceholder
-                  lucide="X"
-                  hugeicons="Cancel01Icon"
-                  remixicon="RiCloseLine"
-                  className="size-3.5"
-                />
-              </button>
-            ) : null}
-          </div>
+          <MultiKeywordSearchInput
+            value={bomSearch}
+            onChange={setBomSearch}
+            placeholder={t("bomSearchPlaceholder")}
+            minWidth={110}
+          />
         </div>
+
+        {/* Active multi-keyword filter chips for BOM preview */}
+        <MultiKeywordFilterChips
+          parsed={parsedBomSearch}
+          onChangeQuery={setBomSearch}
+          className="shrink-0"
+        />
 
         {/* Interactive Grouped BOM Preview Table */}
         <div

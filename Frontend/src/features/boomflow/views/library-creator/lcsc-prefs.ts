@@ -1,4 +1,8 @@
-import type { LcscGeneratePayload } from "@/features/boomflow/types";
+import type {
+  LcscComponentNameOverride,
+  LcscGeneratePayload,
+  LcscOutputLayout,
+} from "@/features/boomflow/types";
 
 export const LCSC_PREFS_STORAGE_KEY = "boomflow.lcsc.generatePrefs.v1";
 
@@ -7,6 +11,7 @@ export type LcscOlbMode = "merged" | "per_component";
 export interface LcscPersistedPrefs {
   mode: "new" | "append";
   olbMode: LcscOlbMode;
+  outputLayout: LcscOutputLayout;
   outputDir: string;
   appendOlbFile: string;
   appendPcbDir: string;
@@ -30,6 +35,7 @@ export interface LcscPersistedPrefs {
 export const DEFAULT_LCSC_PREFS: LcscPersistedPrefs = {
   mode: "new",
   olbMode: "merged",
+  outputLayout: "standard",
   outputDir: "",
   appendOlbFile: "",
   appendPcbDir: "",
@@ -64,6 +70,7 @@ export function loadLcscPrefs(): LcscPersistedPrefs {
     if (raw) {
       const merged = { ...DEFAULT_LCSC_PREFS, ...JSON.parse(raw) };
       merged.olbMode = merged.olbMode === "per_component" ? "per_component" : "merged";
+      merged.outputLayout = merged.outputLayout === "flat" ? "flat" : "standard";
       return merged;
     }
   } catch {
@@ -115,7 +122,41 @@ export function resolveDatasheetDir(prefs: LcscPersistedPrefs): string | null {
     return base ? joinWinPath(base, "Datasheet") : null;
   }
   const base = prefs.outputDir.trim();
-  return base ? joinWinPath(base, "Datasheet") : null;
+  if (!base) return null;
+  return prefs.outputLayout === "flat" ? base : joinWinPath(base, "Datasheet");
+}
+
+/**
+ * Client-side mirror of Rust `fixer::sanitize_cadence_identifier` for instant preview
+ * of how custom footprint/symbol names will be normalized before compilation.
+ */
+export function sanitizeCadenceIdentifierPreview(
+  raw: string,
+  maxLen: number,
+  fallback: string
+): string {
+  let out = "";
+  let prevUnderscore = false;
+  for (const ch of raw.trim()) {
+    if (/[A-Za-z0-9-]/.test(ch)) {
+      out += ch;
+      prevUnderscore = false;
+    } else if (ch === "_") {
+      if (!prevUnderscore && out.length > 0) {
+        out += "_";
+        prevUnderscore = true;
+      }
+    } else if (!prevUnderscore && out.length > 0) {
+      out += "_";
+      prevUnderscore = true;
+    }
+  }
+  const trimmed = out.replace(/^[_-]+|[_-]+$/g, "");
+  let safe = trimmed || fallback;
+  if (safe.length > maxLen && maxLen >= 8) {
+    safe = `${safe.slice(0, maxLen - 7)}_xxxxxx`;
+  }
+  return safe;
 }
 
 /**
@@ -147,6 +188,39 @@ export function buildQuickPlaceGeneratePayload(
       cadenceRoot
     );
   }
+  if (prefs.outputLayout === "flat") {
+    const flatRoot = prefs.outputDir.trim();
+    return {
+      lcscCodes: [lcscCode],
+      libraryName: libName,
+      mode: "append",
+      outputDir: flatRoot,
+      appendPaths: {
+        olbFile: joinWinPath(flatRoot, `${libName}.olb`),
+        pcbDir: flatRoot,
+        stepDir: flatRoot,
+        devicesDir: flatRoot,
+      },
+      duplicatePolicy: "skip",
+      ...(cadenceRoot?.trim() ? { cadenceRoot: cadenceRoot.trim() } : {}),
+      options: {
+        generateOlb: true,
+        olbMode: prefs.olbMode,
+        outputLayout: "flat",
+        generateAllegro: false,
+        downloadStep: false,
+        bindStep3d: false,
+        stripLcedaLogo: false,
+        thermalPasteWindowing: prefs.thermalPasteWindowing,
+        downloadDatasheet: false,
+        generateDevicesTxt: false,
+        nameCompat31: prefs.nameCompat31,
+        encryptedEnvMode: prefs.encryptedEnvMode,
+        forcePassivePins: prefs.forcePassivePins,
+        deduplicatePinNames: prefs.deduplicatePinNames,
+      },
+    };
+  }
   const rootDir = joinWinPath(prefs.outputDir.trim(), libName);
   const cadenceDir = joinWinPath(rootDir, "Cadence");
   return {
@@ -165,6 +239,7 @@ export function buildQuickPlaceGeneratePayload(
     options: {
       generateOlb: true,
       olbMode: prefs.olbMode,
+      outputLayout: "standard",
       generateAllegro: false,
       downloadStep: false,
       bindStep3d: false,
@@ -185,8 +260,22 @@ export function buildLcscGeneratePayload(
   libraryName: string,
   prefs: LcscPersistedPrefs,
   overrides?: Partial<LcscGeneratePayload["options"]>,
-  cadenceRoot?: string
+  cadenceRoot?: string,
+  nameOverrides?: Record<string, LcscComponentNameOverride>
 ): LcscGeneratePayload {
+  const cleanedNameOverrides: Record<string, LcscComponentNameOverride> = {};
+  if (nameOverrides) {
+    for (const [code, ov] of Object.entries(nameOverrides)) {
+      const fp = ov.footprintName?.trim();
+      const sym = ov.symbolName?.trim();
+      if (fp || sym) {
+        cleanedNameOverrides[code.trim().toUpperCase()] = {
+          ...(fp ? { footprintName: fp } : {}),
+          ...(sym ? { symbolName: sym } : {}),
+        };
+      }
+    }
+  }
   return {
     lcscCodes,
     libraryName: libraryName.trim(),
@@ -203,9 +292,13 @@ export function buildLcscGeneratePayload(
         : undefined,
     duplicatePolicy: prefs.duplicatePolicy,
     ...(cadenceRoot?.trim() ? { cadenceRoot: cadenceRoot.trim() } : {}),
+    ...(Object.keys(cleanedNameOverrides).length > 0
+      ? { nameOverrides: cleanedNameOverrides }
+      : {}),
     options: {
       generateOlb: prefs.generateOlb,
       olbMode: prefs.olbMode,
+      outputLayout: prefs.outputLayout,
       generateAllegro: prefs.generateAllegro,
       downloadStep: prefs.downloadStep,
       bindStep3d: prefs.bindStep3d,

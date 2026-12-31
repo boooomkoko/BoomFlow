@@ -40,6 +40,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import {
+  COMPACT_WINDOW_WIDTH,
   SHADCN_ITEM_RADIUS,
   SHADCN_PANEL_RADIUS,
 } from "@/features/boomflow/constants";
@@ -50,6 +51,7 @@ import {
   CADENCE_PATH_RULE_HINT_ZH,
   checkCadencePathSafety,
   formatCadencePathWarning,
+  getLogicalWindowWidth,
 } from "@/features/boomflow/utils";
 import { cn } from "@/lib/utils";
 import type {
@@ -62,6 +64,8 @@ import { LcscSymbolPreviewSvg } from "./lcsc-symbol-preview-svg";
 import { LcscFootprintPreviewSvg } from "./lcsc-footprint-preview-svg";
 import { LcscModel3dPreview } from "./lcsc-model-3d-preview";
 import { LcscPhotoPreview } from "./lcsc-photo-preview";
+import { LcscAdvancedSearchDialog } from "./lcsc-advanced-search-dialog";
+import { LcscQuickPreviewDialog } from "./lcsc-quick-preview-dialog";
 import { LcscGenerateDialog } from "./lcsc-generate-dialog";
 import { LcscProgressPanel, type LcscStageId } from "./lcsc-progress-panel";
 import {
@@ -85,6 +89,7 @@ interface QueueEntry {
 const QUICK_PLACE_STAGES: LcscStageId[] = ["fetch", "olb", "capture"];
 
 export function SearchFlow() {
+  const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
   const captureBridgeReady = useAppStore((s) =>
     Boolean(s.captureBridgeStatus?.bridgeReady)
   );
@@ -99,6 +104,16 @@ export function SearchFlow() {
   // Results vs download queue tab
   const [activeTab, setActiveTab] = useState<"results" | "queue">("results");
   const [queue, setQueue] = useState<QueueEntry[]>([]);
+  const [selectedResultCodes, setSelectedResultCodes] = useState<Set<string>>(() => new Set());
+  const [advancedSearchOpen, setAdvancedSearchOpen] = useState(false);
+  const [quickPreviewItem, setQuickPreviewItem] =
+    useState<ExternalComponentSearchResult | null>(null);
+  const [generateCodesOverride, setGenerateCodesOverride] = useState<string[] | null>(
+    null
+  );
+  const [extraMetaByCode, setExtraMetaByCode] = useState<
+    Record<string, { mpn: string; packageName: string }>
+  >({});
 
   // Component IR preview cache (keyed by lcscCode)
   const [activePreviewCode, setActivePreviewCode] = useState<string | null>(null);
@@ -217,6 +232,7 @@ export function SearchFlow() {
         (r) => r.source === "szlcsc" && Boolean(r.lcscCode)
       );
       setResults(list);
+      setSelectedResultCodes(new Set());
 
       const firstLcsc = list[0];
       if (firstLcsc?.lcscCode) {
@@ -265,6 +281,214 @@ export function SearchFlow() {
       void loadPreview(code);
     },
     [loadPreview]
+  );
+
+  const queueCodeSet = useMemo(
+    () => new Set(queue.map((q) => q.lcscCode)),
+    [queue]
+  );
+
+  const handleBatchAddToQueue = useCallback(
+    (
+      items: ExternalComponentSearchResult[],
+      options?: { openGenerate?: boolean; switchToQueue?: boolean }
+    ) => {
+      const seenInput = new Set<string>();
+      const valid: Array<{ item: ExternalComponentSearchResult; code: string }> = [];
+      for (const item of items) {
+        const code = item.lcscCode?.trim().toUpperCase() || "";
+        if (!code || seenInput.has(code)) continue;
+        seenInput.add(code);
+        valid.push({ item, code });
+      }
+      if (valid.length === 0) return 0;
+
+      const targetSet = new Set(valid.map((v) => v.code));
+      const newItems = valid.filter((v) => !queueCodeSet.has(v.code));
+      const addedCount = newItems.length;
+      const skippedCount = valid.length - addedCount;
+
+      setQueue((prev) => {
+        const existingSet = new Set(prev.map((q) => q.lcscCode));
+        const next = prev.map((q) =>
+          options?.openGenerate && targetSet.has(q.lcscCode)
+            ? { ...q, checked: true }
+            : q
+        );
+        for (const { item, code } of valid) {
+          if (existingSet.has(code)) continue;
+          existingSet.add(code);
+          next.push({
+            lcscCode: code,
+            mpn: item.mpn || code,
+            manufacturer: item.manufacturer || "",
+            packageName: item.packageName || "",
+            datasheetUrl: item.datasheetUrl || "",
+            checked: true,
+          });
+        }
+        return next;
+      });
+
+      if (addedCount > 0) {
+        toast.success(
+          skippedCount > 0
+            ? `已批量加入 ${addedCount} 个器件到待转换清单（跳过 ${skippedCount} 个已在清单中）`
+            : `已批量加入 ${addedCount} 个器件到待转换清单`
+        );
+      } else if (!options?.openGenerate) {
+        toast.info("所选器件均已在待转换清单中");
+      }
+
+      if (options?.switchToQueue) {
+        setActiveTab("queue");
+      }
+      if (options?.openGenerate) {
+        setGenerateCodesOverride(null);
+        setGenerateDialogOpen(true);
+      }
+      return addedCount;
+    },
+    [queueCodeSet]
+  );
+
+  const handleBatchAddCodesDirect = useCallback(
+    (
+      codes: string[],
+      options?: { openGenerate?: boolean; switchToQueue?: boolean }
+    ) => {
+      const normalized = Array.from(
+        new Set(codes.map((c) => c.trim().toUpperCase()).filter(Boolean))
+      );
+      if (normalized.length === 0) return 0;
+
+      const targetSet = new Set(normalized);
+      const addedCount = normalized.filter((c) => !queueCodeSet.has(c)).length;
+      const skippedCount = normalized.length - addedCount;
+
+      setQueue((prev) => {
+        const existingSet = new Set(prev.map((q) => q.lcscCode));
+        const next = prev.map((q) =>
+          options?.openGenerate && targetSet.has(q.lcscCode)
+            ? { ...q, checked: true }
+            : q
+        );
+        for (const code of normalized) {
+          if (existingSet.has(code)) continue;
+          existingSet.add(code);
+          next.push({
+            lcscCode: code,
+            mpn: code,
+            manufacturer: "",
+            packageName: "",
+            datasheetUrl: "",
+            checked: true,
+          });
+        }
+        return next;
+      });
+
+      if (addedCount > 0) {
+        toast.success(
+          skippedCount > 0
+            ? `已直接加入 ${addedCount} 个立创编号到待转换清单（跳过 ${skippedCount} 个重复）`
+            : `已直接加入 ${addedCount} 个立创编号到待转换清单`
+        );
+      } else if (!options?.openGenerate) {
+        toast.info("这些编号均已在待转换清单中");
+      }
+
+      if (options?.switchToQueue) {
+        setActiveTab("queue");
+      }
+      if (options?.openGenerate) {
+        setGenerateCodesOverride(null);
+        setGenerateDialogOpen(true);
+      }
+      return addedCount;
+    },
+    [queueCodeSet]
+  );
+
+  const toggleResultSelect = useCallback((code: string) => {
+    const norm = code.trim().toUpperCase();
+    if (!norm) return;
+    setSelectedResultCodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(norm)) {
+        next.delete(norm);
+      } else {
+        next.add(norm);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleAllResultsSelect = useCallback(
+    (checked: boolean) => {
+      if (!checked) {
+        setSelectedResultCodes(new Set());
+        return;
+      }
+      setSelectedResultCodes(
+        new Set(
+          results
+            .map((r) => r.lcscCode?.trim().toUpperCase() || "")
+            .filter(Boolean)
+        )
+      );
+    },
+    [results]
+  );
+
+  const handleBatchAddMainResults = useCallback(() => {
+    const targetItems =
+      selectedResultCodes.size > 0
+        ? results.filter((r) =>
+            selectedResultCodes.has(r.lcscCode?.trim().toUpperCase() || "")
+          )
+        : results;
+    handleBatchAddToQueue(targetItems, { switchToQueue: false });
+    setSelectedResultCodes(new Set());
+  }, [handleBatchAddToQueue, results, selectedResultCodes]);
+
+  const handleSyncFromAdvancedSearch = useCallback(
+    (syncedQuery: string, syncedResults: ExternalComponentSearchResult[]) => {
+      setQuery(syncedQuery);
+      setResults(syncedResults);
+      setSelectedResultCodes(new Set());
+      setSearched(true);
+      setSearchFailed(false);
+    },
+    []
+  );
+
+  const handlePreviewFromAdvancedSearch = useCallback(
+    (item: ExternalComponentSearchResult) => {
+      const code = item.lcscCode?.trim().toUpperCase();
+      if (!code) return;
+      setExtraMetaByCode((prev) => ({
+        ...prev,
+        [code]: { mpn: item.mpn || code, packageName: item.packageName || "" },
+      }));
+      setQuickPreviewItem(item);
+      void loadPreview(code);
+    },
+    [loadPreview]
+  );
+
+  const handleExportSingleFromPreview = useCallback(
+    (item: ExternalComponentSearchResult) => {
+      const code = item.lcscCode?.trim().toUpperCase();
+      if (!code) return;
+      setExtraMetaByCode((prev) => ({
+        ...prev,
+        [code]: { mpn: item.mpn || code, packageName: item.packageName || "" },
+      }));
+      setGenerateCodesOverride([code]);
+      setGenerateDialogOpen(true);
+    },
+    []
   );
 
   const removeFromQueue = useCallback((code: string) => {
@@ -361,6 +585,25 @@ export function SearchFlow() {
     [checkedCodes, activePreviewCode]
   );
 
+  const componentMetaByCode = useMemo(() => {
+    const map: Record<string, { mpn: string; packageName: string }> = {
+      ...extraMetaByCode,
+    };
+    for (const r of results) {
+      const code = r.lcscCode?.trim().toUpperCase();
+      if (code) {
+        map[code] = { mpn: r.mpn || "", packageName: r.packageName || "" };
+      }
+    }
+    for (const q of queue) {
+      const code = q.lcscCode.trim().toUpperCase();
+      if (code) {
+        map[code] = { mpn: q.mpn || "", packageName: q.packageName || "" };
+      }
+    }
+    return map;
+  }, [extraMetaByCode, queue, results]);
+
   const quickPlaceCode = activePreviewCode || checkedCodes[0] || null;
 
   const executeQuickGenerateAndPlace = useCallback(
@@ -441,41 +684,46 @@ export function SearchFlow() {
     [quickPlacing, cadenceEnv?.root]
   );
 
-  const handleQuickGenerateAndPlace = useCallback(async () => {
-    if (!quickPlaceCode || quickPlacing) return;
-    if (!captureBridgeReady) {
-      toast.info("请先启动 OrCAD Capture 并打开原理图页面");
-      return;
-    }
+  const handleQuickGenerateAndPlace = useCallback(
+    async (codeOverride?: string) => {
+      const targetCode =
+        (codeOverride ?? quickPlaceCode)?.trim().toUpperCase() || null;
+      if (!targetCode || quickPlacing) return;
+      if (!captureBridgeReady) {
+        toast.info("请先启动 OrCAD Capture 并打开原理图页面");
+        return;
+      }
 
-    const prefs = loadLcscPrefs();
-    if (!hasConfiguredOutputTarget(prefs)) {
-      setQuickPlaceTargetCode(quickPlaceCode);
-      setQuickPlacePathMode(prefs.mode);
-      setQuickPlacePathValue(
-        prefs.mode === "append" ? prefs.appendOlbFile : prefs.outputDir
-      );
-      setQuickPlacePathOpen(true);
-      return;
-    }
+      const prefs = loadLcscPrefs();
+      if (!hasConfiguredOutputTarget(prefs)) {
+        setQuickPlaceTargetCode(targetCode);
+        setQuickPlacePathMode(prefs.mode);
+        setQuickPlacePathValue(
+          prefs.mode === "append" ? prefs.appendOlbFile : prefs.outputDir
+        );
+        setQuickPlacePathOpen(true);
+        return;
+      }
 
-    const configuredPath =
-      prefs.mode === "append"
-        ? prefs.appendOlbFile.trim() || prefs.appendPcbDir.trim()
-        : prefs.outputDir.trim();
-    const configuredSafety = checkCadencePathSafety(configuredPath);
-    if (!configuredSafety.safe) {
-      toast.warning(
-        formatCadencePathWarning(
-          configuredSafety,
-          prefs.mode === "append" ? "目标原理图库路径" : "封装库输出目录"
-        ),
-        { duration: 6000 }
-      );
-    }
+      const configuredPath =
+        prefs.mode === "append"
+          ? prefs.appendOlbFile.trim() || prefs.appendPcbDir.trim()
+          : prefs.outputDir.trim();
+      const configuredSafety = checkCadencePathSafety(configuredPath);
+      if (!configuredSafety.safe) {
+        toast.warning(
+          formatCadencePathWarning(
+            configuredSafety,
+            prefs.mode === "append" ? "目标原理图库路径" : "封装库输出目录"
+          ),
+          { duration: 6000 }
+        );
+      }
 
-    await executeQuickGenerateAndPlace(quickPlaceCode, prefs);
-  }, [quickPlaceCode, quickPlacing, captureBridgeReady, executeQuickGenerateAndPlace]);
+      await executeQuickGenerateAndPlace(targetCode, prefs);
+    },
+    [quickPlaceCode, quickPlacing, captureBridgeReady, executeQuickGenerateAndPlace]
+  );
 
   const quickPlacePathSafety = useMemo(
     () => checkCadencePathSafety(quickPlacePathValue),
@@ -581,14 +829,40 @@ export function SearchFlow() {
     };
   }, [activePreviewIr?.lcscCode, activePreviewIr?.stepModel?.uuid, meshCache, meshErrorByUuid]);
 
-  const queueCodeSet = useMemo(
-    () => new Set(queue.map((q) => q.lcscCode)),
-    [queue]
+  const allResultsSelected =
+    results.length > 0 && selectedResultCodes.size === results.length;
+  const unqueuedResultsCount = useMemo(
+    () =>
+      results.filter((r) => {
+        const c = r.lcscCode?.trim().toUpperCase() || "";
+        return Boolean(c) && !queueCodeSet.has(c);
+      }).length,
+    [results, queueCodeSet]
   );
+  const selectedUnqueuedResultsCount = useMemo(() => {
+    if (selectedResultCodes.size === 0) return unqueuedResultsCount;
+    let cnt = 0;
+    for (const c of selectedResultCodes) {
+      if (!queueCodeSet.has(c)) cnt += 1;
+    }
+    return cnt;
+  }, [selectedResultCodes, queueCodeSet, unqueuedResultsCount]);
 
   const isLoadingActivePreview = Boolean(
     previewLoadingCode && previewLoadingCode === activePreviewCode
   );
+  const quickPreviewCode =
+    quickPreviewItem?.lcscCode?.trim().toUpperCase() || null;
+  const quickPreviewIr = quickPreviewCode
+    ? previewCache[quickPreviewCode] ?? null
+    : null;
+  const quickPreviewStepUuid = quickPreviewIr?.stepModel?.uuid ?? null;
+  const quickPreviewMesh = quickPreviewStepUuid
+    ? meshCache[quickPreviewStepUuid] ?? null
+    : null;
+  const quickPreviewMeshError = quickPreviewStepUuid
+    ? meshErrorByUuid[quickPreviewStepUuid] ?? null
+    : null;
   const totalSymbolPins = activePreviewIr
     ? activePreviewIr.symbol.units.reduce((acc, u) => acc + u.pins.length, 0)
     : 0;
@@ -638,6 +912,7 @@ export function SearchFlow() {
           className="flex-1"
           disabled={targetGenerateCodes.length === 0 || quickPlacing}
           onClick={() => {
+            setGenerateCodesOverride(null);
             setGenerateDialogOpen(true);
           }}
         >
@@ -656,6 +931,29 @@ export function SearchFlow() {
       </div>
     </div>
   );
+
+  const handleOpenAdvancedSearch = useCallback(() => {
+    setAdvancedSearchOpen(true);
+    const currentWidth = getLogicalWindowWidth();
+    if (currentWidth < 768) {
+      const canToggleToWide =
+        bridgeAvailable && currentWidth <= COMPACT_WINDOW_WIDTH + 80;
+      toast.info("建议宽屏使用", {
+        id: "lcsc-advanced-search-wide-tip",
+        description: canToggleToWide
+          ? "当前窗口较窄，切换至宽屏模式可左右分栏浏览筛选与搜索结果。"
+          : "当前窗口较窄，拉宽窗口至 768px 以上可启用左右分栏工作台。",
+        action: canToggleToWide
+          ? {
+              label: "切换宽屏",
+              onClick: () => {
+                void useAppStore.getState().toggleWindowWidth();
+              },
+            }
+          : undefined,
+      });
+    }
+  }, [bridgeAvailable]);
 
   return (
     <ToolActionLayout contentClassName="space-y-4" actions={footerActions}>
@@ -711,6 +1009,22 @@ export function SearchFlow() {
             "搜索"
           )}
         </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={handleOpenAdvancedSearch}
+          disabled={loading}
+          className="shrink-0 gap-1"
+          title="高级搜索、多维度筛选与 BOM 批量编号导入"
+        >
+          <IconPlaceholder
+            lucide="SlidersHorizontal"
+            hugeicons="SlidersHorizontalIcon"
+            remixicon="RiEqualizerLine"
+            className="size-3.5"
+          />
+          <span className="hidden sm:inline">高级搜索</span>
+        </Button>
       </div>
 
       {/* Main Content: 1-column on BoomFlow's standard narrow window, 2-column on wide screens */}
@@ -733,7 +1047,7 @@ export function SearchFlow() {
                   )}
                 </TabsTrigger>
                 <TabsTrigger value="queue" className="gap-1.5">
-                  <span>下载队列</span>
+                  <span>待转换清单</span>
                   {queue.length > 0 && (
                     <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
                       {queue.length}
@@ -796,86 +1110,155 @@ export function SearchFlow() {
                 )}
 
                 {!loading && results.length > 0 && (
-                  <ScrollArea viewportClassName="max-h-[clamp(240px,36vh,560px)] lg:max-h-[clamp(360px,58vh,760px)] [&>div]:!block">
-                    <div className="space-y-2 p-0.5 pr-2">
-                    {results.map((result, idx) => {
-                      const code = result.lcscCode?.toUpperCase() || "";
-                      const inQueue = Boolean(code && queueCodeSet.has(code));
-                      const isSelected = Boolean(code && activePreviewCode === code);
-
-                      return (
-                        <div
-                          key={`${code}-${idx}`}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => code && void loadPreview(code)}
-                          onKeyDown={(e) => {
-                            if ((e.key === "Enter" || e.key === " ") && code) {
-                              e.preventDefault();
-                              void loadPreview(code);
-                            }
-                          }}
-                          className={cn(
-                            "border p-2.5 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            SHADCN_ITEM_RADIUS,
-                            isSelected
-                              ? "border-primary/50 bg-accent/40"
-                              : "border-border/80 hover:bg-muted/40"
-                          )}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 border-b pb-2 text-xs">
+                      <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+                        <Checkbox
+                          checked={allResultsSelected}
+                          onCheckedChange={(v) => toggleAllResultsSelect(Boolean(v))}
+                        />
+                        <span>
+                          {selectedResultCodes.size > 0
+                            ? `已选 ${selectedResultCodes.size}/${results.length}`
+                            : `全选 (${results.length})`}
+                        </span>
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="secondary"
+                          disabled={selectedUnqueuedResultsCount === 0}
+                          onClick={handleBatchAddMainResults}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="truncate text-sm font-medium">
-                                {result.mpn}
-                              </span>
-                              <Badge
-                                variant="secondary"
-                                className="shrink-0 font-mono text-[10px] font-normal"
-                              >
-                                {code}
-                              </Badge>
-                            </div>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant={inQueue ? "secondary" : "outline"}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleInQueue(result);
-                              }}
-                              className="shrink-0"
-                            >
-                              {inQueue ? "已加入" : "+ 队列"}
-                            </Button>
-                          </div>
-
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                            {result.packageName && (
-                              <span className="truncate font-mono text-[11px] text-foreground/80">
-                                {result.packageName}
-                              </span>
-                            )}
-                            {result.manufacturer && (
-                              <span className="truncate">{result.manufacturer}</span>
-                            )}
-                            {typeof result.price === "number" && (
-                              <span>¥{result.price.toFixed(4)}</span>
-                            )}
-                            {typeof result.stock === "number" && (
-                              <span>库存 {result.stock.toLocaleString()}</span>
-                            )}
-                          </div>
-
-                          {result.description && (
-                            <p className="mt-1 line-clamp-1 text-xs text-muted-foreground/80">
-                              {result.description}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
+                          {selectedResultCodes.size > 0
+                            ? `批量加入清单 (+${selectedUnqueuedResultsCount})`
+                            : `全部加入清单 (+${unqueuedResultsCount})`}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={handleOpenAdvancedSearch}
+                          title="打开高级筛选弹窗进一步按类目、3D、基础库、库存筛选"
+                        >
+                          筛选
+                        </Button>
+                      </div>
                     </div>
-                  </ScrollArea>
+
+                    <ScrollArea
+                      className="-ml-0.5 -mr-2.5"
+                      viewportClassName="max-h-[clamp(220px,34vh,520px)] lg:max-h-[clamp(340px,54vh,720px)] [&>div]:!block"
+                    >
+                      <div className="space-y-2 p-0.5 pr-2.5">
+                      {results.map((result, idx) => {
+                        const code = result.lcscCode?.toUpperCase() || "";
+                        const inQueue = Boolean(code && queueCodeSet.has(code));
+                        const isChecked = Boolean(code && selectedResultCodes.has(code));
+                        const isSelected = Boolean(code && activePreviewCode === code);
+
+                        return (
+                          <div
+                            key={`${code}-${idx}`}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => code && void loadPreview(code)}
+                            onKeyDown={(e) => {
+                              if ((e.key === "Enter" || e.key === " ") && code) {
+                                e.preventDefault();
+                                void loadPreview(code);
+                              }
+                            }}
+                            className={cn(
+                              "flex items-start gap-2 border p-2.5 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              SHADCN_ITEM_RADIUS,
+                              isSelected
+                                ? "border-primary/50 bg-accent/40"
+                                : "border-border/80 hover:bg-muted/40"
+                            )}
+                          >
+                            <div
+                              className="pt-0.5"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <Checkbox
+                                checked={isChecked}
+                                onCheckedChange={() => code && toggleResultSelect(code)}
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                  <span className="truncate text-sm font-medium">
+                                    {result.mpn}
+                                  </span>
+                                  <Badge
+                                    variant="secondary"
+                                    className="shrink-0 font-mono text-[10px] font-normal"
+                                  >
+                                    {code}
+                                  </Badge>
+                                  {result.has3dModel && (
+                                    <Badge
+                                      variant="outline"
+                                      className="shrink-0 text-[10px] font-normal text-emerald-700 dark:text-emerald-400"
+                                    >
+                                      3D
+                                    </Badge>
+                                  )}
+                                  {result.partClass === "Basic Part" && (
+                                    <Badge
+                                      variant="outline"
+                                      className="shrink-0 text-[10px] font-normal text-blue-700 dark:text-blue-400"
+                                    >
+                                      基础库
+                                    </Badge>
+                                  )}
+                                </div>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant={inQueue ? "secondary" : "outline"}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleInQueue(result);
+                                  }}
+                                  className="shrink-0"
+                                >
+                                  {inQueue ? "已加入" : "+ 清单"}
+                                </Button>
+                              </div>
+
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                                {result.packageName && (
+                                  <span className="truncate font-mono text-[11px] text-foreground/80">
+                                    {result.packageName}
+                                  </span>
+                                )}
+                                {result.manufacturer && (
+                                  <span className="truncate">{result.manufacturer}</span>
+                                )}
+                                {typeof result.price === "number" && (
+                                  <span>¥{result.price.toFixed(4)}</span>
+                                )}
+                                {typeof result.stock === "number" && (
+                                  <span>库存 {result.stock.toLocaleString()}</span>
+                                )}
+                              </div>
+
+                              {result.description && (
+                                <p className="mt-1 line-clamp-1 text-xs text-muted-foreground/80">
+                                  {result.description}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      </div>
+                    </ScrollArea>
+                  </div>
                 )}
               </TabsContent>
 
@@ -891,9 +1274,9 @@ export function SearchFlow() {
                           remixicon="RiArchiveLine"
                         />
                       </EmptyMedia>
-                      <EmptyTitle className="text-sm">下载队列为空</EmptyTitle>
+                      <EmptyTitle className="text-sm">待转换清单为空</EmptyTitle>
                       <EmptyDescription className="text-xs">
-                        在「搜索结果」中点击「+ 队列」可批量加入多个器件一次生成。
+                        在「搜索结果」中勾选器件批量加入，或点顶部「高级搜索」按条件筛选 / 批量粘贴 BOM 立创编号导入。
                       </EmptyDescription>
                     </EmptyHeader>
                   </Empty>
@@ -919,8 +1302,11 @@ export function SearchFlow() {
                       </Button>
                     </div>
 
-                    <ScrollArea viewportClassName="max-h-[clamp(220px,34vh,520px)] lg:max-h-[clamp(340px,54vh,720px)] [&>div]:!block">
-                      <div className="space-y-1.5 p-0.5 pr-2">
+                    <ScrollArea
+                      className="-ml-0.5 -mr-2.5"
+                      viewportClassName="max-h-[clamp(220px,34vh,520px)] lg:max-h-[clamp(340px,54vh,720px)] [&>div]:!block"
+                    >
+                      <div className="space-y-1.5 p-0.5 pr-2.5">
                       {queue.map((item) => {
                         const cached = previewCache[item.lcscCode];
                         const isSelected = activePreviewCode === item.lcscCode;
@@ -1246,14 +1632,74 @@ export function SearchFlow() {
         )}
       </div>
 
-      {/* Unified Enlarged Preview Dialog (Photo / 3D / SCH / PCB) */}
+      {/* Advanced Search, Multi-Facet Filter, Batch C-Code Import & Live Queue Dialog */}
+      <LcscAdvancedSearchDialog
+        open={advancedSearchOpen}
+        onOpenChange={setAdvancedSearchOpen}
+        initialQuery={query}
+        initialResults={results}
+        queueItems={queue}
+        queueCodeSet={queueCodeSet}
+        queueCount={queue.length}
+        onBatchAddToQueue={handleBatchAddToQueue}
+        onBatchAddCodesDirect={handleBatchAddCodesDirect}
+        onToggleQueueCheck={toggleQueueCheck}
+        onToggleAllQueue={toggleAllQueue}
+        onRemoveFromQueue={removeFromQueue}
+        onClearQueue={clearQueue}
+        onGenerateQueue={() => {
+          setGenerateCodesOverride(null);
+          setGenerateDialogOpen(true);
+        }}
+        onPreviewComponent={handlePreviewFromAdvancedSearch}
+        onSyncMainResults={handleSyncFromAdvancedSearch}
+      />
+
+      {/* Secondary Quick Preview Dialog (stacks above Advanced Search) */}
+      <LcscQuickPreviewDialog
+        open={quickPreviewItem !== null}
+        onOpenChange={(next) => {
+          if (!next) setQuickPreviewItem(null);
+        }}
+        item={quickPreviewItem}
+        ir={quickPreviewIr}
+        loading={Boolean(
+          quickPreviewCode && previewLoadingCode === quickPreviewCode
+        )}
+        error={quickPreviewCode === activePreviewCode ? previewError : null}
+        mesh={quickPreviewMesh}
+        meshLoading={Boolean(
+          quickPreviewStepUuid && meshLoadingUuid === quickPreviewStepUuid
+        )}
+        meshError={quickPreviewMeshError}
+        inQueue={Boolean(quickPreviewCode && queueCodeSet.has(quickPreviewCode))}
+        captureBridgeReady={captureBridgeReady}
+        quickPlacing={quickPlacing}
+        quickPlaceProgress={quickPlaceProgress}
+        pdfLoading={pdfLoading}
+        onRefresh={(code) => void loadPreview(code, true)}
+        onOpenDatasheet={(code, symbolName, url) =>
+          void handleOpenDatasheet(code, symbolName, url)
+        }
+        onExpandPreview={(pane) => {
+          if (quickPreviewCode) setActivePreviewCode(quickPreviewCode);
+          setExpandedPreview(pane);
+        }}
+        onAddToQueue={(item) =>
+          handleBatchAddToQueue([item], { switchToQueue: false })
+        }
+        onQuickPlaceInCapture={(code) => void handleQuickGenerateAndPlace(code)}
+        onExportFootprint={handleExportSingleFromPreview}
+      />
+
+      {/* Unified Enlarged Preview Dialog (Photo / 3D / SCH / PCB — stacks above Quick Preview) */}
       <Dialog
         open={expandedPreview !== null}
         onOpenChange={(open) => {
           if (!open) setExpandedPreview(null);
         }}
       >
-        <DialogContent className="flex w-[calc(100vw-1.5rem)] max-w-3xl max-h-[88vh] flex-col overflow-hidden">
+        <DialogContent className="flex max-h-[88vh] w-[calc(100vw-1.5rem)] max-w-3xl flex-col overflow-hidden sm:max-w-3xl">
           <DialogHeader className="shrink-0">
             <DialogTitle className="flex flex-wrap items-center gap-2 text-sm">
               <span>
@@ -1404,7 +1850,7 @@ export function SearchFlow() {
         </DialogContent>
       </Dialog>
 
-      {/* Standalone Output Path Dialog for Quick Place in Capture */}
+      {/* Standalone Output Path Dialog for Quick Place in Capture (stacks above Quick Preview) */}
       <Dialog
         open={quickPlacePathOpen}
         onOpenChange={(next) => {
@@ -1493,12 +1939,17 @@ export function SearchFlow() {
         </DialogContent>
       </Dialog>
 
-      {/* Generate Cadence Library Dialog */}
+      {/* Generate Cadence Library Dialog (reused for batch queue & single-part export from Quick Preview) */}
       <LcscGenerateDialog
         open={generateDialogOpen}
-        onOpenChange={setGenerateDialogOpen}
-        lcscCodes={targetGenerateCodes}
+        onOpenChange={(next) => {
+          setGenerateDialogOpen(next);
+          if (!next) setGenerateCodesOverride(null);
+        }}
+        lcscCodes={generateCodesOverride ?? targetGenerateCodes}
         cadenceEnv={cadenceEnv}
+        previewCache={previewCache}
+        componentMetaByCode={componentMetaByCode}
       />
     </ToolActionLayout>
   );

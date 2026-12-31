@@ -48,6 +48,14 @@ pub struct SearchProductMeta {
     pub price: Option<f64>,
     pub stock: Option<i64>,
     pub has_device: bool,
+    #[serde(default)]
+    pub has_3d_model: bool,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub part_class: String,
+    #[serde(default)]
+    pub can_paster: Option<bool>,
 }
 
 pub fn normalize_lcsc_code(input: &str) -> CommandResult<String> {
@@ -169,13 +177,25 @@ fn get_json_direct_then_proxy(url: &str) -> Result<Value, String> {
     serde_json::from_slice::<Value>(&bytes).map_err(|e| format!("Invalid JSON: {e}"))
 }
 
-pub fn search_pro_lceda(query: &str, limit: usize) -> Result<Vec<SearchProductMeta>, String> {
-    let page_size = limit.clamp(1, 30);
+pub fn search_pro_lceda_paged(
+    query: &str,
+    page: usize,
+    limit: usize,
+) -> Result<(Vec<SearchProductMeta>, Option<usize>), String> {
+    let curr_page = page.max(1);
+    let page_size = limit.clamp(1, 50);
     let url = format!(
-        "{PRO_LCEDA_SEARCH_API}?keyword={}&currPage=1&pageSize={page_size}",
+        "{PRO_LCEDA_SEARCH_API}?keyword={}&currPage={curr_page}&pageSize={page_size}",
         urlencoding::encode(query.trim())
     );
     let data = get_json_direct_then_proxy(&url)?;
+    let total = data
+        .pointer("/result/total")
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+        })
+        .map(|v| v as usize);
     let list = data
         .pointer("/result/productList")
         .and_then(Value::as_array)
@@ -183,25 +203,31 @@ pub fn search_pro_lceda(query: &str, limit: usize) -> Result<Vec<SearchProductMe
         .unwrap_or_default();
 
     let mut out = Vec::new();
-    for item in list.into_iter().take(limit) {
+    for item in list.into_iter().take(page_size) {
         if let Some(meta) = parse_pro_search_item(&item) {
             out.push(meta);
         }
     }
-    Ok(out)
+    Ok((out, total))
+}
+
+pub fn search_pro_lceda(query: &str, limit: usize) -> Result<Vec<SearchProductMeta>, String> {
+    search_pro_lceda_paged(query, 1, limit).map(|(items, _)| items)
 }
 
 /// Queries the official JLCEDA Pro LCSC device library (`POST /api/devices/search`).
 /// Covers discontinued or mall-delisted parts (e.g. `C891005` / `FDMF5820DC`) that no longer
 /// appear in `api/eda/product/search` yet still have full EasyEDA symbol/footprint/3D data.
-pub fn search_pro_lceda_devices(
+pub fn search_pro_lceda_devices_paged(
     query: &str,
+    page: usize,
     limit: usize,
 ) -> Result<Vec<SearchProductMeta>, String> {
-    let page_size = limit.clamp(1, 30);
+    let curr_page = page.max(1);
+    let page_size = limit.clamp(1, 50);
     let form = [
         ("wd", query.trim().to_string()),
-        ("page", "1".to_string()),
+        ("page", curr_page.to_string()),
         ("pageSize", page_size.to_string()),
         ("path", LCSC_OFFICIAL_OWNER_UUID.to_string()),
     ];
@@ -214,7 +240,7 @@ pub fn search_pro_lceda_devices(
 
     let mut out = Vec::new();
     for item in list {
-        if out.len() >= limit {
+        if out.len() >= page_size {
             break;
         }
         if let Some(meta) = parse_pro_device_item(&item) {
@@ -222,6 +248,13 @@ pub fn search_pro_lceda_devices(
         }
     }
     Ok(out)
+}
+
+pub fn search_pro_lceda_devices(
+    query: &str,
+    limit: usize,
+) -> Result<Vec<SearchProductMeta>, String> {
+    search_pro_lceda_devices_paged(query, 1, limit)
 }
 
 fn parse_pro_device_item(item: &Value) -> Option<SearchProductMeta> {
@@ -297,7 +330,7 @@ fn parse_pro_device_item(item: &Value) -> Option<SearchProductMeta> {
     if !device_desc.is_empty() {
         desc_parts.push(device_desc);
     } else if !tag_name.is_empty() {
-        desc_parts.push(tag_name);
+        desc_parts.push(tag_name.clone());
     }
 
     let product_image_url = item
@@ -307,6 +340,8 @@ fn parse_pro_device_item(item: &Value) -> Option<SearchProductMeta> {
         .unwrap_or_default();
     let datasheet_url = normalize_http_url(&attr_str("Datasheet"));
     let product_url = format!("https://so.szlcsc.com/global.html?k={code}");
+    let has_3d_model = !attr_str("3D Model").is_empty();
+    let part_class = attr_str("JLCPCB Part Class");
 
     Some(SearchProductMeta {
         lcsc_code: code,
@@ -321,6 +356,10 @@ fn parse_pro_device_item(item: &Value) -> Option<SearchProductMeta> {
         price: None,
         stock: None,
         has_device: true,
+        has_3d_model,
+        category: tag_name,
+        part_class,
+        can_paster: None,
     })
 }
 
@@ -395,7 +434,7 @@ fn parse_pro_search_item(item: &Value) -> Option<SearchProductMeta> {
     if !device_desc.is_empty() {
         desc_parts.push(device_desc);
     } else if !catalog_name.is_empty() {
-        desc_parts.push(catalog_name);
+        desc_parts.push(catalog_name.clone());
     }
 
     let product_image_url = item
@@ -461,6 +500,25 @@ fn parse_pro_search_item(item: &Value) -> Option<SearchProductMeta> {
         .unwrap_or(false)
         || item.get("device_info").map(Value::is_object).unwrap_or(false);
 
+    let has_3d_model = item
+        .pointer("/device_info/attributes/3D Model")
+        .and_then(Value::as_str)
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+
+    let part_class = item
+        .get("JLCPCB Part Class")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            item.pointer("/device_info/attributes/JLCPCB Part Class")
+                .and_then(Value::as_str)
+        })
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+
+    let can_paster = item.get("canPaster").and_then(Value::as_bool);
+
     Some(SearchProductMeta {
         lcsc_code: code,
         mpn: if mpn.is_empty() { name.clone() } else { mpn },
@@ -474,6 +532,10 @@ fn parse_pro_search_item(item: &Value) -> Option<SearchProductMeta> {
         price,
         stock,
         has_device,
+        has_3d_model,
+        category: catalog_name,
+        part_class,
+        can_paster,
     })
 }
 
@@ -770,5 +832,36 @@ mod tests {
             "attributes": { "Manufacturer Part": "CUSTOM_PART" }
         });
         assert!(parse_pro_device_item(&raw).is_none());
+    }
+
+    #[test]
+    fn parses_pro_search_item_rich_filter_metadata() {
+        let raw = json!({
+            "id": 9243,
+            "code": "C8734",
+            "model": "STM32F103C8T6",
+            "brandName": "ST(意法半导体)",
+            "name": "ARM Cortex-M3 MCU",
+            "standard": "LQFP-48(7x7)",
+            "catalogName": "单片机(MCU/MPU/SOC)",
+            "stockNumber": "98",
+            "canPaster": true,
+            "hasDevice": "accfc2f6010745268febab2459577079",
+            "JLCPCB Part Class": "Basic Part",
+            "priceList": [{ "price": 8.9 }],
+            "device_info": {
+                "attributes": {
+                    "3D Model": "093be70396ff421eb2cdb946d5311efc"
+                }
+            }
+        });
+        let meta = parse_pro_search_item(&raw).expect("valid search meta");
+        assert_eq!(meta.lcsc_code, "C8734");
+        assert_eq!(meta.category, "单片机(MCU/MPU/SOC)");
+        assert_eq!(meta.part_class, "Basic Part");
+        assert_eq!(meta.can_paster, Some(true));
+        assert!(meta.has_3d_model);
+        assert_eq!(meta.price, Some(8.9));
+        assert_eq!(meta.stock, Some(98));
     }
 }

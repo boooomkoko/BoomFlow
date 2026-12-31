@@ -16,10 +16,21 @@ pub struct StepCleanReport {
 struct SolidMetrics {
     id: u64,
     name: String,
-    min: [f64; 3],
-    max: [f64; 3],
     size: [f64; 3],
     point_count: usize,
+    face_count: usize,
+    /// Canonical unit normal along which this solid has minimum thickness.
+    plane_normal: [f64; 3],
+    /// Midpoint projection `0.5 * (d_min + d_max)` along `plane_normal`.
+    plane_mid: f64,
+    /// True oriented thickness `d_max - d_min` along `plane_normal` (accounts for tilted planes & circles).
+    thin_thickness: f64,
+    /// Smaller in-plane oriented extent perpendicular to `plane_normal`.
+    in_plane_mid: f64,
+    /// Larger in-plane oriented extent perpendicular to `plane_normal`.
+    in_plane_max: f64,
+    /// Oriented bounding-box volume (`thin_thickness * in_plane_mid * in_plane_max`).
+    oriented_volume: f64,
 }
 
 /// Byte-safe wrapper around [`clean_lceda_logo_from_step`] that handles both UTF-8
@@ -215,13 +226,16 @@ fn detect_separate_logo_solids(
     let mut largest_volume = 0.0f64;
     let mut largest_id = 0u64;
     for m in &metrics {
-        let min_dim = m.size[0].min(m.size[1]).min(m.size[2]);
-        let vol = m.size[0] * m.size[1] * m.size[2];
+        let vol = if m.point_count >= 4 && m.in_plane_mid > 1e-6 && m.oriented_volume > 1e-9 {
+            m.oriented_volume
+        } else {
+            m.size[0] * m.size[1] * m.size[2]
+        };
         if vol > largest_volume {
             largest_volume = vol;
             largest_id = m.id;
         }
-        if min_dim > 0.03 {
+        if m.thin_thickness > 0.03 {
             substantial_count += 1;
         }
     }
@@ -232,41 +246,80 @@ fn detect_separate_logo_solids(
 
     let mut to_remove: BTreeSet<u64> = BTreeSet::new();
 
-    // Strategy 1: Explicit LCEDA / EasyEDA logo name on a thin solid body
+    // Strategy 1: Explicit LCEDA / EasyEDA logo name on a thin solid body (works on arbitrary tilted planes)
     for m in &metrics {
         if m.id == largest_id {
             continue;
         }
         let lower = m.name.to_ascii_lowercase();
-        let min_dim = m.size[0].min(m.size[1]).min(m.size[2]);
-        if (lower.contains("lceda") || lower.contains("easyeda")) && min_dim <= 0.06 {
+        if (lower.contains("lceda") || lower.contains("easyeda")) && m.thin_thickness <= 0.06 {
             to_remove.insert(m.id);
         }
     }
 
-    // Strategy 2: Coplanar cluster (>= 4) of paper-thin glyph-sized solid bodies
-    let mut clusters: BTreeMap<(usize, i64), Vec<u64>> = BTreeMap::new();
+    // Strategy 2: Coplanar cluster (>= 4) of paper-thin glyph-sized solid bodies on ANY plane orientation
+    // (handles both axis-aligned faces and sloped/beveled faces such as C2836609 shield clip).
+    let mut candidates: Vec<&SolidMetrics> = Vec::new();
     for m in &metrics {
         if m.id == largest_id || m.point_count < 6 {
             continue;
         }
-        let mut dims = [(m.size[0], 0usize), (m.size[1], 1usize), (m.size[2], 2usize)];
-        dims.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let (thin_val, thin_axis) = dims[0];
-        let mid_val = dims[1].0;
-        let max_val = dims[2].0;
-
-        if thin_val <= 0.025 && mid_val <= 4.5 && max_val <= 4.5 && max_val >= 0.03 {
-            let plane_mid = (m.min[thin_axis] + m.max[thin_axis]) * 0.5;
-            let bucket = (plane_mid * 20.0).round() as i64; // 0.05mm quantization
-            clusters.entry((thin_axis, bucket)).or_default().push(m.id);
+        if m.thin_thickness > 1e-6
+            && m.thin_thickness <= 0.025
+            && m.in_plane_mid <= 4.5
+            && m.in_plane_max <= 4.5
+            && m.in_plane_max >= 0.015
+        {
+            candidates.push(m);
         }
     }
 
-    for (_key, ids) in clusters {
-        if ids.len() >= 4 {
-            for id in ids {
-                to_remove.insert(id);
+    // Tolerance-based coplanar clustering against cluster representative (no quantization knife-edge,
+    // no sign-flip glitches near 0, and supports arbitrarily tilted 3D planes).
+    struct PlaneCluster<'a> {
+        rep_normal: [f64; 3],
+        rep_mid: f64,
+        members: Vec<&'a SolidMetrics>,
+    }
+
+    let mut clusters: Vec<PlaneCluster<'_>> = Vec::new();
+    for m in candidates {
+        let mut matched = false;
+        for cl in &mut clusters {
+            let dot = dot3(cl.rep_normal, m.plane_normal);
+            if dot.abs() >= 0.999 {
+                let aligned_mid = if dot < 0.0 {
+                    -m.plane_mid
+                } else {
+                    m.plane_mid
+                };
+                if (cl.rep_mid - aligned_mid).abs() <= 0.05 {
+                    cl.members.push(m);
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        if !matched {
+            clusters.push(PlaneCluster {
+                rep_normal: m.plane_normal,
+                rep_mid: m.plane_mid,
+                members: vec![m],
+            });
+        }
+    }
+
+    for cl in clusters {
+        if cl.members.len() >= 4 {
+            // Guard against clusters of simple flat rectangular (6-face) or circular (3-face) pads
+            // when real B-Rep faces are present; real LCEDA glyph clusters always have >= 14 faces.
+            let has_brep_faces = cl.members.iter().any(|m| m.face_count > 0);
+            let max_faces = cl.members.iter().map(|m| m.face_count).max().unwrap_or(0);
+            if has_brep_faces && max_faces < 8 {
+                continue;
+            }
+            for m in cl.members {
+                to_remove.insert(m.id);
             }
         }
     }
@@ -384,7 +437,7 @@ fn detect_merged_logo_islands(
         faces: Vec<u64>,
         /// +1 protruding boss, -1 recessed engraving, 0 flush coplanar split-face patch
         side: i8,
-        thickness_bucket: i64,
+        thickness: f64,
         complexity: usize,
     }
 
@@ -484,71 +537,84 @@ fn detect_merged_logo_islands(
                     bound_id: *bid,
                     faces: comp_faces,
                     side: 0,
-                    thickness_bucket: 0,
+                    thickness: 0.0,
                     complexity: seed_edges.len(),
                 });
                 continue;
             }
 
             // Case B: Paper-thin boss extrusion (+1) or engraving (-1) sitting flush on host_d
-            // Skip simple circular dimples (<6 faces, e.g. Pin-1 dot has 3 faces) & rectangular pads (5 faces)
+            // Skip simple circular dimples (<6 faces, e.g. Pin-1 dot has 3 faces) & rectangular pads (5 faces).
+            // Supports ultra-thin 0.0001mm SolidWorks logo extrusions (e.g. C55381750) up to 0.025mm.
             if comp_faces.len() < 6 {
                 continue;
             }
-            let pos_flush = (d_min - host_d).abs() <= 0.002;
-            let neg_flush = (d_max - host_d).abs() <= 0.002;
-            if !(0.0002..=0.025).contains(&thickness) {
+            if !(0.00005..=0.025).contains(&thickness) {
                 continue;
             }
 
-            let side = if pos_flush && d_max > host_d + 0.0001 {
+            let d_min_err = (d_min - host_d).abs();
+            let d_max_err = (d_max - host_d).abs();
+            let side = if d_min_err <= 0.002 && d_min_err < d_max_err && d_max > host_d + 0.00004 {
                 1i8
-            } else if neg_flush && d_min < host_d - 0.0001 {
+            } else if d_max_err <= 0.002 && d_max_err < d_min_err && d_min < host_d - 0.00004 {
                 -1i8
             } else {
                 continue;
             };
 
-            let thickness_bucket = (thickness * 500.0).round() as i64; // 0.002mm quantization
             islands.push(IslandCandidate {
                 bound_id: *bid,
                 faces: comp_faces.clone(),
                 side,
-                thickness_bucket,
+                thickness,
                 complexity: comp_faces.len(),
             });
         }
 
-        // Group islands by (side, quantized_thickness).
+        // Group islands by side with tolerance-based thickness clustering (<= 0.002mm),
+        // avoiding round-boundary splits at 0.001mm on tilted planes.
         // Covers BOTH 13-glyph top logos ("cloud+LCEDA+EasyEDA") and 5-glyph bottom logos ("LCEDA"),
         // plus flush coplanar surface-printed logos (side == 0, >= 8 edges/glyph, max >= 14 edges).
-        let mut grouped: BTreeMap<(i8, i64), Vec<usize>> = BTreeMap::new();
+        let mut by_side: BTreeMap<i8, Vec<usize>> = BTreeMap::new();
         for (idx, isl) in islands.iter().enumerate() {
-            grouped
-                .entry((isl.side, isl.thickness_bucket))
-                .or_default()
-                .push(idx);
+            by_side.entry(isl.side).or_default().push(idx);
         }
 
         let mut host_bounds_to_drop: BTreeSet<u64> = BTreeSet::new();
         let mut host_faces_to_drop: BTreeSet<u64> = BTreeSet::new();
-        for ((side, _bucket), indices) in grouped {
-            if indices.len() < 5 {
-                continue;
+        for (side, mut side_indices) in by_side {
+            side_indices.sort_by(|&a, &b| islands[a].thickness.total_cmp(&islands[b].thickness));
+            let mut thickness_groups: Vec<(f64, Vec<usize>)> = Vec::new();
+            for idx in side_indices {
+                let t = islands[idx].thickness;
+                if let Some((rep_t, group)) = thickness_groups.last_mut() {
+                    if (t - *rep_t).abs() <= 0.002 {
+                        group.push(idx);
+                        continue;
+                    }
+                }
+                thickness_groups.push((t, vec![idx]));
             }
-            let max_complexity = indices
-                .iter()
-                .map(|&i| islands[i].complexity)
-                .max()
-                .unwrap_or(0);
-            let min_required_complexity = if side == 0 { 14 } else { 15 };
-            if max_complexity < min_required_complexity {
-                continue;
-            }
-            for i in indices {
-                host_bounds_to_drop.insert(islands[i].bound_id);
-                host_faces_to_drop.extend(islands[i].faces.iter().copied());
-                total_islands += 1;
+
+            for (_rep_t, indices) in thickness_groups {
+                if indices.len() < 5 {
+                    continue;
+                }
+                let max_complexity = indices
+                    .iter()
+                    .map(|&i| islands[i].complexity)
+                    .max()
+                    .unwrap_or(0);
+                let min_required_complexity = if side == 0 { 14 } else { 15 };
+                if max_complexity < min_required_complexity {
+                    continue;
+                }
+                for i in indices {
+                    host_bounds_to_drop.insert(islands[i].bound_id);
+                    host_faces_to_drop.extend(islands[i].faces.iter().copied());
+                    total_islands += 1;
+                }
             }
         }
 
@@ -737,6 +803,168 @@ fn parse_vec3(rhs: &str) -> Option<[f64; 3]> {
     }
 }
 
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn normalize3(v: [f64; 3]) -> Option<[f64; 3]> {
+    let len = dot3(v, v).sqrt();
+    if len < 1e-12 || !len.is_finite() {
+        return None;
+    }
+    Some([v[0] / len, v[1] / len, v[2] / len])
+}
+
+/// Extracts `(center, unit_axis, radius)` from `CIRCLE ( 'NONE', #axis2_placement_3d, radius ) ;`.
+fn extract_circle_spec(
+    circle_rhs: &str,
+    entity_map: &HashMap<u64, &str>,
+) -> Option<([f64; 3], [f64; 3], f64)> {
+    let axis_id = *extract_refs(circle_rhs).first()?;
+    let axis_rhs = *entity_map.get(&axis_id)?;
+    if !axis_rhs.starts_with("AXIS2_PLACEMENT_3D") {
+        return None;
+    }
+    let axis_refs = extract_refs(axis_rhs);
+    if axis_refs.len() < 2 {
+        return None;
+    }
+    let center = parse_vec3(entity_map.get(&axis_refs[0])?)?;
+    let axis = normalize3(parse_vec3(entity_map.get(&axis_refs[1])?)?)?;
+    let close_paren = circle_rhs.rfind(')')?;
+    let comma = circle_rhs[..close_paren].rfind(',')?;
+    let radius = circle_rhs[comma + 1..close_paren].trim().parse::<f64>().ok()?;
+    if radius.is_finite() && radius > 0.0 {
+        Some((center, axis, radius))
+    } else {
+        None
+    }
+}
+
+/// Computes the unit eigenvector corresponding to the smallest eigenvalue of the 3x3
+/// vertex covariance matrix via Jacobi diagonalization. Used only as a fallback when a
+/// solid has no `PLANE` entities (e.g., B-spline caps or simplified point-only geometry).
+fn smallest_pca_normal(points: &[[f64; 3]]) -> Option<[f64; 3]> {
+    if points.len() < 3 {
+        return None;
+    }
+    let n = points.len() as f64;
+    let mut mean = [0.0f64; 3];
+    for p in points {
+        mean[0] += p[0];
+        mean[1] += p[1];
+        mean[2] += p[2];
+    }
+    mean[0] /= n;
+    mean[1] /= n;
+    mean[2] /= n;
+
+    let mut a = [[0.0f64; 3]; 3];
+    for p in points {
+        let d = [p[0] - mean[0], p[1] - mean[1], p[2] - mean[2]];
+        for r in 0..3 {
+            for c in 0..3 {
+                a[r][c] += d[r] * d[c];
+            }
+        }
+    }
+
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..24 {
+        let mut p = 0;
+        let mut q = 1;
+        let mut max_off = a[0][1].abs();
+        if a[0][2].abs() > max_off {
+            max_off = a[0][2].abs();
+            p = 0;
+            q = 2;
+        }
+        if a[1][2].abs() > max_off {
+            max_off = a[1][2].abs();
+            p = 1;
+            q = 2;
+        }
+        if max_off < 1e-18 {
+            break;
+        }
+        let app = a[p][p];
+        let aqq = a[q][q];
+        let apq = a[p][q];
+        let theta = 0.5 * (2.0 * apq).atan2(aqq - app);
+        let c = theta.cos();
+        let s = theta.sin();
+
+        let new_app = c * c * app - 2.0 * s * c * apq + s * s * aqq;
+        let new_aqq = s * s * app + 2.0 * s * c * apq + c * c * aqq;
+        a[p][p] = new_app;
+        a[q][q] = new_aqq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+        for r in 0..3 {
+            if r != p && r != q {
+                let arp = a[r][p];
+                let arq = a[r][q];
+                a[r][p] = c * arp - s * arq;
+                a[p][r] = a[r][p];
+                a[r][q] = s * arp + c * arq;
+                a[q][r] = a[r][q];
+            }
+        }
+        for r in 0..3 {
+            let vrp = v[r][p];
+            let vrq = v[r][q];
+            v[r][p] = c * vrp - s * vrq;
+            v[r][q] = s * vrp + c * vrq;
+        }
+    }
+
+    let mut min_col = 0usize;
+    if a[1][1] < a[min_col][min_col] {
+        min_col = 1;
+    }
+    if a[2][2] < a[min_col][min_col] {
+        min_col = 2;
+    }
+    normalize3([v[0][min_col], v[1][min_col], v[2][min_col]])
+}
+
+fn project_extent(
+    points: &[[f64; 3]],
+    circles: &[([f64; 3], [f64; 3], f64)],
+    dir: [f64; 3],
+) -> (f64, f64) {
+    let mut d_min = f64::MAX;
+    let mut d_max = f64::MIN;
+    for &p in points {
+        let d = dot3(p, dir);
+        if d < d_min {
+            d_min = d;
+        }
+        if d > d_max {
+            d_max = d;
+        }
+    }
+    for &(center, axis, radius) in circles {
+        let cos_t = dot3(axis, dir);
+        let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
+        if sin_t > 1e-4 {
+            let cd = dot3(center, dir);
+            let ext = radius * sin_t;
+            d_min = d_min.min(cd - ext);
+            d_max = d_max.max(cd + ext);
+        }
+    }
+    (d_min, d_max)
+}
+
 fn compute_solid_metrics(
     root_id: u64,
     name: String,
@@ -748,19 +976,39 @@ fn compute_solid_metrics(
 
     let mut min = [f64::MAX; 3];
     let mut max = [f64::MIN; 3];
-    let mut point_count = 0usize;
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    let mut plane_normals: Vec<[f64; 3]> = Vec::new();
+    let mut circles: Vec<([f64; 3], [f64; 3], f64)> = Vec::new();
+    let mut face_count = 0usize;
 
     while let Some(cur) = stack.pop() {
         let Some(&rhs) = entity_map.get(&cur) else {
             continue;
         };
+        if rhs.starts_with("ADVANCED_FACE") {
+            face_count += 1;
+        }
+        if rhs.starts_with("PLANE") {
+            if let Some((n, _)) = extract_plane_frame(rhs, entity_map) {
+                if !plane_normals.iter().any(|&ex| dot3(ex, n).abs() > 0.9999) {
+                    plane_normals.push(n);
+                }
+            }
+            continue;
+        }
+        if rhs.starts_with("CIRCLE") {
+            if let Some(spec) = extract_circle_spec(rhs, entity_map) {
+                circles.push(spec);
+            }
+            continue;
+        }
         if rhs.starts_with("CARTESIAN_POINT") {
             if let Some(p) = parse_vec3(rhs) {
                 for axis in 0..3 {
                     min[axis] = min[axis].min(p[axis]);
                     max[axis] = max[axis].max(p[axis]);
                 }
-                point_count += 1;
+                points.push(p);
             }
             continue;
         }
@@ -779,17 +1027,122 @@ fn compute_solid_metrics(
         }
     }
 
-    if point_count == 0 || min[0] > max[0] {
+    if points.is_empty() || min[0] > max[0] {
         return None;
     }
+
+    // Build candidate unit normals: cardinal axes + exact CAD PLANE normals (+ PCA fallback if no planes)
+    let mut candidate_normals: Vec<[f64; 3]> =
+        vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for n in &plane_normals {
+        if !candidate_normals.iter().any(|&ex| dot3(ex, *n).abs() > 0.9999) {
+            candidate_normals.push(*n);
+        }
+    }
+    if plane_normals.is_empty() && points.len() >= 6 {
+        if let Some(pca_n) = smallest_pca_normal(&points) {
+            if !candidate_normals
+                .iter()
+                .any(|&ex| dot3(ex, pca_n).abs() > 0.9999)
+            {
+                candidate_normals.push(pca_n);
+            }
+        }
+    }
+
+    let mut best_n = [0.0, 0.0, 1.0];
+    let mut best_d_min = 0.0f64;
+    let mut best_d_max = f64::MAX;
+    let mut best_thickness = f64::MAX;
+    for n in candidate_normals {
+        let (d_min, d_max) = project_extent(&points, &circles, n);
+        let thick = (d_max - d_min).max(0.0);
+        if thick < best_thickness {
+            best_thickness = thick;
+            best_n = n;
+            best_d_min = d_min;
+            best_d_max = d_max;
+        }
+    }
+
+    // Canonicalize normal sign by its largest-magnitude coordinate for deterministic diagnostics
+    let mut max_axis = 0usize;
+    if best_n[1].abs() > best_n[max_axis].abs() {
+        max_axis = 1;
+    }
+    if best_n[2].abs() > best_n[max_axis].abs() {
+        max_axis = 2;
+    }
+    if best_n[max_axis] < 0.0 {
+        best_n = [-best_n[0], -best_n[1], -best_n[2]];
+        let old_min = best_d_min;
+        best_d_min = -best_d_max;
+        best_d_max = -old_min;
+    }
+    let plane_mid = 0.5 * (best_d_min + best_d_max);
+
+    // Compute exact rotation-invariant 2D oriented bounding box in the plane perpendicular to best_n
+    let helper = if best_n[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let u0 = normalize3(cross3(best_n, helper)).unwrap_or([1.0, 0.0, 0.0]);
+    let v0 = cross3(best_n, u0);
+
+    let inv_n = 1.0 / points.len() as f64;
+    let mut mean_u = 0.0;
+    let mut mean_v = 0.0;
+    for &p in &points {
+        mean_u += dot3(p, u0);
+        mean_v += dot3(p, v0);
+    }
+    mean_u *= inv_n;
+    mean_v *= inv_n;
+
+    let mut cov_uu = 0.0;
+    let mut cov_uv = 0.0;
+    let mut cov_vv = 0.0;
+    for &p in &points {
+        let du = dot3(p, u0) - mean_u;
+        let dv = dot3(p, v0) - mean_v;
+        cov_uu += du * du;
+        cov_uv += du * dv;
+        cov_vv += dv * dv;
+    }
+    let theta = 0.5 * (2.0 * cov_uv).atan2(cov_uu - cov_vv);
+    let ct = theta.cos();
+    let st = theta.sin();
+    let u = [
+        ct * u0[0] + st * v0[0],
+        ct * u0[1] + st * v0[1],
+        ct * u0[2] + st * v0[2],
+    ];
+    let v = [
+        -st * u0[0] + ct * v0[0],
+        -st * u0[1] + ct * v0[1],
+        -st * u0[2] + ct * v0[2],
+    ];
+
+    let (u_min, u_max) = project_extent(&points, &circles, u);
+    let (v_min, v_max) = project_extent(&points, &circles, v);
+    let span_u = (u_max - u_min).max(0.0);
+    let span_v = (v_max - v_min).max(0.0);
+    let in_plane_mid = span_u.min(span_v);
+    let in_plane_max = span_u.max(span_v);
 
     Some(SolidMetrics {
         id: root_id,
         name,
-        min,
-        max,
         size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
-        point_count,
+        point_count: points.len(),
+        face_count,
+        plane_normal: best_n,
+        plane_mid,
+        thin_thickness: best_thickness,
+        in_plane_mid,
+        in_plane_max,
+        oriented_volume: best_thickness * in_plane_mid * in_plane_max,
     })
 }
 
@@ -1089,6 +1442,236 @@ mod tests {
     }
 
     #[test]
+    fn strips_tilted_plane_logo_cluster_including_tall_cloud() {
+        // Reproduces C2836609: sloped side wall with unit normal n = (0, cos(13.5°), sin(13.5°)) ≈ (0, 0.97223, 0.23401).
+        // Small letters have AABB y-span ~0.020mm while the taller cloud has AABB y-span ~0.064mm,
+        // even though ALL 5 solids have exact 0.001mm thickness along the sloped plane normal.
+        let n = [0.0f64, 0.97223, 0.23401];
+        let u = [1.0f64, 0.0, 0.0];
+        let v = [0.0f64, -0.23401, 0.97223];
+        let d0 = 0.4002f64;
+        let thick = 0.001f64;
+
+        let mut step = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n");
+        step.push_str("#10 = MANIFOLD_SOLID_BREP ( 'MainBody', #11 ) ;\n");
+        step.push_str("#11 = CLOSED_SHELL ( '', ( #12, #13, #14, #15, #16, #17 ) ) ;\n");
+        step.push_str("#12 = CARTESIAN_POINT ( '', ( -3.25, -0.46, 0.0 ) ) ;\n");
+        step.push_str("#13 = CARTESIAN_POINT ( '', ( 3.25, -0.46, 0.0 ) ) ;\n");
+        step.push_str("#14 = CARTESIAN_POINT ( '', ( 3.25, 0.46, 0.0 ) ) ;\n");
+        step.push_str("#15 = CARTESIAN_POINT ( '', ( -3.25, 0.46, 1.22 ) ) ;\n");
+        step.push_str("#16 = CARTESIAN_POINT ( '', ( 3.25, 0.46, 1.22 ) ) ;\n");
+        step.push_str("#17 = CARTESIAN_POINT ( '', ( -3.25, -0.46, 1.22 ) ) ;\n");
+
+        // 4 small letters + 1 tall cloud (0.37 x 0.27 mm -> AABB y-span ~0.064mm > 0.025mm!)
+        let glyphs: [(f64, f64, f64, f64); 5] = [
+            (1.30, 0.30, 0.06, 0.08),
+            (1.40, 0.30, 0.06, 0.08),
+            (1.50, 0.42, 0.06, 0.08),
+            (1.60, 0.42, 0.06, 0.08),
+            (1.72, 0.26, 0.37, 0.27), // cloud glyph
+        ];
+
+        let mut rep_refs = vec!["#10".to_string()];
+        for (idx, (u0, v0, w, h)) in glyphs.iter().enumerate() {
+            let base = (idx as u64 + 1) * 100;
+            rep_refs.push(format!("#{base}"));
+            step.push_str(&format!("#{base} = MANIFOLD_SOLID_BREP ( 'Extrude[{idx}]', #{} ) ;\n", base + 1));
+            step.push_str(&format!(
+                "#{} = CLOSED_SHELL ( '', ( #{}, #{}, #{}, #{}, #{}, #{}, #{} ) ) ;\n",
+                base + 1,
+                base + 2,
+                base + 3,
+                base + 4,
+                base + 5,
+                base + 6,
+                base + 7,
+                base + 8,
+            ));
+            let pt = |pu: f64, pv: f64, pd: f64| -> [f64; 3] {
+                [
+                    pu * u[0] + pv * v[0] + pd * n[0],
+                    pu * u[1] + pv * v[1] + pd * n[1],
+                    pu * u[2] + pv * v[2] + pd * n[2],
+                ]
+            };
+            let pts = [
+                pt(*u0, *v0, d0),
+                pt(u0 + w, *v0, d0),
+                pt(u0 + w, v0 + h, d0),
+                pt(*u0, v0 + h, d0 + thick),
+                pt(u0 + w, v0 + h, d0 + thick),
+                pt(*u0, *v0, d0 + thick),
+            ];
+            for (pi, p) in pts.iter().enumerate() {
+                step.push_str(&format!(
+                    "#{} = CARTESIAN_POINT ( '', ( {:.6}, {:.6}, {:.6} ) ) ;\n",
+                    base + 2 + pi as u64,
+                    p[0],
+                    p[1],
+                    p[2]
+                ));
+            }
+            // Include PLANE entity with exact tilted normal
+            step.push_str(&format!("#{} = PLANE ( 'NONE', #{} ) ;\n", base + 8, base + 9));
+            step.push_str(&format!(
+                "#{} = AXIS2_PLACEMENT_3D ( 'NONE', #{}, #{} ) ;\n",
+                base + 9,
+                base + 10,
+                base + 11
+            ));
+            step.push_str(&format!(
+                "#{} = CARTESIAN_POINT ( '', ( {:.6}, {:.6}, {:.6} ) ) ;\n",
+                base + 10,
+                pts[0][0],
+                pts[0][1],
+                pts[0][2]
+            ));
+            step.push_str(&format!(
+                "#{} = DIRECTION ( 'NONE', ( {:.6}, {:.6}, {:.6} ) ) ;\n",
+                base + 11,
+                n[0],
+                n[1],
+                n[2]
+            ));
+        }
+
+        step.push_str(&format!(
+            "#900 = ADVANCED_BREP_SHAPE_REPRESENTATION ( 'ShieldClip', ( {}, #998 ), #997 ) ;\n",
+            rep_refs.join(", ")
+        ));
+        step.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+
+        let (cleaned, report) = clean_lceda_logo_from_step(&step);
+        assert!(report.modified);
+        assert_eq!(report.removed_bodies, 5, "all 5 tilted solids including tall cloud must be removed");
+        assert!(cleaned.contains("( #10, #998 )"), "cleaned={cleaned}");
+        assert!(!cleaned.contains("#500 = MANIFOLD_SOLID_BREP"), "tall cloud solid must be stripped");
+
+        // Also verify PCA fallback works even without PLANE entities
+        let step_no_planes: String = step
+            .lines()
+            .filter(|l| !l.contains("PLANE (") && !l.contains("AXIS2_PLACEMENT_3D") && !l.contains("DIRECTION"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let (cleaned_pca, report_pca) = clean_lceda_logo_from_step(&step_no_planes);
+        assert!(report_pca.modified);
+        assert_eq!(report_pca.removed_bodies, 5, "PCA fallback must also remove all 5 tilted solids");
+        assert!(!cleaned_pca.contains("#500 = MANIFOLD_SOLID_BREP"));
+    }
+
+    #[test]
+    fn preserves_revolved_cylindrical_solids_with_planar_seam_vertices() {
+        // Revolved solids (e.g. cylindrical RF connectors / round pins) often have all CARTESIAN_POINT
+        // seam vertices lying in a single symmetry plane (x = 6.0), while CIRCLE entities extend ±radius in X.
+        let mut step = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n");
+        step.push_str("#10 = MANIFOLD_SOLID_BREP ( 'MainBody', #11 ) ;\n");
+        step.push_str("#11 = CLOSED_SHELL ( '', ( #12, #13, #14, #15, #16, #17 ) ) ;\n");
+        step.push_str("#12 = CARTESIAN_POINT ( '', ( 0.0, 0.0, 0.0 ) ) ;\n");
+        step.push_str("#13 = CARTESIAN_POINT ( '', ( 10.0, 0.0, 0.0 ) ) ;\n");
+        step.push_str("#14 = CARTESIAN_POINT ( '', ( 10.0, 10.0, 0.0 ) ) ;\n");
+        step.push_str("#15 = CARTESIAN_POINT ( '', ( 0.0, 10.0, 2.0 ) ) ;\n");
+        step.push_str("#16 = CARTESIAN_POINT ( '', ( 10.0, 10.0, 2.0 ) ) ;\n");
+        step.push_str("#17 = CARTESIAN_POINT ( '', ( 0.0, 0.0, 2.0 ) ) ;\n");
+
+        // 5 coplanar round pins whose seam vertices all lie at x = 6.000, radius = 0.30 mm around Z axis
+        let mut rep_refs = vec!["#10".to_string()];
+        for k in 1..=5u64 {
+            let base = k * 100;
+            rep_refs.push(format!("#{base}"));
+            let y0 = k as f64 * 1.0;
+            step.push_str(&format!("#{base} = MANIFOLD_SOLID_BREP ( 'RoundPin[{k}]', #{} ) ;\n", base + 1));
+            step.push_str(&format!(
+                "#{} = CLOSED_SHELL ( '', ( #{}, #{}, #{}, #{}, #{}, #{}, #{} ) ) ;\n",
+                base + 1,
+                base + 2,
+                base + 3,
+                base + 4,
+                base + 5,
+                base + 6,
+                base + 7,
+                base + 8,
+            ));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( 6.0, {y0}, 0.0 ) ) ;\n", base + 2));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( 6.0, {}, 0.0 ) ) ;\n", base + 3, y0 + 0.6));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( 6.0, {y0}, 0.5 ) ) ;\n", base + 4));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( 6.0, {}, 0.5 ) ) ;\n", base + 5, y0 + 0.6));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( 6.0, {y0}, 1.0 ) ) ;\n", base + 6));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( 6.0, {}, 1.0 ) ) ;\n", base + 7, y0 + 0.6));
+            step.push_str(&format!("#{} = CIRCLE ( 'NONE', #{}, 0.3 ) ;\n", base + 8, base + 9));
+            step.push_str(&format!("#{} = AXIS2_PLACEMENT_3D ( 'NONE', #{}, #{} ) ;\n", base + 9, base + 10, base + 11));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( 6.0, {}, 0.5 ) ) ;\n", base + 10, y0 + 0.3));
+            step.push_str(&format!("#{} = DIRECTION ( 'NONE', ( 0.0, 0.0, 1.0 ) ) ;\n", base + 11));
+        }
+
+        step.push_str(&format!(
+            "#900 = ADVANCED_BREP_SHAPE_REPRESENTATION ( 'Pins', ( {}, #998 ), #997 ) ;\n",
+            rep_refs.join(", ")
+        ));
+        step.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+
+        let (_cleaned, report) = clean_lceda_logo_from_step(&step);
+        assert!(!report.modified, "round revolved pins with CIRCLE radius must NOT be stripped");
+        assert_eq!(report.removed_bodies, 0);
+    }
+
+    #[test]
+    fn preserves_coplanar_simple_flat_rectangular_pad_solids() {
+        // 6 coplanar flat 0.01mm-thick rectangular copper pad solids (6 ADVANCED_FACEs each).
+        // Must NOT be mistaken for complex LCEDA glyph solids (which always have >= 14 faces).
+        let mut step = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n");
+        step.push_str("#10 = MANIFOLD_SOLID_BREP ( 'MainBody', #11 ) ;\n");
+        step.push_str("#11 = CLOSED_SHELL ( '', ( #12, #13, #14, #15, #16, #17 ) ) ;\n");
+        step.push_str("#12 = CARTESIAN_POINT ( '', ( 0.0, 0.0, 0.0 ) ) ;\n");
+        step.push_str("#13 = CARTESIAN_POINT ( '', ( 10.0, 0.0, 0.0 ) ) ;\n");
+        step.push_str("#14 = CARTESIAN_POINT ( '', ( 10.0, 10.0, 0.0 ) ) ;\n");
+        step.push_str("#15 = CARTESIAN_POINT ( '', ( 0.0, 10.0, 1.6 ) ) ;\n");
+        step.push_str("#16 = CARTESIAN_POINT ( '', ( 10.0, 10.0, 1.6 ) ) ;\n");
+        step.push_str("#17 = CARTESIAN_POINT ( '', ( 0.0, 0.0, 1.6 ) ) ;\n");
+
+        let mut rep_refs = vec!["#10".to_string()];
+        for k in 1..=6u64 {
+            let base = k * 100;
+            rep_refs.push(format!("#{base}"));
+            let x0 = k as f64 * 1.2;
+            step.push_str(&format!("#{base} = MANIFOLD_SOLID_BREP ( 'Pad[{k}]', #{} ) ;\n", base + 1));
+            step.push_str(&format!(
+                "#{} = CLOSED_SHELL ( '', ( #{}, #{}, #{}, #{}, #{}, #{} ) ) ;\n",
+                base + 1,
+                base + 10,
+                base + 11,
+                base + 12,
+                base + 13,
+                base + 14,
+                base + 15
+            ));
+            for f in 0..6u64 {
+                step.push_str(&format!(
+                    "#{} = ADVANCED_FACE ( '', ( #{} ), #996, .T. ) ;\n",
+                    base + 10 + f,
+                    base + 2 + f
+                ));
+            }
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( {x0}, 1.0, 0.000 ) ) ;\n", base + 2));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( {}, 1.0, 0.000 ) ) ;\n", base + 3, x0 + 0.9));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( {}, 1.9, 0.000 ) ) ;\n", base + 4, x0 + 0.9));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( {x0}, 1.9, 0.010 ) ) ;\n", base + 5));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( {}, 1.9, 0.010 ) ) ;\n", base + 6, x0 + 0.9));
+            step.push_str(&format!("#{} = CARTESIAN_POINT ( '', ( {x0}, 1.0, 0.010 ) ) ;\n", base + 7));
+        }
+
+        step.push_str(&format!(
+            "#900 = ADVANCED_BREP_SHAPE_REPRESENTATION ( 'Module', ( {}, #998 ), #997 ) ;\n",
+            rep_refs.join(", ")
+        ));
+        step.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+
+        let (_cleaned, report) = clean_lceda_logo_from_step(&step);
+        assert!(!report.modified, "6-face flat rectangular copper pads must NOT be stripped");
+        assert_eq!(report.removed_bodies, 0);
+    }
+
+    #[test]
     fn cleans_all_real_cached_lceda_logos_both_separate_and_merged() {
         let Ok(appdata) = std::env::var("APPDATA") else {
             return;
@@ -1096,9 +1679,20 @@ mod tests {
         let cache_root = std::path::Path::new(&appdata).join(r"com.boomflow.desktop\lcsc-cache");
         for (code, expected_min_removed) in [
             ("C165948", 18usize), // 13 top separate logo bodies + 5 bottom merged "LCEDA" glyphs
-            ("C2913202", 13usize),
+            ("C2913202", 18usize), // 13 top separate logo bodies + 5 bottom merged "LCEDA" glyphs
             ("C207642", 18usize), // 13 top white logo glyphs + 5 bottom gray "LCEDA" glyphs
             ("C125897", 13usize),
+            ("C2836609", 18usize), // 13 tilted side separate logo bodies (incl. cloud) + 5 bottom merged "LCEDA"
+            ("C55381750", 13usize), // 13 ultra-thin (0.0001mm) merged logo islands
+            ("C23922", 18usize),
+            ("C2858491", 18usize),
+            ("C3013946", 18usize),
+            ("C46830", 18usize),
+            ("C52941026", 13usize),
+            ("C531031", 13usize),
+            ("C55160502", 18usize),
+            ("C8734", 18usize),
+            ("C891005", 18usize),
         ] {
             let dir = cache_root.join(code);
             let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -1109,10 +1703,13 @@ mod tests {
                     let raw = std::fs::read(entry.path()).unwrap();
                     let t0 = std::time::Instant::now();
                     let (cleaned, rep) = clean_lceda_logo_from_step_bytes(&raw);
+                    let cleaned_str = String::from_utf8_lossy(&cleaned);
+                    let remaining_solids = cleaned_str.matches("MANIFOLD_SOLID_BREP").count();
                     println!(
-                        "{code} STEP cleaned in {}ms: {:?} (len {} -> {})",
+                        "{code} STEP cleaned in {}ms: {:?} remaining_solids={} (len {} -> {})",
                         t0.elapsed().as_millis(),
                         rep,
+                        remaining_solids,
                         raw.len(),
                         cleaned.len()
                     );
@@ -1122,6 +1719,18 @@ mod tests {
                         "{code} expected >= {expected_min_removed} removed logo bodies/islands, got {}",
                         rep.removed_bodies
                     );
+                    if code == "C2836609" {
+                        assert_eq!(
+                            remaining_solids, 1,
+                            "C2836609 must remove ALL 13 tilted logo solids including cloud, leaving only main body"
+                        );
+                    }
+                    if code == "C3013946" {
+                        assert_eq!(
+                            remaining_solids, 12,
+                            "C3013946 must remove 13 logo solids and preserve all 12 real solids (incl. revolved RF connector)"
+                        );
+                    }
                 }
             }
         }

@@ -346,6 +346,18 @@ pub struct LcscAppendPaths {
     pub devices_dir: String,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct LcscComponentNameOverride {
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub footprint_name: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub symbol_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -355,6 +367,9 @@ pub struct LcscGenerateOptions {
     /// "merged" | "per_component"
     #[serde(default = "default_olb_mode_merged")]
     pub olb_mode: String,
+    /// "standard" | "flat"
+    #[serde(default = "default_output_layout_standard")]
+    pub output_layout: String,
     #[serde(default = "default_true")]
     pub generate_allegro: bool,
     #[serde(default = "default_true")]
@@ -387,11 +402,16 @@ fn default_olb_mode_merged() -> String {
     "merged".to_string()
 }
 
+fn default_output_layout_standard() -> String {
+    "standard".to_string()
+}
+
 impl Default for LcscGenerateOptions {
     fn default() -> Self {
         Self {
             generate_olb: true,
             olb_mode: default_olb_mode_merged(),
+            output_layout: default_output_layout_standard(),
             generate_allegro: true,
             download_step: true,
             bind_step_3d: true,
@@ -429,6 +449,9 @@ pub struct LcscGeneratePayload {
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub cadence_root: Option<String>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub name_overrides: Option<std::collections::BTreeMap<String, LcscComponentNameOverride>>,
+    #[serde(default)]
     pub options: LcscGenerateOptions,
 }
 
@@ -446,8 +469,13 @@ fn default_duplicate_skip() -> String {
 pub struct LcscComponentGenStatus {
     pub lcsc_code: String,
     pub mpn: String,
+    #[serde(default)]
+    pub package_raw: String,
     pub symbol_name: String,
     pub footprint_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub name_note: Option<String>,
     pub olb_status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -482,6 +510,9 @@ pub struct LcscGenerateResult {
     pub devices_dir: Option<String>,
     pub summary_txt_path: Option<String>,
     pub manifest_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub footprint_map_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub allegro_script_path: Option<String>,

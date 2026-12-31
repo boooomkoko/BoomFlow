@@ -4,4 +4,8 @@ export type LcscGenerateOptions = { generateOlb: boolean,
 /**
  * "merged" | "per_component"
  */
-olbMode: string, generateAllegro: boolean, downloadStep: boolean, bindStep3d: boolean, stripLcedaLogo: boolean, thermalPasteWindowing: boolean, downloadDatasheet: boolean, generateDevicesTxt: boolean, nameCompat31: boolean, encryptedEnvMode: boolean, forcePassivePins: boolean, deduplicatePinNames: boolean, };
+olbMode: string, 
+/**
+ * "standard" | "flat"
+ */
+outputLayout: string, generateAllegro: boolean, downloadStep: boolean, bindStep3d: boolean, stripLcedaLogo: boolean, thermalPasteWindowing: boolean, downloadDatasheet: boolean, generateDevicesTxt: boolean, nameCompat31: boolean, encryptedEnvMode: boolean, forcePassivePins: boolean, deduplicatePinNames: boolean, };

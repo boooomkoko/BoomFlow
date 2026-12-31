@@ -16,8 +16,17 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boomflowApi } from "@/features/boomflow/api/boomflow-api";
 import { CaptureBomExportDialog } from "@/features/boomflow/components/capture-bom-export-dialog";
+import {
+  MultiKeywordFilterChips,
+  MultiKeywordSearchInput
+} from "@/features/boomflow/components/multi-keyword-search-bar";
 import { SHADCN_PANEL_RADIUS } from "@/features/boomflow/constants";
 import { useCaptureBridgeEvents } from "@/features/boomflow/hooks/use-capture-bridge-events";
+import {
+  matchesMultiKeywordQuery,
+  parseMultiKeywordQuery,
+  type SearchableRecord
+} from "@/features/boomflow/lib/multi-keyword-filter";
 import { useAppStore } from "@/features/boomflow/store";
 import type {
   CapturePartTargetRef,
@@ -50,12 +59,15 @@ const CORE_NON_DELETABLE_LOWER = new Set([
   "id"
 ]);
 
+type SearchScopeMode = "visible" | "all";
+
 interface StoredPrefs {
   scope: CapturePropertyManagerScope;
   autoLocate: boolean;
   autoZoom: boolean;
   visibleColumns: string[];
   columnWidths: Record<string, number>;
+  searchScope: SearchScopeMode;
 }
 
 interface CellCoord {
@@ -94,12 +106,14 @@ function loadPrefs(): StoredPrefs {
           }
         }
       }
+      const searchScope: SearchScopeMode = parsed.searchScope === "all" ? "all" : "visible";
       return {
         scope,
         autoLocate: parsed.autoLocate !== false,
         autoZoom: parsed.autoZoom !== false,
         visibleColumns,
-        columnWidths
+        columnWidths,
+        searchScope
       };
     }
   } catch {
@@ -110,7 +124,8 @@ function loadPrefs(): StoredPrefs {
     autoLocate: true,
     autoZoom: true,
     visibleColumns: DEFAULT_COLUMNS,
-    columnWidths: {}
+    columnWidths: {},
+    searchScope: "visible"
   };
 }
 
@@ -236,6 +251,7 @@ export function CapturePropertyManagerView() {
   const [autoZoom, setAutoZoom] = useState<boolean>(initialPrefs.autoZoom);
   const [visibleColumns, setVisibleColumns] = useState<string[]>(initialPrefs.visibleColumns);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>(initialPrefs.columnWidths);
+  const [searchScope, setSearchScope] = useState<SearchScopeMode>(initialPrefs.searchScope);
 
   // Column resize & drag-to-reorder state
   const [resizingColKey, setResizingColKey] = useState<string | null>(null);
@@ -378,8 +394,8 @@ export function CapturePropertyManagerView() {
 
   // Persist user preferences
   useEffect(() => {
-    savePrefs({ scope, autoLocate, autoZoom, visibleColumns, columnWidths });
-  }, [scope, autoLocate, autoZoom, visibleColumns, columnWidths]);
+    savePrefs({ scope, autoLocate, autoZoom, visibleColumns, columnWidths, searchScope });
+  }, [scope, autoLocate, autoZoom, visibleColumns, columnWidths, searchScope]);
 
   // Global mouse handlers for smooth column width resizing
   useEffect(() => {
@@ -616,34 +632,94 @@ export function CapturePropertyManagerView() {
     return 34 + gridColumns.reduce((sum, c) => sum + c.width, 0);
   }, [gridColumns]);
 
-  // Filtered and sorted items (incorporates live draft values when searching/sorting!)
+  const parsedSearchQuery = useMemo(
+    () => parseMultiKeywordQuery(searchText, selectableColumns),
+    [searchText, selectableColumns]
+  );
+
+  const handleSearchTextChange = useCallback((next: string) => {
+    setSearchText(next);
+    if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
+    setTableScrollTop(0);
+  }, []);
+
+  // Filtered and sorted items (incorporates live draft values & multi-keyword AND/OR/NOT/field filtering!)
   const filteredItems = useMemo(() => {
     const items = data?.items ?? [];
-    const query = searchText.trim().toLowerCase();
+    const hasQuery = parsedSearchQuery.branches.length > 0;
+    const searchAllProps = searchScope === "all";
     const list = items.filter((item) => {
       if (pageFilter !== "__ALL__" && item.pageName !== pageFilter) {
         return false;
       }
-      if (!query) return true;
-      const curRef = getCellDisplayValue(item, "Part Reference").toLowerCase();
-      const curVal = getCellDisplayValue(item, "Value").toLowerCase();
-      const curFp = getCellDisplayValue(item, "PCB Footprint").toLowerCase();
-      if (
-        curRef.includes(query) ||
-        curVal.includes(query) ||
-        curFp.includes(query) ||
-        item.partName.toLowerCase().includes(query) ||
-        item.pageName.toLowerCase().includes(query)
-      ) {
-        return true;
-      }
-      for (const [k, v] of Object.entries(item.properties)) {
-        const effectiveVal = getCellDisplayValue(item, k);
-        if (k.toLowerCase().includes(query) || effectiveVal.toLowerCase().includes(query) || (v ?? "").toLowerCase().includes(query)) {
-          return true;
+      if (!hasQuery) return true;
+
+      const curRef = getCellDisplayValue(item, "Part Reference");
+      const curVal = getCellDisplayValue(item, "Value");
+      const curFp = getCellDisplayValue(item, "PCB Footprint");
+      const shortPage = shortPageLabel(item);
+
+      // Bare keywords follow `searchScope` ("visible" = WYSIWYG displayed grid columns only; "all" = all properties).
+      // Explicit field filters (`mpn:xxx`, `fp:0603`, etc.) always resolve against all item properties.
+      const values: string[] = [];
+      if (searchAllProps) {
+        values.push(curRef, curVal, curFp, item.partName, item.pageName);
+        if (shortPage && shortPage !== item.pageName) {
+          values.push(shortPage);
+        }
+      } else {
+        values.push(curRef);
+        for (const col of effectivePropColumns) {
+          const cellVal = getCellDisplayValue(item, col);
+          if (cellVal) values.push(cellVal);
+        }
+        if (showPageColumn) {
+          values.push(item.pageName);
+          if (shortPage && shortPage !== item.pageName) {
+            values.push(shortPage);
+          }
         }
       }
-      return false;
+
+      const fields: Record<string, string[]> = {
+        "part reference": [curRef],
+        value: [curVal],
+        "pcb footprint": [curFp],
+        partname: [item.partName],
+        page: shortPage && shortPage !== item.pageName ? [item.pageName, shortPage] : [item.pageName]
+      };
+
+      const itemKey = resolveItemKey(item);
+      const draftRow = dirtyMap[itemKey];
+      const seenKeys = new Set<string>();
+      const pushProp = (k: string) => {
+        const low = k.toLowerCase();
+        if (seenKeys.has(low)) return;
+        seenKeys.add(low);
+        const effectiveVal = getCellDisplayValue(item, k);
+        if (searchAllProps && effectiveVal) {
+          values.push(effectiveVal);
+        }
+        if (low in fields) {
+          if (effectiveVal && !fields[low].includes(effectiveVal)) {
+            fields[low].push(effectiveVal);
+          }
+        } else {
+          fields[low] = [effectiveVal];
+        }
+      };
+
+      for (const k of Object.keys(item.properties)) {
+        pushProp(k);
+      }
+      if (draftRow) {
+        for (const k of Object.keys(draftRow)) {
+          pushProp(k);
+        }
+      }
+
+      const record: SearchableRecord = { values, fields };
+      return matchesMultiKeywordQuery(record, parsedSearchQuery);
     });
 
     const dir = sortDir === "asc" ? 1 : -1;
@@ -664,7 +740,19 @@ export function CapturePropertyManagerView() {
       if (cmp !== 0) return cmp * dir;
       return NATURAL_COLLATOR.compare(a.refdes, b.refdes);
     });
-  }, [data, getCellDisplayValue, pageFilter, searchText, sortDir, sortField]);
+  }, [
+    data,
+    dirtyMap,
+    effectivePropColumns,
+    getCellDisplayValue,
+    pageFilter,
+    parsedSearchQuery,
+    resolveItemKey,
+    searchScope,
+    showPageColumn,
+    sortDir,
+    sortField
+  ]);
 
   // Normalized selection bounding box clamped to visible rows/cols
   const selBox = useMemo(() => {
@@ -1616,10 +1704,16 @@ export function CapturePropertyManagerView() {
       pushKey(key);
     }
 
-    const q = inspectorSearch.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter(
-      (e) => e.name.toLowerCase().includes(q) || e.value.toLowerCase().includes(q)
+    const parsedInspectorQuery = parseMultiKeywordQuery(inspectorSearch);
+    if (parsedInspectorQuery.branches.length === 0) return entries;
+    return entries.filter((e) =>
+      matchesMultiKeywordQuery(
+        {
+          values: [e.name, e.value],
+          fields: { name: [e.name], value: [e.value] }
+        },
+        parsedInspectorQuery
+      )
     );
   }, [
     activeItem,
@@ -1822,39 +1916,18 @@ export function CapturePropertyManagerView() {
 
         {/* Search + Page filter + Excel toolbar actions */}
         <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
-          <div className="relative min-w-0 flex-1" style={{ minWidth: 120 }}>
-            <IconPlaceholder
-              lucide="Search"
-              hugeicons="Search01Icon"
-              remixicon="RiSearchLine"
-              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              value={searchText}
-              onChange={(e) => {
-                setSearchText(e.target.value);
-                if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
-                setTableScrollTop(0);
-              }}
-              placeholder={t("searchPlaceholder")}
-              className="pl-8 pr-7 text-xs"
-            />
-            {searchText ? (
-              <button
-                type="button"
-                onClick={() => setSearchText("")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                aria-label="Clear search"
-              >
-                <IconPlaceholder
-                  lucide="X"
-                  hugeicons="Cancel01Icon"
-                  remixicon="RiCloseLine"
-                  className="size-3.5"
-                />
-              </button>
-            ) : null}
-          </div>
+          <MultiKeywordSearchInput
+            value={searchText}
+            onChange={handleSearchTextChange}
+            placeholder={t("searchPlaceholder")}
+            minWidth={150}
+            searchScope={searchScope}
+            onToggleSearchScope={() => {
+              setSearchScope((prev) => (prev === "visible" ? "all" : "visible"));
+              if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
+              setTableScrollTop(0);
+            }}
+          />
 
           {data && data.pages.length > 1 ? (
             <Popover modal={false} open={pageFilterOpen} onOpenChange={setPageFilterOpen}>
@@ -2158,6 +2231,12 @@ export function CapturePropertyManagerView() {
           </div>
         </div>
 
+        {/* Active multi-keyword filter chips (shown when 2+ keywords or OR/NOT/field/exact active) */}
+        <MultiKeywordFilterChips
+          parsed={parsedSearchQuery}
+          onChangeQuery={handleSearchTextChange}
+        />
+
         {/* Inline Find & Replace bar (Ctrl+H) */}
         {replaceOpen ? (
           <div
@@ -2323,8 +2402,23 @@ export function CapturePropertyManagerView() {
                   className="min-h-0 flex-1"
                 >
                   {filteredItems.length === 0 ? (
-                    <div className="flex min-h-40 items-center justify-center p-4 text-xs text-muted-foreground">
-                      {t("emptyFiltered")}
+                    <div className="flex min-h-40 flex-col items-center justify-center gap-2 p-4 text-xs text-muted-foreground">
+                      <span>{t("emptyFiltered")}</span>
+                      {searchScope === "visible" && parsedSearchQuery.branches.length > 0 ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="text-xs"
+                          onClick={() => {
+                            setSearchScope("all");
+                            if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
+                            setTableScrollTop(0);
+                          }}
+                        >
+                          {t("emptyFilteredTryAll")}
+                        </Button>
+                      ) : null}
                     </div>
                   ) : (
                     <table

@@ -23,6 +23,65 @@ pub fn apply_compat_naming(ir: &mut LcscComponentIr, compat_31: bool) {
     sanitize_names(ir, compat_31);
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AppliedNameOverride {
+    pub symbol_overridden: bool,
+    pub footprint_overridden: bool,
+}
+
+/// Applies optional user-specified symbol / footprint names after default sanitization and
+/// 31-char compatibility rules, keeping `.olb` PCB Footprint, Allegro `.dra/.psm`, `devices/*.txt`,
+/// and 3D `.step` filenames consistent.
+pub fn apply_custom_name_overrides(
+    ir: &mut LcscComponentIr,
+    symbol_override: Option<&str>,
+    footprint_override: Option<&str>,
+    compat_31: bool,
+) -> AppliedNameOverride {
+    let max_len = if compat_31 { 31 } else { 64 };
+    let mut applied = AppliedNameOverride::default();
+
+    if let Some(raw_sym) = symbol_override.map(str::trim).filter(|s| !s.is_empty()) {
+        let clean_sym = sanitize_cadence_identifier(raw_sym, max_len, &ir.symbol_name);
+        if clean_sym != ir.symbol_name {
+            let prev = ir.symbol_name.clone();
+            ir.symbol_name = clean_sym.clone();
+            applied.symbol_overridden = true;
+            ir.repairs.push(RepairItem {
+                severity: "info".to_string(),
+                rule_code: "USER_SYMBOL_RENAMED".to_string(),
+                message: format!("用户自定义符号名：{prev} → {clean_sym}"),
+            });
+        }
+    }
+
+    if let Some(raw_fp) = footprint_override.map(str::trim).filter(|s| !s.is_empty()) {
+        let clean_fp = sanitize_cadence_identifier(raw_fp, max_len, &ir.footprint_name);
+        if clean_fp != ir.footprint_name {
+            let prev = ir.footprint_name.clone();
+            ir.footprint_name = clean_fp.clone();
+            applied.footprint_overridden = true;
+            ir.repairs.push(RepairItem {
+                severity: "info".to_string(),
+                rule_code: "USER_FOOTPRINT_RENAMED".to_string(),
+                message: format!("用户自定义封装名：{prev} → {clean_fp}"),
+            });
+        }
+    }
+
+    if let Some(step) = ir.step_model.as_mut() {
+        if applied.footprint_overridden {
+            let step_base = sanitize_cadence_identifier(&ir.footprint_name, 48, &ir.lcsc_code);
+            step.file_name = format!("{step_base}.step");
+        } else if applied.symbol_overridden {
+            let step_base = sanitize_cadence_identifier(&ir.symbol_name, 48, &ir.lcsc_code);
+            step.file_name = format!("{step_base}.step");
+        }
+    }
+
+    applied
+}
+
 pub fn apply_symbol_pin_options(
     ir: &mut LcscComponentIr,
     force_passive_pins: bool,

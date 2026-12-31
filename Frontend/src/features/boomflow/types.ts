@@ -1221,6 +1221,9 @@ export interface ExternalComponentSearchResult {
   thumbUrl?: string;
   price?: number;
   stock?: number;
+  category?: string;
+  partClass?: string;
+  canPaster?: boolean;
 }
 
 export interface ExternalComponentSearchResponse {
@@ -1233,16 +1236,20 @@ export interface ExternalComponentSearchPayload {
   query: string;
   sources: SearchSource[];
   limit?: number;
+  page?: number;
 }
 
 export interface ExternalSearchSourceSummary {
   source: SearchSource;
   hits: number;
+  totalHits?: number;
   error?: string;
 }
 
 export interface MergedExternalSearchResponse {
   hits: number;
+  totalHits?: number;
+  page?: number;
   results: ExternalComponentSearchResult[];
   sources: ExternalSearchSourceSummary[];
 }
@@ -1474,6 +1481,13 @@ export interface LcscBatchFetchResult {
   errors: Array<{ lcscCode: string; code: string; message: string; detail: string }>;
 }
 
+export type LcscOutputLayout = "standard" | "flat";
+
+export interface LcscComponentNameOverride {
+  footprintName?: string;
+  symbolName?: string;
+}
+
 export interface LcscGeneratePayload {
   lcscCodes: string[];
   libraryName: string;
@@ -1487,9 +1501,11 @@ export interface LcscGeneratePayload {
   };
   duplicatePolicy: "skip" | "overwrite";
   cadenceRoot?: string;
+  nameOverrides?: Record<string, LcscComponentNameOverride>;
   options: {
     generateOlb: boolean;
     olbMode?: "merged" | "per_component";
+    outputLayout?: LcscOutputLayout;
     generateAllegro: boolean;
     downloadStep: boolean;
     bindStep3d: boolean;
@@ -1514,8 +1530,10 @@ export interface LcscPlaceInCaptureResult extends BridgeCommandResult {
 export interface LcscComponentGenStatus {
   lcscCode: string;
   mpn: string;
+  packageRaw?: string;
   symbolName: string;
   footprintName: string;
+  nameNote?: string | null;
   olbStatus: string;
   olbPath?: string | null;
   allegroStatus: string;
@@ -1543,6 +1561,7 @@ export interface LcscGenerateResult {
   devicesDir?: string | null;
   summaryTxtPath?: string | null;
   manifestPath?: string | null;
+  footprintMapPath?: string | null;
   allegroScriptPath?: string | null;
   elapsedMs: number;
   components: LcscComponentGenStatus[];

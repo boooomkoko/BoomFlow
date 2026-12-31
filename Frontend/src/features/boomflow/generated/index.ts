@@ -133,6 +133,7 @@ export type { LcscAppendPaths } from "./LcscAppendPaths";
 export type { LcscBatchFetchResult } from "./LcscBatchFetchResult";
 export type { LcscComponentGenStatus } from "./LcscComponentGenStatus";
 export type { LcscComponentIr } from "./LcscComponentIr";
+export type { LcscComponentNameOverride } from "./LcscComponentNameOverride";
 export type { LcscFetchErrorItem } from "./LcscFetchErrorItem";
 export type { LcscGenerateOptions } from "./LcscGenerateOptions";
 export type { LcscGeneratePayload } from "./LcscGeneratePayload";

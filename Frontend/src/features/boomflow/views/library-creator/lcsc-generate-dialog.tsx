@@ -46,6 +46,8 @@ import {
 import { cn } from "@/lib/utils";
 import type {
   LcscCadenceEnv,
+  LcscComponentIr,
+  LcscComponentNameOverride,
   LcscGenerateResult,
   LcscProgressEvent,
 } from "@/features/boomflow/types";
@@ -53,6 +55,7 @@ import {
   buildLcscGeneratePayload,
   defaultLcscLibName,
   loadLcscPrefs,
+  sanitizeCadenceIdentifierPreview,
   saveLcscPrefs,
   type LcscPersistedPrefs,
 } from "./lcsc-prefs";
@@ -64,6 +67,8 @@ interface LcscGenerateDialogProps {
   lcscCodes: string[];
   cadenceEnv: LcscCadenceEnv | null;
   autoPlaceAfterGenerate?: boolean;
+  previewCache?: Record<string, LcscComponentIr>;
+  componentMetaByCode?: Record<string, { mpn: string; packageName: string }>;
 }
 
 export function LcscGenerateDialog({
@@ -72,6 +77,8 @@ export function LcscGenerateDialog({
   lcscCodes,
   cadenceEnv,
   autoPlaceAfterGenerate = false,
+  previewCache,
+  componentMetaByCode,
 }: LcscGenerateDialogProps) {
   const captureBridgeReady = useAppStore(
     (s) => Boolean(s.captureBridgeStatus?.bridgeReady)
@@ -85,12 +92,193 @@ export function LcscGenerateDialog({
   const [prefs, setPrefs] = useState<LcscPersistedPrefs>(loadLcscPrefs);
   const [libraryName, setLibraryName] = useState(defaultLcscLibName);
   const [autoPlace, setAutoPlace] = useState(autoPlaceAfterGenerate);
+  const [namingOpen, setNamingOpen] = useState(false);
+  const [nameOverrides, setNameOverrides] = useState<Record<string, LcscComponentNameOverride>>({});
+  const [hydratedIrMap, setHydratedIrMap] = useState<Record<string, LcscComponentIr>>({});
+  const [hydratingNames, setHydratingNames] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<LcscProgressEvent | null>(null);
   const [result, setResult] = useState<LcscGenerateResult | null>(null);
   const [placingCode, setPlacingCode] = useState<string | null>(null);
   const [placeProgress, setPlaceProgress] = useState<LcscProgressEvent | null>(null);
+
+  const normalizedCodes = useMemo(
+    () => lcscCodes.map((c) => c.trim().toUpperCase()).filter(Boolean),
+    [lcscCodes]
+  );
+
+  // Drop stale overrides when the selected component list changes
+  useEffect(() => {
+    const activeSet = new Set(normalizedCodes);
+    setNameOverrides((prev) => {
+      let changed = false;
+      const next: Record<string, LcscComponentNameOverride> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (activeSet.has(k)) {
+          next[k] = v;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [normalizedCodes]);
+
+  // Lazily hydrate missing IR metadata when the naming panel is expanded so default footprint/symbol names are exact
+  useEffect(() => {
+    if (!open || !namingOpen || normalizedCodes.length === 0) return;
+    const missing = normalizedCodes.filter(
+      (code) => !previewCache?.[code] && !hydratedIrMap[code]
+    );
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    setHydratingNames(true);
+    void (async () => {
+      for (const code of missing) {
+        if (cancelled) break;
+        try {
+          const ir = await boomflowApi.lcscFetchComponent({
+            lcscCode: code,
+            forceRefresh: false,
+          });
+          if (!cancelled) {
+            setHydratedIrMap((prev) => ({ ...prev, [code]: ir }));
+          }
+        } catch {
+          // Keep fallback metadata if a single component fails to fetch
+        }
+      }
+      if (!cancelled) {
+        setHydratingNames(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, namingOpen, normalizedCodes, previewCache, hydratedIrMap]);
+
+  const maxIdentLen = prefs.nameCompat31 ? 31 : 64;
+
+  const namingRows = useMemo(() => {
+    const rows = normalizedCodes.map((code) => {
+      const ir = previewCache?.[code] ?? hydratedIrMap[code];
+      const meta = componentMetaByCode?.[code];
+      const mpn = ir?.mpn || meta?.mpn || code;
+      const packageRaw = ir?.packageRaw || meta?.packageName || "";
+      const defaultSymbol = sanitizeCadenceIdentifierPreview(
+        ir?.symbolName || mpn || code,
+        maxIdentLen,
+        code
+      );
+      const defaultFootprint = sanitizeCadenceIdentifierPreview(
+        ir?.footprintName || packageRaw || mpn || code,
+        maxIdentLen,
+        `FP_${code}`
+      );
+      const ov = nameOverrides[code];
+      const customFp = ov?.footprintName ?? "";
+      const customSym = ov?.symbolName ?? "";
+      const fpTrim = customFp.trim();
+      const symTrim = customSym.trim();
+      const effectiveFp = fpTrim
+        ? sanitizeCadenceIdentifierPreview(fpTrim, maxIdentLen, defaultFootprint)
+        : defaultFootprint;
+      const effectiveSym = symTrim
+        ? sanitizeCadenceIdentifierPreview(symTrim, maxIdentLen, defaultSymbol)
+        : defaultSymbol;
+      const fpSanitizedDiff = Boolean(fpTrim) && effectiveFp !== fpTrim;
+      const symSanitizedDiff = Boolean(symTrim) && effectiveSym !== symTrim;
+      const fpTooLong = Boolean(fpTrim) && fpTrim.length > maxIdentLen;
+      const symTooLong = Boolean(symTrim) && symTrim.length > maxIdentLen;
+      const hasOverride =
+        (Boolean(fpTrim) && effectiveFp !== defaultFootprint) ||
+        (Boolean(symTrim) && effectiveSym !== defaultSymbol);
+
+      return {
+        code,
+        mpn,
+        packageRaw,
+        padCount: ir ? ir.footprint.pads.length : null,
+        defaultSymbol,
+        defaultFootprint,
+        customFp,
+        customSym,
+        effectiveFp,
+        effectiveSym,
+        fpSanitizedDiff,
+        symSanitizedDiff,
+        fpTooLong,
+        symTooLong,
+        hasOverride,
+      };
+    });
+
+    // Detect duplicate effective footprint names across the batch (distinguishing shared vs pad-count conflict)
+    const fpGroups = new Map<string, { count: number; padCounts: Set<number> }>();
+    for (const row of rows) {
+      const key = row.effectiveFp.toUpperCase();
+      let grp = fpGroups.get(key);
+      if (!grp) {
+        grp = { count: 0, padCounts: new Set<number>() };
+        fpGroups.set(key, grp);
+      }
+      grp.count += 1;
+      if (row.padCount !== null) {
+        grp.padCounts.add(row.padCount);
+      }
+    }
+
+    return rows.map((row) => {
+      const grp = fpGroups.get(row.effectiveFp.toUpperCase());
+      const sharedFootprint = (grp?.count ?? 0) > 1;
+      const padConflict = sharedFootprint && (grp?.padCounts.size ?? 0) > 1;
+      return { ...row, sharedFootprint, padConflict };
+    });
+  }, [
+    normalizedCodes,
+    previewCache,
+    hydratedIrMap,
+    componentMetaByCode,
+    maxIdentLen,
+    nameOverrides,
+  ]);
+
+  const overrideCount = useMemo(
+    () => namingRows.filter((r) => r.hasOverride).length,
+    [namingRows]
+  );
+  const padConflictCount = useMemo(
+    () => namingRows.filter((r) => r.padConflict).length,
+    [namingRows]
+  );
+
+  const patchNameOverride = useCallback(
+    (code: string, field: "footprintName" | "symbolName", value: string) => {
+      setNameOverrides((prev) => {
+        const cur = prev[code] ?? {};
+        const nextEntry: LcscComponentNameOverride = { ...cur, [field]: value };
+        if (!nextEntry.footprintName?.trim() && !nextEntry.symbolName?.trim()) {
+          const rest = { ...prev };
+          delete rest[code];
+          return rest;
+        }
+        return { ...prev, [code]: nextEntry };
+      });
+    },
+    []
+  );
+
+  const clearNameOverride = useCallback((code: string) => {
+    setNameOverrides((prev) => {
+      if (!(code in prev)) return prev;
+      const rest = { ...prev };
+      delete rest[code];
+      return rest;
+    });
+  }, []);
 
   const willAutoPlace =
     autoPlace && captureBridgeReady && lcscCodes.length === 1 && prefs.generateOlb;
@@ -351,7 +539,8 @@ export function LcscGenerateDialog({
       libraryName,
       prefs,
       undefined,
-      effectiveCadenceEnv?.root
+      effectiveCadenceEnv?.root,
+      nameOverrides
     );
 
     try {
@@ -386,6 +575,7 @@ export function LcscGenerateDialog({
     libraryName,
     prefs,
     effectiveCadenceEnv?.root,
+    nameOverrides,
     autoPlace,
     captureBridgeReady,
     handlePlaceInCapture,
@@ -405,7 +595,7 @@ export function LcscGenerateDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent className="flex max-h-[88vh] w-[calc(100vw-1.5rem)] max-w-lg flex-col overflow-hidden">
+      <DialogContent className="flex max-h-[88vh] w-[calc(100vw-1.5rem)] max-w-xl flex-col overflow-hidden">
         <DialogHeader className="min-w-0 shrink-0 pr-6 text-left">
           <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
             <span>生成 Cadence 封装库</span>
@@ -523,16 +713,43 @@ export function LcscGenerateDialog({
 
               {prefs.mode === "new" ? (
                 <div className={cn("space-y-2.5 border p-2.5", SHADCN_PANEL_RADIUS)}>
+                  <div className="flex items-center justify-between gap-2 border-b pb-2 text-xs">
+                    <span className="font-medium">目录结构</span>
+                    <div className="flex gap-1">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={prefs.outputLayout === "standard" ? "secondary" : "ghost"}
+                        onClick={() => patch("outputLayout", "standard")}
+                        disabled={busy}
+                      >
+                        标准分层
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={prefs.outputLayout === "flat" ? "secondary" : "ghost"}
+                        onClick={() => patch("outputLayout", "flat")}
+                        disabled={busy}
+                      >
+                        一级扁平
+                      </Button>
+                    </div>
+                  </div>
                   <div className="grid gap-2.5 sm:grid-cols-2">
                     <div className="space-y-1">
                       <Label htmlFor="lcsc-lib-name" className="text-xs">
-                        库名称
+                        {prefs.outputLayout === "flat" ? "OLB 库文件名" : "库名称"}
                       </Label>
                       <Input
                         id="lcsc-lib-name"
                         value={libraryName}
                         onChange={(e) => setLibraryName(e.target.value)}
-                        placeholder="留空则直接输出到下方根目录"
+                        placeholder={
+                          prefs.outputLayout === "flat"
+                            ? "仅用作合并 .olb 文件名，不建子目录"
+                            : "留空则直接输出到下方根目录"
+                        }
                         className={cn(
                           !libraryNameSafety.safe &&
                             "border-amber-500/70 focus-visible:border-amber-500"
@@ -542,7 +759,7 @@ export function LcscGenerateDialog({
                     </div>
                     <div className="space-y-1">
                       <Label htmlFor="lcsc-out-dir" className="text-xs">
-                        输出根目录
+                        {prefs.outputLayout === "flat" ? "输出目录（一级）" : "输出根目录"}
                       </Label>
                       <div className="flex gap-1.5">
                         <Input
@@ -568,10 +785,12 @@ export function LcscGenerateDialog({
                     </div>
                   </div>
                   <p className="text-[11px] text-muted-foreground">
-                    {CADENCE_PATH_RULE_HINT_ZH}
+                    {prefs.outputLayout === "flat"
+                      ? "一级扁平模式：.olb、.dra/.psm/.pad/.ssm、.step 与 footprint_map.csv 全部直接输出到所选目录，Allegro 三个库路径填同一目录即可。"
+                      : "标准分层模式：在所选目录下按 Cadence/pcb、3D、Datasheet 分类存放；若已存在同名 .olb 将自动备份并追加。"}
                   </p>
                   <p className="text-[11px] text-muted-foreground">
-                    若目标目录已存在同名 .olb，将自动备份（.olb.bak）并向原库追加新器件，不会替换已有器件。
+                    {CADENCE_PATH_RULE_HINT_ZH}
                   </p>
                   <CadencePathWarningBanner issues={activePathIssues} />
                 </div>
@@ -712,6 +931,176 @@ export function LcscGenerateDialog({
                   </label>
                 )}
               </div>
+
+              {/* Pre-generation Footprint / Symbol Rename Editor (Collapsible) */}
+              {namingRows.length > 0 && (
+                <Collapsible open={namingOpen} onOpenChange={setNamingOpen}>
+                  <CollapsibleTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-auto w-full justify-between py-1.5 text-xs font-normal"
+                    >
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="font-medium">封装与符号命名（生成前可改名）</span>
+                        <Badge variant="secondary" className="px-1.5 text-[10px] font-normal">
+                          {namingRows.length} 个
+                        </Badge>
+                        {overrideCount > 0 && (
+                          <Badge variant="default" className="px-1.5 text-[10px] font-normal">
+                            已改 {overrideCount} 项
+                          </Badge>
+                        )}
+                        {padConflictCount > 0 && (
+                          <Badge variant="destructive" className="px-1.5 text-[10px] font-normal">
+                            封装重名冲突
+                          </Badge>
+                        )}
+                      </span>
+                      <IconPlaceholder
+                        lucide={namingOpen ? "ChevronDown" : "ChevronRight"}
+                        hugeicons={namingOpen ? "ArrowDown01Icon" : "ArrowRight01Icon"}
+                        remixicon={namingOpen ? "RiArrowDownSLine" : "RiArrowRightSLine"}
+                        className="size-3.5 text-muted-foreground"
+                      />
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent
+                    className={cn("mt-2 space-y-2 border bg-muted/20 p-2.5 text-xs", SHADCN_PANEL_RADIUS)}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] text-muted-foreground">
+                        留空使用默认名；改名后自动同步 .olb 的 PCB Footprint、.dra/.psm、3D 文件名及 footprint_map.csv。
+                      </p>
+                      {overrideCount > 0 && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          className="shrink-0"
+                          onClick={() => setNameOverrides({})}
+                          disabled={busy}
+                        >
+                          全部还原
+                        </Button>
+                      )}
+                    </div>
+                    {hydratingNames && (
+                      <p className="text-[11px] text-muted-foreground">
+                        正在读取队列器件默认封装名...
+                      </p>
+                    )}
+                    <ScrollArea viewportClassName="max-h-56 [&>div]:!block">
+                      <div className="space-y-2 p-1 pr-2">
+                        {namingRows.map((row) => (
+                          <div
+                            key={row.code}
+                            className={cn(
+                              "space-y-1.5 border bg-background p-2",
+                              SHADCN_ITEM_RADIUS,
+                              row.padConflict && "border-destructive/60"
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                <Badge
+                                  variant="secondary"
+                                  className="shrink-0 font-mono text-[10px] font-normal"
+                                >
+                                  {row.code}
+                                </Badge>
+                                <span className="truncate font-medium" title={row.mpn}>
+                                  {row.mpn}
+                                </span>
+                                {row.padConflict ? (
+                                  <Badge variant="destructive" className="text-[10px] font-normal">
+                                    重名且焊盘数不同
+                                  </Badge>
+                                ) : row.sharedFootprint ? (
+                                  <Badge variant="outline" className="text-[10px] font-normal">
+                                    共用封装
+                                  </Badge>
+                                ) : null}
+                              </div>
+                              {row.hasOverride && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  className="shrink-0 text-[11px] text-muted-foreground"
+                                  onClick={() => clearNameOverride(row.code)}
+                                  disabled={busy}
+                                >
+                                  还原
+                                </Button>
+                              )}
+                            </div>
+
+                            {row.packageRaw && (
+                              <p
+                                className="truncate font-mono text-[10px] text-muted-foreground"
+                                title={row.packageRaw}
+                              >
+                                原立创封装：{row.packageRaw}
+                              </p>
+                            )}
+
+                            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                              <div className="space-y-0.5">
+                                <Label className="text-[11px] text-muted-foreground">
+                                  封装名 (PCB Footprint)
+                                </Label>
+                                <Input
+                                  value={row.customFp}
+                                  onChange={(e) =>
+                                    patchNameOverride(row.code, "footprintName", e.target.value)
+                                  }
+                                  placeholder={row.defaultFootprint}
+                                  disabled={busy}
+                                  className={cn(
+                                    "font-mono text-xs",
+                                    (row.fpSanitizedDiff || row.fpTooLong) &&
+                                      "border-amber-500/70 focus-visible:border-amber-500"
+                                  )}
+                                />
+                                {(row.fpSanitizedDiff || row.fpTooLong) && (
+                                  <p className="truncate font-mono text-[10px] text-amber-600 dark:text-amber-400">
+                                    将规范为：{row.effectiveFp}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="space-y-0.5">
+                                <Label className="text-[11px] text-muted-foreground">
+                                  符号名 (Symbol，可选)
+                                </Label>
+                                <Input
+                                  value={row.customSym}
+                                  onChange={(e) =>
+                                    patchNameOverride(row.code, "symbolName", e.target.value)
+                                  }
+                                  placeholder={row.defaultSymbol}
+                                  disabled={busy}
+                                  className={cn(
+                                    "font-mono text-xs",
+                                    (row.symSanitizedDiff || row.symTooLong) &&
+                                      "border-amber-500/70 focus-visible:border-amber-500"
+                                  )}
+                                />
+                                {(row.symSanitizedDiff || row.symTooLong) && (
+                                  <p className="truncate font-mono text-[10px] text-amber-600 dark:text-amber-400">
+                                    将规范为：{row.effectiveSym}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </ScrollArea>
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
 
               {/* Advanced & Compatibility Options (Collapsible) */}
               <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
@@ -903,26 +1292,45 @@ export function LcscGenerateDialog({
           <div className="min-w-0 space-y-3 py-1">
             {/* Compact Summary Banner */}
             <div className={cn("space-y-2 border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs", SHADCN_PANEL_RADIUS)}>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="min-w-0 truncate font-semibold text-emerald-700 dark:text-emerald-400">
                   生成完成 · {result.components.length} 个器件 ·{" "}
                   {(result.elapsedMs / 1000).toFixed(1)}s
                   {result.cadenceVersion ? ` · ${result.cadenceVersion}` : ""}
                 </p>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="shrink-0 bg-background/80"
-                  onClick={() => handleOpenFolder(result.outputRoot)}
-                >
-                  <IconPlaceholder
-                    lucide="FolderOpen"
-                    hugeicons="Folder02Icon"
-                    remixicon="RiFolderOpenLine"
-                  />
-                  <span>打开目录</span>
-                </Button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {result.footprintMapPath && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="shrink-0 bg-background/80"
+                      onClick={() => handleOpenFolder(result.footprintMapPath)}
+                      title={result.footprintMapPath}
+                    >
+                      <IconPlaceholder
+                        lucide="FileSpreadsheet"
+                        hugeicons="Invoice01Icon"
+                        remixicon="RiFileExcel2Line"
+                      />
+                      <span>映射表 CSV</span>
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="shrink-0 bg-background/80"
+                    onClick={() => handleOpenFolder(result.outputRoot)}
+                  >
+                    <IconPlaceholder
+                      lucide="FolderOpen"
+                      hugeicons="Folder02Icon"
+                      remixicon="RiFolderOpenLine"
+                    />
+                    <span>打开目录</span>
+                  </Button>
+                </div>
               </div>
               <div className="space-y-1 text-[11px] leading-snug text-muted-foreground">
                 <p className="break-all font-mono">{result.outputRoot}</p>
@@ -955,7 +1363,7 @@ export function LcscGenerateDialog({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span
                           className="truncate font-medium text-foreground"
                           title={c.symbolName}
@@ -968,12 +1376,29 @@ export function LcscGenerateDialog({
                         >
                           {c.lcscCode}
                         </Badge>
+                        {c.nameNote && (
+                          <Badge
+                            variant="outline"
+                            className="shrink-0 text-[10px] font-normal"
+                          >
+                            {c.nameNote}
+                          </Badge>
+                        )}
                       </div>
                       <p
                         className="truncate font-mono text-[11px] text-muted-foreground"
-                        title={c.footprintName}
+                        title={
+                          c.packageRaw && c.packageRaw !== c.footprintName
+                            ? `${c.footprintName}（原: ${c.packageRaw}）`
+                            : c.footprintName
+                        }
                       >
                         {c.footprintName}
+                        {c.packageRaw && c.packageRaw !== c.footprintName ? (
+                          <span className="ml-1.5 font-sans text-[10px] opacity-75">
+                            ← {c.packageRaw}
+                          </span>
+                        ) : null}
                       </p>
                     </div>
                     {(c.olbPath || result.olbPath) && (

@@ -147,6 +147,15 @@ pub fn run_generate_job(
     }
 
     // 1. Fetch & parse all selected components
+    let flat_layout = !append_mode && payload.options.output_layout.eq_ignore_ascii_case("flat");
+    let normalized_overrides: BTreeMap<String, &super::ir::LcscComponentNameOverride> = payload
+        .name_overrides
+        .iter()
+        .flatten()
+        .map(|(k, v)| (k.trim().to_uppercase(), v))
+        .collect();
+    let mut name_note_by_code: BTreeMap<String, String> = BTreeMap::new();
+
     let need_3d_calibrate = payload.options.generate_allegro || payload.options.download_step;
     let mut components: Vec<LcscComponentIr> = Vec::new();
     for (idx, raw_code) in payload.lcsc_codes.iter().enumerate() {
@@ -189,12 +198,62 @@ pub fn run_generate_job(
         if payload.options.name_compat_31 {
             fixer::apply_compat_naming(&mut ir, true);
         }
+        let override_applied = if let Some(ov) = normalized_overrides.get(&code) {
+            fixer::apply_custom_name_overrides(
+                &mut ir,
+                ov.symbol_name.as_deref(),
+                ov.footprint_name.as_deref(),
+                payload.options.name_compat_31,
+            )
+        } else {
+            fixer::AppliedNameOverride::default()
+        };
+
+        let note = if override_applied.footprint_overridden && override_applied.symbol_overridden {
+            Some("用户改名(符号+封装)".to_string())
+        } else if override_applied.footprint_overridden {
+            Some("用户改名(封装)".to_string())
+        } else if override_applied.symbol_overridden {
+            Some("用户改名(符号)".to_string())
+        } else if payload.options.name_compat_31
+            && ir.package_raw.len() > 31
+            && ir.footprint_name != ir.package_raw
+        {
+            Some("31字符截断".to_string())
+        } else if !ir.package_raw.is_empty() && ir.footprint_name != ir.package_raw {
+            Some("规则清洗".to_string())
+        } else {
+            None
+        };
+        if let Some(n) = note {
+            name_note_by_code.insert(code.clone(), n);
+        }
+
         fixer::apply_symbol_pin_options(
             &mut ir,
             payload.options.force_passive_pins,
             payload.options.deduplicate_pin_names,
         );
         components.push(ir);
+    }
+
+    // Warn when two components in the same batch share a footprint name but have different pad counts
+    {
+        let mut first_by_fp: BTreeMap<String, (&str, usize)> = BTreeMap::new();
+        for comp in &components {
+            let fp_key = comp.footprint_name.to_ascii_uppercase();
+            let pads = comp.footprint.pads.len();
+            if let Some(&(first_code, first_pads)) = first_by_fp.get(&fp_key) {
+                if first_pads != pads {
+                    global_warnings.push(format!(
+                        "封装名冲突提醒：{} 与 {} 共用封装名「{}」，但焊盘数不同（{} vs {}），本批仅按 {} 编译封装，请核对命名。",
+                        first_code, comp.lcsc_code, comp.footprint_name, first_pads, pads, first_code
+                    ));
+                }
+            } else {
+                first_by_fp.insert(fp_key, (comp.lcsc_code.as_str(), pads));
+            }
+        }
     }
 
     // 2. Download 3D STEP models & PDF datasheets
@@ -419,8 +478,11 @@ pub fn run_generate_job(
                                 "{} 独立 .olb 直接编译失败（已降级输出 .edf）: {} {}",
                                 stem, err.message, err.detail
                             ));
-                            fallback_edf_paths
-                                .extend(emit_edif_fallbacks(std::slice::from_ref(comp), &output_root));
+                            fallback_edf_paths.extend(emit_edif_fallbacks(
+                                std::slice::from_ref(comp),
+                                &output_root,
+                                flat_layout,
+                            ));
                             olb_status_by_code
                                 .insert(comp.lcsc_code.clone(), "fallback_edif".to_string());
                         }
@@ -474,7 +536,7 @@ pub fn run_generate_job(
                             "OrCAD .olb 直接编译失败（已降级输出 .edf）: {} {}",
                             err.message, err.detail
                         ));
-                        fallback_edf_paths = emit_edif_fallbacks(&components, &output_root);
+                        fallback_edf_paths = emit_edif_fallbacks(&components, &output_root, flat_layout);
                         for comp in &components {
                             olb_status_by_code
                                 .insert(comp.lcsc_code.clone(), "fallback_edif".to_string());
@@ -492,7 +554,7 @@ pub fn run_generate_job(
                 "",
                 "未检测到 Capture Tcl，正在生成 EDIF (.edf) 降级文件...",
             );
-            fallback_edf_paths = emit_edif_fallbacks(&components, &output_root);
+            fallback_edf_paths = emit_edif_fallbacks(&components, &output_root, flat_layout);
             for comp in &components {
                 olb_status_by_code.insert(comp.lcsc_code.clone(), "fallback_edif".to_string());
             }
@@ -603,8 +665,10 @@ pub fn run_generate_job(
         comp_statuses.push(LcscComponentGenStatus {
             lcsc_code: comp.lcsc_code.clone(),
             mpn: comp.mpn.clone(),
+            package_raw: comp.package_raw.clone(),
             symbol_name: comp.symbol_name.clone(),
             footprint_name: comp.footprint_name.clone(),
+            name_note: name_note_by_code.get(&comp.lcsc_code).cloned(),
             olb_status: olb_status_by_code
                 .get(&comp.lcsc_code)
                 .cloned()
@@ -650,20 +714,33 @@ pub fn run_generate_job(
 
     let elapsed_ms = started.elapsed().as_millis() as u64;
 
-    // Write manifest.json and 生成结果.txt
+    // Write manifest.json, footprint_map.csv (UTF-8 BOM, incremental upsert), and 生成结果.txt
     let manifest_path = output_root.join("manifest.json");
     let summary_txt_path = output_root.join("生成结果.txt");
+    let footprint_map_path = output_root.join("footprint_map.csv");
+    let footprint_map_written = write_footprint_map_csv(
+        &footprint_map_path,
+        &components,
+        &comp_statuses,
+        olb_path_out.as_deref(),
+    )
+    .is_ok();
+    let footprint_map_out = footprint_map_written
+        .then(|| footprint_map_path.to_string_lossy().to_string());
+
     let manifest_json = json!({
         "generatedBy": "BoomFlow",
         "sourceAttribution": "嘉立创EDA / EasyEDA 官方库 (https://lceda.cn/ · https://easyeda.com)",
         "cadenceVersion": cadence_version,
         "libraryName": lib_name,
         "mode": payload.mode,
+        "outputLayout": if flat_layout { "flat" } else { "standard" },
         "olbMode": olb_mode_label,
         "olbPath": olb_path_out,
         "olbPaths": olb_paths_out,
         "pcbDir": pcb_dir.to_string_lossy(),
         "stepDir": step_dir.to_string_lossy(),
+        "footprintMapPath": footprint_map_out,
         "components": comp_statuses,
         "warnings": global_warnings,
     });
@@ -681,6 +758,7 @@ pub fn run_generate_job(
         &olb_paths_out,
         &pcb_dir,
         &step_dir,
+        footprint_map_out.as_deref(),
         &comp_statuses,
         &global_warnings,
         elapsed_ms,
@@ -720,6 +798,7 @@ pub fn run_generate_job(
         devices_dir: devices_dir_out,
         summary_txt_path: Some(summary_txt_path.to_string_lossy().to_string()),
         manifest_path: Some(manifest_path.to_string_lossy().to_string()),
+        footprint_map_path: footprint_map_out,
         allegro_script_path: allegro_script_path_out,
         elapsed_ms,
         components: comp_statuses,
@@ -795,6 +874,18 @@ fn resolve_output_paths(
                 String::new(),
             ));
         }
+        if payload.options.output_layout.eq_ignore_ascii_case("flat") {
+            let output_root = PathBuf::from(root_base);
+            let olb_file = output_root.join(format!("{lib_name}.olb"));
+            return Ok((
+                output_root.clone(),
+                olb_file,
+                output_root.clone(),
+                output_root.clone(),
+                output_root.clone(),
+                output_root,
+            ));
+        }
         let output_root = if payload.library_name.trim().is_empty() {
             PathBuf::from(root_base)
         } else {
@@ -830,8 +921,16 @@ fn resolve_cadence_env(
     (root, env.version, allegro)
 }
 
-fn emit_edif_fallbacks(components: &[LcscComponentIr], output_root: &Path) -> Vec<String> {
-    let edf_dir = output_root.join("Cadence").join("edif_fallback");
+fn emit_edif_fallbacks(
+    components: &[LcscComponentIr],
+    output_root: &Path,
+    flat_layout: bool,
+) -> Vec<String> {
+    let edf_dir = if flat_layout {
+        output_root.to_path_buf()
+    } else {
+        output_root.join("Cadence").join("edif_fallback")
+    };
     let mut paths = Vec::new();
     for comp in components {
         let pins = comp
@@ -940,6 +1039,180 @@ fn assign_component_olb_stems(components: &[LcscComponentIr]) -> Vec<String> {
         .collect()
 }
 
+const FOOTPRINT_MAP_HEADERS: [&str; 12] = [
+    "LCSC编号",
+    "型号(MPN)",
+    "厂商",
+    "原始立创封装名",
+    "实际封装名",
+    "符号名",
+    "OLB文件",
+    "3D模型文件",
+    "OLB状态",
+    "Allegro状态",
+    "3D状态",
+    "备注",
+];
+
+fn csv_escape_cell(value: &str) -> String {
+    if value.contains([',', '"', '\r', '\n']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+fn parse_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut chars = line.chars().peekable();
+    let mut in_quotes = false;
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    cur.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '"' && cur.is_empty() {
+            in_quotes = true;
+        } else if ch == ',' {
+            fields.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(ch);
+        }
+    }
+    fields.push(cur);
+    fields
+}
+
+/// Writes (or incrementally updates by LCSC code) a UTF-8 BOM `footprint_map.csv` mapping table
+/// so engineers can open it directly in Excel without mojibake and trace every original LCSC
+/// footprint name -> final generated footprint / symbol / 3D STEP filename.
+fn write_footprint_map_csv(
+    path: &Path,
+    components: &[LcscComponentIr],
+    statuses: &[LcscComponentGenStatus],
+    merged_olb_path: Option<&str>,
+) -> std::io::Result<()> {
+    let comp_by_code: BTreeMap<&str, &LcscComponentIr> = components
+        .iter()
+        .map(|c| (c.lcsc_code.as_str(), c))
+        .collect();
+
+    let mut new_rows_order: Vec<String> = Vec::with_capacity(statuses.len());
+    let mut new_rows_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for st in statuses {
+        let comp = comp_by_code.get(st.lcsc_code.as_str()).copied();
+        let manufacturer = comp.map(|c| c.manufacturer.as_str()).unwrap_or("");
+        let olb_name = st
+            .olb_path
+            .as_deref()
+            .or(merged_olb_path)
+            .and_then(|p| Path::new(p).file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let step_name = st
+            .step_path
+            .as_deref()
+            .and_then(|p| Path::new(p).file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let row = vec![
+            st.lcsc_code.clone(),
+            st.mpn.clone(),
+            manufacturer.to_string(),
+            st.package_raw.clone(),
+            st.footprint_name.clone(),
+            st.symbol_name.clone(),
+            olb_name,
+            step_name,
+            st.olb_status.clone(),
+            st.allegro_status.clone(),
+            st.step_status.clone(),
+            st.name_note.clone().unwrap_or_default(),
+        ];
+        let key = st.lcsc_code.to_ascii_uppercase();
+        if !new_rows_map.contains_key(&key) {
+            new_rows_order.push(key.clone());
+        }
+        new_rows_map.insert(key, row);
+    }
+
+    let mut merged_rows: Vec<Vec<String>> = Vec::new();
+    let mut seen_existing: BTreeMap<String, usize> = BTreeMap::new();
+
+    if path.is_file() {
+        if let Ok(existing) = fs::read_to_string(path) {
+            let trimmed = existing.trim_start_matches('\u{FEFF}');
+            let mut lines = trimmed.lines();
+            if let Some(header_line) = lines.next() {
+                let parsed_header = parse_csv_line(header_line);
+                if parsed_header.first().map(String::as_str) == Some(FOOTPRINT_MAP_HEADERS[0]) {
+                    for line in lines {
+                        if line.trim().is_empty() {
+                            continue;
+                        }
+                        let mut cols = parse_csv_line(line);
+                        if cols.is_empty() {
+                            continue;
+                        }
+                        cols.resize(FOOTPRINT_MAP_HEADERS.len(), String::new());
+                        let key = cols[0].trim().to_ascii_uppercase();
+                        if key.is_empty() {
+                            continue;
+                        }
+                        if let Some(updated) = new_rows_map.get(&key) {
+                            let idx = merged_rows.len();
+                            merged_rows.push(updated.clone());
+                            seen_existing.insert(key, idx);
+                        } else if !seen_existing.contains_key(&key) {
+                            let idx = merged_rows.len();
+                            merged_rows.push(cols);
+                            seen_existing.insert(key, idx);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for key in new_rows_order {
+        if !seen_existing.contains_key(&key) {
+            if let Some(row) = new_rows_map.get(&key) {
+                merged_rows.push(row.clone());
+            }
+        }
+    }
+
+    let mut csv = String::with_capacity(256 + merged_rows.len() * 128);
+    csv.push('\u{FEFF}');
+    for (idx, h) in FOOTPRINT_MAP_HEADERS.iter().enumerate() {
+        if idx > 0 {
+            csv.push(',');
+        }
+        csv.push_str(&csv_escape_cell(h));
+    }
+    csv.push_str("\r\n");
+
+    for row in &merged_rows {
+        for (idx, cell) in row.iter().enumerate() {
+            if idx > 0 {
+                csv.push(',');
+            }
+            csv.push_str(&csv_escape_cell(cell));
+        }
+        csv.push_str("\r\n");
+    }
+
+    fs::write(path, csv.as_bytes())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn format_summary_txt(
     lib_name: &str,
@@ -950,6 +1223,7 @@ fn format_summary_txt(
     olb_paths: &[String],
     pcb_dir: &Path,
     step_dir: &Path,
+    footprint_map_path: Option<&str>,
     components: &[LcscComponentGenStatus],
     warnings: &[String],
     elapsed_ms: u64,
@@ -984,6 +1258,9 @@ fn format_summary_txt(
     }
     let _ = writeln!(out, "[Allegro PCB 封装目录] {}", pcb_dir.display());
     let _ = writeln!(out, "[3D STEP 模型目录]     {}", step_dir.display());
+    if let Some(map_path) = footprint_map_path {
+        let _ = writeln!(out, "[封装名称映射表 CSV]   {map_path}");
+    }
     let _ = writeln!(out);
     let _ = writeln!(out, "--- 元件清单 ({}) ---", components.len());
     for c in components {
@@ -996,12 +1273,18 @@ fn format_summary_txt(
         } else {
             String::new()
         };
+        let rename_hint = if !c.package_raw.is_empty() && c.package_raw != c.footprint_name {
+            format!(" (原: {})", c.package_raw)
+        } else {
+            String::new()
+        };
         let _ = writeln!(
             out,
-            "- {} | {} | 封装: {} | OLB: {}{} | Allegro: {} | 3D: {} | 自动修复: {} 项",
+            "- {} | {} | 封装: {}{} | OLB: {}{} | Allegro: {} | 3D: {} | 自动修复: {} 项",
             c.lcsc_code,
             c.mpn,
             c.footprint_name,
+            rename_hint,
             c.olb_status,
             olb_file_hint,
             c.allegro_status,
@@ -1022,12 +1305,20 @@ fn format_summary_txt(
         out,
         "1. 在 Allegro 中打开 Setup -> User Preferences -> Paths -> Library："
     );
-    let _ = writeln!(
-        out,
-        "   - 将 {} 加入 padpath 与 psmpath",
-        pcb_dir.display()
-    );
-    let _ = writeln!(out, "   - 将 {} 加入 steppath", step_dir.display());
+    if pcb_dir == step_dir {
+        let _ = writeln!(
+            out,
+            "   - 将 {} 加入 padpath、psmpath 与 steppath（一级扁平目录）",
+            pcb_dir.display()
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "   - 将 {} 加入 padpath 与 psmpath",
+            pcb_dir.display()
+        );
+        let _ = writeln!(out, "   - 将 {} 加入 steppath", step_dir.display());
+    }
     let _ = writeln!(
         out,
         "2. 在 OrCAD Capture 中直接 Place -> Part -> Add Library 选择生成的 .olb 文件即可。"
@@ -1128,6 +1419,7 @@ mod tests {
             append_paths: None,
             duplicate_policy: "skip".to_string(),
             cadence_root: None,
+            name_overrides: None,
             options: Default::default(),
         };
         let (root, olb, pcb, step, _, _) =
@@ -1142,7 +1434,7 @@ mod tests {
 
         let named_payload = LcscGeneratePayload {
             library_name: "PowerLib".to_string(),
-            ..base_payload
+            ..base_payload.clone()
         };
         let (named_root, _, _, _, _, _) =
             resolve_output_paths(&named_payload, "PowerLib", false).unwrap();
@@ -1150,6 +1442,137 @@ mod tests {
             named_root,
             PathBuf::from(r"C:\Users\demo\Downloads\MyLib\PowerLib")
         );
+
+        let mut flat_payload = named_payload;
+        flat_payload.options.output_layout = "flat".to_string();
+        let (flat_root, flat_olb, flat_pcb, flat_step, flat_ds, flat_dev) =
+            resolve_output_paths(&flat_payload, "PowerLib", false).unwrap();
+        assert_eq!(flat_root, PathBuf::from(r"C:\Users\demo\Downloads\MyLib"));
+        assert_eq!(
+            flat_olb,
+            PathBuf::from(r"C:\Users\demo\Downloads\MyLib\PowerLib.olb")
+        );
+        assert_eq!(flat_pcb, flat_root);
+        assert_eq!(flat_step, flat_root);
+        assert_eq!(flat_ds, flat_root);
+        assert_eq!(flat_dev, flat_root);
+    }
+
+    #[test]
+    fn applies_custom_name_overrides_and_syncs_step_filename() {
+        let mut comp = stub_comp("C2836609", "ICSRC6508-030SFR");
+        comp.package_raw = "SMD-3P_L6.5-W0.8_ICSRC6508-030SFR".to_string();
+        comp.footprint_name = "SMD-3P_L6.5-W0.8_ICSRC6508-030SFR".to_string();
+        comp.step_model = Some(super::super::ir::StepModelIr {
+            uuid: "abc".to_string(),
+            title: "t".to_string(),
+            file_name: "ICSRC6508-030SFR.step".to_string(),
+            width_mm: 6.5,
+            height_mm: 0.9,
+            model_height_mm: Some(1.22),
+            offset_calibrated: true,
+            offset_x_mm: 0.0,
+            offset_y_mm: 0.0,
+            offset_z_mm: 0.0,
+            rotation_x_deg: 0.0,
+            rotation_y_deg: 0.0,
+            rotation_z_deg: 0.0,
+        });
+
+        let applied = fixer::apply_custom_name_overrides(
+            &mut comp,
+            Some("SHIELD_CLIP"),
+            Some("SHIELD_CLIP_6508"),
+            false,
+        );
+        assert!(applied.symbol_overridden);
+        assert!(applied.footprint_overridden);
+        assert_eq!(comp.symbol_name, "SHIELD_CLIP");
+        assert_eq!(comp.footprint_name, "SHIELD_CLIP_6508");
+        assert_eq!(
+            comp.step_model.as_ref().unwrap().file_name,
+            "SHIELD_CLIP_6508.step"
+        );
+    }
+
+    #[test]
+    fn writes_utf8_bom_footprint_map_csv_and_upserts_incrementally() {
+        let temp_dir = std::env::temp_dir().join("bf_test_footprint_map_csv");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let csv_path = temp_dir.join("footprint_map.csv");
+
+        let mut c1 = stub_comp("C2836609", "ICSRC6508");
+        c1.manufacturer = "ICT, Inc.".to_string();
+        c1.package_raw = "SMD-3P_L6.5-W0.8".to_string();
+        c1.footprint_name = "SHIELD_CLIP_6508".to_string();
+
+        let st1 = LcscComponentGenStatus {
+            lcsc_code: "C2836609".to_string(),
+            mpn: "ICSRC6508".to_string(),
+            package_raw: "SMD-3P_L6.5-W0.8".to_string(),
+            symbol_name: "ICSRC6508".to_string(),
+            footprint_name: "SHIELD_CLIP_6508".to_string(),
+            name_note: Some("用户改名(封装)".to_string()),
+            olb_status: "created".to_string(),
+            olb_path: Some(r"C:\Lib\MyLib.olb".to_string()),
+            allegro_status: "created_with_3d".to_string(),
+            step_status: "downloaded_cleaned".to_string(),
+            step_logo_removed: 18,
+            datasheet_status: "disabled".to_string(),
+            dra_path: None,
+            psm_path: None,
+            step_path: Some(r"C:\Lib\SHIELD_CLIP_6508.step".to_string()),
+            datasheet_path: None,
+            repairs_count: 1,
+            warnings: Vec::new(),
+        };
+
+        write_footprint_map_csv(&csv_path, &[c1.clone()], &[st1.clone()], None).unwrap();
+        let bytes1 = fs::read(&csv_path).unwrap();
+        assert!(bytes1.starts_with(&[0xEF, 0xBB, 0xBF]), "must include UTF-8 BOM");
+        let text1 = String::from_utf8(bytes1[3..].to_vec()).unwrap();
+        assert!(text1.contains("\"ICT, Inc.\""), "commas must be quoted");
+        assert!(text1.contains("SHIELD_CLIP_6508"));
+        assert!(text1.contains("用户改名(封装)"));
+
+        // Second write with C2836609 updated + C165948 appended
+        let mut c2 = stub_comp("C165948", "TYPE-C-31-M-12");
+        c2.package_raw = "USB-C-SMD".to_string();
+        c2.footprint_name = "USB-C-SMD".to_string();
+        let mut st1_updated = st1;
+        st1_updated.footprint_name = "SHIELD_CLIP_V2".to_string();
+        st1_updated.step_path = Some(r"C:\Lib\SHIELD_CLIP_V2.step".to_string());
+        let st2 = LcscComponentGenStatus {
+            lcsc_code: "C165948".to_string(),
+            mpn: "TYPE-C-31-M-12".to_string(),
+            package_raw: "USB-C-SMD".to_string(),
+            symbol_name: "TYPE-C-31-M-12".to_string(),
+            footprint_name: "USB-C-SMD".to_string(),
+            name_note: None,
+            olb_status: "appended".to_string(),
+            olb_path: Some(r"C:\Lib\MyLib.olb".to_string()),
+            allegro_status: "created_with_3d".to_string(),
+            step_status: "downloaded_cleaned".to_string(),
+            step_logo_removed: 18,
+            datasheet_status: "disabled".to_string(),
+            dra_path: None,
+            psm_path: None,
+            step_path: Some(r"C:\Lib\TYPE-C-31-M-12.step".to_string()),
+            datasheet_path: None,
+            repairs_count: 0,
+            warnings: Vec::new(),
+        };
+
+        write_footprint_map_csv(&csv_path, &[c1, c2], &[st1_updated, st2], None).unwrap();
+        let text2 = fs::read_to_string(&csv_path).unwrap();
+        let data_lines: Vec<&str> = text2.trim_start_matches('\u{FEFF}').lines().collect();
+        assert_eq!(data_lines.len(), 3, "header + 2 deduplicated rows: {data_lines:?}");
+        assert!(data_lines[1].contains("SHIELD_CLIP_V2"));
+        assert!(!data_lines[1].contains("SHIELD_CLIP_6508"));
+        assert!(data_lines[2].contains("C165948"));
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[test]
