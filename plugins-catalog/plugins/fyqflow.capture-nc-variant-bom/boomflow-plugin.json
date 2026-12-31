@@ -1,0 +1,85 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "fyqflow.capture-nc-variant-bom",
+  "version": "1.0.0",
+  "publisher": "fyqflow",
+  "license": "MIT",
+  "repository": "https://github.com/Fengyq-git/Boomflow-Plugins-Fyq",
+  "displayName": { "zh": "Capture NC 与变种 BOM", "en": "Capture NC and Variant BOM" },
+  "description": { "zh": "检查和标记 Capture 选中器件，配置 NC 前缀、置灰、叉号和自定义属性；查看、导出或新建 CIS 变种 BOM。", "en": "Inspect and mark selected Capture parts with NC prefixes, grey colour, crosses and custom properties; list, export or create CIS variant BOMs." },
+  "engines": { "boomflow": ">=0.4.5", "pluginApi": 1, "capture": ">=17.4 <17.5", "allegro": null },
+  "requiresCapabilities": ["capture.native.tcl", "bridge.dropbox.v1", "webui.sandbox.v1"],
+  "activation": ["onTool"],
+  "permissions": {
+    "capture.read": "Read the current schematic selection, part properties and CIS assembly state.",
+    "capture.write": "Update NC properties and owned crosses, and create, activate or update CIS assembly variants.",
+    "fs.write": { "reason": "Export a variant BOM beside the current DSN.", "scope": ["$designDir"] }
+  },
+  "contributes": {
+    "surfaces": [
+      { "id": "capture-workbench", "type": "tool-page", "renderer": "webui", "category": "capture", "icon": "file-spreadsheet", "entry": "ui/index.html", "layout": { "flexFill": true, "fullWidth": true } },
+      { "id": "marks", "type": "tool-page", "renderer": "declarative", "category": "capture", "icon": "x", "form": "forms/marks.json", "command": "nc_marks" },
+      { "id": "inspect", "type": "tool-page", "renderer": "declarative", "category": "capture", "icon": "x", "form": "forms/inspect.json", "command": "nc_inspect" },
+      { "id": "variant-list", "type": "tool-page", "renderer": "declarative", "category": "capture", "icon": "file-spreadsheet", "form": "forms/variant-list.json", "command": "nc_variant_list" },
+      { "id": "variant-activate", "type": "tool-page", "renderer": "declarative", "category": "capture", "icon": "file-spreadsheet", "form": "forms/variant-activate.json", "command": "nc_variant_activate" },
+      { "id": "variant-nc", "type": "tool-page", "renderer": "declarative", "category": "capture", "icon": "x", "form": "forms/variant-nc.json", "command": "nc_variant_nc" },
+      { "id": "variant-export", "type": "tool-page", "renderer": "declarative", "category": "capture", "icon": "file-spreadsheet", "form": "forms/variant-export.json", "command": "nc_variant_export" },
+      { "id": "variant", "type": "tool-page", "renderer": "declarative", "category": "capture", "icon": "file-spreadsheet", "form": "forms/variant.json", "command": "nc_variant_bom" }
+    ],
+    "commands": [
+      {
+        "id": "nc_marks", "host": "capture", "runtime": "tcl", "execution": "native",
+        "entry": "tcl/marks.tcl", "function": "::BoomFlowPlugin::fyqflow_capture_nc_variant_bom::runMarks",
+        "params": "schemas/marks.json", "permissions": ["capture.read", "capture.write"],
+        "transaction": "none", "backup": "on_first_write", "timeoutMs": 60000,
+        "mcp": { "expose": false, "requiresConfirm": true }
+      },
+      {
+        "id": "nc_inspect", "host": "capture", "runtime": "tcl", "execution": "native",
+        "entry": "tcl/marks.tcl", "function": "::BoomFlowPlugin::fyqflow_capture_nc_variant_bom::inspectSelection",
+        "permissions": ["capture.read"], "transaction": "none", "backup": "none",
+        "mcp": { "expose": false, "requiresConfirm": false }
+      },
+      {
+        "id": "nc_variant_bom", "host": "capture", "runtime": "tcl", "execution": "native",
+        "entry": "tcl/variant.tcl", "function": "::BoomFlowPlugin::fyqflow_capture_nc_variant_bom::runVariant",
+        "params": "schemas/variant.json", "permissions": ["capture.read", "capture.write"],
+        "transaction": "none", "backup": "on_first_write", "timeoutMs": 120000,
+        "mcp": { "expose": false, "requiresConfirm": true }
+      },
+      {
+        "id": "nc_design_path", "host": "capture", "runtime": "tcl", "execution": "native",
+        "entry": "tcl/variant.tcl", "function": "::BoomFlowPlugin::fyqflow_capture_nc_variant_bom::readDesignPath",
+        "permissions": ["capture.read"], "transaction": "none", "backup": "none",
+        "mcp": { "expose": false, "requiresConfirm": false }
+      },
+      {
+        "id": "nc_variant_list", "host": "capture", "runtime": "tcl", "execution": "native",
+        "entry": "tcl/variant.tcl", "function": "::BoomFlowPlugin::fyqflow_capture_nc_variant_bom::listVariants",
+        "permissions": ["capture.read"], "transaction": "none", "backup": "none",
+        "mcp": { "expose": false, "requiresConfirm": false }
+      },
+      {
+        "id": "nc_variant_export", "host": "capture", "runtime": "tcl", "execution": "native",
+        "entry": "tcl/variant.tcl", "function": "::BoomFlowPlugin::fyqflow_capture_nc_variant_bom::exportVariant",
+        "params": "schemas/variant-export.json", "permissions": ["capture.read", "fs.write"],
+        "transaction": "none", "backup": "none", "timeoutMs": 120000,
+        "mcp": { "expose": false, "requiresConfirm": true }
+      },
+      {
+        "id": "nc_variant_activate", "host": "capture", "runtime": "tcl", "execution": "native",
+        "entry": "tcl/variant.tcl", "function": "::BoomFlowPlugin::fyqflow_capture_nc_variant_bom::activateVariant",
+        "params": "schemas/variant-activate.json", "permissions": ["capture.read", "capture.write"],
+        "transaction": "none", "backup": "none",
+        "mcp": { "expose": false, "requiresConfirm": true }
+      },
+      {
+        "id": "nc_variant_nc", "host": "capture", "runtime": "tcl", "execution": "native",
+        "entry": "tcl/variant.tcl", "function": "::BoomFlowPlugin::fyqflow_capture_nc_variant_bom::setVariantNc",
+        "params": "schemas/variant-nc.json", "permissions": ["capture.read", "capture.write"],
+        "transaction": "none", "backup": "on_first_write", "timeoutMs": 120000,
+        "mcp": { "expose": false, "requiresConfirm": true }
+      }
+    ]
+  }
+}

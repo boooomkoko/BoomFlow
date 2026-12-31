@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "title": { "zh": "查看选中器件", "en": "Inspect Selected Parts" },
+  "commandId": "nc_inspect",
+  "submitLabel": { "zh": "读取当前选中器件", "en": "Read Current Selection" },
+  "description": { "zh": "手动读取 Capture 当前选区。若标记时用了非默认前缀或自定义属性，请在此填写相同设置以识别 NC。", "en": "Read the current Capture selection on demand. Match the marking options to detect NC with a nondefault prefix or custom property." },
+  "fields": [
+    { "key": "ncPrefix", "type": "text", "label": { "zh": "识别用 Value 前缀", "en": "Value Prefix to Match" }, "default": "NC/" },
+    { "key": "customPropEnabled", "type": "toggle", "label": { "zh": "同时识别自定义属性", "en": "Also Match Custom Property" }, "default": false },
+    { "key": "customPropName", "type": "text", "label": { "zh": "自定义属性名", "en": "Custom Property Name" }, "default": "DNP", "visibleWhen": { "op": "eq", "field": "customPropEnabled", "value": true } },
+    { "key": "customPropValue", "type": "text", "label": { "zh": "自定义属性值", "en": "Custom Property Value" }, "default": "YES", "visibleWhen": { "op": "eq", "field": "customPropEnabled", "value": true } }
+  ],
+  "resultViews": [
+    { "id": "summary", "type": "key-value", "title": { "zh": "选中器件统计", "en": "Selection Summary" } },
+    { "id": "items", "type": "result-table", "title": { "zh": "选中器件明细", "en": "Selected Parts" }, "columns": [
+      { "key": "refdes", "label": { "zh": "位号", "en": "RefDes" } },
+      { "key": "value", "label": { "zh": "当前 Value", "en": "Current Value" } },
+      { "key": "isNc", "label": { "zh": "NC 状态", "en": "NC Status" } },
+      { "key": "hierPath", "label": { "zh": "层次路径", "en": "Hierarchy Path" } }
+    ] }
+  ]
+}

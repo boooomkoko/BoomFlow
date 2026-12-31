@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "title": { "zh": "切换 CIS 变种", "en": "Switch CIS Variant" },
+  "commandId": "nc_variant_activate",
+  "submitLabel": { "zh": "确认切换", "en": "Switch Variant" },
+  "fields": [
+    { "key": "designPath", "type": "text", "label": { "zh": "设计路径", "en": "Design Path" }, "required": true, "description": { "zh": "使用「查看现有 CIS 变种」结果中的 designPath。", "en": "Use designPath from List Existing CIS Variants." } },
+    { "key": "variant", "type": "text", "label": { "zh": "变种名称", "en": "Variant Name" }, "description": { "zh": "使用变种原名，留空返回主设计。", "en": "Use the exact variant name, or leave blank to return to the core design." } }
+  ],
+  "resultViews": [{ "id": "summary", "type": "key-value", "title": { "zh": "切换结果", "en": "Switch Result" } }]
+}

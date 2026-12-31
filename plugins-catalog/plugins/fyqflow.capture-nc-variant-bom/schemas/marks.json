@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": { "enum": ["mark", "clear", "toggle"], "default": "mark" },
+    "width": { "enum": ["OFF", "THIN", "MID", "THICK"], "default": "MID" },
+    "valuePrefix": { "type": "string" },
+    "greyPart": { "type": "boolean" },
+    "customPropEnabled": { "type": "boolean" },
+    "customPropName": { "type": "string" },
+    "customPropValue": { "type": "string" },
+    "customPropClearMode": { "enum": ["delete", "empty", "restore"] },
+    "customPropClearValue": { "type": "string" },
+    "annotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "valuePrefix": { "type": "string", "default": "NC/" },
+        "greyPart": { "type": "boolean", "default": true },
+        "customPropEnabled": { "type": "boolean", "default": false },
+        "customPropName": { "type": "string", "default": "" },
+        "customPropValue": { "type": "string", "default": "" },
+        "customPropClearMode": { "enum": ["delete", "empty", "restore"], "default": "delete" },
+        "customPropClearValue": { "type": "string", "default": "" }
+      }
+    }
+  }
+}

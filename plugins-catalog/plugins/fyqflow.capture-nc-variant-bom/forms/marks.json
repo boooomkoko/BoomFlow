@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "title": { "zh": "NC 器件标记", "en": "NC Part Marks" },
+  "description": { "zh": "先在 Capture 选中器件。标记会写入 NCC；CIS 装配状态需另行创建变种。", "en": "Select parts in Capture first. Marking writes NCC; use Create Variant BOM to set the CIS assembly state." },
+  "commandId": "nc_marks",
+  "submitLabel": { "zh": "应用到选中器件", "en": "Apply to Selected Parts" },
+  "fields": [
+    { "key": "action", "type": "radio-card", "label": { "zh": "对 Capture 选中器件执行", "en": "Action for Selected Capture Parts" }, "default": "mark", "required": true, "options": [
+      { "value": "mark", "label": { "zh": "标记 NC", "en": "Mark NC" } },
+      { "value": "clear", "label": { "zh": "清除 NC 及插件叉号", "en": "Clear NC and Plugin Cross" } },
+      { "value": "toggle", "label": { "zh": "切换 NC", "en": "Toggle NC" } }
+    ] },
+    { "key": "width", "type": "select", "label": { "zh": "器件叉号线宽", "en": "Cross Width" }, "default": "MID", "required": true,
+      "visibleWhen": { "op": "neq", "field": "action", "value": "clear" }, "options": [
+        { "value": "OFF", "label": { "zh": "关闭", "en": "Off" } },
+        { "value": "THIN", "label": { "zh": "细（THIN）", "en": "Thin" } },
+        { "value": "MID", "label": { "zh": "中（MID）", "en": "Mid" } },
+        { "value": "THICK", "label": { "zh": "粗（THICK）", "en": "Thick" } }
+      ] },
+    { "key": "valuePrefix", "type": "text", "label": { "zh": "Value 前缀", "en": "Value Prefix" }, "default": "NC/", "description": { "zh": "清除时使用标记时的前缀。启用自定义属性后可留空，不修改 Value。", "en": "Use the original prefix to clear a mark. Leave blank with a custom property to keep Value unchanged." } },
+    { "key": "greyPart", "type": "toggle", "label": { "zh": "NC 器件置灰", "en": "Grey Out NC Parts" }, "default": true },
+    { "key": "customPropEnabled", "type": "toggle", "label": { "zh": "同时写入自定义属性", "en": "Also Set a Custom Property" }, "default": false },
+    { "key": "customPropName", "type": "text", "label": { "zh": "自定义属性名", "en": "Custom Property Name" }, "default": "DNP", "visibleWhen": { "op": "eq", "field": "customPropEnabled", "value": true } },
+    { "key": "customPropValue", "type": "text", "label": { "zh": "标记时的属性值", "en": "Value When Marked" }, "default": "YES", "visibleWhen": { "op": "eq", "field": "customPropEnabled", "value": true } },
+    { "key": "customPropClearMode", "type": "select", "label": { "zh": "清除时如何处理自定义属性", "en": "Custom Property on Clear" }, "default": "delete", "visibleWhen": { "op": "eq", "field": "customPropEnabled", "value": true }, "options": [
+      { "value": "delete", "label": { "zh": "删除属性", "en": "Delete Property" } },
+      { "value": "empty", "label": { "zh": "保留属性，清空值", "en": "Keep Property, Clear Value" } },
+      { "value": "restore", "label": { "zh": "设置为指定值", "en": "Set to a Specified Value" } }
+    ] },
+    { "key": "customPropClearValue", "type": "text", "label": { "zh": "清除时的指定值", "en": "Specified Value on Clear" }, "default": "", "visibleWhen": { "op": "and", "predicates": [
+      { "op": "eq", "field": "customPropEnabled", "value": true },
+      { "op": "eq", "field": "customPropClearMode", "value": "restore" }
+    ] } }
+  ],
+  "resultViews": [
+    { "id": "summary", "type": "key-value", "title": { "zh": "操作结果", "en": "Result" } },
+    { "id": "parts", "type": "result-table", "title": { "zh": "器件变更明细", "en": "Part Changes" }, "columns": [
+      { "key": "refdes", "label": { "zh": "位号", "en": "RefDes" } },
+      { "key": "oldValue", "label": { "zh": "原 Value", "en": "Previous Value" } },
+      { "key": "newValue", "label": { "zh": "新 Value", "en": "New Value" } },
+      { "key": "newCustomPropValue", "label": { "zh": "新属性值", "en": "New Property Value" } },
+      { "key": "error", "label": { "zh": "错误", "en": "Error" } },
+      { "key": "warning", "label": { "zh": "注意", "en": "Warning" } }
+    ] }
+  ]
+}

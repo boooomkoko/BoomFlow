@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["variant", "designPath"],
+  "properties": {
+    "variant": { "type": "string", "minLength": 1 },
+    "designPath": { "type": "string", "minLength": 1 },
+    "exportProperties": { "type": "string", "maxLength": 16384 }
+  }
+}

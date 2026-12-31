@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["designPath", "variant", "mode"],
+  "if": { "properties": { "mode": { "const": "syncAll" } } },
+  "then": { "required": ["valuePrefix"], "not": { "required": ["refs"] } },
+  "else": { "required": ["refs"] },
+  "properties": {
+    "designPath": { "type": "string", "minLength": 1 },
+    "variant": { "type": "string", "minLength": 1 },
+    "mode": { "enum": ["mark", "clear", "toggle", "sync", "syncAll"] },
+    "width": { "enum": ["THIN", "MID", "THICK", "OFF"] },
+    "valuePrefix": { "type": "string", "minLength": 1 },
+    "partNumberPrefix": { "enum": ["0", "1"] },
+    "greyPart": { "enum": ["0", "1"] },
+    "refs": { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "^[A-Za-z0-9_.-]{1,48}(,[A-Za-z0-9_.-]{1,48})*$", "not": { "pattern": "[^A-Za-z0-9_.,-]" } }
+  }
+}

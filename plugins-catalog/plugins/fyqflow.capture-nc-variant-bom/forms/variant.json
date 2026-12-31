@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "title": { "zh": "创建变种 BOM", "en": "Create Variant BOM" },
+  "description": { "zh": "在 Capture CIS Part Manager 中打开已保存的设计。创建时临时切回主设计，完成后恢复原变种。如需 CSV，请单独导出 BOM。", "en": "Open a saved design in Capture CIS Part Manager. Creation temporarily uses the core design and restores the previous variant. Export the BOM separately if needed." },
+  "commandId": "nc_variant_bom",
+  "submitLabel": { "zh": "创建变种 BOM", "en": "Create Variant BOM" },
+  "fields": [
+    { "key": "variant", "type": "text", "label": { "zh": "变体与分组名称", "en": "Variant and Group Name" }, "default": "NC-BOM", "required": true }
+  ],
+  "resultViews": [{ "id": "summary", "type": "key-value", "title": { "zh": "创建结果", "en": "Creation Result" } }]
+}

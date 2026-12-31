@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "title": { "zh": "查看现有 CIS 变种", "en": "List Existing CIS Variants" },
+  "description": { "zh": "请先打开 Capture CIS Part Manager。切换变种、导出或修改变种 NC 时，使用结果中的 designPath 和变种原名。", "en": "Open Capture CIS Part Manager first. Use the designPath and exact variant name when switching, exporting, or editing variant NC." },
+  "commandId": "nc_variant_list",
+  "submitLabel": { "zh": "读取变种列表", "en": "Read Variant List" },
+  "fields": [],
+  "resultViews": [
+    { "id": "summary", "type": "key-value", "title": { "zh": "当前设计及变种数量", "en": "Active Design and Variant Count" } },
+    { "id": "variants", "type": "result-table", "title": { "zh": "现有 CIS 变种", "en": "Existing CIS Variants" }, "columns": [
+      { "key": "variantName", "label": { "zh": "变种名称", "en": "Variant Name" } }
+    ] }
+  ]
+}

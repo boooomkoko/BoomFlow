@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "serial": 12,
-  "issuedAtMs": 1798690200000,
-  "expiresAtMs": 1830226200000,
+  "serial": 13,
+  "issuedAtMs": 1798709700000,
+  "expiresAtMs": 1830245700000,
   "revocations": [],
   "plugins": [
     {
@@ -607,6 +607,69 @@
         "编号",
         "自动编号",
         "重排"
+      ]
+    },
+    {
+      "id": "fyqflow.capture-nc-variant-bom",
+      "publisher": "fyqflow",
+      "publisherId": "github:107734717",
+      "version": "1.0.0",
+      "displayName": {
+        "zh": "Capture NC 与变种 BOM",
+        "en": "Capture NC and Variant BOM"
+      },
+      "description": {
+        "zh": "检查和标记 Capture 选中器件，配置 NC 前缀、置灰、叉号和自定义属性；查看、导出或新建 CIS 变种 BOM。",
+        "en": "Inspect and mark selected Capture parts with NC prefixes, grey colour, crosses and custom properties; list, export or create CIS variant BOMs."
+      },
+      "category": "webui",
+      "slot": null,
+      "hosts": [
+        "capture"
+      ],
+      "runtimes": [
+        "tcl"
+      ],
+      "trustTier": "community",
+      "riskLevel": "high",
+      "isOpaque": false,
+      "license": "MIT",
+      "repository": "https://github.com/Fengyq-git/Boomflow-Plugins-Fyq",
+      "engines": {
+        "boomflow": ">=0.4.5",
+        "pluginApi": 1,
+        "capture": ">=17.4 <17.5"
+      },
+      "requiresCapabilities": [
+        "capture.native.tcl",
+        "bridge.dropbox.v1",
+        "webui.sandbox.v1"
+      ],
+      "permissions": [
+        "capture.read",
+        "capture.write",
+        "fs.write"
+      ],
+      "downloadUrl": "packages/fyqflow.capture-nc-variant-bom/1.0.0/fyqflow.capture-nc-variant-bom-1.0.0.bfpkg",
+      "fallbackUrls": [],
+      "downloadSha256": "026dd19311602c045874d527f7a6e3e78d482518432a6e24994d633386bde7de",
+      "sizeBytes": 51864,
+      "qualityScore": 0,
+      "tags": [
+        "bom",
+        "capture",
+        "cis",
+        "dnp",
+        "nc",
+        "orcad",
+        "tcl",
+        "variant",
+        "webui",
+        "不贴装",
+        "原理图",
+        "变种",
+        "打叉",
+        "置灰"
       ]
     }
   ]

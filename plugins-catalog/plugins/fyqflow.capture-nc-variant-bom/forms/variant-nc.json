@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "title": { "zh": "变种器件 NC", "en": "Variant Part NC" },
+  "description": { "zh": "先启用目标变种并选中器件。NC 器件画叉，恢复贴装时清除本工具绘制的叉号。切换变种后，可对选区执行「同步叉号」而不改变装配状态。", "en": "Activate the target variant and select parts. NC parts get a cross; fitting removes crosses drawn by this tool. After switching variants, Sync Crosses updates the selection without changing fitted state." },
+  "commandId": "nc_variant_nc",
+  "submitLabel": { "zh": "应用到当前选区", "en": "Apply to Current Selection" },
+  "fields": [
+    { "key": "designPath", "type": "text", "label": { "zh": "设计路径", "en": "Design Path" }, "required": true, "description": { "zh": "使用「查看现有 CIS 变种」结果中的 designPath。", "en": "Use designPath from List Existing CIS Variants." } },
+    { "key": "variant", "type": "text", "label": { "zh": "当前启用变种名称", "en": "Active Variant Name" }, "required": true },
+    { "key": "refs", "type": "text", "label": { "zh": "选中位号", "en": "Selected References" }, "required": true, "description": { "zh": "可从工作台复制，使用英文逗号分隔，不加空格。", "en": "Copy from the workbench or enter comma-separated references without spaces." } },
+    { "key": "mode", "type": "radio-card", "label": { "zh": "操作", "en": "Action" }, "required": true, "default": "mark", "options": [
+      { "value": "mark", "label": { "zh": "标记 NC 并打叉", "en": "Mark NC and Draw Cross" } },
+      { "value": "clear", "label": { "zh": "恢复贴装并清叉", "en": "Fit and Remove Cross" } },
+      { "value": "toggle", "label": { "zh": "切换 NC 并更新叉号", "en": "Toggle NC and Update Cross" } },
+      { "value": "sync", "label": { "zh": "同步叉号（不改装配状态）", "en": "Sync Crosses (Keep Fitted State)" } }
+    ] },
+    { "key": "width", "type": "select", "label": { "zh": "叉号线宽", "en": "Cross Width" }, "default": "MID", "options": [
+      { "value": "THIN", "label": { "zh": "细", "en": "Thin" } },
+      { "value": "MID", "label": { "zh": "中", "en": "Medium" } },
+      { "value": "THICK", "label": { "zh": "粗", "en": "Thick" } }
+    ] }
+  ],
+  "resultViews": [{ "id": "summary", "type": "key-value", "title": { "zh": "更新结果", "en": "Update Result" } }]
+}

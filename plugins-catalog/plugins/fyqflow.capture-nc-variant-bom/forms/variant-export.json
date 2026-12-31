@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "title": { "zh": "导出现有 CIS 变种 BOM", "en": "Export Existing CIS Variant BOM" },
+  "commandId": "nc_variant_export",
+  "submitLabel": { "zh": "导出现有变种 CSV", "en": "Export Existing Variant CSV" },
+  "fields": [
+    { "key": "variant", "type": "text", "label": { "zh": "现有变种名称", "en": "Existing Variant Name" }, "required": true, "description": { "zh": "请使用读取列表中显示的原名。导出读取 CIS 的现有装配状态，不改变变种。", "en": "Use the exact name from the list. Export reads the current CIS assembly state without modifying the variant." } },
+    { "key": "designPath", "type": "text", "label": { "zh": "设计路径", "en": "Design Path" }, "required": true, "description": { "zh": "填写变种列表结果中的 designPath，用于确认当前设计未切换。CSV 保存到 DSN 同目录。", "en": "Enter designPath from the list result to guard against a design switch. CSV is saved beside the DSN." } },
+    { "key": "exportProperties", "type": "text", "label": { "zh": "导出属性", "en": "Export Properties" }, "description": { "zh": "粘贴工作台「变种 BOM」页勾选后生成的配置。留空使用默认属性（料号、Value、封装）；[] 只导出固定列。", "en": "Paste the selection from the Variant BOM workbench. Leave blank for the defaults (part number, value, footprint); use [] for fixed columns only." } }
+  ],
+  "resultViews": [{ "id": "summary", "type": "key-value", "title": { "zh": "导出结果", "en": "Export Result" } }]
+}
