@@ -1435,10 +1435,11 @@ mod win32_process_snapshot {
         Some(String::from_utf16_lossy(&buf[..size as usize]))
     }
 
-    /// Enumerates active Windows processes directly via `CreateToolhelp32Snapshot`, avoiding
-    /// external `tasklist.exe` subprocesses (which rely on WMI/PerfCounters and can hang).
-    /// Retries briefly on `ERROR_BAD_LENGTH` (24) per Win32 documentation when processes churn.
-    pub fn snapshot_processes() -> Option<Vec<(u32, String)>> {
+    /// Enumerates active Windows processes `(pid, parent_pid, exe_name)` directly via
+    /// `CreateToolhelp32Snapshot`, avoiding external `tasklist.exe` subprocesses (which rely on
+    /// WMI/PerfCounters and can hang). Retries briefly on `ERROR_BAD_LENGTH` (24) per Win32
+    /// documentation when processes churn.
+    pub fn snapshot_process_entries() -> Option<Vec<(u32, u32, String)>> {
         const ERROR_BAD_LENGTH: u32 = 24;
         const MAX_ATTEMPTS: usize = 4;
         let invalid = (-1isize) as *mut c_void;
@@ -1465,7 +1466,11 @@ mod win32_process_snapshot {
         }
 
         loop {
-            entries.push((entry.th32_process_id, entry.exe_name()));
+            entries.push((
+                entry.th32_process_id,
+                entry.th32_parent_process_id,
+                entry.exe_name(),
+            ));
             entry.dw_size = mem::size_of::<ProcessEntry32W>() as u32;
             if unsafe { Process32NextW(handle.0, &mut entry) } == 0 {
                 break;
@@ -1473,6 +1478,15 @@ mod win32_process_snapshot {
         }
 
         Some(entries)
+    }
+
+    pub fn snapshot_processes() -> Option<Vec<(u32, String)>> {
+        snapshot_process_entries().map(|entries| {
+            entries
+                .into_iter()
+                .map(|(pid, _, name)| (pid, name))
+                .collect()
+        })
     }
 }
 
@@ -1549,26 +1563,71 @@ pub fn collect_running_cadence_roots() -> Vec<String> {
     }
 }
 
+const CADENCE_RELATED_PROCESS_NAMES: &[&str] = &[
+    "allegro.exe",
+    "apd.exe",
+    "sip.exe",
+    "padstack_editor.exe",
+    "capture.exe",
+    "boomflow.exe",
+    "boomflow_bridge_server.exe",
+    "boomflow-cadence-mcp.exe",
+    "cdsservipc.exe",
+];
+
+#[derive(Debug, Clone)]
+pub(crate) struct CadenceProcessDetail {
+    pub pid: u32,
+    pub parent_pid: u32,
+    pub parent_alive: bool,
+    pub name: String,
+    pub exe_path: Option<String>,
+}
+
 pub(crate) fn list_cadence_related_processes() -> Vec<(u32, String)> {
     #[cfg(windows)]
     {
-        const WATCHED: &[&str] = &[
-            "allegro.exe",
-            "apd.exe",
-            "sip.exe",
-            "padstack_editor.exe",
-            "capture.exe",
-            "boomflow.exe",
-            "boomflow_bridge_server.exe",
-            "boomflow-cadence-mcp.exe",
-            "cdsservipc.exe",
-        ];
         win32_process_snapshot::snapshot_processes()
             .unwrap_or_default()
             .into_iter()
             .filter(|(_, name)| {
                 let lower = name.to_ascii_lowercase();
-                WATCHED.iter().any(|target| lower == *target)
+                CADENCE_RELATED_PROCESS_NAMES
+                    .iter()
+                    .any(|target| lower == *target)
+            })
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+pub(crate) fn list_cadence_related_process_details() -> Vec<CadenceProcessDetail> {
+    #[cfg(windows)]
+    {
+        let entries = win32_process_snapshot::snapshot_process_entries().unwrap_or_default();
+        let live_pids: BTreeSet<u32> = entries.iter().map(|(pid, _, _)| *pid).collect();
+        entries
+            .into_iter()
+            .filter(|(_, _, name)| {
+                let lower = name.to_ascii_lowercase();
+                CADENCE_RELATED_PROCESS_NAMES
+                    .iter()
+                    .any(|target| lower == *target)
+            })
+            .map(|(pid, parent_pid, name)| {
+                let exe_path = win32_process_snapshot::query_process_image_path(pid)
+                    .map(normalize_windows_path)
+                    .filter(|p| !p.is_empty());
+                CadenceProcessDetail {
+                    pid,
+                    parent_pid,
+                    parent_alive: parent_pid != 0 && live_pids.contains(&parent_pid),
+                    name,
+                    exe_path,
+                }
             })
             .collect()
     }
@@ -2138,6 +2197,15 @@ mod tests {
         );
 
         let entries = win32_process_snapshot::snapshot_processes().expect("snapshot processes");
+        let detailed =
+            win32_process_snapshot::snapshot_process_entries().expect("snapshot process entries");
+        assert!(
+            detailed
+                .iter()
+                .any(|(pid, parent_pid, _)| *pid == current_pid && *parent_pid > 0),
+            "current process should appear with a valid parent PID"
+        );
+        let _ = list_cadence_related_process_details();
         let mut excluded = BTreeSet::new();
         excluded.insert(current_pid);
         let only_self: Vec<(u32, String)> = entries

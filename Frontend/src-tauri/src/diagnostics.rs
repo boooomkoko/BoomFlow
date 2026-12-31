@@ -24,7 +24,7 @@ use winreg::{
 };
 
 use crate::{
-    bridge,
+    bridge, bridge_pipe,
     error::{CommandError, CommandResult},
     install,
     models::AutoDetectPayload,
@@ -38,6 +38,7 @@ const MAX_HOOK_FILE_BYTES: usize = 512 * 1024;
 const MAX_APP_LOG_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TEMP_LOG_BYTES: usize = 256 * 1024;
 const MAX_TEMP_LOG_FILES: usize = 8;
+const MAX_DISCOVERY_SNAPSHOT_RECORDS: usize = 32;
 const LIVE_ALLEGRO_PROBE_TIMEOUT_MS: u64 = 2500;
 
 const ALLOWLIST_ENV_VARS: &[&str] = &[
@@ -421,8 +422,245 @@ fn collect_recent_boomflow_temp_logs() -> Vec<PathBuf> {
         .collect()
 }
 
+fn parse_hosts_summary(content: &str, computer_name: Option<&str>) -> Value {
+    let target_host = computer_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+    let mut has_localhost_ipv4 = false;
+    let mut has_localhost_ipv6 = false;
+    let mut has_computer_name_entry = false;
+    let mut computer_name_mapped_to_loopback = false;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim_start_matches('\u{feff}');
+        let code = line.split('#').next().unwrap_or_default().trim();
+        if code.is_empty() {
+            continue;
+        }
+        let mut parts = code.split_whitespace();
+        let Some(ip) = parts.next() else {
+            continue;
+        };
+        let is_ipv4_loopback = ip == "127.0.0.1";
+        let is_ipv6_loopback = ip == "::1";
+        for name in parts {
+            if name.eq_ignore_ascii_case("localhost") {
+                if is_ipv4_loopback {
+                    has_localhost_ipv4 = true;
+                }
+                if is_ipv6_loopback {
+                    has_localhost_ipv6 = true;
+                }
+            }
+            if let Some(ref target) = target_host {
+                if name.eq_ignore_ascii_case(target) {
+                    has_computer_name_entry = true;
+                    if is_ipv4_loopback || is_ipv6_loopback {
+                        computer_name_mapped_to_loopback = true;
+                    }
+                }
+            }
+        }
+    }
+
+    json!({
+        "exists": true,
+        "hasLocalhostIpv4": has_localhost_ipv4,
+        "hasLocalhostIpv6": has_localhost_ipv6,
+        "hasComputerNameEntry": has_computer_name_entry,
+        "computerNameMappedToLoopback": computer_name_mapped_to_loopback,
+    })
+}
+
+fn collect_hosts_summary(computer_name: Option<&str>) -> Value {
+    let hosts_path = {
+        let sys_root = env::var("SystemRoot")
+            .or_else(|_| env::var("WINDIR"))
+            .unwrap_or_else(|_| r"C:\Windows".to_string());
+        PathBuf::from(sys_root)
+            .join("System32")
+            .join("drivers")
+            .join("etc")
+            .join("hosts")
+    };
+    match fs::read_to_string(&hosts_path) {
+        Ok(content) => parse_hosts_summary(&content, computer_name),
+        Err(_) => json!({
+            "exists": hosts_path.is_file(),
+            "hasLocalhostIpv4": false,
+            "hasLocalhostIpv6": false,
+            "hasComputerNameEntry": false,
+            "computerNameMappedToLoopback": false,
+        }),
+    }
+}
+
+fn find_executable_in_path_env(exe_name: &str, path_env: &str) -> Option<String> {
+    for dir in env::split_paths(path_env) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = dir.join(exe_name);
+        if candidate.is_file() {
+            return Some(system::normalize_windows_path(candidate.to_string_lossy()));
+        }
+    }
+    None
+}
+
+fn find_cds_serv_ipc_beside_allegro(allegro_exe: &str, cadence_root: &str) -> Option<String> {
+    let mut candidates = Vec::new();
+    let norm_allegro = system::normalize_windows_path(allegro_exe);
+    if !norm_allegro.is_empty() {
+        if let Some(dir) = Path::new(&norm_allegro).parent() {
+            candidates.push(dir.join("cdsServIpc.exe"));
+        }
+    }
+    let norm_root = system::normalize_windows_path(cadence_root);
+    if !norm_root.is_empty() {
+        candidates.push(
+            PathBuf::from(&norm_root)
+                .join("tools")
+                .join("bin")
+                .join("cdsServIpc.exe"),
+        );
+    }
+    for cand in candidates {
+        if cand.is_file() {
+            return Some(system::normalize_windows_path(cand.to_string_lossy()));
+        }
+    }
+    None
+}
+
+fn collect_ipc_diagnostics(allegro_exe: &str, cadence_root: &str) -> Value {
+    let comspec = env::var("COMSPEC").ok().map(system::normalize_windows_path);
+    let comspec_exists = comspec
+        .as_deref()
+        .map(system::is_existing_file)
+        .unwrap_or(false);
+    let computer_name = env::var("COMPUTERNAME")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let cds_beside = find_cds_serv_ipc_beside_allegro(allegro_exe, cadence_root);
+    let cds_in_path = env::var("PATH")
+        .ok()
+        .and_then(|path_env| find_executable_in_path_env("cdsServIpc.exe", &path_env));
+    let hosts = collect_hosts_summary(computer_name.as_deref());
+
+    json!({
+        "comspec": comspec,
+        "comspecExists": comspec_exists,
+        "computerName": computer_name,
+        "cdsServIpcBesideAllegro": cds_beside,
+        "cdsServIpcInPath": cds_in_path,
+        "hosts": hosts,
+    })
+}
+
+fn inspect_discovery_dir_records(dir: &Path, max_records: usize) -> Vec<Value> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let norm_dir = system::normalize_windows_path(dir.to_string_lossy());
+    let mut files: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_file() {
+                return None;
+            }
+            let ext_ok = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("json"))
+                .unwrap_or(false);
+            if !ext_ok {
+                return None;
+            }
+            let mtime = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
+            Some((mtime, path))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut out = Vec::new();
+    for (mtime, path) in files.into_iter().take(max_records) {
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let meta_size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let modified_utc = (mtime != UNIX_EPOCH).then(|| format_utc_iso(mtime));
+
+        match fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<bridge_pipe::BridgeDiscoveryRecord>(&bytes).ok())
+        {
+            Some(rec) => {
+                let pid_alive = rec.pid > 0 && bridge_pipe::is_process_alive(rec.pid);
+                out.push(json!({
+                    "fileName": file_name,
+                    "dir": norm_dir,
+                    "sizeBytes": meta_size,
+                    "modifiedUtc": modified_utc,
+                    "parseOk": true,
+                    "protocolVersion": rec.protocol_version,
+                    "bridge": rec.bridge,
+                    "authMode": rec.auth_mode,
+                    "tcpPort": rec.tcp_port,
+                    "pipeName": rec.pipe_name,
+                    "pid": rec.pid,
+                    "pidAlive": pid_alive,
+                    "runtimeId": rec.runtime_id,
+                    "exePath": system::normalize_windows_path(&rec.exe_path),
+                    "createdAtMs": rec.created_at_ms,
+                }));
+            }
+            None => {
+                out.push(json!({
+                    "fileName": file_name,
+                    "dir": norm_dir,
+                    "sizeBytes": meta_size,
+                    "modifiedUtc": modified_utc,
+                    "parseOk": false,
+                }));
+            }
+        }
+    }
+    out
+}
+
+fn collect_discovery_snapshot(primary_discovery_dir: Option<&Path>) -> Value {
+    let search_dirs = bridge_pipe::collect_discovery_search_dirs(primary_discovery_dir);
+    let mut dirs_json = Vec::with_capacity(search_dirs.len());
+    let mut records = Vec::new();
+
+    for dir in search_dirs {
+        let exists = dir.is_dir();
+        dirs_json.push(json!({
+            "path": system::normalize_windows_path(dir.to_string_lossy()),
+            "exists": exists,
+        }));
+        if exists && records.len() < MAX_DISCOVERY_SNAPSHOT_RECORDS {
+            let remaining = MAX_DISCOVERY_SNAPSHOT_RECORDS - records.len();
+            records.extend(inspect_discovery_dir_records(&dir, remaining));
+        }
+    }
+
+    json!({
+        "dirs": dirs_json,
+        "records": records,
+    })
+}
+
 fn probe_live_allegro_metadata(app: &AppHandle, port: u16) -> Value {
-    let expr = "progn(list(getSkillPath() and(getd('axlVersion) car(errset(axlVersion('fullVersion) nil))) and(boundp('boomflow_global) boomflow_global->InstallPath) and(boundp('boomflow_global) boomflow_global->BridgeTcpPort) and(boundp('boomflow_global) boomflow_global->BridgeLastStderr)))";
+    let expr = "progn(list(getSkillPath() and(getd('axlVersion) car(errset(axlVersion('fullVersion) nil))) and(boundp('boomflow_global) boomflow_global->InstallPath) and(boundp('boomflow_global) boomflow_global->BridgeTcpPort) and(boundp('boomflow_global) boomflow_global->BridgeLastStderr) and(boundp('boomflow_global) boomflow_global->BridgeLastLateStderr) and(boundp('boomflow_global) boomflow_global->BridgeLastPreReadyStdout)))";
     match bridge::allegro_expression_on_port(app, port, expr, LIVE_ALLEGRO_PROBE_TIMEOUT_MS) {
         Ok(res) => json!({
             "ok": true,
@@ -746,10 +984,26 @@ fn export_diagnostic_bundle_sync(
         }
 
         // 7. Write summary.json
-        let processes: Vec<Value> = system::list_cadence_related_processes()
+        let processes: Vec<Value> = system::list_cadence_related_process_details()
             .into_iter()
-            .map(|(pid, name)| json!({ "pid": pid, "name": name }))
+            .map(|proc_info| {
+                json!({
+                    "pid": proc_info.pid,
+                    "parentPid": proc_info.parent_pid,
+                    "parentAlive": proc_info.parent_alive,
+                    "name": proc_info.name,
+                    "exePath": proc_info.exe_path,
+                })
+            })
             .collect();
+        let ipc_diagnostics = collect_ipc_diagnostics(
+            &settings_state.allegro_exe,
+            &cadence_env.active_root,
+        );
+        let primary_discovery_dir = app_data_dir
+            .as_deref()
+            .map(bridge_pipe::default_discovery_dir);
+        let discovery_snapshot = collect_discovery_snapshot(primary_discovery_dir.as_deref());
         let resource_root_str = resource_root
             .as_ref()
             .map(|p| system::normalize_windows_path(p.to_string_lossy()))
@@ -795,6 +1049,7 @@ fn export_diagnostic_bundle_sync(
                     },
                 },
                 "runningProcesses": processes,
+                "ipcDiagnostics": ipc_diagnostics,
             },
             "bridges": {
                 "allegro": allegro_status,
@@ -807,6 +1062,7 @@ fn export_diagnostic_bundle_sync(
                     "busy": capture_probe.busy,
                 },
                 "capture": capture_status,
+                "discoverySnapshot": discovery_snapshot,
             },
             "ota": ota_status,
             "extensionRuntime": app
@@ -921,5 +1177,101 @@ mod tests {
         // 2026-12-24T00:00:00Z == 1798070400
         let ts = UNIX_EPOCH + std::time::Duration::from_secs(1_798_070_400);
         assert_eq!(format_utc_iso(ts), "2026-12-24T00:00:00Z");
+    }
+
+    #[test]
+    fn parses_hosts_summary_without_leaking_entries() {
+        let hosts = "\u{feff}# comment\n127.0.0.1 localhost WORKSTATION-01\n::1 localhost\n10.0.0.5 secret.internal.corp\n";
+        let summary = parse_hosts_summary(hosts, Some("workstation-01"));
+        assert_eq!(summary["exists"], true);
+        assert_eq!(summary["hasLocalhostIpv4"], true);
+        assert_eq!(summary["hasLocalhostIpv6"], true);
+        assert_eq!(summary["hasComputerNameEntry"], true);
+        assert_eq!(summary["computerNameMappedToLoopback"], true);
+        let serialized = summary.to_string();
+        assert!(!serialized.contains("secret.internal.corp"));
+
+        let commented_only = "# 127.0.0.1 localhost\n10.0.0.9 OTHER-PC\n";
+        let summary2 = parse_hosts_summary(commented_only, Some("OTHER-PC"));
+        assert_eq!(summary2["hasLocalhostIpv4"], false);
+        assert_eq!(summary2["hasComputerNameEntry"], true);
+        assert_eq!(summary2["computerNameMappedToLoopback"], false);
+    }
+
+    #[test]
+    fn inspects_discovery_dir_including_valid_and_corrupt_records() {
+        let dir = env::temp_dir().join(format!(
+            "bf_diag_disc_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let valid_json = json!({
+            "protocolVersion": 2,
+            "authMode": "named-pipe-sid",
+            "pipeName": r"\\.\pipe\boomflow-S-1-5-21-test-allegro-999999",
+            "tcpPort": 8331,
+            "bridge": "boomflow-allegro-bridge",
+            "instanceId": "inst-1",
+            "pid": 999_999,
+            "runtimeId": "0.4.11-9a4e032e",
+            "exePath": r"D:\BoomFlow\Cadence\runtime\0.4.11-9a4e032e\Cadence\boomflow_bridge_server.exe",
+            "designName": "secret_customer_board.brd",
+            "createdAtMs": 1_798_712_000_000i64
+        });
+        fs::write(
+            dir.join("allegro-999999.json"),
+            serde_json::to_vec(&valid_json).unwrap(),
+        )
+        .unwrap();
+        fs::write(dir.join("corrupt.json"), b"{not valid json").unwrap();
+        fs::write(dir.join("ignore.txt"), b"ignored").unwrap();
+
+        let records = inspect_discovery_dir_records(&dir, 16);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(records.len(), 2);
+        let valid = records
+            .iter()
+            .find(|r| r["fileName"] == "allegro-999999.json")
+            .expect("valid discovery record present");
+        assert_eq!(valid["parseOk"], true);
+        assert_eq!(valid["tcpPort"], 8331);
+        assert_eq!(valid["runtimeId"], "0.4.11-9a4e032e");
+        assert_eq!(valid["pidAlive"], false);
+        assert!(!valid.to_string().contains("secret_customer_board.brd"));
+
+        let corrupt = records
+            .iter()
+            .find(|r| r["fileName"] == "corrupt.json")
+            .expect("corrupt discovery record present");
+        assert_eq!(corrupt["parseOk"], false);
+    }
+
+    #[test]
+    fn finds_executable_in_path_env_entries() {
+        let dir = env::temp_dir().join(format!(
+            "bf_diag_path_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let fake_exe = dir.join("cdsServIpc.exe");
+        fs::write(&fake_exe, b"stub").unwrap();
+
+        let path_env = format!(r"Z:\nonexistent_dir_12345;{}", dir.display());
+        let found = find_executable_in_path_env("cdsServIpc.exe", &path_env);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            found.as_deref(),
+            Some(system::normalize_windows_path(fake_exe.to_string_lossy()).as_str())
+        );
     }
 }

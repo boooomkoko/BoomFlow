@@ -1342,14 +1342,16 @@ let((cand1 cand2 cand3 rtId)
 )
 )
 procedure( boomflow_bridge_handle_stdout_line(line)
-let((port tokens requestId command prevFailures)
+let((port tokens requestId command prevFailures handled cleanLine preCount)
 	when(line && line != ""
+		handled = nil
 		; Bridge server ready notification, format: READY:port
 		when(rexMatchp("^READY:" line)
 			tokens = parseString(line ":")
 			when(length(tokens) >= 2
 				port = atoi(cadr(tokens))
 				when(numberp(port) && port > 0
+					handled = t
 					prevFailures = 0
 					when(boundp('boomflow_global)
 						prevFailures = or(boomflow_global->BridgeConsecutiveFailures 0)
@@ -1358,6 +1360,9 @@ let((port tokens requestId command prevFailures)
 						boomflow_global->BridgeMode = "tcp"
 						boomflow_global->BridgeConsecutiveFailures = 0
 						boomflow_global->BridgeLastStderr = nil
+						boomflow_global->BridgeLastLateStderr = nil
+						boomflow_global->BridgeLastPreReadyStdout = nil
+						boomflow_global->BridgePreReadyStdoutCount = 0
 					)
 					if(prevFailures > 0 then
 						boomflow_log_critical(">>BoomFlow TCP bridge recovered on port: %d\n" port)
@@ -1374,6 +1379,7 @@ let((port tokens requestId command prevFailures)
 		; Built-in request frame, format: REQUEST:requestId:command
 		; Split on exact colon offsets via nindex so parseString never collapses "::" or trailing ":"
 		when(rexMatchp("^REQUEST:" line)
+			handled = t
 			let((rest sepIdx)
 				rest = if(strlen(line) > 8 then substring(line 9 (strlen(line) - 8)) else "")
 				sepIdx = nindex(rest ":")
@@ -1390,6 +1396,7 @@ let((port tokens requestId command prevFailures)
 		; Plugin drop-box frame, format: PLUGIN:requestId:dropboxHandle
 		; Split on exact colon offsets via nindex (never parseString)
 		when(rexMatchp("^PLUGIN:" line)
+			handled = t
 			let((rest sepIdx dropboxHandle)
 				rest = if(strlen(line) > 7 then substring(line 8 (strlen(line) - 7)) else "")
 				sepIdx = nindex(rest ":")
@@ -1401,6 +1408,19 @@ let((port tokens requestId command prevFailures)
 						boomflow_bridge_schedule_drain()
 					)
 				)
+			)
+		)
+		; Surface unexpected stdout lines emitted before READY so startup errors are never silently dropped
+		when(!handled && boundp('boomflow_global) && !boomflow_global->BridgeTcpPort
+			cleanLine = boomflow_bridge_sanitize_inline_ascii(line)
+			when(strlen(cleanLine) > 256
+				cleanLine = strcat(substring(cleanLine 1 256) "...")
+			)
+			boomflow_global->BridgeLastPreReadyStdout = cleanLine
+			preCount = or(boomflow_global->BridgePreReadyStdoutCount 0) + 1
+			boomflow_global->BridgePreReadyStdoutCount = preCount
+			when(preCount <= 5 || boomflow_log_verbose
+				boomflow_log_critical(">>BoomFlow bridge stdout (pre-ready): %s\n" cleanLine)
 			)
 		)
 	)
@@ -1453,10 +1473,18 @@ prog((raw lines ln)
 )
 procedure( boomflow_bridge_on_stderr(@optional a b c)
 prog((line)
+	line = boomflow_bridge_extract_message(a b c)
 	when(boomflow_bridge_is_stale_cid(a)
+		; Never let a stale cid mutate active bridge state or trigger retries,
+		; but preserve late cdsServIpc diagnostics arriving after the 12s watchdog fired.
+		when(line && line != "" && boundp('boomflow_global) && !boomflow_global->BridgeTcpPort && !boomflow_global->BridgeStopping
+			when(boomflow_log_verbose || boomflow_bridge_is_critical_stderr(line) || boomflow_bridge_is_ipc_connect_timeout(line)
+				boomflow_global->BridgeLastLateStderr = line
+				boomflow_log_critical(">>BoomFlow bridge late stderr (previous attempt): %s\n" line)
+			)
+		)
 		return(nil)
 	)
-	line = boomflow_bridge_extract_message(a b c)
 	when(line && line != ""
 		when(boundp('boomflow_global)
 			boomflow_global->BridgeLastStderr = line
@@ -1507,7 +1535,7 @@ procedure( boomflow_bridge_backoff_ms(failures)
 	)
 )
 procedure( boomflow_bridge_schedule_retry(wasReady @optional reason)
-prog((failures delayMs lastErr)
+prog((failures delayMs lastErr rtId binInfo lateErr preStdout)
 	unless(boundp('boomflow_global)
 		return(nil)
 	)
@@ -1525,6 +1553,20 @@ prog((failures delayMs lastErr)
 			boomflow_log_critical(">>BoomFlow TCP bridge failed %d times before ready (last error: %s). Auto-retry paused; run 'BoomFlow' or 'skill boomflow_bridge_restart()' after fixing.\n" failures lastErr)
 		else
 			boomflow_log_critical(">>BoomFlow TCP bridge failed %d times before ready. Auto-retry paused; run 'BoomFlow' or 'skill boomflow_bridge_restart()' after fixing.\n" failures)
+		)
+		rtId = if(stringp(boomflow_global->RuntimeId) && boomflow_global->RuntimeId != "" then boomflow_global->RuntimeId else "legacy")
+		binInfo = if(stringp(boomflow_global->BridgeLastBinPath) && boomflow_global->BridgeLastBinPath != "" then boomflow_global->BridgeLastBinPath else or(boomflow_bridge_resolve_server_binary() "<missing>"))
+		boomflow_log_critical(">>BoomFlow bridge target: runtime=%s, bin=%s\n" rtId binInfo)
+		lateErr = boomflow_global->BridgeLastLateStderr
+		when(stringp(lateErr) && lateErr != "" && !equal(lateErr lastErr)
+			boomflow_log_critical(">>BoomFlow bridge late stderr: %s\n" lateErr)
+		)
+		preStdout = boomflow_global->BridgeLastPreReadyStdout
+		when(stringp(preStdout) && preStdout != ""
+			boomflow_log_critical(">>BoomFlow bridge pre-ready stdout: %s\n" preStdout)
+		)
+		when(equal(lastErr "startup READY timeout") || (stringp(lastErr) && boomflow_bridge_is_ipc_connect_timeout(lastErr))
+			boomflow_log_critical(">>BoomFlow hint: End stale 'cdsservipc.exe' in Task Manager and restart Allegro; check Windows Firewall/antivirus (cdsservipc.exe & boomflow_bridge_server.exe), VPN/proxy TUN mode, or run 'skill boomflow_bridge_diagnose()'.\n")
 		)
 		return(nil)
 	else
@@ -1644,6 +1686,8 @@ prog((cmdLine ret cid oldCid binPath scriptPath designName)
 	boomflow_global->BridgeStopping = nil
 	boomflow_global->BridgeStdoutBuf = ""
 	boomflow_global->BridgeLastStderr = nil
+	boomflow_global->BridgeLastPreReadyStdout = nil
+	boomflow_global->BridgePreReadyStdoutCount = 0
 	boomflow_bridge_clear_timers()
 	boomflow_bridge_clear_restart_timer()
 	boomflow_bridge_clear_deferred_init_timer()
@@ -1694,6 +1738,8 @@ prog((cmdLine ret cid oldCid binPath scriptPath designName)
 			designName
 		)
 	)
+	boomflow_global->BridgeLastBinPath = or(binPath scriptPath)
+	boomflow_global->BridgeLastCmdLine = cmdLine
 	ret = errset(ipcBeginProcess(cmdLine "" "boomflow_bridge_on_stdout" "boomflow_bridge_on_stderr" "boomflow_bridge_on_exit") t)
 	unless(ret
 		ret = errset(ipcBeginProcess(cmdLine "" 'boomflow_bridge_on_stdout 'boomflow_bridge_on_stderr 'boomflow_bridge_on_exit) t)
@@ -1714,7 +1760,68 @@ prog((cmdLine ret cid oldCid binPath scriptPath designName)
 	nil
 )
 )
+procedure( boomflow_bridge_diagnose()
+prog((rtId instPath stubRoot resolvedBin binExists alive port designName lastErr lateErr preStdout testRet testCid chunk1 chunk2 combined ipcOk)
+	boomflow_ensure_runtime_loaded()
+	rtId = if(stringp(boomflow_global->RuntimeId) && boomflow_global->RuntimeId != "" then boomflow_global->RuntimeId else "legacy")
+	instPath = if(stringp(boomflow_global->InstallPath) && boomflow_global->InstallPath != "" then boomflow_global->InstallPath else "<unset>")
+	stubRoot = if(stringp(boomflow_global->StubRoot) && boomflow_global->StubRoot != "" then boomflow_global->StubRoot else "<unset>")
+	resolvedBin = boomflow_bridge_resolve_server_binary()
+	binExists = if(stringp(resolvedBin) && isFile(resolvedBin) then t else nil)
+	alive = boomflow_bridge_is_tcp_server_alive()
+	port = boomflow_global->BridgeTcpPort
+	designName = boomflow_bridge_current_design_name()
+	lastErr = boomflow_global->BridgeLastStderr
+	lateErr = boomflow_global->BridgeLastLateStderr
+	preStdout = boomflow_global->BridgeLastPreReadyStdout
+
+	printf(">>[BoomFlow Diagnose] runtime=%s, installPath=%s, stubRoot=%s\n" rtId instPath stubRoot)
+	printf(">>[BoomFlow Diagnose] bin=%L (exists=%L), port=%L, alive=%L, design=%L\n" resolvedBin binExists port alive designName)
+	when(stringp(boomflow_global->BridgeLastCmdLine) && boomflow_global->BridgeLastCmdLine != ""
+		printf(">>[BoomFlow Diagnose] lastCmd=%s\n" boomflow_bridge_sanitize_inline_ascii(boomflow_global->BridgeLastCmdLine))
+	)
+	printf(">>[BoomFlow Diagnose] lastStderr=%L, lateStderr=%L, preReadyStdout=%L\n" lastErr lateErr preStdout)
+
+	unless(boomflow_bridge_ipc_available() && boomflow_bridge_function_defined('ipcReadProcess)
+		printf(">>[BoomFlow Diagnose] cdsServIpc self-test: UNAVAILABLE (ipcBeginProcess/ipcReadProcess missing)\n")
+		return(nil)
+	)
+	testRet = errset(ipcBeginProcess("cmd /c echo BOOMFLOW_IPC_OK") t)
+	testCid = if(listp(testRet) then car(testRet) else nil)
+	unless(testCid
+		printf(">>[BoomFlow Diagnose] cdsServIpc self-test: FAILED (ipcBeginProcess returned nil)\n")
+		return(nil)
+	)
+	chunk1 = car(errset(ipcReadProcess(testCid 5) nil))
+	combined = if(stringp(chunk1) then chunk1 else "")
+	when(combined != "" && !rexMatchp("BOOMFLOW_IPC_OK" combined)
+		chunk2 = car(errset(ipcReadProcess(testCid 1) nil))
+		when(stringp(chunk2) && chunk2 != ""
+			combined = strcat(combined chunk2)
+		)
+	)
+	when(boomflow_bridge_function_defined('ipcKillProcess)
+		errset(ipcKillProcess(testCid) nil)
+	)
+	ipcOk = and(stringp(combined) rexMatchp("BOOMFLOW_IPC_OK" combined))
+	if(ipcOk then
+		printf(">>[BoomFlow Diagnose] cdsServIpc self-test: OK\n")
+		unless(binExists
+			printf(">>[BoomFlow Diagnose] Bridge binary missing; reopen BoomFlow desktop app to repair runtime.\n")
+		)
+	else
+		printf(">>[BoomFlow Diagnose] cdsServIpc self-test: FAILED/TIMEOUT (raw=%L)\n" combined)
+		printf(">>[BoomFlow Diagnose] Cadence native IPC failed. Close Allegro, end hung 'cdsservipc.exe' in Task Manager, check Windows Firewall/antivirus, disable VPN/proxy TUN mode, and verify C:\\Windows\\System32\\drivers\\etc\\hosts has '127.0.0.1 localhost'.\n")
+	)
+	return(ipcOk)
+)
+)
 procedure( boomflow_bridge_restart()
+	when(boundp('boomflow_global)
+		boomflow_global->BridgeLastLateStderr = nil
+		boomflow_global->BridgeLastPreReadyStdout = nil
+		boomflow_global->BridgePreReadyStdoutCount = 0
+	)
 	boomflow_bridge_stop_tcp_server()
 	boomflow_bridge_init()
 )

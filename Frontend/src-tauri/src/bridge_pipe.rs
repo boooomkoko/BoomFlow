@@ -147,29 +147,48 @@ pub fn discover_v2_sessions(discovery_dir: &Path) -> Vec<BridgeDiscoveryRecord> 
     records
 }
 
-/// Scans BOTH the plugin runtime's primary discovery dir AND the Go bridge server's default
-/// `%LOCALAPPDATA%\BoomFlow\bridge-sessions` (and optional `BOOMFLOW_DISCOVERY_DIR` env)
-/// so live v2 Named Pipe sessions started by Allegro / Capture are always discovered.
-pub fn discover_all_v2_sessions(primary_discovery_dir: &Path) -> Vec<BridgeDiscoveryRecord> {
-    let mut dirs = vec![primary_discovery_dir.to_path_buf()];
+/// Returns the ordered, deduplicated list of directories searched for v2 bridge discovery JSON
+/// files (optional app-scoped dir, `BOOMFLOW_DISCOVERY_DIR`, and `%LOCALAPPDATA%\BoomFlow\bridge-sessions`).
+pub(crate) fn collect_discovery_search_dirs(primary_discovery_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut push_unique = |path: PathBuf| {
+        if path.as_os_str().is_empty() {
+            return;
+        }
+        let key = path
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase();
+        if !key.is_empty() && seen.insert(key) {
+            dirs.push(path);
+        }
+    };
+
+    if let Some(primary) = primary_discovery_dir {
+        push_unique(primary.to_path_buf());
+    }
     if let Ok(env_dir) = std::env::var("BOOMFLOW_DISCOVERY_DIR") {
         let trimmed = env_dir.trim();
         if !trimmed.is_empty() {
-            let p = PathBuf::from(trimmed);
-            if !dirs.iter().any(|d| d == &p) {
-                dirs.push(p);
-            }
+            push_unique(PathBuf::from(trimmed));
         }
     }
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         let trimmed = local_app_data.trim();
         if !trimmed.is_empty() {
-            let p = PathBuf::from(trimmed).join("BoomFlow").join("bridge-sessions");
-            if !dirs.iter().any(|d| d == &p) {
-                dirs.push(p);
-            }
+            push_unique(PathBuf::from(trimmed).join("BoomFlow").join("bridge-sessions"));
         }
     }
+    dirs
+}
+
+/// Scans BOTH the plugin runtime's primary discovery dir AND the Go bridge server's default
+/// `%LOCALAPPDATA%\BoomFlow\bridge-sessions` (and optional `BOOMFLOW_DISCOVERY_DIR` env)
+/// so live v2 Named Pipe sessions started by Allegro / Capture are always discovered.
+pub fn discover_all_v2_sessions(primary_discovery_dir: &Path) -> Vec<BridgeDiscoveryRecord> {
+    let dirs = collect_discovery_search_dirs(Some(primary_discovery_dir));
 
     let mut seen_pipes = std::collections::HashSet::new();
     let mut combined = Vec::new();
@@ -196,7 +215,7 @@ pub fn default_discovery_dir(app_data_dir: &Path) -> PathBuf {
 }
 
 #[cfg(windows)]
-fn is_process_alive(pid: u32) -> bool {
+pub(crate) fn is_process_alive(pid: u32) -> bool {
     use std::ffi::c_void;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     const STILL_ACTIVE: u32 = 259;
@@ -221,7 +240,7 @@ fn is_process_alive(pid: u32) -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_process_alive(_pid: u32) -> bool {
+pub(crate) fn is_process_alive(_pid: u32) -> bool {
     true
 }
 
