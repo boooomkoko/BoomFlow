@@ -13,12 +13,68 @@ pub fn default_plugin_marketplace_enabled() -> bool {
     true
 }
 
+pub fn default_edge_auto_hide() -> bool {
+    true
+}
+
+pub fn default_edge_auto_hide_edges() -> Vec<String> {
+    vec!["left".to_string(), "right".to_string(), "top".to_string()]
+}
+
+pub fn default_edge_auto_hide_trigger() -> String {
+    "hover".to_string()
+}
+
+pub fn default_edge_auto_hide_delay_ms() -> u32 {
+    320
+}
+
+pub fn default_edge_auto_hide_only_compact() -> bool {
+    true
+}
+
 pub fn normalize_close_action(value: &str) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "tray" => "tray".to_string(),
         "quit" => "quit".to_string(),
         _ => "ask".to_string(),
     }
+}
+
+pub fn normalize_edge_auto_hide_edges(edges: &[String]) -> Vec<String> {
+    let mut has_left = false;
+    let mut has_right = false;
+    let mut has_top = false;
+    for raw in edges {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "left" => has_left = true,
+            "right" => has_right = true,
+            "top" => has_top = true,
+            _ => {}
+        }
+    }
+    let mut out = Vec::with_capacity(3);
+    if has_left {
+        out.push("left".to_string());
+    }
+    if has_right {
+        out.push("right".to_string());
+    }
+    if has_top {
+        out.push("top".to_string());
+    }
+    out
+}
+
+pub fn normalize_edge_auto_hide_trigger(value: &str) -> String {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "click" => "click".to_string(),
+        _ => "hover".to_string(),
+    }
+}
+
+pub fn normalize_edge_auto_hide_delay_ms(value: u32) -> u32 {
+    value.clamp(80, 3_000)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +93,16 @@ pub struct SettingsState {
     pub close_action: String,
     #[serde(default = "default_plugin_marketplace_enabled")]
     pub plugin_marketplace_enabled: bool,
+    #[serde(default = "default_edge_auto_hide")]
+    pub edge_auto_hide: bool,
+    #[serde(default = "default_edge_auto_hide_edges")]
+    pub edge_auto_hide_edges: Vec<String>,
+    #[serde(default = "default_edge_auto_hide_trigger")]
+    pub edge_auto_hide_trigger: String,
+    #[serde(default = "default_edge_auto_hide_delay_ms")]
+    pub edge_auto_hide_delay_ms: u32,
+    #[serde(default = "default_edge_auto_hide_only_compact")]
+    pub edge_auto_hide_only_compact: bool,
 }
 
 impl Default for SettingsState {
@@ -51,6 +117,11 @@ impl Default for SettingsState {
             ai_model: String::new(),
             close_action: default_close_action(),
             plugin_marketplace_enabled: default_plugin_marketplace_enabled(),
+            edge_auto_hide: default_edge_auto_hide(),
+            edge_auto_hide_edges: default_edge_auto_hide_edges(),
+            edge_auto_hide_trigger: default_edge_auto_hide_trigger(),
+            edge_auto_hide_delay_ms: default_edge_auto_hide_delay_ms(),
+            edge_auto_hide_only_compact: default_edge_auto_hide_only_compact(),
         }
     }
 }
@@ -77,6 +148,16 @@ pub struct SettingsPatch {
     pub close_action: Option<String>,
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub plugin_marketplace_enabled: Option<bool>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub edge_auto_hide: Option<bool>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub edge_auto_hide_edges: Option<Vec<String>>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub edge_auto_hide_trigger: Option<String>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub edge_auto_hide_delay_ms: Option<u32>,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub edge_auto_hide_only_compact: Option<bool>,
 }
 
 impl SettingsState {
@@ -111,6 +192,21 @@ impl SettingsState {
         }
         if let Some(value) = patch.plugin_marketplace_enabled {
             self.plugin_marketplace_enabled = value;
+        }
+        if let Some(value) = patch.edge_auto_hide {
+            self.edge_auto_hide = value;
+        }
+        if let Some(value) = patch.edge_auto_hide_edges {
+            self.edge_auto_hide_edges = normalize_edge_auto_hide_edges(&value);
+        }
+        if let Some(value) = patch.edge_auto_hide_trigger {
+            self.edge_auto_hide_trigger = normalize_edge_auto_hide_trigger(&value);
+        }
+        if let Some(value) = patch.edge_auto_hide_delay_ms {
+            self.edge_auto_hide_delay_ms = normalize_edge_auto_hide_delay_ms(value);
+        }
+        if let Some(value) = patch.edge_auto_hide_only_compact {
+            self.edge_auto_hide_only_compact = value;
         }
     }
 }
@@ -185,6 +281,19 @@ pub struct SystemFontFamiliesResult {
 #[serde(rename_all = "camelCase")]
 pub struct WindowState {
     pub always_on_top: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeHideStateSnapshot {
+    pub enabled: bool,
+    pub phase: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub edge: Option<String>,
+    pub trigger: String,
+    pub suspended: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

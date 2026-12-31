@@ -52,6 +52,7 @@ fn export_bindings() {
     export_type::<models::SwitchCadenceVersionPayload>(&out_dir, &mut names);
     export_type::<models::SystemFontFamiliesResult>(&out_dir, &mut names);
     export_type::<models::WindowState>(&out_dir, &mut names);
+    export_type::<models::EdgeHideStateSnapshot>(&out_dir, &mut names);
     export_type::<models::ResourceUpdateStatus>(&out_dir, &mut names);
     export_type::<models::SaveTempSilkBmpResult>(&out_dir, &mut names);
     export_type::<models::AllegroBridgeSession>(&out_dir, &mut names);

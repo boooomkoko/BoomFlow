@@ -46,6 +46,17 @@ export type LogType = "stderr" | "stdout" | "system";
 export type StatusDotState = "online" | "offline" | "unknown";
 export type AiProvider = "claude" | "openai" | "doubao" | "qwen" | "zhipu" | "custom";
 export type CloseAction = "ask" | "tray" | "quit";
+export type EdgeHideEdge = "left" | "right" | "top";
+export type EdgeHideTrigger = "hover" | "click";
+export type EdgeHidePhase = "idle" | "revealed" | "hidden";
+
+export interface EdgeHideStateSnapshot {
+  enabled: boolean;
+  phase: EdgeHidePhase;
+  edge?: EdgeHideEdge | null;
+  trigger: EdgeHideTrigger;
+  suspended: boolean;
+}
 
 export interface AppFormState {
   cadenceRoot: string;
@@ -57,6 +68,11 @@ export interface AppFormState {
   aiModel: string;
   closeAction: CloseAction;
   pluginMarketplaceEnabled: boolean;
+  edgeAutoHide: boolean;
+  edgeAutoHideEdges: EdgeHideEdge[];
+  edgeAutoHideTrigger: EdgeHideTrigger;
+  edgeAutoHideDelayMs: number;
+  edgeAutoHideOnlyCompact: boolean;
 }
 
 export interface SilkState {

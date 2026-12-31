@@ -25,6 +25,81 @@ import { cn } from "@/lib/utils";
 
 const MemoAppContent = memo(AppContent);
 
+const EDGE_HIDE_OVERLAY_SELECTOR = [
+  '[data-slot="dialog-content"][data-state="open"]',
+  '[data-slot="alert-dialog-content"][data-state="open"]',
+  '[data-slot="sheet-content"][data-state="open"]',
+  '[data-slot="drawer-content"][data-state="open"]',
+  '[data-slot="select-content"][data-state="open"]',
+  '[data-slot="popover-content"][data-state="open"]',
+  '[data-slot="dropdown-menu-content"][data-state="open"]',
+  '[data-slot="context-menu-content"][data-state="open"]',
+  '[data-slot="menubar-content"][data-state="open"]',
+  '[role="dialog"][data-state="open"]',
+  '[role="alertdialog"][data-state="open"]'
+].join(", ");
+
+function useEdgeHideOverlayHold(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled || typeof document === "undefined" || typeof MutationObserver === "undefined") {
+      return;
+    }
+    let lastHeld = false;
+    const syncHold = () => {
+      const held = Boolean(document.querySelector(EDGE_HIDE_OVERLAY_SELECTOR));
+      if (held !== lastHeld) {
+        lastHeld = held;
+        void boomflowApi.setEdgeHideHold(held).catch(() => {});
+      }
+    };
+    syncHold();
+    const observer = new MutationObserver(syncHold);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-state"]
+    });
+    return () => {
+      observer.disconnect();
+      if (lastHeld) {
+        void boomflowApi.setEdgeHideHold(false).catch(() => {});
+      }
+    };
+  }, [enabled]);
+}
+
+function EdgeDockIndicator() {
+  const { t } = useTranslation("header-footer");
+  const bridgeAvailable = useAppStore((s) => s.bridgeAvailable);
+  const edgeHideState = useAppStore((s) => s.edgeHideState);
+  const { revealEdgeHiddenWindow } = useAppStore.getState();
+
+  if (!bridgeAvailable || edgeHideState.phase !== "hidden" || !edgeHideState.edge) {
+    return null;
+  }
+
+  const railClass =
+    edgeHideState.edge === "left"
+      ? "inset-y-0 right-0 w-3"
+      : edgeHideState.edge === "right"
+        ? "inset-y-0 left-0 w-3"
+        : "inset-x-0 bottom-0 h-3";
+
+  return (
+    <button
+      type="button"
+      onClick={() => void revealEdgeHiddenWindow()}
+      title={t("edgeDockRevealHint")}
+      aria-label={t("edgeDockRevealHint")}
+      className={cn(
+        "fixed z-[60] cursor-pointer bg-background focus:outline-none",
+        railClass
+      )}
+    />
+  );
+}
+
 function WindowWidthTransitionOverlay() {
   const { t } = useTranslation("header-footer");
   const windowWidthPhase = useAppStore((s) => s.windowWidthPhase);
@@ -111,6 +186,7 @@ export default function App() {
   );
   const { currentView, selectedToolId, isKnownRoute } = routeState;
   useLayerViewHotkeyHost(currentView === "tool" && selectedToolId === "layer-view");
+  useEdgeHideOverlayHold(bridgeAvailable);
 
   useEffect(() => {
     if (!isKnownRoute) {
@@ -124,6 +200,8 @@ export default function App() {
     let disposeAllegroEvent: (() => void) | null = null;
     let disposeCaptureEvent: (() => void) | null = null;
     let disposeCloseConfirm: (() => void) | null = null;
+    let disposeEdgeHideState: (() => void) | null = null;
+    let disposeSettingsUpdated: (() => void) | null = null;
     let bridgeRefreshTimer: number | null = null;
 
     const syncTrayLanguage = (lng: string) => {
@@ -178,6 +256,13 @@ export default function App() {
       disposeCloseConfirm = api.onCloseConfirmRequested(() => {
         useAppStore.getState().openCloseConfirmDialog();
       });
+      disposeEdgeHideState = api.onEdgeHideState((snapshot) => {
+        if (!snapshot || typeof snapshot !== "object") return;
+        useAppStore.getState().setEdgeHideState(snapshot);
+      });
+      disposeSettingsUpdated = api.onSettingsUpdated((settings) => {
+        useAppStore.getState().applyExternalSettings(settings);
+      });
     }
 
     async function bootstrap(): Promise<void> {
@@ -209,6 +294,8 @@ export default function App() {
       if (disposeAllegroEvent) disposeAllegroEvent();
       if (disposeCaptureEvent) disposeCaptureEvent();
       if (disposeCloseConfirm) disposeCloseConfirm();
+      if (disposeEdgeHideState) disposeEdgeHideState();
+      if (disposeSettingsUpdated) disposeSettingsUpdated();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -221,6 +308,8 @@ export default function App() {
           className="app-window-frame pointer-events-none absolute inset-0 z-50"
         />
       ) : null}
+
+      <EdgeDockIndicator />
 
       <AppHeader />
 

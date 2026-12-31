@@ -14,6 +14,7 @@
   "minimize": "Minimize",
   "close": "Close",
   "hideToTray": "Hide to tray",
+  "edgeDockRevealHint": "Hover or click to reveal BoomFlow",
   "closeConfirmTitle": "Close BoomFlow",
   "closeConfirmDesc": "Choose what happens when closing the window.",
   "closeConfirmTrayTitle": "Hide to system tray",

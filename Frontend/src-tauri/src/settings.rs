@@ -100,6 +100,12 @@ fn read_settings_strict_unlocked(settings_path: &Path) -> CommandResult<Settings
         )
     })?;
     parsed.close_action = crate::models::normalize_close_action(&parsed.close_action);
+    parsed.edge_auto_hide_edges =
+        crate::models::normalize_edge_auto_hide_edges(&parsed.edge_auto_hide_edges);
+    parsed.edge_auto_hide_trigger =
+        crate::models::normalize_edge_auto_hide_trigger(&parsed.edge_auto_hide_trigger);
+    parsed.edge_auto_hide_delay_ms =
+        crate::models::normalize_edge_auto_hide_delay_ms(parsed.edge_auto_hide_delay_ms);
     Ok(parsed)
 }
 
@@ -201,6 +207,8 @@ pub fn save_settings(app: &AppHandle, patch: SettingsPatch) -> CommandResult<Set
     let settings_path = settings_path(app)?;
     let saved = save_settings_at_path(&settings_path, patch)?;
     crate::lifecycle::sync_from_settings(&saved);
+    crate::lifecycle::sync_tray_edge_hide_checked(app, saved.edge_auto_hide);
+    crate::edge_hide::apply_settings(app, &saved);
     Ok(saved)
 }
 
@@ -405,6 +413,53 @@ mod tests {
             corrupt_raw,
             "original corrupt settings file must be preserved untouched"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_settings_default_edge_auto_hide_enabled_all_three_edges_and_patches_normalize() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("boomflow-settings-edge-hide-{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        fs::write(&path, r#"{ "cadenceRoot": "C:\\Cadence\\SPB_17.4" }"#).unwrap();
+
+        let loaded = read_settings_from_path(&path);
+        assert!(loaded.edge_auto_hide);
+        assert_eq!(loaded.edge_auto_hide_edges, vec!["left", "right", "top"]);
+        assert_eq!(loaded.edge_auto_hide_trigger, "hover");
+        assert_eq!(loaded.edge_auto_hide_delay_ms, 320);
+        assert!(loaded.edge_auto_hide_only_compact);
+
+        let updated = save_settings_at_path(
+            &path,
+            SettingsPatch {
+                edge_auto_hide: Some(false),
+                edge_auto_hide_edges: Some(vec![
+                    "TOP".to_string(),
+                    "left".to_string(),
+                    "invalid".to_string(),
+                    "top".to_string(),
+                ]),
+                edge_auto_hide_trigger: Some("CLICK".to_string()),
+                edge_auto_hide_delay_ms: Some(15),
+                edge_auto_hide_only_compact: Some(false),
+                ..SettingsPatch::default()
+            },
+        )
+        .expect("patch edge auto-hide settings");
+
+        assert!(!updated.edge_auto_hide);
+        assert_eq!(updated.edge_auto_hide_edges, vec!["left", "top"]);
+        assert_eq!(updated.edge_auto_hide_trigger, "click");
+        assert_eq!(updated.edge_auto_hide_delay_ms, 80);
+        assert!(!updated.edge_auto_hide_only_compact);
+        assert_eq!(updated.cadence_root, r"C:\Cadence\SPB_17.4");
 
         let _ = fs::remove_dir_all(&dir);
     }

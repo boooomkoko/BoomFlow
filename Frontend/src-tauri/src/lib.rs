@@ -11,6 +11,7 @@ mod custom_skill;
 mod dc_ir;
 mod design_qa;
 mod diagnostics;
+mod edge_hide;
 mod edif;
 mod env_shortcut;
 mod error;
@@ -84,6 +85,7 @@ pub fn run() {
     runtime_registry.register(capture_tooltip::CaptureTooltipModule);
     runtime_registry.register(layer_view::LayerHotkeyModule);
     runtime_registry.register(extension_runtime::ExtensionRuntimeModule);
+    runtime_registry.register(edge_hide::EdgeHideModule);
 
     tauri::Builder::default()
         .register_uri_scheme_protocol("bfplugin", |ctx, req| {
@@ -97,6 +99,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(runtime_registry)
         .manage(lifecycle::TrayMenuState::new())
+        .manage(edge_hide::EdgeHideManager::new())
         .manage(cadence_runtime::CadenceRuntimeState::new())
         .manage(session_scope::SessionScopeManager::new())
         .manage(bridge_events::BridgeEventHub::new())
@@ -122,6 +125,10 @@ pub fn run() {
             }
             tauri::WindowEvent::Moved(position) => {
                 capture_tooltip::handle_window_moved(window, *position);
+                edge_hide::handle_window_moved(window);
+            }
+            tauri::WindowEvent::Focused(focused) => {
+                edge_hide::handle_window_focused(window, *focused);
             }
             _ => {}
         })
@@ -193,6 +200,10 @@ pub fn run() {
             commands::get_system_font_families,
             commands::get_window_state,
             commands::set_always_on_top,
+            commands::get_edge_hide_state,
+            commands::set_edge_hide_hold,
+            commands::reveal_edge_hidden_window,
+            commands::undock_edge_hidden_window,
             commands::minimize_window,
             commands::close_window,
             commands::hide_to_tray,

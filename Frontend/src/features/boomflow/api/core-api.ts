@@ -12,6 +12,8 @@ import type {
   BridgeStatus,
   CaptureBridgeStatus,
   DiagnoseResult,
+  EdgeHideEdge,
+  EdgeHideStateSnapshot,
   ExportDiagnosticBundlePayload,
   ExportDiagnosticBundleResult,
   InstallResult,
@@ -217,7 +219,12 @@ export const coreApi = {
       aiApiKey: "",
       aiModel: "",
       closeAction: "ask" as const,
-      pluginMarketplaceEnabled: true
+      pluginMarketplaceEnabled: true,
+      edgeAutoHide: true,
+      edgeAutoHideEdges: ["left", "right", "top"] as EdgeHideEdge[],
+      edgeAutoHideTrigger: "hover" as const,
+      edgeAutoHideDelayMs: 320,
+      edgeAutoHideOnlyCompact: true
     }
   }),
   saveSettings: bindApiMethod<[Partial<SettingsState>], void>("saveSettings", {
@@ -319,6 +326,33 @@ export const coreApi = {
     command: "set_always_on_top",
     argKey: "value",
     tauriFallback: (...args) => setTauriAlwaysOnTop(Boolean(args[0]))
+  }),
+  getEdgeHideState: bindApiMethod<[], EdgeHideStateSnapshot>("getEdgeHideState", {
+    command: "get_edge_hide_state",
+    useFallback: true,
+    fallbackValue: {
+      enabled: true,
+      phase: "idle",
+      edge: null,
+      trigger: "hover",
+      suspended: false
+    }
+  }),
+  setEdgeHideHold: bindApiMethod<[boolean], void>("setEdgeHideHold", {
+    command: "set_edge_hide_hold",
+    argKey: "held",
+    useFallback: true,
+    fallbackValue: undefined
+  }),
+  revealEdgeHiddenWindow: bindApiMethod<[], void>("revealEdgeHiddenWindow", {
+    command: "reveal_edge_hidden_window",
+    useFallback: true,
+    fallbackValue: undefined
+  }),
+  undockEdgeHiddenWindow: bindApiMethod<[], void>("undockEdgeHiddenWindow", {
+    command: "undock_edge_hidden_window",
+    useFallback: true,
+    fallbackValue: undefined
   }),
   minimizeWindow: bindApiMethod<[], void>("minimizeWindow", {
     command: "minimize_window",
@@ -479,5 +513,13 @@ export const coreApi = {
   onCloseConfirmRequested: bindSubscriptionMethod<unknown>(
     "onCloseConfirmRequested",
     "window://close-confirm-requested"
+  ),
+  onEdgeHideState: bindSubscriptionMethod<EdgeHideStateSnapshot>(
+    "onEdgeHideState",
+    "window://edge-hide-state"
+  ),
+  onSettingsUpdated: bindSubscriptionMethod<Partial<SettingsState>>(
+    "onSettingsUpdated",
+    "settings://updated"
   )
 };

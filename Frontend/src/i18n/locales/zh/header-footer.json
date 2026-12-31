@@ -14,6 +14,7 @@
   "minimize": "最小化",
   "close": "关闭",
   "hideToTray": "隐藏到托盘",
+  "edgeDockRevealHint": "点击或滑入边缘展开 BoomFlow",
   "closeConfirmTitle": "关闭 BoomFlow",
   "closeConfirmDesc": "请选择点击关闭按钮时的操作方式。",
   "closeConfirmTrayTitle": "隐藏到系统托盘",

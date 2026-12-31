@@ -20,17 +20,22 @@ use std::{
 };
 
 use tauri::{
-    menu::{MenuBuilder, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, MenuBuilder, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, CloseRequestApi, Emitter, Manager, RunEvent, Window, Wry,
 };
 
-use crate::{models::SettingsState, portable, runtime};
+use crate::{
+    models::{SettingsPatch, SettingsState},
+    portable, runtime,
+};
 
 pub const TRAY_ID: &str = "boomflow-tray";
 pub const CLOSE_CONFIRM_REQUESTED_EVENT: &str = "window://close-confirm-requested";
 const TRAY_MENU_SHOW_ID: &str = "boomflow-tray-show";
 const TRAY_MENU_HIDE_ID: &str = "boomflow-tray-hide";
+const TRAY_MENU_EDGE_HIDE_ID: &str = "boomflow-tray-edge-hide";
+const TRAY_MENU_UNDOCK_ID: &str = "boomflow-tray-undock";
 const TRAY_MENU_SAFE_MODE_ID: &str = "boomflow-tray-safe-mode";
 const TRAY_MENU_QUIT_ID: &str = "boomflow-tray-quit";
 const EXIT_WATCHDOG_TIMEOUT: Duration = Duration::from_millis(2_500);
@@ -72,6 +77,8 @@ static CLOSE_ACTION: AtomicU8 = AtomicU8::new(CloseAction::Ask as u8);
 struct TrayMenuItems {
     show: MenuItem<Wry>,
     hide: MenuItem<Wry>,
+    edge_hide: CheckMenuItem<Wry>,
+    undock: MenuItem<Wry>,
     safe_mode: MenuItem<Wry>,
     quit: MenuItem<Wry>,
 }
@@ -126,11 +133,22 @@ fn detect_default_is_zh() -> bool {
         .unwrap_or(true)
 }
 
-fn tray_labels(is_zh: bool) -> (&'static str, &'static str, &'static str, &'static str) {
+fn tray_labels(
+    is_zh: bool,
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+) {
     if is_zh {
         (
             "显示主窗口",
             "隐藏到托盘",
+            "贴边自动隐藏",
+            "取消贴边",
             "以安全模式重启",
             "退出 BoomFlow",
         )
@@ -138,6 +156,8 @@ fn tray_labels(is_zh: bool) -> (&'static str, &'static str, &'static str, &'stat
         (
             "Show BoomFlow",
             "Hide to Tray",
+            "Edge Auto-Hide",
+            "Undock Window",
             "Restart in Safe Mode",
             "Quit BoomFlow",
         )
@@ -153,6 +173,7 @@ pub fn ensure_and_focus_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
+        crate::edge_hide::reveal_and_focus_if_hidden(app);
         let _ = window.set_focus();
         return;
     }
@@ -182,28 +203,63 @@ pub fn ensure_and_focus_main_window(app: &AppHandle) {
 }
 
 pub fn hide_main_window_to_tray(app: &AppHandle) {
+    crate::edge_hide::restore_from_hidden_sync(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
 }
 
+pub fn sync_tray_edge_hide_checked(app: &AppHandle, enabled: bool) {
+    if let Some(state) = app.try_state::<TrayMenuState>() {
+        if let Ok(guard) = state.items.lock() {
+            if let Some(ref items) = *guard {
+                let _ = items.edge_hide.set_checked(enabled);
+            }
+        }
+    }
+}
+
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let (show_label, hide_label, safe_mode_label, quit_label) = tray_labels(detect_default_is_zh());
+    let (show_label, hide_label, edge_hide_label, undock_label, safe_mode_label, quit_label) =
+        tray_labels(detect_default_is_zh());
+    let initial_edge_hide = crate::settings::read_settings(app).edge_auto_hide;
     let show_item = MenuItem::with_id(app, TRAY_MENU_SHOW_ID, show_label, true, None::<&str>)?;
     let hide_item = MenuItem::with_id(app, TRAY_MENU_HIDE_ID, hide_label, true, None::<&str>)?;
+    let sep_edge = PredefinedMenuItem::separator(app)?;
+    let edge_hide_item = CheckMenuItem::with_id(
+        app,
+        TRAY_MENU_EDGE_HIDE_ID,
+        edge_hide_label,
+        true,
+        initial_edge_hide,
+        None::<&str>,
+    )?;
+    let undock_item =
+        MenuItem::with_id(app, TRAY_MENU_UNDOCK_ID, undock_label, true, None::<&str>)?;
+    let sep_bottom = PredefinedMenuItem::separator(app)?;
     let safe_mode_item =
         MenuItem::with_id(app, TRAY_MENU_SAFE_MODE_ID, safe_mode_label, true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, TRAY_MENU_QUIT_ID, quit_label, true, None::<&str>)?;
 
     let menu = MenuBuilder::new(app)
-        .items(&[&show_item, &hide_item, &safe_mode_item, &separator, &quit_item])
+        .items(&[
+            &show_item,
+            &hide_item,
+            &sep_edge,
+            &edge_hide_item,
+            &undock_item,
+            &sep_bottom,
+            &safe_mode_item,
+            &quit_item,
+        ])
         .build()?;
 
     if let Ok(mut guard) = app.state::<TrayMenuState>().items.lock() {
         *guard = Some(TrayMenuItems {
             show: show_item,
             hide: hide_item,
+            edge_hide: edge_hide_item,
+            undock: undock_item,
             safe_mode: safe_mode_item,
             quit: quit_item,
         });
@@ -216,6 +272,22 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             TRAY_MENU_SHOW_ID => ensure_and_focus_main_window(app),
             TRAY_MENU_HIDE_ID => hide_main_window_to_tray(app),
+            TRAY_MENU_EDGE_HIDE_ID => {
+                let current = crate::settings::read_settings(app).edge_auto_hide;
+                let next = !current;
+                if let Ok(saved) = crate::settings::save_settings(
+                    app,
+                    SettingsPatch {
+                        edge_auto_hide: Some(next),
+                        ..SettingsPatch::default()
+                    },
+                ) {
+                    let _ = app.emit_to("main", crate::edge_hide::SETTINGS_UPDATED_EVENT, saved);
+                }
+            }
+            TRAY_MENU_UNDOCK_ID => {
+                crate::edge_hide::undock_window(app);
+            }
             TRAY_MENU_SAFE_MODE_ID => {
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = std::process::Command::new(exe)
@@ -251,11 +323,14 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn set_tray_language(app: &AppHandle, lang: &str) {
-    let (show_label, hide_label, safe_mode_label, quit_label) = tray_labels(is_zh_language(lang));
+    let (show_label, hide_label, edge_hide_label, undock_label, safe_mode_label, quit_label) =
+        tray_labels(is_zh_language(lang));
     if let Ok(guard) = app.state::<TrayMenuState>().items.lock() {
         if let Some(ref items) = *guard {
             let _ = items.show.set_text(show_label);
             let _ = items.hide.set_text(hide_label);
+            let _ = items.edge_hide.set_text(edge_hide_label);
+            let _ = items.undock.set_text(undock_label);
             let _ = items.safe_mode.set_text(safe_mode_label);
             let _ = items.quit.set_text(quit_label);
         }
@@ -347,6 +422,7 @@ pub fn handle_window_close_requested(window: &Window, api: &CloseRequestApi) {
         match current_close_action() {
             CloseAction::Tray => {
                 api.prevent_close();
+                crate::edge_hide::restore_from_hidden_sync(window.app_handle());
                 let _ = window.hide();
                 return;
             }
@@ -354,6 +430,7 @@ pub fn handle_window_close_requested(window: &Window, api: &CloseRequestApi) {
                 api.prevent_close();
                 let _ = window.show();
                 let _ = window.unminimize();
+                crate::edge_hide::reveal_and_focus_if_hidden(window.app_handle());
                 let _ = window.set_focus();
                 let _ = window
                     .app_handle()
@@ -396,19 +473,47 @@ mod tests {
     fn tray_labels_match_language_codes() {
         assert_eq!(
             tray_labels(is_zh_language("zh")),
-            ("显示主窗口", "隐藏到托盘", "以安全模式重启", "退出 BoomFlow")
+            (
+                "显示主窗口",
+                "隐藏到托盘",
+                "贴边自动隐藏",
+                "取消贴边",
+                "以安全模式重启",
+                "退出 BoomFlow",
+            )
         );
         assert_eq!(
             tray_labels(is_zh_language("zh-CN")),
-            ("显示主窗口", "隐藏到托盘", "以安全模式重启", "退出 BoomFlow")
+            (
+                "显示主窗口",
+                "隐藏到托盘",
+                "贴边自动隐藏",
+                "取消贴边",
+                "以安全模式重启",
+                "退出 BoomFlow",
+            )
         );
         assert_eq!(
             tray_labels(is_zh_language("en")),
-            ("Show BoomFlow", "Hide to Tray", "Restart in Safe Mode", "Quit BoomFlow")
+            (
+                "Show BoomFlow",
+                "Hide to Tray",
+                "Edge Auto-Hide",
+                "Undock Window",
+                "Restart in Safe Mode",
+                "Quit BoomFlow",
+            )
         );
         assert_eq!(
             tray_labels(is_zh_language("en-US")),
-            ("Show BoomFlow", "Hide to Tray", "Restart in Safe Mode", "Quit BoomFlow")
+            (
+                "Show BoomFlow",
+                "Hide to Tray",
+                "Edge Auto-Hide",
+                "Undock Window",
+                "Restart in Safe Mode",
+                "Quit BoomFlow",
+            )
         );
     }
 

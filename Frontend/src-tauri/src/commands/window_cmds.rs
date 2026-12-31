@@ -10,11 +10,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{window::Color, AppHandle, WebviewWindow, Window};
+use tauri::{window::Color, AppHandle, Manager, WebviewWindow, Window};
 
 use crate::{
     error::{CommandError, CommandResult},
-    models::WindowState,
+    models::{EdgeHideStateSnapshot, WindowState},
     util::{bool_field, number_field, run_blocking_command},
 };
 
@@ -37,31 +37,59 @@ static WINDOW_EXPAND_ANCHOR: LazyLock<Mutex<Option<WindowExpandAnchor>>> =
 
 #[tauri::command]
 pub fn get_window_state(window: Window) -> CommandResult<WindowState> {
-    Ok(WindowState {
-        always_on_top: window.is_always_on_top().map_err(|error| {
+    let always_on_top = match crate::edge_hide::get_user_always_on_top(&window) {
+        Some(val) => val,
+        None => window.is_always_on_top().map_err(|error| {
             CommandError::new(
                 "WINDOW_STATE_FAILED",
                 "Failed to read window state.",
                 error.to_string(),
             )
         })?,
-    })
+    };
+    Ok(WindowState { always_on_top })
 }
 
 #[tauri::command]
 pub fn set_always_on_top(window: Window, value: bool) -> CommandResult<WindowState> {
-    window.set_always_on_top(value).map_err(|error| {
-        CommandError::new(
-            "WINDOW_TOPMOST_FAILED",
-            "Failed to update window topmost state.",
-            error.to_string(),
-        )
-    })?;
-    get_window_state(window)
+    let always_on_top = crate::edge_hide::set_user_always_on_top(&window, value).map_err(
+        |error| {
+            CommandError::new(
+                "WINDOW_TOPMOST_FAILED",
+                "Failed to update window topmost state.",
+                error,
+            )
+        },
+    )?;
+    Ok(WindowState { always_on_top })
+}
+
+#[tauri::command]
+pub fn get_edge_hide_state(app: AppHandle) -> EdgeHideStateSnapshot {
+    crate::edge_hide::get_state_snapshot(&app)
+}
+
+#[tauri::command]
+pub fn set_edge_hide_hold(app: AppHandle, held: bool) -> CommandResult<()> {
+    crate::edge_hide::set_frontend_hold(&app, held);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn reveal_edge_hidden_window(app: AppHandle) -> CommandResult<()> {
+    crate::edge_hide::reveal_and_focus_if_hidden(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn undock_edge_hidden_window(app: AppHandle) -> CommandResult<()> {
+    crate::edge_hide::undock_window(&app);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn minimize_window(window: Window) -> CommandResult<()> {
+    crate::edge_hide::restore_from_hidden_sync(window.app_handle());
     window.minimize().map_err(|error| {
         CommandError::new(
             "WINDOW_MINIMIZE_FAILED",
@@ -732,6 +760,9 @@ pub async fn set_window_size(window: WebviewWindow, payload: Value) -> CommandRe
     let my_seq = WINDOW_RESIZE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
 
     run_blocking_command(move || {
+        let _edge_hide_guard =
+            crate::edge_hide::ProgrammaticResizeGuard::enter(window.app_handle().clone());
+
         if let Some(color) = bg_color {
             let win = window.clone();
             let _ = window.run_on_main_thread(move || {

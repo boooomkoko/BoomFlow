@@ -11,11 +11,15 @@ import type {
   BridgeStatus,
   CaptureBridgeStatus,
   CloseAction,
+  EdgeHideEdge,
+  EdgeHideStateSnapshot,
+  EdgeHideTrigger,
   InstallResult,
   LcscCadenceEnv,
   LogEntry,
   LogType,
-  ResolvedError
+  ResolvedError,
+  SettingsState
 } from "@/features/boomflow/types";
 import {
   getLogicalWindowWidth,
@@ -46,6 +50,7 @@ interface AppState {
 
   // 窗口状态
   alwaysOnTop: boolean;
+  edgeHideState: EdgeHideStateSnapshot;
   closeConfirmOpen: boolean;
   windowWidthPhase: "gliding" | "settling" | "revealing" | null;
   windowWidthDirection: "expanding" | "collapsing" | null;
@@ -66,8 +71,24 @@ interface AppState {
   // ── Actions ──
   loadSettings: () => Promise<AppFormState>;
   saveSettings: () => Promise<void>;
+  applyExternalSettings: (settings: Partial<SettingsState>) => void;
   setCloseAction: (action: CloseAction) => Promise<void>;
   setPluginMarketplaceEnabled: (enabled: boolean) => Promise<void>;
+  updateEdgeAutoHideSettings: (
+    patch: Partial<
+      Pick<
+        AppFormState,
+        | "edgeAutoHide"
+        | "edgeAutoHideEdges"
+        | "edgeAutoHideTrigger"
+        | "edgeAutoHideDelayMs"
+        | "edgeAutoHideOnlyCompact"
+      >
+    >
+  ) => Promise<void>;
+  setEdgeHideState: (state: EdgeHideStateSnapshot) => void;
+  revealEdgeHiddenWindow: () => Promise<void>;
+  undockEdgeHiddenWindow: () => Promise<void>;
   refreshCadenceEnv: (opts?: { silent?: boolean }) => Promise<LcscCadenceEnv | null>;
   switchCadenceVersion: (root: string) => Promise<LcscCadenceEnv | null>;
   loadWindowState: () => Promise<void>;
@@ -125,6 +146,32 @@ function normalizeCloseAction(value: string | null | undefined): CloseAction {
   const lower = String(value || "").trim().toLowerCase();
   if (lower === "tray" || lower === "quit") return lower;
   return "ask";
+}
+
+function normalizeEdgeHideEdges(value: unknown): EdgeHideEdge[] {
+  if (!Array.isArray(value)) return ["left", "right", "top"];
+  const set = new Set<EdgeHideEdge>();
+  for (const item of value) {
+    const lower = String(item || "").trim().toLowerCase();
+    if (lower === "left" || lower === "right" || lower === "top") {
+      set.add(lower);
+    }
+  }
+  const ordered: EdgeHideEdge[] = [];
+  if (set.has("left")) ordered.push("left");
+  if (set.has("right")) ordered.push("right");
+  if (set.has("top")) ordered.push("top");
+  return ordered;
+}
+
+function normalizeEdgeHideTrigger(value: string | null | undefined): EdgeHideTrigger {
+  return String(value || "").trim().toLowerCase() === "click" ? "click" : "hover";
+}
+
+function normalizeEdgeHideDelayMs(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 320;
+  return Math.min(3000, Math.max(80, Math.round(num)));
 }
 
 function deriveCadenceRootFromExecutable(executablePath: string): string {
@@ -246,10 +293,32 @@ function createAppStore() {
   return {
     // ── 初始状态 ──
     bridgeAvailable: isNativeBridgeAvailable(),
-    form: { cadenceRoot: "", allegroExe: "", captureExe: "", aiProvider: "claude", aiBaseUrl: "", aiApiKey: "", aiModel: "", closeAction: "ask", pluginMarketplaceEnabled: true },
+    form: {
+      cadenceRoot: "",
+      allegroExe: "",
+      captureExe: "",
+      aiProvider: "claude",
+      aiBaseUrl: "",
+      aiApiKey: "",
+      aiModel: "",
+      closeAction: "ask",
+      pluginMarketplaceEnabled: true,
+      edgeAutoHide: true,
+      edgeAutoHideEdges: ["left", "right", "top"],
+      edgeAutoHideTrigger: "hover",
+      edgeAutoHideDelayMs: 320,
+      edgeAutoHideOnlyCompact: true
+    },
     busy: false,
     bridgeSetupBusy: false,
     alwaysOnTop: false,
+    edgeHideState: {
+      enabled: true,
+      phase: "idle",
+      edge: null,
+      trigger: "hover",
+      suspended: false
+    },
     closeConfirmOpen: false,
     windowWidthPhase: null,
     windowWidthDirection: null,
@@ -289,11 +358,48 @@ function createAppStore() {
         aiApiKey: settings.aiApiKey || "",
         aiModel: settings.aiModel || "",
         closeAction: normalizeCloseAction(settings.closeAction),
-        pluginMarketplaceEnabled: Boolean(settings.pluginMarketplaceEnabled)
+        pluginMarketplaceEnabled: Boolean(settings.pluginMarketplaceEnabled),
+        edgeAutoHide: typeof settings.edgeAutoHide === "boolean" ? settings.edgeAutoHide : true,
+        edgeAutoHideEdges: normalizeEdgeHideEdges(settings.edgeAutoHideEdges),
+        edgeAutoHideTrigger: normalizeEdgeHideTrigger(settings.edgeAutoHideTrigger),
+        edgeAutoHideDelayMs: normalizeEdgeHideDelayMs(settings.edgeAutoHideDelayMs),
+        edgeAutoHideOnlyCompact:
+          typeof settings.edgeAutoHideOnlyCompact === "boolean"
+            ? settings.edgeAutoHideOnlyCompact
+            : true
       };
       set({ form });
       void get().refreshCadenceEnv({ silent: true });
       return form;
+    },
+    applyExternalSettings: (settings) => {
+      if (!settings || typeof settings !== "object") return;
+      set((s) => ({
+        form: {
+          ...s.form,
+          ...(typeof settings.closeAction === "string"
+            ? { closeAction: normalizeCloseAction(settings.closeAction) }
+            : {}),
+          ...(typeof settings.pluginMarketplaceEnabled === "boolean"
+            ? { pluginMarketplaceEnabled: settings.pluginMarketplaceEnabled }
+            : {}),
+          ...(typeof settings.edgeAutoHide === "boolean"
+            ? { edgeAutoHide: settings.edgeAutoHide }
+            : {}),
+          ...(Array.isArray(settings.edgeAutoHideEdges)
+            ? { edgeAutoHideEdges: normalizeEdgeHideEdges(settings.edgeAutoHideEdges) }
+            : {}),
+          ...(typeof settings.edgeAutoHideTrigger === "string"
+            ? { edgeAutoHideTrigger: normalizeEdgeHideTrigger(settings.edgeAutoHideTrigger) }
+            : {}),
+          ...(typeof settings.edgeAutoHideDelayMs === "number"
+            ? { edgeAutoHideDelayMs: normalizeEdgeHideDelayMs(settings.edgeAutoHideDelayMs) }
+            : {}),
+          ...(typeof settings.edgeAutoHideOnlyCompact === "boolean"
+            ? { edgeAutoHideOnlyCompact: settings.edgeAutoHideOnlyCompact }
+            : {})
+        }
+      }));
     },
     refreshCadenceEnv: async ({ silent = false } = {}) => {
       if (!get().bridgeAvailable) return null;
@@ -349,8 +455,59 @@ function createAppStore() {
         aiApiKey: form.aiApiKey.trim(),
         aiModel: form.aiModel.trim(),
         closeAction: normalizeCloseAction(form.closeAction),
-        pluginMarketplaceEnabled: Boolean(form.pluginMarketplaceEnabled)
+        pluginMarketplaceEnabled: Boolean(form.pluginMarketplaceEnabled),
+        edgeAutoHide: Boolean(form.edgeAutoHide),
+        edgeAutoHideEdges: normalizeEdgeHideEdges(form.edgeAutoHideEdges),
+        edgeAutoHideTrigger: normalizeEdgeHideTrigger(form.edgeAutoHideTrigger),
+        edgeAutoHideDelayMs: normalizeEdgeHideDelayMs(form.edgeAutoHideDelayMs),
+        edgeAutoHideOnlyCompact: Boolean(form.edgeAutoHideOnlyCompact)
       });
+    },
+    updateEdgeAutoHideSettings: async (patch) => {
+      const prevForm = get().form;
+      const normalizedPatch: Partial<SettingsState> = {};
+      if (typeof patch.edgeAutoHide === "boolean") {
+        normalizedPatch.edgeAutoHide = patch.edgeAutoHide;
+      }
+      if (patch.edgeAutoHideEdges !== undefined) {
+        normalizedPatch.edgeAutoHideEdges = normalizeEdgeHideEdges(patch.edgeAutoHideEdges);
+      }
+      if (patch.edgeAutoHideTrigger !== undefined) {
+        normalizedPatch.edgeAutoHideTrigger = normalizeEdgeHideTrigger(patch.edgeAutoHideTrigger);
+      }
+      if (patch.edgeAutoHideDelayMs !== undefined) {
+        normalizedPatch.edgeAutoHideDelayMs = normalizeEdgeHideDelayMs(patch.edgeAutoHideDelayMs);
+      }
+      if (typeof patch.edgeAutoHideOnlyCompact === "boolean") {
+        normalizedPatch.edgeAutoHideOnlyCompact = patch.edgeAutoHideOnlyCompact;
+      }
+      set((s) => ({
+        form: { ...s.form, ...normalizedPatch }
+      }));
+      if (!get().bridgeAvailable) return;
+      try {
+        await boomflowApi.saveSettings(normalizedPatch);
+      } catch (error) {
+        set({ form: prevForm });
+        logError(resolveError(error, "SAVE_SETTINGS_ERROR"));
+      }
+    },
+    setEdgeHideState: (edgeHideState) => set({ edgeHideState }),
+    revealEdgeHiddenWindow: async () => {
+      if (!get().bridgeAvailable) return;
+      try {
+        await boomflowApi.revealEdgeHiddenWindow();
+      } catch (error) {
+        logError(resolveError(error, "EDGE_HIDE_REVEAL_ERROR"));
+      }
+    },
+    undockEdgeHiddenWindow: async () => {
+      if (!get().bridgeAvailable) return;
+      try {
+        await boomflowApi.undockEdgeHiddenWindow();
+      } catch (error) {
+        logError(resolveError(error, "EDGE_HIDE_UNDOCK_ERROR"));
+      }
     },
     setCloseAction: async (action: CloseAction) => {
       const normalized = normalizeCloseAction(action);
@@ -385,8 +542,14 @@ function createAppStore() {
       }
     },
     loadWindowState: async () => {
-      const state = await boomflowApi.getWindowState();
-      set({ alwaysOnTop: Boolean(state.alwaysOnTop) });
+      const [state, edgeHideState] = await Promise.all([
+        boomflowApi.getWindowState(),
+        boomflowApi.getEdgeHideState().catch(() => null)
+      ]);
+      set((s) => ({
+        alwaysOnTop: Boolean(state.alwaysOnTop),
+        edgeHideState: edgeHideState ?? s.edgeHideState
+      }));
     },
     // ── 窗口操作 ──
     openCloseConfirmDialog: () => set({ closeConfirmOpen: true }),

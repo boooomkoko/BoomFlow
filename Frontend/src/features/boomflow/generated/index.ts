@@ -99,6 +99,7 @@ export type { DiagnoseCheck } from "./DiagnoseCheck";
 export type { DiagnoseResult } from "./DiagnoseResult";
 export type { DrillIr } from "./DrillIr";
 export type { DrillKind } from "./DrillKind";
+export type { EdgeHideStateSnapshot } from "./EdgeHideStateSnapshot";
 export type { FootprintDimensions } from "./FootprintDimensions";
 export type { FootprintGraphic } from "./FootprintGraphic";
 export type { FootprintIr } from "./FootprintIr";
