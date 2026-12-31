@@ -20,19 +20,20 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, LazyLock, Mutex,
+        mpsc, Arc, LazyLock, Mutex,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
 
 use crate::{
     capture_hotkey::{self, ParsedShortcut, MOD_ALT, MOD_CTRL},
     error::{CommandError, CommandResult},
 };
+
+pub type HotkeyEmitter = Arc<dyn Fn(PluginHotkeyEventPayload) + Send + Sync>;
 
 pub const PLUGIN_HOTKEY_EVENT: &str = "plugin://hotkey-event";
 pub const MAX_HOTKEYS_PER_SESSION: usize = 16;
@@ -783,7 +784,7 @@ fn stop_hook_and_dispatcher(wait_dispatcher: bool) {
     }
 }
 
-fn reconcile_hook_lifecycle(app: Option<&AppHandle>) -> (bool, Option<String>) {
+fn reconcile_hook_lifecycle(emitter: Option<HotkeyEmitter>) -> (bool, Option<String>) {
     let total_active = HOOK_TABLE
         .lock()
         .map(|t| t.total_active_unpaused_bindings())
@@ -798,7 +799,7 @@ fn reconcile_hook_lifecycle(app: Option<&AppHandle>) -> (bool, Option<String>) {
 
     #[cfg(not(windows))]
     {
-        let _ = app;
+        let _ = emitter;
         return (
             false,
             Some("Window-scoped plugin hotkeys are only supported on Windows.".to_string()),
@@ -807,8 +808,8 @@ fn reconcile_hook_lifecycle(app: Option<&AppHandle>) -> (bool, Option<String>) {
 
     #[cfg(windows)]
     {
-        let Some(app_handle) = app else {
-            // Headless unit test without a live Tauri AppHandle: table stays active in memory.
+        let Some(emit_fn) = emitter else {
+            // Headless unit test without a live desktop emitter: table stays active in memory.
             return (true, None);
         };
 
@@ -821,7 +822,6 @@ fn reconcile_hook_lifecycle(app: Option<&AppHandle>) -> (bool, Option<String>) {
             if let Ok(mut tx_slot) = DISPATCH_TX.lock() {
                 *tx_slot = Some(tx);
             }
-            let cloned_app = app_handle.clone();
             match thread::Builder::new()
                 .name("boomflow-plugin-hotkey-dispatch".into())
                 .spawn(move || {
@@ -829,17 +829,14 @@ fn reconcile_hook_lifecycle(app: Option<&AppHandle>) -> (bool, Option<String>) {
                         if evt.mask_alt_menu {
                             win_hook::mask_alt_menu_activation();
                         }
-                        let _ = cloned_app.emit(
-                            PLUGIN_HOTKEY_EVENT,
-                            PluginHotkeyEventPayload {
-                                session_nonce: evt.session_nonce,
-                                plugin_id: evt.plugin_id,
-                                action: evt.action,
-                                shortcut: evt.shortcut,
-                                source: evt.source.to_string(),
-                                ts: evt.ts,
-                            },
-                        );
+                        emit_fn(PluginHotkeyEventPayload {
+                            session_nonce: evt.session_nonce,
+                            plugin_id: evt.plugin_id,
+                            action: evt.action,
+                            shortcut: evt.shortcut,
+                            source: evt.source.to_string(),
+                            ts: evt.ts,
+                        });
                     }
                 }) {
                 Ok(disp) => inner.dispatcher = Some(disp),
@@ -959,7 +956,7 @@ fn build_status_for_session(
 }
 
 pub fn sync_session_hotkeys(
-    app: Option<&AppHandle>,
+    emitter: Option<HotkeyEmitter>,
     session_nonce: &str,
     plugin_id: &str,
     payload: PluginHotkeySyncPayload,
@@ -1069,7 +1066,7 @@ pub fn sync_session_hotkeys(
         table.last_trigger = None;
     }
 
-    let (hook_active, hook_warning) = reconcile_hook_lifecycle(app);
+    let (hook_active, hook_warning) = reconcile_hook_lifecycle(emitter);
     Ok(build_status_for_session(
         session_nonce,
         hook_active,
@@ -1078,7 +1075,7 @@ pub fn sync_session_hotkeys(
 }
 
 pub fn set_session_paused(
-    app: Option<&AppHandle>,
+    emitter: Option<HotkeyEmitter>,
     session_nonce: &str,
     paused: bool,
 ) -> CommandResult<PluginHotkeyStatusDto> {
@@ -1091,7 +1088,7 @@ pub fn set_session_paused(
         }
         table.held_vks.clear();
     }
-    let (hook_active, hook_warning) = reconcile_hook_lifecycle(app);
+    let (hook_active, hook_warning) = reconcile_hook_lifecycle(emitter);
     Ok(build_status_for_session(
         session_nonce,
         hook_active,
@@ -1100,11 +1097,11 @@ pub fn set_session_paused(
 }
 
 pub fn clear_session_hotkeys(
-    app: Option<&AppHandle>,
+    emitter: Option<HotkeyEmitter>,
     session_nonce: &str,
 ) -> CommandResult<PluginHotkeyStatusDto> {
     unregister_session(session_nonce);
-    let (hook_active, hook_warning) = reconcile_hook_lifecycle(app);
+    let (hook_active, hook_warning) = reconcile_hook_lifecycle(emitter);
     Ok(build_status_for_session(
         session_nonce,
         hook_active,

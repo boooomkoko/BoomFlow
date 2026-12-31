@@ -1257,9 +1257,8 @@ pub fn handle_webui_rpc(
                         err.to_string(),
                     )
                 })?;
-            let app_opt = state.app_handle();
             let status = sync_session_hotkeys(
-                app_opt.as_ref(),
+                state.hotkey_emitter(),
                 &session.session_nonce,
                 &session.plugin_id,
                 payload,
@@ -1274,8 +1273,7 @@ pub fn handle_webui_rpc(
         }
 
         "bf.hotkey.clear" => {
-            let app_opt = state.app_handle();
-            let status = clear_session_hotkeys(app_opt.as_ref(), &session.session_nonce)?;
+            let status = clear_session_hotkeys(state.hotkey_emitter(), &session.session_nonce)?;
             serde_json::to_value(status).map_err(|err| {
                 CommandError::new(
                     "WEBUI_RPC_SERIALIZE_FAILED",
@@ -1296,8 +1294,8 @@ pub fn handle_webui_rpc(
                         "paused",
                     )
                 })?;
-            let app_opt = state.app_handle();
-            let status = set_session_paused(app_opt.as_ref(), &session.session_nonce, paused)?;
+            let status =
+                set_session_paused(state.hotkey_emitter(), &session.session_nonce, paused)?;
             serde_json::to_value(status).map_err(|err| {
                 CommandError::new(
                     "WEBUI_RPC_SERIALIZE_FAILED",

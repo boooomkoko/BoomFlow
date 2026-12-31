@@ -57,7 +57,7 @@ use std::{
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
     bridge_pipe::{discover_all_v2_sessions, BridgeDiscoveryRecord},
@@ -108,7 +108,7 @@ pub struct ExtensionRuntimeState {
     storage: Arc<Mutex<Option<PluginStoragePaths>>>,
     storage_error: Arc<Mutex<Option<String>>>,
     resource_roots: Arc<Mutex<Vec<PathBuf>>>,
-    app_handle: Arc<Mutex<Option<AppHandle>>>,
+    hotkey_emitter: Arc<Mutex<Option<hotkey::HotkeyEmitter>>>,
     pub registry: Arc<Mutex<PluginRegistry>>,
     pub journal: Arc<Mutex<RecoveryJournal>>,
     pub sandboxes: Arc<Mutex<SandboxRegistry>>,
@@ -132,7 +132,7 @@ impl Default for ExtensionRuntimeState {
             storage: Arc::new(Mutex::new(None)),
             storage_error: Arc::new(Mutex::new(None)),
             resource_roots: Arc::new(Mutex::new(Vec::new())),
-            app_handle: Arc::new(Mutex::new(None)),
+            hotkey_emitter: Arc::new(Mutex::new(None)),
             registry: Arc::new(Mutex::new(PluginRegistry::default())),
             journal: Arc::new(Mutex::new(RecoveryJournal::default())),
             sandboxes: Arc::new(Mutex::new(SandboxRegistry::new())),
@@ -181,16 +181,20 @@ impl ExtensionRuntimeState {
             .unwrap_or_default()
     }
 
-    pub fn app_handle(&self) -> Option<AppHandle> {
-        self.app_handle
+    pub fn hotkey_emitter(&self) -> Option<hotkey::HotkeyEmitter> {
+        self.hotkey_emitter
             .lock()
             .ok()
             .and_then(|g| g.clone())
     }
 
     pub fn initialize(&self, app: &AppHandle) {
-        if let Ok(mut guard) = self.app_handle.lock() {
-            *guard = Some(app.clone());
+        let app_clone = app.clone();
+        let emitter: hotkey::HotkeyEmitter = Arc::new(move |evt| {
+            let _ = app_clone.emit(hotkey::PLUGIN_HOTKEY_EVENT, evt);
+        });
+        if let Ok(mut guard) = self.hotkey_emitter.lock() {
+            *guard = Some(emitter);
         }
         let resource_roots = collect_catalog_resource_roots(app);
         if let Ok(mut guard) = self.resource_roots.lock() {
