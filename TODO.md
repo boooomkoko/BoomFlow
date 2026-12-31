@@ -1,13 +1,14 @@
 # Roadmap & TODO — BoomFlow
 
-> 最后更新：2026-12-31（当前版本：`v0.4.11`）
+> 最后更新：2026-12-31（当前版本：`v0.4.12`）
 >
 > 更多早期扩展功能构想见 [docs/feature-roadmap.md](docs/feature-roadmap.md)，插件体系设计见 [docs/plans/2026-12-27-plugin-marketplace-architecture-design.md](docs/plans/2026-12-27-plugin-marketplace-architecture-design.md)。
 
 ---
 
-## ✅ 已落地 · v0.4.2 – v0.4.11 增量交付（Shipped in v0.4.2 – v0.4.11）
+## ✅ 已落地 · v0.4.2 – v0.4.12 增量交付（Shipped in v0.4.2 – v0.4.12）
 
+- [x] **Capture 单击固定模式自动关闭与单次拖动位置、插件快捷键 API 及 Allegro IPC 诊断增强（`v0.4.12`）**：OrCAD Capture 悬浮属性窗「单击固定模式」新增 `capture.select.cleared` 原生事件、`hoverSchClickSeq` 画布点击计数与 Win32 窗口/焦点归属判定，未锁定状态下单击空白处、非器件、Capture 工具栏/标题栏或窗口外/切窗即自动关闭（保留图钉锁定、编辑与中文输入法候选框体验）；移除 `capture_hover_panel_pos.json` 磁盘坐标持久化，拖动位置仅作用于当前一次弹窗，下次单击其他器件或重开按与非固定模式一致的默认光标旁位置弹出；新增插件窗口作用域快捷键引擎（`bf.hotkey` / `sdk.hotkey.v1`、`@boomflow/sdk` v1.2.0）并解耦 `HotkeyEmitter` 修复 Windows `cargo test --lib` 0xc0000139；Allegro `boomflow_bridge.il` 与桌面端诊断包新增 `READY` 前 stdout / 延迟 `cdsServIpc` stderr 捕获、`ipcDiagnostics` 与 `discoverySnapshot`；社区插件目录升级至 `serial: 14`（上架 `fyqflow.capture-nc-variant-bom` v1.0.0、升级 `eda.gerber-viewer` 至 v1.3.8）。
 - [x] **三边贴边自动隐藏引擎与五分类设置中心重构（`v0.4.11`）**：新增 Rust 原生贴边自动隐藏模块（`Frontend/src-tauri/src/edge_hide.rs`），默认开启左/右/上三边吸附与鼠标碰边滑出，内置多屏外边缘检测（`EnumDisplayMonitors` 避开双屏中缝）、`DwmFlush` 硬件 VSync 纯位移动画与中途打断反向滑出、EDA 拖拽防误弹、原生模态与前端 Overlay 防打断挂起、宽工作台暂停联动与用户 `Pin` 置顶状态无损还原，系统托盘同步补充「贴边自动隐藏」开关与「取消贴边」复位入口，并在 `settings.json` 持久化吸附边缘、呼出方式、收回延迟与仅紧凑栏生效等可选项；全面重构设置页为「通用 / 外观 / 连接 / 插件 / 关于」五分类纯 shadcn/ui 响应式布局（窄栏顶部接入首页同款平滑滑动胶囊与方向感滑入动效，宽屏自动切换为左侧粘性导航栏 + 右侧定宽卡片），全标签常驻「请作者喝杯咖啡」卡片与社区/诊断快捷入口，同步修复缩放比例下拉触发器文字裁切与暗色模式 Logo 反色问题。
 - [x] **交互位号图（iBOM）与 PCB 全层对比改原点重新同步错位修复（`v0.4.10`）**：在 `Cadence/allegro/tools/ibom_export.il` 的 `boomflow_ibom_export`、`boomflow_ibom_board_info`、`boomflow_ibom_locate_refdes` 与 `boomflow_ibom_highlight_net` 入口读取设计几何前调用 `errset(axlDBRefreshId(nil) nil)` 刷新 Allegro SKILL `dbid` 属性缓存，根治通过 `axlDBChangeDesignOrigin` 等方式修改 PCB 设计原点后点击「重新同步最新板图」导致板框、走线、丝印线及圆形焊盘停留在旧原点，而 `pad->figure` 矩形/异形焊盘、`axlText2Lines` 矢量文字与 `edges_bbox` 偏移至新原点的跨层撕裂错位及双向定位偏移；同步在 `boomflow_ibom_figureToSvgPath` 中补齐起终点重合整圆弧（`isCirc`）判定以对齐上游 `juulsA/exportJson`，前端 iBOM 画布渲染继续保持与上游 Spec v1 一致。
 - [x] **立创高级搜索与快捷预览、一级目录与预生成重命名、3D 倾斜 Logo 清洗、属性管理多关键词检索及社区插件目录升级（`v0.4.9`）**：立创一键建库新增三栏双端自适应「高级搜索与批量选型」弹窗（型号/封装/品牌组合搜索、50 条/页分页加载、6 路并行批量 C 编号检索、类目/封装/品牌/价格/3D/基础库/SMT 本地分面筛选、BOM 文本批量提取导入、内置实时同步「待转换清单」一键生成、窄屏折叠抽屉与顶部「建议宽屏使用」通知、宽屏左右分栏工作台）及「二级快捷预览弹窗」（实物图/3D/原理图/封装四宫格 + 放大 + PDF + 直接「放入 Capture」+ 复用生成页单器件「导出封装」）；封装导出新增一级平铺目录（`flat`）、生成前自定义符号/封装名及 UTF-8 BOM `footprint_map.csv` 映射报告；3D STEP 清洗引擎升级任意朝向平面厚度 + 2D OBB + 圆弧半径保护 + 极薄容差聚类，根治 `C2836609` 侧面倾斜云朵与 `C55381750` 超薄 Logo 残留；Capture「属性管理&BOM」及 BOM 导出弹窗全面支持 `AND`/`OR`/`NOT`/列前缀多关键词检索与「显示列/全部」作用域切换；修复跨页检查无工程无限重试弹窗（#17）与 `plugin-core` 静态 `namespace eval` 误报；社区插件目录推进至 `serial: 12`（收录 `zanford.schematic-quick-tools` v3.0.0 替换旧条目 #16、新上架 `boomflow.refdes-renumber` v0.4.0 #19、升级 `boomflow.footprint-compare` 至 v0.1.7 #18/#20）。
