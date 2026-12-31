@@ -34,7 +34,6 @@ use crate::{
 };
 
 pub const HOVER_TOOLTIP_CONFIG_FILE: &str = "capture_hover_tooltip.json";
-pub const HOVER_PANEL_POS_FILE: &str = "capture_hover_panel_pos.json";
 pub const HOVER_CARD_WINDOW_LABEL: &str = "capture-hover-card";
 pub const HOVER_CARD_DATA_EVENT: &str = "capture-hover-card:data";
 
@@ -53,7 +52,9 @@ const HOVER_CARD_MIN_LOGICAL_HEIGHT: f64 = 110.0;
 const HOVER_CARD_MAX_LOGICAL_HEIGHT: f64 = 520.0;
 
 const POPUP_WATCH_TICK: Duration = Duration::from_millis(75);
-const FIXED_CLICK_WATCH_TICK: Duration = Duration::from_millis(55);
+const FIXED_CLICK_WATCH_TICK: Duration = Duration::from_millis(35);
+const FIXED_SHOW_DEBOUNCE: Duration = Duration::from_millis(120);
+const FIXED_CLICK_EVENT_WAIT: Duration = Duration::from_millis(85);
 const IDLE_WATCH_INTERVAL: Duration = Duration::from_secs(2);
 const HOST_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 const LEAVE_GRACE_NORMAL: Duration = Duration::from_millis(240);
@@ -326,12 +327,6 @@ impl ScreenRect {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-struct FixedPanelPosition {
-    x: i32,
-    y: i32,
-}
-
 struct HoverPopupRuntime {
     visible: bool,
     pinned: bool,
@@ -340,15 +335,16 @@ struct HoverPopupRuntime {
     anchor_x: i32,
     anchor_y: i32,
     win_rect: ScreenRect,
-    fixed_panel_pos: Option<FixedPanelPosition>,
-    fixed_panel_pos_dirty: bool,
     native_hwnd: isize,
     desired_logical_width: f64,
     desired_logical_height: f64,
     leave_since: Option<Instant>,
     shown_at: Option<Instant>,
     drag_started_at: Option<Instant>,
+    last_capture_click_pos: Option<((i32, i32), Instant)>,
     last_select_event_at: Option<Instant>,
+    last_clear_event_at: Option<Instant>,
+    last_sch_click_seq: u64,
     last_part: Option<CaptureHoverPartSnapshot>,
 }
 
@@ -362,15 +358,16 @@ impl Default for HoverPopupRuntime {
             anchor_x: 0,
             anchor_y: 0,
             win_rect: ScreenRect::default(),
-            fixed_panel_pos: None,
-            fixed_panel_pos_dirty: false,
             native_hwnd: 0,
             desired_logical_width: HOVER_CARD_LOGICAL_WIDTH,
             desired_logical_height: HOVER_CARD_DEFAULT_LOGICAL_HEIGHT,
             leave_since: None,
             shown_at: None,
             drag_started_at: None,
+            last_capture_click_pos: None,
             last_select_event_at: None,
+            last_clear_event_at: None,
+            last_sch_click_seq: 0,
             last_part: None,
         }
     }
@@ -421,39 +418,41 @@ impl CaptureTooltipState {
 
         if cfg.is_popup_mode() {
             let app_clone = app.clone();
+            let popup_for_hwnd = Arc::clone(&self.popup);
             let _ = app.run_on_main_thread(move || {
                 if !crate::lifecycle::is_exiting() {
-                    let _ = ensure_hover_card_window(&app_clone);
+                    if let Ok(win) = ensure_hover_card_window(&app_clone) {
+                        #[cfg(windows)]
+                        if let Ok(hwnd) = win.hwnd() {
+                            if let Ok(mut guard) = popup_for_hwnd.lock() {
+                                if guard.native_hwnd == 0 {
+                                    guard.native_hwnd = hwnd.0 as isize;
+                                }
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        let _ = (&win, &popup_for_hwnd);
+                    }
                 }
             });
             // Keep open popup synced with updated field order / mode / formatting immediately
-            let mut pos_to_persist: Option<FixedPanelPosition> = None;
             if let Ok(mut guard) = self.popup.lock() {
                 if !prev_fixed && cfg.fixed_panel_mode {
-                    // Entering AD-style fixed panel mode: release hover-pin lock so clicking parts
-                    // switches cleanly, and anchor the fixed panel at the window's current position.
+                    // Entering click-fixed mode: release hover-pin lock so clicking parts
+                    // switches cleanly, keeping the currently open card right where it is
+                    // for this component only.
                     guard.pinned = false;
                     guard.leave_since = None;
                     if guard.visible {
+                        guard.shown_at = Some(Instant::now());
                         let live_rect =
                             get_hwnd_screen_rect(guard.native_hwnd).unwrap_or(guard.win_rect);
                         if live_rect.right > live_rect.left && live_rect.bottom > live_rect.top {
                             guard.win_rect = live_rect;
-                            let pos = FixedPanelPosition {
-                                x: live_rect.left,
-                                y: live_rect.top,
-                            };
-                            guard.fixed_panel_pos = Some(pos);
-                            guard.fixed_panel_pos_dirty = false;
-                            pos_to_persist = Some(pos);
                         }
                     }
                 } else if prev_fixed && !cfg.fixed_panel_mode {
                     guard.leave_since = None;
-                    if guard.fixed_panel_pos_dirty {
-                        guard.fixed_panel_pos_dirty = false;
-                        pos_to_persist = guard.fixed_panel_pos;
-                    }
                 }
 
                 if guard.visible {
@@ -465,9 +464,6 @@ impl CaptureTooltipState {
                     };
                     let _ = app.emit_to(HOVER_CARD_WINDOW_LABEL, HOVER_CARD_DATA_EVENT, &payload);
                 }
-            }
-            if let Some(pos) = pos_to_persist {
-                persist_fixed_panel_pos(app, pos);
             }
         } else {
             hide_popup_internal(app, &self.popup, true);
@@ -482,13 +478,6 @@ impl CaptureTooltipState {
     }
 
     pub fn start(&self, app: AppHandle, initial_cfg: CaptureHoverTooltipConfig) {
-        if let Ok(pos_path) = panel_pos_file_path(&app) {
-            if let Some(saved_pos) = load_fixed_panel_pos_from_disk(&pos_path) {
-                if let Ok(mut guard) = self.popup.lock() {
-                    guard.fixed_panel_pos = Some(saved_pos);
-                }
-            }
-        }
         self.apply_runtime_config(&app, &initial_cfg);
 
         let Ok(mut guard) = self.worker.lock() else {
@@ -511,7 +500,9 @@ impl CaptureTooltipState {
                 let mut last_multiline_tick = Instant::now() - IDLE_WATCH_INTERVAL;
                 let mut last_heartbeat_tick = Instant::now() - HOST_HEARTBEAT_INTERVAL;
                 let mut prev_lmb_down = false;
-                let mut lmb_down_pos: Option<(i32, i32)> = None;
+                let mut prev_rmb_down = false;
+                let mut prev_mmb_down = false;
+                let mut lmb_down_capture_click: Option<((i32, i32), Instant)> = None;
 
                 while !stop_flag.load(Ordering::SeqCst) {
                     let enabled = enabled_flag.load(Ordering::SeqCst);
@@ -538,62 +529,230 @@ impl CaptureTooltipState {
                     }
 
                     if popup_mode && fixed_panel_mode {
-                        // In AD-style fixed panel mode, detect clean single-clicks inside Capture
-                        // so re-clicking an already-selected component (even after closing the
-                        // panel with X) immediately displays its properties without waiting for a
-                        // selection-diff event.
+                        // In click-fixed mode:
+                        // - Clicking a component shows/switches the card at its fixed position.
+                        // - Clicking anywhere else (blank canvas, wire/non-part, Capture chrome,
+                        //   BoomFlow main window, another app, desktop/taskbar) or switching
+                        //   focus away closes the card unless explicitly locked with the pin icon.
                         let lmb_now = is_left_mouse_button_down();
+                        let rmb_now = is_right_mouse_button_down();
+                        let mmb_now = is_middle_mouse_button_down();
+
+                        let (
+                            visible,
+                            pinned,
+                            editing,
+                            preview,
+                            native_hwnd,
+                            mut win_rect,
+                            shown_at,
+                            drag_started_at,
+                        ) = popup
+                            .lock()
+                            .map(|p| {
+                                (
+                                    p.visible,
+                                    p.pinned,
+                                    p.editing,
+                                    p.preview,
+                                    p.native_hwnd,
+                                    p.win_rect,
+                                    p.shown_at,
+                                    p.drag_started_at,
+                                )
+                            })
+                            .unwrap_or((
+                                false,
+                                false,
+                                false,
+                                false,
+                                0,
+                                ScreenRect::default(),
+                                None,
+                                None,
+                            ));
+
+                        if visible {
+                            if let Some(live_rect) = get_hwnd_screen_rect(native_hwnd) {
+                                if live_rect != win_rect {
+                                    win_rect = live_rect;
+                                    if let Ok(mut guard) = popup.lock() {
+                                        guard.win_rect = live_rect;
+                                    }
+                                }
+                            }
+                        }
+
+                        let is_dragging_card = visible
+                            && (is_hwnd_in_move_size(native_hwnd)
+                                || (lmb_now
+                                    && drag_started_at
+                                        .map(|t| t.elapsed() < Duration::from_millis(350))
+                                        .unwrap_or(false)));
+
+                        let can_auto_dismiss = visible
+                            && !pinned
+                            && !preview
+                            && !is_dragging_card
+                            && shown_at
+                                .map(|t| t.elapsed() >= FIXED_SHOW_DEBOUNCE)
+                                .unwrap_or(true);
+
+                        // 1. Focus switched away from both Capture and the hover card window
+                        //    (e.g. BoomFlow main window, another app, desktop, taskbar, Alt+Tab).
+                        if can_auto_dismiss && !is_foreground_capture_or_hover_card(native_hwnd) {
+                            hide_fixed_panel_if_unpinned(&app, &popup);
+                            lmb_down_capture_click = None;
+                            prev_lmb_down = lmb_now;
+                            prev_rmb_down = rmb_now;
+                            prev_mmb_down = mmb_now;
+                            thread::sleep(FIXED_CLICK_WATCH_TICK);
+                            continue;
+                        }
+
+                        let cursor_pos = get_cursor_screen_pos();
+                        let has_valid_rect =
+                            win_rect.right > win_rect.left && win_rect.bottom > win_rect.top;
+                        let cursor_in_card = visible
+                            && has_valid_rect
+                            && cursor_pos
+                                .map(|(cx, cy)| win_rect.contains_padded(cx, cy, 4))
+                                .unwrap_or(false);
+
+                        // 2. Right-click outside the card (blank canvas, context menu, or another
+                        //    window) or middle-click outside Capture dismisses immediately.
+                        if can_auto_dismiss && !cursor_in_card {
+                            let rmb_edge = rmb_now && !prev_rmb_down;
+                            let mmb_edge = mmb_now && !prev_mmb_down;
+                            let over_capture = cursor_pos
+                                .map(|(cx, cy)| is_point_in_capture_exe(cx, cy))
+                                .unwrap_or(false);
+                            if (rmb_edge || (mmb_edge && !over_capture))
+                                && (!editing || over_capture)
+                            {
+                                hide_fixed_panel_if_unpinned(&app, &popup);
+                                lmb_down_capture_click = None;
+                                prev_lmb_down = lmb_now;
+                                prev_rmb_down = rmb_now;
+                                prev_mmb_down = mmb_now;
+                                thread::sleep(FIXED_CLICK_WATCH_TICK);
+                                continue;
+                            }
+                        }
+
+                        // 3. Left-click tracking:
+                        //    - Inside hover card -> ignore (user is editing, dragging, or toggling).
+                        //    - Outside card & outside Capture -> dismiss immediately (unless IME
+                        //      candidate click while editing; foreground check handles real focus loss).
+                        //    - Outside card & over Capture -> wait for LMB-up so Capture can push
+                        //      `capture.select.part` / `capture.select.cleared`, falling back to
+                        //      `getSelectedHoverPart` probe.
                         if lmb_now && !prev_lmb_down {
-                            if is_foreground_capture_exe() {
-                                lmb_down_pos = get_cursor_screen_pos();
+                            if cursor_in_card {
+                                lmb_down_capture_click = None;
+                            } else if let Some((cx, cy)) = cursor_pos {
+                                if is_point_in_capture_exe(cx, cy) {
+                                    let now = Instant::now();
+                                    lmb_down_capture_click = Some(((cx, cy), now));
+                                    if let Ok(mut guard) = popup.lock() {
+                                        guard.last_capture_click_pos = Some(((cx, cy), now));
+                                    }
+                                } else {
+                                    lmb_down_capture_click = None;
+                                    if can_auto_dismiss && !editing {
+                                        hide_fixed_panel_if_unpinned(&app, &popup);
+                                    }
+                                }
                             } else {
-                                lmb_down_pos = None;
+                                lmb_down_capture_click = None;
                             }
                         } else if !lmb_now && prev_lmb_down {
-                            if let Some((dx0, dy0)) = lmb_down_pos.take() {
-                                if is_foreground_capture_exe() {
-                                    let is_clean_click = get_cursor_screen_pos()
-                                        .map(|(cx, cy)| {
-                                            (cx - dx0).abs() <= 12 && (cy - dy0).abs() <= 12
+                            if let Some(((dx0, dy0), down_at)) = lmb_down_capture_click.take() {
+                                let up_pos = get_cursor_screen_pos();
+                                if let Some((cx, cy)) = up_pos {
+                                    if let Ok(mut guard) = popup.lock() {
+                                        guard.last_capture_click_pos =
+                                            Some(((cx, cy), Instant::now()));
+                                    }
+                                }
+                                let is_clean_click = up_pos
+                                    .map(|(cx, cy)| {
+                                        (cx - dx0).abs() <= 12 && (cy - dy0).abs() <= 12
+                                    })
+                                    .unwrap_or(true);
+
+                                // Briefly wait for Capture's debounced native push event before
+                                // running a fallback bridge probe.
+                                let wait_deadline = Instant::now() + FIXED_CLICK_EVENT_WAIT;
+                                let mut event_handled = false;
+                                while Instant::now() < wait_deadline {
+                                    if stop_flag.load(Ordering::SeqCst)
+                                        || !fixed_panel_mode_flag.load(Ordering::SeqCst)
+                                        || !popup_mode_flag.load(Ordering::SeqCst)
+                                    {
+                                        event_handled = true;
+                                        break;
+                                    }
+                                    let handled_now = popup
+                                        .lock()
+                                        .map(|p| {
+                                            let sel_after = p
+                                                .last_select_event_at
+                                                .map(|t| t >= down_at)
+                                                .unwrap_or(false);
+                                            let clr_after = p
+                                                .last_clear_event_at
+                                                .map(|t| t >= down_at)
+                                                .unwrap_or(false);
+                                            let locked_visible =
+                                                p.visible && (p.pinned || p.preview);
+                                            sel_after || clr_after || locked_visible
                                         })
                                         .unwrap_or(true);
-                                    if is_clean_click {
-                                        thread::sleep(Duration::from_millis(45));
-                                        let should_probe = popup
-                                            .lock()
-                                            .map(|p| {
-                                                let recent_select = p
-                                                    .last_select_event_at
-                                                    .map(|t| {
-                                                        t.elapsed() < Duration::from_millis(140)
-                                                    })
-                                                    .unwrap_or(false);
-                                                let locked_visible = p.visible && p.pinned;
-                                                !recent_select && !locked_visible
-                                            })
-                                            .unwrap_or(false);
-                                        if should_probe
-                                            && !stop_flag.load(Ordering::SeqCst)
-                                            && fixed_panel_mode_flag.load(Ordering::SeqCst)
-                                            && popup_mode_flag.load(Ordering::SeqCst)
-                                        {
+                                    if handled_now {
+                                        event_handled = true;
+                                        break;
+                                    }
+                                    thread::sleep(Duration::from_millis(15));
+                                }
+
+                                if !event_handled
+                                    && !stop_flag.load(Ordering::SeqCst)
+                                    && fixed_panel_mode_flag.load(Ordering::SeqCst)
+                                    && popup_mode_flag.load(Ordering::SeqCst)
+                                {
+                                    if !is_foreground_capture_exe() {
+                                        if !is_foreground_hover_card(native_hwnd) {
+                                            hide_fixed_panel_if_unpinned(&app, &popup);
+                                        }
+                                    } else {
+                                        let cur_visible =
+                                            popup.lock().map(|p| p.visible).unwrap_or(false);
+                                        if cur_visible || is_clean_click {
                                             probe_selected_part_for_fixed_panel(
                                                 &app,
                                                 &popup,
                                                 &config_arc,
+                                                cur_visible,
+                                                is_clean_click,
                                             );
                                         }
                                     }
                                 }
                             }
                         }
+
                         prev_lmb_down = lmb_now;
+                        prev_rmb_down = rmb_now;
+                        prev_mmb_down = mmb_now;
                         thread::sleep(FIXED_CLICK_WATCH_TICK);
                         continue;
                     }
 
                     prev_lmb_down = false;
-                    lmb_down_pos = None;
+                    prev_rmb_down = false;
+                    prev_mmb_down = false;
+                    lmb_down_capture_click = None;
 
                     let is_visible = popup.lock().map(|p| p.visible).unwrap_or(false);
                     if is_visible {
@@ -637,7 +796,6 @@ impl CaptureTooltipState {
 
     pub fn shutdown(&self, app: &AppHandle) {
         self.stop_flag.store(true, Ordering::SeqCst);
-        flush_fixed_panel_pos_if_dirty(app, &self.popup);
         hide_popup_internal(app, &self.popup, true);
         // Best-effort notify Capture to immediately fall back to native tooltip on BoomFlow exit.
         if self.popup_mode_flag.load(Ordering::SeqCst) {
@@ -702,9 +860,14 @@ impl RuntimeModule for CaptureTooltipModule {
 /// knows BoomFlow is ready to host interactive hover cards.
 pub fn notify_capture_bridge_connected(app: &AppHandle) {
     let state = app.state::<CaptureTooltipState>();
+    if let Ok(mut guard) = state.popup.lock() {
+        guard.last_sch_click_seq = 0;
+        guard.last_select_event_at = None;
+        guard.last_clear_event_at = None;
+    }
     let cfg = state.current_config();
     if cfg.is_popup_mode() {
-        let _ = bridge::capture_command(
+        if let Ok(resp) = bridge::capture_command(
             app,
             "setHoverPopupHostState",
             json!({
@@ -712,13 +875,32 @@ pub fn notify_capture_bridge_connected(app: &AppHandle) {
                 "fixedPanelMode": cfg.fixed_panel_mode
             }),
             BRIDGE_HEARTBEAT_TIMEOUT_MS,
-        );
+        ) {
+            if let Some(seq) = resp
+                .result
+                .as_ref()
+                .and_then(|v| v.get("schClickSeq"))
+                .and_then(Value::as_u64)
+            {
+                if seq > 0 {
+                    if let Ok(mut guard) = state.popup.lock() {
+                        guard.last_sch_click_seq = seq;
+                    }
+                }
+            }
+        }
     }
 }
 
 /// Called from `bridge_events.rs` when Capture disconnects so any open popup closes cleanly.
 pub fn notify_capture_bridge_disconnected(app: &AppHandle) {
     let state = app.state::<CaptureTooltipState>();
+    if let Ok(mut guard) = state.popup.lock() {
+        guard.last_sch_click_seq = 0;
+        guard.last_capture_click_pos = None;
+        guard.last_select_event_at = None;
+        guard.last_clear_event_at = None;
+    }
     hide_popup_internal(app, &state.popup, true);
 }
 
@@ -772,16 +954,6 @@ pub fn handle_window_moved(window: &tauri::Window, position: tauri::PhysicalPosi
                 bottom: position.y + height,
             };
         }
-        let next_pos = FixedPanelPosition {
-            x: guard.win_rect.left,
-            y: guard.win_rect.top,
-        };
-        if state.fixed_panel_mode_flag.load(Ordering::SeqCst)
-            && guard.fixed_panel_pos != Some(next_pos)
-        {
-            guard.fixed_panel_pos = Some(next_pos);
-            guard.fixed_panel_pos_dirty = true;
-        }
         guard.leave_since = None;
     };
 }
@@ -800,6 +972,14 @@ pub fn handle_capture_hover_part_event(app: &AppHandle, payload: &Value) {
     // Only show hover cards while OrCAD Capture (or BoomFlow itself) is the active app.
     if !is_foreground_capture_or_boomflow() {
         return;
+    }
+
+    if let Some(seq) = payload.get("schClickSeq").and_then(Value::as_u64) {
+        if seq > 0 {
+            if let Ok(mut guard) = state.popup.lock() {
+                guard.last_sch_click_seq = seq;
+            }
+        }
     }
 
     let Ok(part) = serde_json::from_value::<CaptureHoverPartSnapshot>(payload.clone()) else {
@@ -824,6 +1004,7 @@ pub fn handle_capture_select_part_event(app: &AppHandle, payload: &Value) {
         return;
     }
 
+    let sch_click_seq = payload.get("schClickSeq").and_then(Value::as_u64);
     let Ok(part) = serde_json::from_value::<CaptureHoverPartSnapshot>(payload.clone()) else {
         return;
     };
@@ -831,13 +1012,88 @@ pub fn handle_capture_select_part_event(app: &AppHandle, payload: &Value) {
         return;
     }
 
-    show_fixed_panel_for_part(app, &state.popup, cfg, part);
+    show_fixed_panel_for_part(app, &state.popup, cfg, part, sch_click_seq);
+}
+
+/// Called directly from `bridge_events.rs` when Capture emits `capture.select.cleared`
+/// in click-fixed panel mode (e.g. clicking blank canvas, a wire/non-part, or changing pages).
+pub fn handle_capture_select_cleared_event(app: &AppHandle, payload: &Value) {
+    if crate::lifecycle::is_exiting() {
+        return;
+    }
+    let state = app.state::<CaptureTooltipState>();
+    let cfg = state.current_config();
+    if !cfg.is_popup_mode() || !cfg.fixed_panel_mode {
+        return;
+    }
+
+    let sch_click_seq = payload.get("schClickSeq").and_then(Value::as_u64);
+    let should_hide = {
+        let Ok(mut guard) = state.popup.lock() else {
+            return;
+        };
+        guard.last_clear_event_at = Some(Instant::now());
+        if let Some(seq) = sch_click_seq {
+            if seq > 0 {
+                guard.last_sch_click_seq = seq;
+            }
+        }
+        guard.visible && !guard.pinned && !guard.preview
+    };
+
+    if should_hide {
+        hide_popup_internal(app, &state.popup, false);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FixedPanelProbeAction {
+    ShowPart,
+    ClosePopup,
+    NoOp,
+}
+
+fn decide_fixed_panel_probe_action(
+    has_part: bool,
+    prev_sch_click_seq: u64,
+    cur_sch_click_seq: u64,
+    currently_visible: bool,
+    pinned_or_preview: bool,
+    allow_close_if_none_or_stale: bool,
+    allow_open: bool,
+) -> FixedPanelProbeAction {
+    let stale_non_canvas_click =
+        cur_sch_click_seq > 0 && prev_sch_click_seq > 0 && cur_sch_click_seq == prev_sch_click_seq;
+
+    if !has_part || stale_non_canvas_click {
+        if allow_close_if_none_or_stale && currently_visible && !pinned_or_preview {
+            FixedPanelProbeAction::ClosePopup
+        } else {
+            FixedPanelProbeAction::NoOp
+        }
+    } else if allow_open || currently_visible {
+        FixedPanelProbeAction::ShowPart
+    } else {
+        FixedPanelProbeAction::NoOp
+    }
+}
+
+fn hide_fixed_panel_if_unpinned(app: &AppHandle, popup_mutex: &Arc<Mutex<HoverPopupRuntime>>) {
+    let should_hide = popup_mutex
+        .lock()
+        .map(|g| g.visible && !g.pinned && !g.preview)
+        .unwrap_or(false);
+    if should_hide {
+        hide_popup_internal(app, popup_mutex, false);
+    }
 }
 
 fn probe_selected_part_for_fixed_panel(
     app: &AppHandle,
     popup_mutex: &Arc<Mutex<HoverPopupRuntime>>,
     config_arc: &Arc<Mutex<CaptureHoverTooltipConfig>>,
+    allow_close_if_none_or_stale: bool,
+    allow_open: bool,
 ) {
     let Ok(resp) = bridge::capture_command(
         app,
@@ -847,18 +1103,32 @@ fn probe_selected_part_for_fixed_panel(
     ) else {
         return;
     };
-    let Some(part_val) = resp.result.as_ref().and_then(|v| v.get("part")) else {
-        return;
+    let sch_click_seq = resp
+        .result
+        .as_ref()
+        .and_then(|v| v.get("schClickSeq"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+
+    let part_opt = resp
+        .result
+        .as_ref()
+        .and_then(|v| v.get("part"))
+        .filter(|v| !v.is_null())
+        .and_then(|v| serde_json::from_value::<CaptureHoverPartSnapshot>(v.clone()).ok())
+        .filter(|p| !(p.refdes.is_empty() && p.object_id.is_empty() && p.properties.is_empty()));
+
+    let (prev_seq, currently_visible, pinned_or_preview) = {
+        let Ok(mut guard) = popup_mutex.lock() else {
+            return;
+        };
+        let prev = guard.last_sch_click_seq;
+        if sch_click_seq > 0 {
+            guard.last_sch_click_seq = sch_click_seq;
+        }
+        (prev, guard.visible, guard.pinned || guard.preview)
     };
-    if part_val.is_null() {
-        return;
-    }
-    let Ok(part) = serde_json::from_value::<CaptureHoverPartSnapshot>(part_val.clone()) else {
-        return;
-    };
-    if part.refdes.is_empty() && part.object_id.is_empty() && part.properties.is_empty() {
-        return;
-    }
+
     let cfg = config_arc
         .lock()
         .map(|g| g.clone())
@@ -866,7 +1136,36 @@ fn probe_selected_part_for_fixed_panel(
     if !cfg.is_popup_mode() || !cfg.fixed_panel_mode {
         return;
     }
-    show_fixed_panel_for_part(app, popup_mutex, cfg, part);
+
+    match decide_fixed_panel_probe_action(
+        part_opt.is_some(),
+        prev_seq,
+        sch_click_seq,
+        currently_visible,
+        pinned_or_preview,
+        allow_close_if_none_or_stale,
+        allow_open,
+    ) {
+        FixedPanelProbeAction::ShowPart => {
+            if let Some(part) = part_opt {
+                show_fixed_panel_for_part(app, popup_mutex, cfg, part, Some(sch_click_seq));
+            }
+        }
+        FixedPanelProbeAction::ClosePopup => {
+            hide_fixed_panel_if_unpinned(app, popup_mutex);
+        }
+        FixedPanelProbeAction::NoOp => {}
+    }
+}
+
+fn is_same_hover_part(a: &CaptureHoverPartSnapshot, b: &CaptureHoverPartSnapshot) -> bool {
+    if !a.occ_id.is_empty() && !b.occ_id.is_empty() {
+        return a.occ_id == b.occ_id;
+    }
+    if !a.object_id.is_empty() && !b.object_id.is_empty() {
+        return a.object_id == b.object_id;
+    }
+    !a.refdes.is_empty() && a.refdes == b.refdes && a.page_name == b.page_name
 }
 
 fn show_fixed_panel_for_part(
@@ -874,23 +1173,28 @@ fn show_fixed_panel_for_part(
     popup_mutex: &Arc<Mutex<HoverPopupRuntime>>,
     cfg: CaptureHoverTooltipConfig,
     part: CaptureHoverPartSnapshot,
+    sch_click_seq: Option<u64>,
 ) {
-    let (was_visible, saved_pos, desired_w, desired_h, pinned) = {
+    let (should_reposition, anchor_hint, desired_w, desired_h, pinned) = {
         let Ok(mut guard) = popup_mutex.lock() else {
             return;
         };
 
         guard.last_select_event_at = Some(Instant::now());
+        if let Some(seq) = sch_click_seq {
+            if seq > 0 {
+                guard.last_sch_click_seq = seq;
+            }
+        }
 
         // If user explicitly locked the current component with the header pin button while in
-        // fixed panel mode, ignore clicks on other components until unlocked.
+        // click-fixed mode, ignore clicks on other components until unlocked.
         if guard.visible && guard.pinned && !guard.preview {
-            let same_part = !part.object_id.is_empty()
-                && guard
-                    .last_part
-                    .as_ref()
-                    .map(|p| p.object_id == part.object_id)
-                    .unwrap_or(false);
+            let same_part = guard
+                .last_part
+                .as_ref()
+                .map(|p| is_same_hover_part(p, &part))
+                .unwrap_or(false);
             if !same_part {
                 return;
             }
@@ -909,30 +1213,36 @@ fn show_fixed_panel_for_part(
             guard.pinned = false;
         }
 
+        // Dragged window position only applies to the currently open component session.
+        // Opening from hidden or clicking another component repositions to the default
+        // cursor-adjacent location, identical to non-fixed hover mode.
         let same_visible_part = guard.visible
-            && !part.object_id.is_empty()
             && guard
                 .last_part
                 .as_ref()
-                .map(|p| p.object_id == part.object_id)
+                .map(|p| is_same_hover_part(p, &part))
                 .unwrap_or(false);
 
         if !same_visible_part && guard.editing {
             guard.editing = false;
         }
 
-        let prev_visible = guard.visible;
         guard.last_part = Some(part.clone());
         guard.preview = false;
         guard.leave_since = None;
         guard.drag_started_at = None;
-        if !prev_visible {
+        if !same_visible_part {
             guard.shown_at = Some(Instant::now());
         }
         guard.visible = true;
+
+        let recent_click_pos = guard
+            .last_capture_click_pos
+            .and_then(|(pos, at)| (at.elapsed() <= Duration::from_millis(500)).then_some(pos));
+
         (
-            prev_visible,
-            guard.fixed_panel_pos,
+            !same_visible_part,
+            recent_click_pos,
             guard.desired_logical_width,
             guard.desired_logical_height,
             guard.pinned,
@@ -946,7 +1256,9 @@ fn show_fixed_panel_for_part(
         preview: false,
     };
 
-    let cursor_hint = get_cursor_screen_pos();
+    let (cursor_x, cursor_y) = anchor_hint
+        .or_else(get_cursor_screen_pos)
+        .unwrap_or((960, 540));
     let app_for_main = app.clone();
     let popup_for_main = Arc::clone(popup_mutex);
     let _ = app.run_on_main_thread(move || {
@@ -958,7 +1270,7 @@ fn show_fixed_panel_for_part(
         #[cfg(not(windows))]
         let native_hwnd = 0isize;
 
-        if !was_visible {
+        if should_reposition {
             let scale = win.scale_factor().unwrap_or(1.0).clamp(0.75, 3.0);
             let (frame_dw, frame_dh) = window_frame_delta(&win);
             let phys_w = (desired_w.clamp(320.0, 560.0) * scale).ceil() as i32 + frame_dw;
@@ -968,25 +1280,7 @@ fn show_fixed_panel_for_part(
                     .ceil() as i32
                     + frame_dh;
 
-            let (x, y) = if let Some(pos) = saved_pos {
-                let work = get_monitor_work_area_for_point(pos.x + phys_w / 2, pos.y + phys_h / 2);
-                let pad = 8;
-                let min_x = work.left + pad;
-                let max_x = (work.right - phys_w - pad).max(min_x);
-                let min_y = work.top + pad;
-                let max_y = (work.bottom - phys_h - pad).max(min_y);
-                (pos.x.clamp(min_x, max_x), pos.y.clamp(min_y, max_y))
-            } else {
-                let (ref_x, ref_y) = cursor_hint.unwrap_or((960, 540));
-                let work = get_monitor_work_area_for_point(ref_x, ref_y);
-                let pad = 16;
-                let min_x = work.left + 8;
-                let max_x = (work.right - phys_w - pad).max(min_x);
-                let min_y = work.top + 8;
-                let max_y = (work.bottom - phys_h - 8).max(min_y);
-                (max_x, (work.top + 76).clamp(min_y, max_y))
-            };
-
+            let (x, y) = compute_popup_position(cursor_x, cursor_y, phys_w, phys_h);
             show_window_no_activate(&win, x, y, phys_w, phys_h);
             if let Ok(mut guard) = popup_for_main.lock() {
                 if native_hwnd != 0 {
@@ -998,10 +1292,6 @@ fn show_fixed_panel_for_part(
                     right: x + phys_w,
                     bottom: y + phys_h,
                 };
-                if guard.fixed_panel_pos.is_none() {
-                    guard.fixed_panel_pos = Some(FixedPanelPosition { x, y });
-                    guard.fixed_panel_pos_dirty = true;
-                }
             }
         } else if native_hwnd != 0 {
             if let Ok(mut guard) = popup_for_main.lock() {
@@ -1141,7 +1431,7 @@ fn hide_popup_internal(
     popup_mutex: &Arc<Mutex<HoverPopupRuntime>>,
     reset_pin: bool,
 ) {
-    let (was_visible, pos_to_persist) = {
+    let was_visible = {
         let Ok(mut guard) = popup_mutex.lock() else {
             return;
         };
@@ -1154,18 +1444,8 @@ fn hide_popup_internal(
         if reset_pin {
             guard.pinned = false;
         }
-        let dirty_pos = if guard.fixed_panel_pos_dirty {
-            guard.fixed_panel_pos_dirty = false;
-            guard.fixed_panel_pos
-        } else {
-            None
-        };
-        (prev, dirty_pos)
+        prev
     };
-
-    if let Some(pos) = pos_to_persist {
-        persist_fixed_panel_pos(app, pos);
-    }
 
     if !was_visible && !reset_pin {
         return;
@@ -1644,6 +1924,34 @@ fn is_left_mouse_button_down() -> bool {
 }
 
 #[cfg(windows)]
+fn is_right_mouse_button_down() -> bool {
+    const VK_RBUTTON: i32 = 0x02;
+    extern "system" {
+        fn GetAsyncKeyState(v_key: i32) -> i16;
+    }
+    unsafe { (GetAsyncKeyState(VK_RBUTTON) as u16 & 0x8000) != 0 }
+}
+
+#[cfg(not(windows))]
+fn is_right_mouse_button_down() -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn is_middle_mouse_button_down() -> bool {
+    const VK_MBUTTON: i32 = 0x04;
+    extern "system" {
+        fn GetAsyncKeyState(v_key: i32) -> i16;
+    }
+    unsafe { (GetAsyncKeyState(VK_MBUTTON) as u16 & 0x8000) != 0 }
+}
+
+#[cfg(not(windows))]
+fn is_middle_mouse_button_down() -> bool {
+    false
+}
+
+#[cfg(windows)]
 fn get_hwnd_screen_rect(hwnd_raw: isize) -> Option<ScreenRect> {
     use std::ffi::c_void;
 
@@ -1809,7 +2117,37 @@ fn is_foreground_boomflow() -> bool {
 }
 
 #[cfg(windows)]
-fn is_foreground_capture_exe() -> bool {
+fn is_foreground_hover_card(card_hwnd: isize) -> bool {
+    use std::ffi::c_void;
+
+    const GA_ROOTOWNER: u32 = 3;
+
+    if card_hwnd == 0 {
+        return false;
+    }
+
+    extern "system" {
+        fn GetForegroundWindow() -> *mut c_void;
+        fn GetAncestor(hwnd: *mut c_void, ga_flags: u32) -> *mut c_void;
+    }
+
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() {
+            return false;
+        }
+        let target = card_hwnd as *mut c_void;
+        fg == target || GetAncestor(fg, GA_ROOTOWNER) == target
+    }
+}
+
+#[cfg(not(windows))]
+fn is_foreground_hover_card(_card_hwnd: isize) -> bool {
+    true
+}
+
+#[cfg(windows)]
+fn is_capture_exe_pid(pid: u32) -> bool {
     use std::ffi::c_void;
 
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -1828,7 +2166,6 @@ fn is_foreground_capture_exe() -> bool {
         fn CloseHandle(h_object: *mut c_void) -> i32;
     }
 
-    let pid = get_foreground_pid();
     if pid == 0 || pid == std::process::id() {
         return false;
     }
@@ -1854,9 +2191,56 @@ fn is_foreground_capture_exe() -> bool {
     }
 }
 
+#[cfg(windows)]
+fn is_foreground_capture_exe() -> bool {
+    is_capture_exe_pid(get_foreground_pid())
+}
+
 #[cfg(not(windows))]
 fn is_foreground_capture_exe() -> bool {
     false
+}
+
+#[cfg(windows)]
+fn is_point_in_capture_exe(x: i32, y: i32) -> bool {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    extern "system" {
+        fn WindowFromPoint(pt: Point) -> *mut c_void;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
+    }
+
+    unsafe {
+        let hwnd = WindowFromPoint(Point { x, y });
+        if hwnd.is_null() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        is_capture_exe_pid(pid)
+    }
+}
+
+#[cfg(not(windows))]
+fn is_point_in_capture_exe(_x: i32, _y: i32) -> bool {
+    false
+}
+
+fn is_foreground_capture_or_hover_card(card_hwnd: isize) -> bool {
+    if is_foreground_capture_exe() {
+        return true;
+    }
+    if card_hwnd != 0 {
+        is_foreground_hover_card(card_hwnd)
+    } else {
+        is_foreground_boomflow()
+    }
 }
 
 #[cfg(windows)]
@@ -2007,51 +2391,6 @@ pub fn enable_capture_multiline_tooltips(_max_width_px: isize) -> usize {
 
 fn config_file_path(app: &AppHandle) -> CommandResult<PathBuf> {
     Ok(portable::app_data_dir(app)?.join(HOVER_TOOLTIP_CONFIG_FILE))
-}
-
-fn panel_pos_file_path(app: &AppHandle) -> CommandResult<PathBuf> {
-    Ok(portable::app_data_dir(app)?.join(HOVER_PANEL_POS_FILE))
-}
-
-fn load_fixed_panel_pos_from_disk(path: &Path) -> Option<FixedPanelPosition> {
-    if !path.is_file() {
-        return None;
-    }
-    let raw = fs::read_to_string(path).ok()?;
-    let pos = serde_json::from_str::<FixedPanelPosition>(&raw).ok()?;
-    if pos.x <= -10_000 || pos.y <= -10_000 {
-        return None;
-    }
-    Some(pos)
-}
-
-fn persist_fixed_panel_pos(app: &AppHandle, pos: FixedPanelPosition) {
-    let Ok(path) = panel_pos_file_path(app) else {
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(payload) = serde_json::to_string(&pos) {
-        let _ = fs::write(&path, format!("{payload}\n"));
-    }
-}
-
-fn flush_fixed_panel_pos_if_dirty(app: &AppHandle, popup_mutex: &Arc<Mutex<HoverPopupRuntime>>) {
-    let dirty_pos = popup_mutex
-        .lock()
-        .ok()
-        .and_then(|mut guard| {
-            if guard.fixed_panel_pos_dirty {
-                guard.fixed_panel_pos_dirty = false;
-                guard.fixed_panel_pos
-            } else {
-                None
-            }
-        });
-    if let Some(pos) = dirty_pos {
-        persist_fixed_panel_pos(app, pos);
-    }
 }
 
 fn normalize_path_for_tcl(path: &Path) -> String {
@@ -2245,6 +2584,20 @@ pub async fn save_capture_hover_tooltip_config(
         ) {
             Ok(resp) => {
                 bridge_synced = true;
+                if let Some(seq) = resp
+                    .result
+                    .as_ref()
+                    .and_then(|v| v.get("schClickSeq"))
+                    .and_then(Value::as_u64)
+                {
+                    if seq > 0 {
+                        if let Ok(mut guard) = app.state::<CaptureTooltipState>().popup.lock() {
+                            if guard.last_sch_click_seq == 0 {
+                                guard.last_sch_click_seq = seq;
+                            }
+                        }
+                    }
+                }
                 let (reg, avail, host_active) =
                     parse_bridge_registration_flags(resp.result.as_ref());
                 registered = reg;
@@ -2727,5 +3080,81 @@ mod tests {
         assert!(!rect.contains_padded(470, 310, 16));
         assert!(is_in_hover_corridor(492, 292, 480, 280, rect));
         assert!(!is_in_hover_corridor(200, 100, 480, 280, rect));
+    }
+
+    #[test]
+    fn fixed_panel_probe_closes_on_blank_or_non_canvas_click_unless_pinned() {
+        // Blank space / non-part click while visible & unpinned -> ClosePopup
+        assert_eq!(
+            decide_fixed_panel_probe_action(false, 10, 11, true, false, true, true),
+            FixedPanelProbeAction::ClosePopup
+        );
+        // Blank space while pinned/preview -> never auto-close
+        assert_eq!(
+            decide_fixed_panel_probe_action(false, 10, 11, true, true, true, true),
+            FixedPanelProbeAction::NoOp
+        );
+        // Click on Capture toolbar/titlebar (part still selected, schClickSeq unchanged) -> ClosePopup when visible
+        assert_eq!(
+            decide_fixed_panel_probe_action(true, 10, 10, true, false, true, true),
+            FixedPanelProbeAction::ClosePopup
+        );
+        // Same non-canvas click when hidden -> do NOT spuriously re-open
+        assert_eq!(
+            decide_fixed_panel_probe_action(true, 10, 10, false, false, false, true),
+            FixedPanelProbeAction::NoOp
+        );
+        // Fresh schematic canvas click on a part (schClickSeq advanced) -> ShowPart
+        assert_eq!(
+            decide_fixed_panel_probe_action(true, 10, 11, true, false, true, true),
+            FixedPanelProbeAction::ShowPart
+        );
+        assert_eq!(
+            decide_fixed_panel_probe_action(true, 10, 11, false, false, false, true),
+            FixedPanelProbeAction::ShowPart
+        );
+        // Legacy Tcl without schClickSeq (0) still opens/updates when a part is selected and closes when null
+        assert_eq!(
+            decide_fixed_panel_probe_action(true, 0, 0, false, false, false, true),
+            FixedPanelProbeAction::ShowPart
+        );
+        assert_eq!(
+            decide_fixed_panel_probe_action(false, 0, 0, true, false, true, true),
+            FixedPanelProbeAction::ClosePopup
+        );
+    }
+
+    #[test]
+    fn same_hover_part_distinguishes_occurrences_objects_and_refdes() {
+        let u1_ch1 = CaptureHoverPartSnapshot {
+            object_id: "100".into(),
+            occ_id: "occ-1".into(),
+            refdes: "U1".into(),
+            page_name: "P1".into(),
+            ..Default::default()
+        };
+        let u1_ch2 = CaptureHoverPartSnapshot {
+            object_id: "100".into(),
+            occ_id: "occ-2".into(),
+            refdes: "U2".into(),
+            page_name: "P1".into(),
+            ..Default::default()
+        };
+        let u3 = CaptureHoverPartSnapshot {
+            object_id: "200".into(),
+            refdes: "U3".into(),
+            page_name: "P1".into(),
+            ..Default::default()
+        };
+        let u3_same = CaptureHoverPartSnapshot {
+            object_id: "200".into(),
+            refdes: "U3".into(),
+            page_name: "P1".into(),
+            ..Default::default()
+        };
+        assert!(is_same_hover_part(&u1_ch1, &u1_ch1));
+        assert!(!is_same_hover_part(&u1_ch1, &u1_ch2));
+        assert!(is_same_hover_part(&u3, &u3_same));
+        assert!(!is_same_hover_part(&u1_ch1, &u3));
     }
 }

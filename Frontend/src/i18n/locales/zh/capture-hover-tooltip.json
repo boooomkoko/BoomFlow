@@ -98,9 +98,9 @@
   "cardUnlockPartAria": "取消锁定器件",
   "cardNoPartFixed": "单击 OrCAD Capture 原理图中的器件即可查看并编辑属性。",
   "cardFixedModeLabel": "单击固定模式",
-  "cardFixedModeHint": "类似 AD 固定属性面板：开启后窗口保持固定，仅单击器件时显示属性（悬停不弹窗）",
+  "cardFixedModeHint": "仅单击器件时显示或切换属性（悬停不弹窗）；当前窗可自由拖动，单击其他器件按默认位置弹出，单击空白处或窗口外自动关闭（可点图钉锁定）",
   "cardFixedModeOnToast": "已开启单击固定模式",
   "cardFixedModeOffToast": "已切回悬停弹窗模式",
   "fixedPanelModeLabel": "固定窗口模式（单击切换）",
-  "fixedPanelModeDesc": "类似 AD 属性面板：窗口固定在拖拽位置，仅单击原理图器件时切换属性，悬停不弹窗"
+  "fixedPanelModeDesc": "仅单击原理图器件时显示或切换属性（悬停不弹窗）；拖动位置仅对当前弹窗生效，单击其他器件按默认位置弹出，单击空白处或窗口外自动关闭"
 }

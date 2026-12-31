@@ -931,6 +931,14 @@ proc ::BoomFlowCapture::getHoverPartOccurrenceCount {partObj} {
     return 0
 }
 
+proc ::BoomFlowCapture::getHoverSchClickSeq {} {
+    variable hoverSchClickSeq
+    if {[info exists hoverSchClickSeq] && [string is integer -strict $hoverSchClickSeq] && $hoverSchClickSeq > 0} {
+        return $hoverSchClickSeq
+    }
+    return 0
+}
+
 proc ::BoomFlowCapture::buildHoverPartSnapshotJson {pObj occObj pageObj defaultHeader} {
     set status [::BoomFlowCapture::getSharedDboState]
     set objectId [::BoomFlowCapture::getHoverPartIdFast $pObj]
@@ -1029,6 +1037,8 @@ proc ::BoomFlowCapture::buildHoverPartSnapshotJson {pObj occObj pageObj defaultH
         }
     }
 
+    set schClickSeq [::BoomFlowCapture::getHoverSchClickSeq]
+
     return [::BoomFlowCapture::jsonObject [list \
         "objectId" [::BoomFlowCapture::jsonString $objectId] \
         "occId" [::BoomFlowCapture::jsonString $occId] \
@@ -1041,6 +1051,7 @@ proc ::BoomFlowCapture::buildHoverPartSnapshotJson {pObj occObj pageObj defaultH
         "occurrenceCount" $occCount \
         "properties" [::BoomFlowCapture::jsonObject $propPairs] \
         "readOnlyProps" [::BoomFlowCapture::jsonArray $roItems] \
+        "schClickSeq" $schClickSeq \
     ]]
 }
 
@@ -1261,7 +1272,18 @@ proc ::BoomFlowCapture::handleNativeSelectionForHoverPanel {{reason ""} {cmdName
     catch {
         lassign [::BoomFlowCapture::resolveSingleSelectedHoverPart] partObj occObj pageObj selKey
         if {$selKey eq ""} {
+            set hadSelected [expr {$hoverLastSelectedKey ne ""}]
             set hoverLastSelectedKey ""
+            set isClickCmd [expr {$reason eq "sch_cmd" && ($cmdName eq "OnLButtonUp" || $cmdName eq "OnRButtonUp")}]
+            if {$hadSelected || $isClickCmd || $selectionChanged} {
+                set schClickSeq [::BoomFlowCapture::getHoverSchClickSeq]
+                set clearPayload [::BoomFlowCapture::jsonObject [list \
+                    "reason" [::BoomFlowCapture::jsonString $reason] \
+                    "cmd" [::BoomFlowCapture::jsonString $cmdName] \
+                    "schClickSeq" $schClickSeq \
+                ]]
+                set emitted [::BoomFlowCapture::emitEvent "capture.select.cleared" $clearPayload]
+            }
         } elseif {$selKey ne $hoverLastSelectedKey || ($reason eq "sch_cmd" && $cmdName eq "OnLButtonUp")} {
             set hoverLastSelectedKey $selKey
             set hoverLastPartObj $partObj
@@ -1284,10 +1306,15 @@ proc ::BoomFlowCapture::getSelectedHoverPartJson {{paramsJson "{}"}} {
     variable hoverLastObjectId
     variable hoverLastRefdes
 
+    set schClickSeq [::BoomFlowCapture::getHoverSchClickSeq]
+
     lassign [::BoomFlowCapture::resolveSingleSelectedHoverPart] partObj occObj pageObj selKey
     if {$selKey eq "" || [::BoomFlowCapture::isNullLike $partObj]} {
         set hoverLastSelectedKey ""
-        return "{\"part\":null}"
+        return [::BoomFlowCapture::jsonObject [list \
+            "part" "null" \
+            "schClickSeq" $schClickSeq \
+        ]]
     }
 
     set hoverLastSelectedKey $selKey
@@ -1297,7 +1324,10 @@ proc ::BoomFlowCapture::getSelectedHoverPartJson {{paramsJson "{}"}} {
     set hoverLastObjectId [::BoomFlowCapture::getHoverPartIdFast $partObj]
     set partJson [::BoomFlowCapture::buildHoverPartSnapshotJson $partObj $occObj $pageObj ""]
     set hoverLastRefdes [::BoomFlowCapture::hoverJsonGetDecodedString $partJson "refdes" ""]
-    return [::BoomFlowCapture::jsonObject [list "part" $partJson]]
+    return [::BoomFlowCapture::jsonObject [list \
+        "part" $partJson \
+        "schClickSeq" $schClickSeq \
+    ]]
 }
 
 proc ::BoomFlowCapture::getCustomTooltipForPageObjects {pObj pSchOcc pName} {
@@ -1352,6 +1382,7 @@ proc ::BoomFlowCapture::buildHoverTooltipStatusJson {} {
     set cfgPath [::BoomFlowCapture::resolveHoverTooltipConfigPath]
     set hasRegCmd [::BoomFlowCapture::isHoverRegisterActionAvailable]
     set hostAlive [::BoomFlowCapture::isHoverPopupHostAlive]
+    set schClickSeq [::BoomFlowCapture::getHoverSchClickSeq]
 
     return [::BoomFlowCapture::jsonObject [list \
         "enabled" [expr {$hoverTooltipEnabled ? "true" : "false"}] \
@@ -1368,6 +1399,7 @@ proc ::BoomFlowCapture::buildHoverTooltipStatusJson {} {
         "maxLines" $hoverTooltipMaxLines \
         "showAllProperties" [expr {$hoverTooltipShowAllProps ? "true" : "false"}] \
         "configPath" [::BoomFlowCapture::jsonString $cfgPath] \
+        "schClickSeq" $schClickSeq \
     ]]
 }
 

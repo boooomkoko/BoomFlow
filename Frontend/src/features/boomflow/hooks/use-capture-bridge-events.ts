@@ -11,7 +11,8 @@ export type CaptureBridgeEventName =
   | "capture.selection.changed"
   | "capture.schematic.modified"
   | "capture.hover.part"
-  | "capture.select.part";
+  | "capture.select.part"
+  | "capture.select.cleared";
 
 const EVENT_PRIORITY: Record<string, number> = {
   "capture.design.changed": 100,
@@ -21,6 +22,7 @@ const EVENT_PRIORITY: Record<string, number> = {
   "capture.page.changed": 70,
   "capture.selection.changed": 60,
   "capture.select.part": 50,
+  "capture.select.cleared": 50,
   "capture.hover.part": 40
 };
 

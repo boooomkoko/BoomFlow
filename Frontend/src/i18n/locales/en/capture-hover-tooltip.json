@@ -98,9 +98,9 @@
   "cardUnlockPartAria": "Unlock component",
   "cardNoPartFixed": "Click any component in OrCAD Capture to inspect and edit its properties.",
   "cardFixedModeLabel": "Click Panel",
-  "cardFixedModeHint": "AD-style fixed panel mode: stays fixed where placed and updates only when clicking a component (hover disabled)",
+  "cardFixedModeHint": "Click-to-inspect mode (hover disabled): drag position applies to the current popup only, clicking another component opens at the default cursor position, and clicking blank space or outside closes it (pin to lock)",
   "cardFixedModeOnToast": "Click panel mode enabled",
   "cardFixedModeOffToast": "Switched back to hover mode",
   "fixedPanelModeLabel": "Fixed Panel Mode (Click to Inspect)",
-  "fixedPanelModeDesc": "AD-style persistent panel: stays fixed where dragged and updates only on component click without hover popups"
+  "fixedPanelModeDesc": "Updates only on component click without hover popups; dragged position applies to the current popup only, clicking another component opens at the default position, and clicking blank space or outside closes it"
 }

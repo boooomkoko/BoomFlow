@@ -394,6 +394,8 @@ namespace eval ::BoomFlowCapture {
     if {![info exists lastActivePageKey]} { set lastActivePageKey "" }
     variable lastSelectionKey
     if {![info exists lastSelectionKey]} { set lastSelectionKey "" }
+    variable hoverSchClickSeq
+    if {![info exists hoverSchClickSeq]} { set hoverSchClickSeq 0 }
     variable documentEpoch
     if {![info exists documentEpoch]} { set documentEpoch 1 }
     variable designRevision
@@ -1862,7 +1864,14 @@ proc ::BoomFlowCapture::onNativeSchViewCmdEnabler {args} {
 }
 
 proc ::BoomFlowCapture::onNativeSchViewCmdComplete {args} {
+    variable hoverSchClickSeq
     set cmdName [string trim "[lindex $args 0]"]
+    if {$cmdName eq "OnLButtonUp" || $cmdName eq "OnLButtonDown" || $cmdName eq "OnLButtonDblClk"} {
+        if {![info exists hoverSchClickSeq] || ![string is integer -strict $hoverSchClickSeq]} {
+            set hoverSchClickSeq 0
+        }
+        incr hoverSchClickSeq
+    }
     ::BoomFlowCapture::scheduleNativeContextSync "sch_cmd" $cmdName 0
 }
 
