@@ -403,8 +403,9 @@ BoomFlow/
 </details>
 
 <details>
-<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.10）</strong></summary>
+<summary><strong>深度文档与历史版本日志（v0.2.0 – v0.4.11）</strong></summary>
 
+- [v0.4.11 完整更新日志](docs/releases/v0.4.11.md)（桌面端交互与设置中心升级：新增类似 QQ 的左/右/上三边原生贴边自动隐藏引擎，默认开启碰边滑出，内置 `EnumDisplayMonitors` 多屏中缝识别、`DwmFlush` VSync 纯位移动画与中途反向打断、EDA 鼠标拖拽防误弹、原生/前端模态防打断挂起、宽工作台联动与 Pin 置顶无损还原，并在系统托盘新增「贴边自动隐藏」与「取消贴边」入口 / 全面重构设置中心为「通用 / 外观 / 连接 / 插件 / 关于」五分类响应式布局，窄栏接入首页同款平滑滑动胶囊与方向感切换动效，宽屏升级为左侧粘性导航栏 + 右侧定宽卡片，全标签常驻展示「请作者喝杯咖啡」与社区/诊断快捷入口，并修复缩放比例下拉触发器文字裁切与暗色模式 Logo 可见性问题）
 - [v0.4.10 完整更新日志](docs/releases/v0.4.10.md)（交互位号图 iBOM & PCB 全层对比修复：在 `ibom_export.il` 导出、工程信息读取与 Allegro 双向定位前调用 `axlDBRefreshId(nil)` 刷新 SKILL `dbid` 属性缓存，根治通过 `axlDBChangeDesignOrigin` 等方式修改 PCB 设计原点后点击「重新同步最新板图」导致板框/走线/丝印线/圆形焊盘停留在旧原点、而异形 SMD 焊盘与矢量字符偏移到新原点的跨层错位问题 / 同步对齐上游 `juulsA/exportJson` 整圆弧焊盘路径判定并保持 iBOM 前端渲染与 Spec v1 规范完全一致）
 - [v0.4.9 完整更新日志](docs/releases/v0.4.9.md)（立创一键建库深度增强：新增双端自适应「高级搜索与批量选型」工作台含型号/封装/品牌组合检索、单页 50 条分页加载、类目/封装/品牌/价格/3D/基础库/SMT 多维本地筛选、BOM 批量 C 编号提取导入与内置实时「待转换清单」，窄屏顶部「建议宽屏使用」快捷切换通知 + 宽屏左右分栏布局，新增「二级快捷预览弹窗」四宫格同屏看图并直连「放入 Capture」与复用生成页单器件「导出封装」，同步修复主列表右缘对齐 / 封装导出新增一级平铺目录模式、生成前逐器件自定义封装与符号名（含重名校验）及 UTF-8 BOM `footprint_map.csv` 映射报告 / 纯 Rust 3D STEP 清洗升级任意朝向平面与极薄容差聚类彻底去除 `C2836609` 侧面倾斜云朵与 `C55381750` 超薄 Logo / Capture「属性管理&BOM」与 BOM 导出弹窗全面上线 `AND`/`OR`/`NOT`/列前缀多关键词检索与默认「显示列/全部」作用域切换，修复跨页检查无工程循环弹窗 / 社区插件目录升级至 `serial: 12`：收录 `zanford.schematic-quick-tools` v3.0.0 迁移替代、新上架 `boomflow.refdes-renumber` v0.4.0、升级 `boomflow.footprint-compare` 至 v0.1.7 并修复 `plugin-core` Tcl `namespace eval` 误报）
 - [v0.4.8 完整更新日志](docs/releases/v0.4.8.md)（插件市场交互与治理升级：进入「插件市场」Tab 首帧后自动无闪烁刷新目录并联动顶部刷新按钮旋转反馈与并发竞态防护 / 前后端贯通官方源与自定义插件源独立启用/停用 `<Switch>` 开关及 `catalog-sources.json` 跨重启持久化，全量刷新静默跳过已停用源零多余告警，新增已启用计数汇总与全部停用引导 / 重构插件市场工具栏为全 7 主题单行自适应布局：窄屏 `< 660px` 采用 `<ButtonGroup>` 紧凑并排插件源、外置「插件开发文档」图标与 `⋯` 本地插件菜单彻底消除 400px 侧栏三行折行，宽屏 `≥ 660px` 单行对齐 `+ 本地导入 | ▾`、插件源与插件开发 / 修复 `@boomflow/sdk` `bf.storage.get()` 桌面端 `{ key, found, value }` 信封解包并对齐 Mock Host 与回归单测 / 社区插件「原理图快捷工具 (`zanford.capture-quick-drc`)」升级至 `v2.0.0` 四工作区 WebUI 完整版：原理图 DRC、位号重标、页面重标与 Allegro 反标）
