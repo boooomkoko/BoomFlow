@@ -213,7 +213,7 @@ procedure( boomflow_ibom_createSvgPath(segments scale)
 )
 
 procedure( boomflow_ibom_figureToSvgPath(figure xOffset yOffset rotation scale)
-    let((segs parts nSeg idx seg ep x y endPt ac ax ay arcCtr cw prevSeg prevEp px py startPt isFirst part)
+    let((segs parts nSeg idx seg ep x y endPt ac ax ay arcCtr cw prevSeg prevEp px py startPt isFirst isCirc part)
         segs = when(figure car(errset(axlPathGetPathSegs(car(figure)) nil)))
         if(!segs then
             nil
@@ -240,7 +240,9 @@ procedure( boomflow_ibom_figureToSvgPath(figure xOffset yOffset rotation scale)
                         px = float(xCoord(prevEp)) * scale - xOffset
                         py = -float(yCoord(prevEp)) * scale - yOffset
                         startPt = boomflow_ibom_rotateVec(list(px py) rotation)
-                        part = boomflow_ibom_arcToSvgPath(isFirst arcCtr list(startPt endPt) cw)
+                        isCirc = (abs(car(startPt) - car(endPt)) < 0.0001 && abs(cadr(startPt) - cadr(endPt)) < 0.0001 &&
+                            (abs(car(arcCtr) - car(startPt)) > 0.0001 || abs(cadr(arcCtr) - cadr(startPt)) > 0.0001))
+                        part = boomflow_ibom_arcToSvgPath(isFirst arcCtr list(startPt endPt) cw nil isCirc)
                         tconc(parts part)
                     else
                         part = sprintf(nil "%s %s %s"
@@ -1519,6 +1521,14 @@ procedure( boomflow_ibom_export(outJsonPath receiptPath @optional (includeCopper
     let((dsn port rpt scale dsnName title unitName dateStr ok errMsg)
         ok = nil
         errMsg = ""
+        ; Flush Allegro's SKILL dbid attribute cache before traversing geometry.
+        ; After axlDBChangeDesignOrigin (or other in-place DB edits), cached dbid
+        ; attributes (seg->startEnd, pin->xy, symbol->xy, shape->segments, bBox)
+        ; stay on the old origin while C geometry queries (pad->figure, axlText2Lines,
+        ; axlDBGetExtents) return the new origin, splitting layers apart on re-sync.
+        when(axlDBGetDesign()
+            errset(axlDBRefreshId(nil) nil)
+        )
         dsn = axlDBGetDesign()
         if(!dsn then
             errMsg = "No Allegro PCB design is currently open."
@@ -1589,6 +1599,9 @@ procedure( boomflow_ibom_export(outJsonPath receiptPath @optional (includeCopper
 
 procedure( boomflow_ibom_board_info()
     let((dsn name fPath symCount netCount)
+        when(axlDBGetDesign()
+            errset(axlDBRefreshId(nil) nil)
+        )
         dsn = axlDBGetDesign()
         if(!dsn then
             "NONE"
@@ -1617,6 +1630,7 @@ procedure( boomflow_ibom_locate_refdes(refdesCsv)
         if(!axlDBGetDesign() then
             "ERR:NO_DESIGN"
         else
+            errset(axlDBRefreshId(nil) nil)
             boomflow_ibom_clear_temp_hl()
             refs = parseString(or(refdesCsv "") ",; \t")
             dbids = nil
@@ -1674,6 +1688,7 @@ procedure( boomflow_ibom_highlight_net(netName)
         if(!axlDBGetDesign() then
             "ERR:NO_DESIGN"
         else
+            errset(axlDBRefreshId(nil) nil)
             boomflow_ibom_clear_temp_hl()
             net = car(errset(axlDBFindByName('net netName) nil))
             if(!net then
