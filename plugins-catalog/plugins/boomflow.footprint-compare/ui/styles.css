@@ -518,6 +518,15 @@ body {
   box-shadow: 0 0 0 1px var(--primary);
 }
 
+.fp-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.brd-help .brd-hint {
+  margin: 4px 0 6px;
+}
+
 .fp-card.status-removed {
   border-left: 3px solid var(--rose);
 }

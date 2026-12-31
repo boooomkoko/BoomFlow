@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "serial": 11,
-  "issuedAtMs": 1798683500000,
-  "expiresAtMs": 1830219500000,
+  "serial": 12,
+  "issuedAtMs": 1798690200000,
+  "expiresAtMs": 1830226200000,
   "revocations": [],
   "plugins": [
     {
@@ -416,7 +416,7 @@
       "id": "boomflow.footprint-compare",
       "publisher": "boomflow",
       "publisherId": "github:369915829",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "displayName": {
         "zh": "封装库对比",
         "en": "Footprint Library Compare"
@@ -447,10 +447,10 @@
         "sandbox.quickjs.v1"
       ],
       "permissions": [],
-      "downloadUrl": "packages/boomflow.footprint-compare/0.1.6/boomflow.footprint-compare-0.1.6.bfpkg",
+      "downloadUrl": "packages/boomflow.footprint-compare/0.1.7/boomflow.footprint-compare-0.1.7.bfpkg",
       "fallbackUrls": [],
-      "downloadSha256": "86770b59420e4617d5e75b2d71453ad13da99c3451bfc95a26ed452f3c3ae760",
-      "sizeBytes": 469180,
+      "downloadSha256": "c12806135840f8b92b9c0a2169c84b2c0172b74f4a17b8c89eef5669ca4cf7ca",
+      "sizeBytes": 469596,
       "qualityScore": 0,
       "tags": [
         "brd",

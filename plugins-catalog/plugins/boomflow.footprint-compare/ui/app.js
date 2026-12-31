@@ -283,6 +283,17 @@ function makeSoicDetail(pin1Y, pin8Ps, width) {
   return detail;
 }
 
+function makeSot23Detail() {
+  const pins = [
+    { n: "1", x: -1.0, y: -0.95, ps: "SOT23_PAD" },
+    { n: "2", x: -1.0, y: 0.95, ps: "SOT23_PAD" },
+    { n: "3", x: 1.0, y: 0, ps: "SOT23_PAD" }
+  ];
+  const detail = makeChipDetail("Q_SOT23", pins, 0.6, 0.7, [-1.45, -1.2, 1.45, 1.2]);
+  detail.heightMax = "1.0";
+  return detail;
+}
+
 function buildSampleSnapshots() {
   const chipPins = [
     { n: "1", x: -0.5, y: 0 },
@@ -307,8 +318,8 @@ function buildSampleSnapshots() {
       detail: makeChipDetail("D_SOD123", sodPins, 0.9, 1.1, [-1.8, -0.9, 1.8, 0.9])
     },
     {
-      item: makeItem("Q_SOT23", { pinCount: 3, widthMm: 2.9, heightMm: 2.4, bBoxMm: [-1.45, -1.2, 1.45, 1.2], indexed: false }),
-      detail: null
+      item: makeItem("Q_SOT23", { pinCount: 3, widthMm: 2.9, heightMm: 2.4, bBoxMm: [-1.45, -1.2, 1.45, 1.2] }),
+      detail: makeSot23Detail()
     }
   ];
   const cPins = [
@@ -329,8 +340,8 @@ function buildSampleSnapshots() {
       detail: makeChipDetail("C0603", cPins, 0.7, 0.8, [-1.3, -0.7, 1.3, 0.7])
     },
     {
-      item: makeItem("Q_SOT23", { pinCount: 3, widthMm: 2.9, heightMm: 2.4, bBoxMm: [-1.45, -1.2, 1.45, 1.2], indexed: false }),
-      detail: null
+      item: makeItem("Q_SOT23", { pinCount: 3, widthMm: 2.9, heightMm: 2.4, bBoxMm: [-1.45, -1.2, 1.45, 1.2] }),
+      detail: makeSot23Detail()
     }
   ];
   const base = {
@@ -490,6 +501,39 @@ function observeThumb(card, canvas, fp) {
   thumbObserver.observe(card);
 }
 
+function selectCard(card, opts) {
+  if (!card) return;
+  state.selectedKey = card.dataset.key;
+  state.view = null;
+  for (const c of document.querySelectorAll(".fp-card.selected")) c.classList.remove("selected");
+  card.classList.add("selected");
+  renderInspectorPanel();
+  renderCanvasOnly();
+  if (opts && opts.focus) {
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function bindGridKeyboard(gridEl) {
+  if (!gridEl) return;
+  gridEl.addEventListener("keydown", (ev) => {
+    const deltaMap = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 };
+    if (!(ev.key in deltaMap)) return;
+    const cards = Array.from(gridEl.querySelectorAll(".fp-card"));
+    if (cards.length === 0) return;
+    ev.preventDefault();
+    let current = cards.indexOf(document.activeElement);
+    if (current < 0) current = cards.findIndex((c) => c.classList.contains("selected"));
+    if (current < 0) current = 0;
+    const next = Math.min(cards.length - 1, Math.max(0, current + deltaMap[ev.key]));
+    const target = cards[next];
+    if (target && (next !== current || !target.classList.contains("selected"))) {
+      selectCard(target, { focus: true });
+    }
+  });
+}
+
 function buildCard(it, side) {
   const item = side === "old" ? it.oldItem : it.newItem;
   const detail = side === "old" ? it.oldDetail : it.newDetail;
@@ -535,12 +579,7 @@ function buildCard(it, side) {
   card.appendChild(meta);
 
   card.addEventListener("click", () => {
-    state.selectedKey = it.nameKey;
-    state.view = null;
-    for (const c of document.querySelectorAll(".fp-card.selected")) c.classList.remove("selected");
-    card.classList.add("selected");
-    renderInspectorPanel();
-    renderCanvasOnly();
+    selectCard(card, { focus: false });
   });
   return card;
 }
@@ -1244,7 +1283,7 @@ function bindEvents() {
     el.oldFileName.classList.add("loaded");
     el.newFileName.classList.add("loaded");
     state.selectedKey = null;
-    showBanner("已加载内置示例快照：R0402 一致、SOIC-8 变更、C0603 新增、D_SOD123 删除、Q_SOT23 未提取", "ok");
+    showBanner("已加载内置示例快照：R0402 一致、SOIC-8 变更、C0603 新增、D_SOD123 删除、Q_SOT23 一致", "ok");
     recompute();
   });
 
@@ -1268,6 +1307,9 @@ function bindEvents() {
     stopBlink();
     renderAll();
   });
+
+  bindGridKeyboard(el.aGrid);
+  bindGridKeyboard(el.bGrid);
 
   window.addEventListener("resize", () => {
     renderWorkspaces();
