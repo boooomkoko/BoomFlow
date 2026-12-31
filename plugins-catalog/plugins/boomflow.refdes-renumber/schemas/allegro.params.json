@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Allegro Refdes Renumber Parameters",
+  "description": "Parameters for previewing or applying sequential position-based refdes renumbering in the active Allegro board.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["preview", "apply"],
+      "default": "preview",
+      "description": "preview is read-only; apply renames refdes in the active board."
+    },
+    "layerScope": {
+      "type": "string",
+      "enum": ["both", "top", "bottom"],
+      "default": "both",
+      "description": "Which board side participates in renumbering."
+    },
+    "topDirection": {
+      "type": "string",
+      "enum": ["ltr_ttb", "rtl_ttb", "ttb_ltr", "btt_ltr"],
+      "default": "ltr_ttb",
+      "description": "Scan direction for top-layer components."
+    },
+    "bottomDirection": {
+      "type": "string",
+      "enum": ["ltr_ttb", "rtl_ttb", "ttb_ltr", "btt_ltr"],
+      "default": "rtl_ttb",
+      "description": "Scan direction for bottom-layer components."
+    },
+    "digits": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5,
+      "default": 1,
+      "description": "Zero-padded digits of the sequential number."
+    },
+    "prefixFilter": {
+      "type": "string",
+      "default": "",
+      "description": "Optional comma separated refdes prefixes to renumber; empty means all prefixes."
+    }
+  },
+  "examples": [
+    {
+      "mode": "preview",
+      "layerScope": "both",
+      "topDirection": "ltr_ttb",
+      "bottomDirection": "rtl_ttb",
+      "digits": 1,
+      "prefixFilter": ""
+    },
+    {
+      "mode": "apply",
+      "layerScope": "both",
+      "topDirection": "ltr_ttb",
+      "bottomDirection": "rtl_ttb",
+      "digits": 2,
+      "prefixFilter": "R,C"
+    }
+  ]
+}

@@ -50,10 +50,23 @@ const state = {
   view: null,
   isDark: false,
   compiled: { key: null, old: null, new: null },
+  compiledCache: new Map(),
+  pinDiffCache: new Map(),
   thumbFps: new Map()
 };
 
 let blinkTimer = null;
+let canvasRaf = 0;
+let searchTimer = 0;
+let thumbObserver = null;
+
+function scheduleCanvasRender() {
+  if (canvasRaf) return;
+  canvasRaf = requestAnimationFrame(() => {
+    canvasRaf = 0;
+    renderCanvasOnly();
+  });
+}
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -373,6 +386,8 @@ function emptySnapshot() {
 
 function recompute() {
   state.thumbFps.clear();
+  state.compiledCache.clear();
+  state.pinDiffCache.clear();
   state.compiled = { key: null, old: null, new: null };
   if (!state.oldSnap && !state.newSnap) {
     state.result = null;
@@ -441,12 +456,38 @@ function renderKpis() {
   });
 }
 
-function thumbFp(side, key, detail) {
+function compiledFor(side, key, detail) {
   const cacheKey = side + ":" + key;
-  if (state.thumbFps.has(cacheKey)) return state.thumbFps.get(cacheKey);
+  if (state.compiledCache.has(cacheKey)) return state.compiledCache.get(cacheKey);
   const fp = detail ? compileFootprint(detail) : null;
-  state.thumbFps.set(cacheKey, fp);
+  state.compiledCache.set(cacheKey, fp);
   return fp;
+}
+
+function thumbFp(side, key, detail) {
+  return compiledFor(side, key, detail);
+}
+
+function observeThumb(card, canvas, fp) {
+  if (!fp || !canvas) return;
+  if (typeof IntersectionObserver === "undefined") {
+    drawMiniThumbnail(canvas, fp, state.isDark);
+    return;
+  }
+  if (!thumbObserver) {
+    thumbObserver = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          if (!en.isIntersecting) continue;
+          const c = en.target;
+          thumbObserver.unobserve(c);
+          if (c._thumbCanvas && c._thumbFp) drawMiniThumbnail(c._thumbCanvas, c._thumbFp, state.isDark);
+        }
+      },
+      { rootMargin: "120px" }
+    );
+  }
+  thumbObserver.observe(card);
 }
 
 function buildCard(it, side) {
@@ -466,6 +507,7 @@ function buildCard(it, side) {
     card.appendChild(thumbWrap);
     card._thumbCanvas = cv;
     card._thumbFp = fp;
+    observeThumb(card, cv, fp);
   } else {
     const empty = document.createElement("div");
     empty.className = "fp-card-thumb-empty";
@@ -495,10 +537,10 @@ function buildCard(it, side) {
   card.addEventListener("click", () => {
     state.selectedKey = it.nameKey;
     state.view = null;
-    state.compiled = { key: null, old: null, new: null };
-    renderWorkspaces();
-    renderSelection();
-    renderCanvasPanel();
+    for (const c of document.querySelectorAll(".fp-card.selected")) c.classList.remove("selected");
+    card.classList.add("selected");
+    renderInspectorPanel();
+    renderCanvasOnly();
   });
   return card;
 }
@@ -533,18 +575,10 @@ function renderWorkspaceSide(side, gridEl, statsEl, pathEl, emptyEl) {
   }
   emptyEl.style.display = "none";
   const frag = document.createDocumentFragment();
-  const cards = [];
   for (const it of items) {
-    const card = buildCard(it, side);
-    cards.push(card);
-    frag.appendChild(card);
+    frag.appendChild(buildCard(it, side));
   }
   gridEl.appendChild(frag);
-  for (const card of cards) {
-    if (card._thumbCanvas && card._thumbFp) {
-      drawMiniThumbnail(card._thumbCanvas, card._thumbFp, state.isDark);
-    }
-  }
 }
 
 function renderWorkspaces() {
@@ -558,19 +592,18 @@ function renderWorkspaces() {
 
 function ensureCompiled(item) {
   if (!item) return { oldFp: null, newFp: null, pinDiff: null };
-  if (state.compiled.key !== item.nameKey) {
-    state.compiled = {
-      key: item.nameKey,
-      old: item.oldDetail ? compileFootprint(item.oldDetail) : null,
-      new: item.newDetail ? compileFootprint(item.newDetail) : null
-    };
+  const oldFp = item.oldDetail ? compiledFor("old", item.nameKey, item.oldDetail) : null;
+  const newFp = item.newDetail ? compiledFor("new", item.nameKey, item.newDetail) : null;
+  let pinDiff = null;
+  if (item.oldDetail && item.newDetail) {
+    const pk = item.nameKey + "|" + state.tolMm;
+    if (state.pinDiffCache.has(pk)) {
+      pinDiff = state.pinDiffCache.get(pk);
+    } else {
+      pinDiff = computePinDiff(item.oldDetail, item.newDetail, state.tolMm, item.oldItem, item.newItem);
+      state.pinDiffCache.set(pk, pinDiff);
+    }
   }
-  const oldFp = state.compiled.old;
-  const newFp = state.compiled.new;
-  const pinDiff =
-    item.oldDetail && item.newDetail
-      ? computePinDiff(item.oldDetail, item.newDetail, state.tolMm, item.oldItem, item.newItem)
-      : null;
   return { oldFp, newFp, pinDiff };
 }
 
@@ -780,14 +813,10 @@ function updateZoomLabel(oldFp, newFp) {
   el.zoomLabel.textContent = Math.round((state.view.scale / base) * 100) + "%";
 }
 
-function renderCanvasPanel() {
+function renderCanvasOnly() {
   const item = selectedItem();
   const { oldFp, newFp, pinDiff } = ensureCompiled(item);
-  renderSummary(item, pinDiff);
-  renderInspector(item, pinDiff);
-  renderLayerToggles(oldFp, newFp);
   setTagVisibility();
-
   const hasAny = !!(oldFp || newFp);
   el.canvasEmpty.hidden = hasAny;
   if (!hasAny) {
@@ -819,6 +848,19 @@ function renderCanvasPanel() {
     blinkShowOld: state.blinkShowOld
   });
   updateZoomLabel(oldFp, newFp);
+}
+
+function renderInspectorPanel() {
+  const item = selectedItem();
+  const { oldFp, newFp, pinDiff } = ensureCompiled(item);
+  renderSummary(item, pinDiff);
+  renderInspector(item, pinDiff);
+  renderLayerToggles(oldFp, newFp);
+}
+
+function renderCanvasPanel() {
+  renderInspectorPanel();
+  renderCanvasOnly();
 }
 
 function renderSelection() {
@@ -861,22 +903,7 @@ function startBlink() {
   if (state.mode !== "blink" || !state.blinkPlaying) return;
   blinkTimer = setInterval(() => {
     state.blinkShowOld = !state.blinkShowOld;
-    setTagVisibility();
-    const item = selectedItem();
-    const { oldFp, newFp, pinDiff } = ensureCompiled(item);
-    renderCompareCanvas(el.canvas, {
-      isDark: state.isDark,
-      mode: "blink",
-      layerVis: state.layerVis,
-      showPinLabels: state.showPinLabels,
-      highlightMap: state.highlightDiff ? pinDiff : null,
-      sameGray: state.overlaySameGray,
-      alignMode: state.alignMode,
-      view: state.view,
-      oldFp,
-      newFp,
-      blinkShowOld: state.blinkShowOld
-    });
+    scheduleCanvasRender();
   }, state.blinkIntervalMs);
 }
 
@@ -896,7 +923,7 @@ function zoomBy(factor) {
   state.view.tx = cx - (cx - state.view.tx) * k;
   state.view.ty = cy - (cy - state.view.ty) * k;
   state.view.scale = nextScale;
-  renderCanvasPanel();
+  renderCanvasOnly();
 }
 
 function resetFit() {
@@ -904,7 +931,7 @@ function resetFit() {
   const { oldFp, newFp } = ensureCompiled(item);
   if (!oldFp && !newFp) return;
   state.view = null;
-  renderCanvasPanel();
+  renderCanvasOnly();
 }
 
 // ---------------------------------------------------------------------------
@@ -1078,13 +1105,13 @@ function bindCanvasInteractions() {
     if (dragging.type === "swipe") {
       const rect = el.canvas.getBoundingClientRect();
       state.swipePos = Math.min(1, Math.max(0, (ev.clientX - rect.left) / Math.max(1, rect.width)));
-      renderCanvasPanel();
+      scheduleCanvasRender();
       return;
     }
     if (!state.view) return;
     state.view.tx = dragging.tx + (ev.clientX - dragging.x);
     state.view.ty = dragging.ty + (ev.clientY - dragging.y);
-    renderCanvasPanel();
+    scheduleCanvasRender();
   });
   const endDrag = () => {
     dragging = null;
@@ -1122,7 +1149,8 @@ function bindEvents() {
   });
   el.inputSearch.addEventListener("input", () => {
     state.search = el.inputSearch.value;
-    renderWorkspaces();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => renderWorkspaces(), 120);
   });
 
   el.modeTabs.addEventListener("click", (ev) => {
@@ -1140,7 +1168,7 @@ function bindEvents() {
     state.overlaySameGray = !state.overlaySameGray;
     el.btnSameGray.setAttribute("aria-pressed", state.overlaySameGray ? "true" : "false");
     persistPrefs();
-    renderCanvasPanel();
+    renderCanvasOnly();
   });
   el.btnBlinkPlay.addEventListener("click", () => {
     state.blinkPlaying = !state.blinkPlaying;
@@ -1158,13 +1186,13 @@ function bindEvents() {
     state.blinkPlaying = false;
     state.blinkShowOld = true;
     updateModeControls();
-    renderCanvasPanel();
+    renderCanvasOnly();
   });
   el.btnHoldB.addEventListener("click", () => {
     state.blinkPlaying = false;
     state.blinkShowOld = false;
     updateModeControls();
-    renderCanvasPanel();
+    renderCanvasOnly();
   });
 
   el.btnZoomOut.addEventListener("click", () => zoomBy(1 / 1.25));
@@ -1174,12 +1202,12 @@ function bindEvents() {
   el.btnLayersAll.addEventListener("click", () => {
     for (const def of LAYER_DEFS) state.layerVis[def.id] = true;
     persistPrefs();
-    renderCanvasPanel();
+    renderCanvasOnly();
   });
   el.btnLayersDefault.addEventListener("click", () => {
     state.layerVis = defaultLayerVisibility();
     persistPrefs();
-    renderCanvasPanel();
+    renderCanvasOnly();
   });
   el.optPinLabels.addEventListener("change", () => {
     state.showPinLabels = el.optPinLabels.checked;
@@ -1193,7 +1221,7 @@ function bindEvents() {
     state.view = null;
     el.alignTabs.querySelectorAll(".seg").forEach((b) => b.classList.toggle("active", b === btn));
     persistPrefs();
-    renderCanvasPanel();
+    renderCanvasOnly();
   });
   el.inputTol.addEventListener("change", () => {
     let v = Number(el.inputTol.value);
@@ -1230,6 +1258,8 @@ function bindEvents() {
     state.view = null;
     state.compiled = { key: null, old: null, new: null };
     state.thumbFps.clear();
+    state.compiledCache.clear();
+    state.pinDiffCache.clear();
     el.oldFileName.textContent = "未加载旧库";
     el.newFileName.textContent = "未加载新库";
     el.oldFileName.classList.remove("loaded");

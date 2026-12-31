@@ -46,6 +46,7 @@
   "auditScanDesign": "Root Design",
   "auditScanning": "Scanning...",
   "auditHint": "Scans only the active Make Root schematic (excluding global Power/Ground symbols) for missing and orphan Off-Page nets.",
+  "auditNoActivePage": "No open schematic project or active page was detected. Open a design and schematic page in OrCAD Capture before scanning.",
   "auditRootBadge": "Root: {{name}} · {{pages}} pages",
   "auditConnected": "Linked",
   "auditMissing": "Missing",

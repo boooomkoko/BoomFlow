@@ -46,6 +46,7 @@
   "auditScanDesign": "扫描整套工程",
   "auditScanning": "扫描中...",
   "auditHint": "仅扫描当前 Make Root 根原理图（自动排除电源/地符号），检测跨页缺失与孤立 Off-Page。",
+  "auditNoActivePage": "未检测到已打开的原理图工程或页面，请先在 OrCAD Capture 中打开工程及原理图页面后再扫描。",
   "auditRootBadge": "Root: {{name}} · {{pages}} 页",
   "auditConnected": "已连通",
   "auditMissing": "缺失",

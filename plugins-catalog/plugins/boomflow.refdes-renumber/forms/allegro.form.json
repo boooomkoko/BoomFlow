@@ -1,0 +1,297 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "位号重排与反标 - Allegro 位号重排",
+    "en": "Refdes Renumber & Back Annotate - Allegro Renumber"
+  },
+  "description": {
+    "zh": "按器件位置与层别重排当前板卡位号（保留当前前缀、Sequential 顺序编号）。重排不可逆，请先保存板卡副本并先用「仅预览」核对旧→新映射，再执行重排；执行成功后会在板卡目录生成 Rename.log 与 refdes-renumber.map.json，供 Capture 端反标使用。",
+    "en": "Renumber current board refdes by position and layer (preserve current prefixes, sequential numbering). Renumbering is hard to undo: save a board copy, run Preview to verify the old-to-new map, then Apply. Rename.log and refdes-renumber.map.json are written next to the board for Capture back annotation."
+  },
+  "commandId": "boomflow_refdes_renumber_allegro_run",
+  "submitLabel": {
+    "zh": "运行位号重排",
+    "en": "Run Refdes Renumber"
+  },
+  "fields": [
+    {
+      "key": "mode",
+      "type": "radio-card",
+      "label": {
+        "zh": "执行模式",
+        "en": "Operation Mode"
+      },
+      "defaultValue": "preview",
+      "required": true,
+      "options": [
+        {
+          "value": "preview",
+          "label": {
+            "zh": "仅预览（只读）",
+            "en": "Preview Only (Read-Only)"
+          },
+          "description": {
+            "zh": "计算并展示每个器件的旧位号→新位号映射，不修改板卡、不写文件",
+            "en": "Compute and show the old-to-new refdes mapping without modifying the board or writing files"
+          }
+        },
+        {
+          "value": "apply",
+          "label": {
+            "zh": "执行重排",
+            "en": "Apply Renumber"
+          },
+          "description": {
+            "zh": "两阶段重命名当前板卡位号，失败自动回滚，并写出 Rename.log 与映射 JSON",
+            "en": "Two-phase rename of board refdes with rollback on failure; writes Rename.log and map JSON"
+          }
+        }
+      ]
+    },
+    {
+      "key": "layerScope",
+      "type": "select",
+      "label": {
+        "zh": "层别范围 (Layer Options)",
+        "en": "Layer Scope"
+      },
+      "defaultValue": "both",
+      "options": [
+        {
+          "value": "both",
+          "label": {
+            "zh": "顶层 + 底层 (BOTH)",
+            "en": "Top + Bottom (BOTH)"
+          }
+        },
+        {
+          "value": "top",
+          "label": {
+            "zh": "仅顶层 (TOP)",
+            "en": "Top Only (TOP)"
+          }
+        },
+        {
+          "value": "bottom",
+          "label": {
+            "zh": "仅底层 (BOTTOM)",
+            "en": "Bottom Only (BOTTOM)"
+          }
+        }
+      ]
+    },
+    {
+      "key": "topDirection",
+      "type": "select",
+      "label": {
+        "zh": "顶层重排方向 (Top Layer Direction)",
+        "en": "Top Layer Direction"
+      },
+      "defaultValue": "ltr_ttb",
+      "visibleWhen": {
+        "op": "neq",
+        "field": "layerScope",
+        "value": "bottom"
+      },
+      "options": [
+        {
+          "value": "ltr_ttb",
+          "label": {
+            "zh": "从左到右、从上到下 (Left to Right, Downward)",
+            "en": "Left to Right, Downward"
+          }
+        },
+        {
+          "value": "rtl_ttb",
+          "label": {
+            "zh": "从右到左、从上到下 (Right to Left, Downward)",
+            "en": "Right to Left, Downward"
+          }
+        },
+        {
+          "value": "ttb_ltr",
+          "label": {
+            "zh": "从上到下、从左到右 (Downward, Left to Right)",
+            "en": "Downward, Left to Right"
+          }
+        },
+        {
+          "value": "btt_ltr",
+          "label": {
+            "zh": "从下到上、从左到右 (Upward, Left to Right)",
+            "en": "Upward, Left to Right"
+          }
+        }
+      ]
+    },
+    {
+      "key": "bottomDirection",
+      "type": "select",
+      "label": {
+        "zh": "底层重排方向 (Bottom Layer Direction)",
+        "en": "Bottom Layer Direction"
+      },
+      "defaultValue": "rtl_ttb",
+      "visibleWhen": {
+        "op": "neq",
+        "field": "layerScope",
+        "value": "top"
+      },
+      "options": [
+        {
+          "value": "ltr_ttb",
+          "label": {
+            "zh": "从左到右、从上到下 (Left to Right, Downward)",
+            "en": "Left to Right, Downward"
+          }
+        },
+        {
+          "value": "rtl_ttb",
+          "label": {
+            "zh": "从右到左、从上到下 (Right to Left, Downward)",
+            "en": "Right to Left, Downward"
+          }
+        },
+        {
+          "value": "ttb_ltr",
+          "label": {
+            "zh": "从上到下、从左到右 (Downward, Left to Right)",
+            "en": "Downward, Left to Right"
+          }
+        },
+        {
+          "value": "btt_ltr",
+          "label": {
+            "zh": "从下到上、从左到右 (Upward, Left to Right)",
+            "en": "Upward, Left to Right"
+          }
+        }
+      ]
+    },
+    {
+      "key": "digits",
+      "type": "select",
+      "label": {
+        "zh": "序号位数 (Refdes Digits)",
+        "en": "Refdes Digits"
+      },
+      "defaultValue": "1",
+      "options": [
+        {
+          "value": "1",
+          "label": {
+            "zh": "1 位（C1、R2）",
+            "en": "1 digit (C1, R2)"
+          }
+        },
+        {
+          "value": "2",
+          "label": {
+            "zh": "2 位（C01、R02）",
+            "en": "2 digits (C01, R02)"
+          }
+        },
+        {
+          "value": "3",
+          "label": {
+            "zh": "3 位（C001、R002）",
+            "en": "3 digits (C001, R002)"
+          }
+        },
+        {
+          "value": "4",
+          "label": {
+            "zh": "4 位（C0001、R0002）",
+            "en": "4 digits (C0001, R0002)"
+          }
+        },
+        {
+          "value": "5",
+          "label": {
+            "zh": "5 位（C00001、R00002）",
+            "en": "5 digits (C00001, R00002)"
+          }
+        }
+      ]
+    },
+    {
+      "key": "prefixFilter",
+      "type": "text",
+      "label": {
+        "zh": "仅重排指定前缀（留空 = 全部前缀）",
+        "en": "Prefix Filter (Blank = All Prefixes)"
+      },
+      "description": {
+        "zh": "保留当前前缀不变；可填逗号分隔的前缀，例如 R,C,U。未列入的器件保持原位号并参与冲突校验。",
+        "en": "Current prefixes are always preserved. Optional comma separated prefixes such as R,C,U; unlisted parts keep their refdes and still participate in conflict checks."
+      },
+      "defaultValue": "",
+      "placeholder": {
+        "zh": "例如 R,C,U",
+        "en": "e.g. R,C,U"
+      }
+    }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": {
+        "zh": "重排摘要",
+        "en": "Renumber Summary"
+      }
+    },
+    {
+      "id": "table",
+      "type": "result-table",
+      "title": {
+        "zh": "器件位号映射明细",
+        "en": "Refdes Mapping Details"
+      },
+      "columns": [
+        {
+          "key": "oldRefdes",
+          "label": {
+            "zh": "旧位号",
+            "en": "Old Refdes"
+          }
+        },
+        {
+          "key": "newRefdes",
+          "label": {
+            "zh": "新位号",
+            "en": "New Refdes"
+          }
+        },
+        {
+          "key": "layer",
+          "label": {
+            "zh": "层别",
+            "en": "Layer"
+          }
+        },
+        {
+          "key": "x",
+          "label": {
+            "zh": "X 坐标",
+            "en": "X"
+          }
+        },
+        {
+          "key": "y",
+          "label": {
+            "zh": "Y 坐标",
+            "en": "Y"
+          }
+        },
+        {
+          "key": "status",
+          "label": {
+            "zh": "状态",
+            "en": "Status"
+          }
+        }
+      ]
+    }
+  ]
+}

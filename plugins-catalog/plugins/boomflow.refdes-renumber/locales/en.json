@@ -1,0 +1,4 @@
+{
+  "title": "Refdes Renumber & Back Annotate",
+  "description": "Native Allegro SKILL + OrCAD Capture Tcl workflow plugin: renumber refdes in Allegro by position/layer/direction (preserve prefixes, sequential, 1-5 digits) with preview, conflict checks, two-phase rename rollback, and Rename.log/map JSON output; then back-annotate in Capture by matching the map, previewing, writing Part Reference via DBO (multi-unit/hierarchical Occurrence aware), backing up and saving the DSN."
+}

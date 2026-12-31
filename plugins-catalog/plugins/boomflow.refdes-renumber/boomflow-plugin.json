@@ -1,0 +1,147 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "boomflow.refdes-renumber",
+  "version": "0.4.0",
+  "publisher": "boomflow",
+  "displayName": {
+    "zh": "位号重排与反标",
+    "en": "Refdes Renumber & Back Annotate"
+  },
+  "description": {
+    "zh": "Allegro 原生 SKILL + OrCAD Capture 原生 Tcl 双端位号工具：Allegro 端按器件位置/层别/方向重排位号（保留前缀、Sequential、1~5 位数字），支持仅预览、冲突校验、两阶段重命名回滚并生成 Rename.log 与映射 JSON；Capture 端读取映射，预览匹配后直接回写 Part Reference（兼容多单元与层次化 Occurrence），自动备份并保存 DSN。",
+    "en": "Native Allegro SKILL + OrCAD Capture Tcl workflow plugin: renumber refdes in Allegro by position/layer/direction (preserve prefixes, sequential, 1-5 digits) with preview, conflict checks, two-phase rename rollback, and Rename.log/map JSON output; then back-annotate in Capture by matching the map, previewing, writing Part Reference via DBO (multi-unit/hierarchical Occurrence aware), backing up and saving the DSN."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/2jvv89b9pv-ai/boomflow-refdes-renumber",
+  "engines": {
+    "boomflow": ">=0.4.0",
+    "pluginApi": 1,
+    "allegro": ">=16.6 <=25.1",
+    "capture": ">=16.6 <=25.1"
+  },
+  "requiresCapabilities": [
+    "allegro.native.skill",
+    "capture.native.tcl",
+    "bridge.dropbox.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:boomflow_refdes_renumber_allegro_run",
+    "onCommand:boomflow_refdes_renumber_capture_run"
+  ],
+  "permissions": {
+    "allegro.read": "Read current board component refdes, position and layer to compute the renumber plan",
+    "allegro.write": "Rename current board component refdes via axlRenameRefdes",
+    "capture.read": "Enumerate current schematic pages and part refdes to match the renumber map",
+    "capture.write": "Update part Reference designator properties in the active schematic",
+    "fs.read": {
+      "reason": "Read refdes renumber map files (Rename.log / map JSON)",
+      "scope": [
+        "$designDir",
+        "$tempDir"
+      ]
+    },
+    "fs.write": {
+      "reason": "Write Rename.log, refdes map JSON, back-annotate report and DSN backup",
+      "scope": [
+        "$designDir",
+        "$tempDir"
+      ]
+    },
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "allegro-renumber",
+        "icon": "list-ordered",
+        "category": "allegro",
+        "workflowGroup": "logic",
+        "searchAliases": "refdes renumber rename auto refdes 位号 重排 编号 自动编号",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/allegro.form.json",
+        "command": "boomflow_refdes_renumber_allegro_run"
+      },
+      {
+        "type": "tool-page",
+        "id": "capture-backannotate",
+        "icon": "undo-2",
+        "category": "capture",
+        "workflowGroup": "logic",
+        "searchAliases": "back annotate backannotate refdes swp 位号 反标 回标 原理图",
+        "layout": {
+          "flexFill": false
+        },
+        "renderer": "declarative",
+        "form": "forms/capture.form.json",
+        "command": "boomflow_refdes_renumber_capture_run"
+      }
+    ],
+    "commands": [
+      {
+        "id": "boomflow_refdes_renumber_allegro_run",
+        "host": "allegro",
+        "runtime": "skill",
+        "entry": "skill/refdes_renumber.il",
+        "execution": "native",
+        "permissions": [
+          "allegro.read",
+          "allegro.write",
+          "fs.write"
+        ],
+        "function": "boomflow_refdes_renumber_run",
+        "params": "schemas/allegro.params.json",
+        "transaction": "interactive_undo",
+        "backup": "on_first_write",
+        "timeoutMs": 60000,
+        "nativeCommand": "bf_boomflow_refdes_renumber",
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      },
+      {
+        "id": "boomflow_refdes_renumber_capture_run",
+        "host": "capture",
+        "runtime": "tcl",
+        "entry": "tcl/refdes_backannotate.tcl",
+        "execution": "native",
+        "permissions": [
+          "capture.read",
+          "capture.write",
+          "fs.read",
+          "fs.write"
+        ],
+        "function": "::BoomFlowPlugin::boomflow_refdes_renumber::run",
+        "params": "schemas/capture.params.json",
+        "transaction": "none",
+        "backup": "on_first_write",
+        "timeoutMs": 120000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        }
+      }
+    ],
+    "hooks": [],
+    "assets": [],
+    "allegroMenus": [
+      {
+        "path": "BoomFlow/Logic",
+        "command": "boomflow_refdes_renumber_allegro_run"
+      }
+    ],
+    "captureMenus": [
+      {
+        "path": "BoomFlow/Logic",
+        "command": "boomflow_refdes_renumber_capture_run"
+      }
+    ]
+  }
+}

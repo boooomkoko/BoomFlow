@@ -1,0 +1,237 @@
+{
+  "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
+  "id": "zanford.schematic-quick-tools",
+  "version": "3.0.0",
+  "publisher": "zanford",
+  "displayName": {
+    "zh": "原理图快捷工具",
+    "en": "Schematic Quick Tools"
+  },
+  "description": {
+    "zh": "原理图 DRC 规则与报告定位、分层矢量映射、配色及智能 PDF。预览位号和页面重标，逐项核对 Allegro 反标，底面自动镜像。",
+    "en": "Schematic checks, rule editing, report navigation, themed vector maps and linked PDFs. Review reference and sheet renumbering or compare Allegro references with automatic bottom-side mirroring."
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Zanford/boomflow-eda-plugins",
+  "engines": {
+    "boomflow": ">=0.4.6",
+    "pluginApi": 1,
+    "allegro": ">=17.4 <=25.1",
+    "capture": ">=17.4 <=25.1"
+  },
+  "requiresCapabilities": [
+    "sandbox.quickjs.v1",
+    "ir.schematic.v1",
+    "hooks.v1",
+    "webui.sandbox.v1",
+    "sdk.command.invoke.v1",
+    "sdk.command.apply.v1",
+    "sdk.storage.v1",
+    "sdk.view.highlight.v1",
+    "capture.native.tcl",
+    "allegro.native.skill",
+    "ops.setPartProp.v1",
+    "sdk.eda.events.v1",
+    "sdk.dialog.v1"
+  ],
+  "activation": [
+    "onTool",
+    "onCommand:zanford_schematic_quick_tools_run",
+    "onHook:check:design_qa",
+    "onCommand:zanford_schematic_quick_tools_refs",
+    "onCommand:zanford_schematic_quick_tools_scan",
+    "onCommand:zanford_schematic_quick_tools_config",
+    "onCommand:zanford_schematic_quick_tools_rename",
+    "onCommand:zanford_schematic_quick_tools_board"
+  ],
+  "permissions": {
+    "allegro.read": "Read board components, pads, REUSE_ID and pin networks to compare and locate counterparts.",
+    "allegro.write": false,
+    "capture.read": "Inspect schematic instances, effective properties and physical connectivity for DRC and annotation previews.",
+    "capture.write": "Apply individually confirmed reference, page, DRC and canvas preference changes through Capture.",
+    "fs.read": false,
+    "fs.write": false,
+    "network": false,
+    "clipboard": false,
+    "process": false
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "type": "tool-page",
+        "id": "main",
+        "icon": "file-search",
+        "category": "capture",
+        "workflowGroup": "qa",
+        "searchAliases": "drc refdes schematic rename annotation back annotation 原理图快捷工具 位号重标 未连接引脚 封装检查 页面编号 Allegro 反标 智能PDF 反标镜像 ERC",
+        "layout": {
+          "fullWidth": true,
+          "flexFill": true
+        },
+        "renderer": "webui",
+        "command": "zanford_schematic_quick_tools_run",
+        "entry": "ui/index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "zanford_schematic_quick_tools_run",
+        "host": "capture",
+        "runtime": "quickjs",
+        "entry": "src/index.js",
+        "execution": "managed",
+        "permissions": [
+          "capture.read"
+        ],
+        "params": "schemas/drc.params.json",
+        "ir": [
+          "projectMeta",
+          "pages",
+          "parts"
+        ],
+        "operations": [
+          "highlightItems.v1"
+        ],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 15000,
+        "mcp": {
+          "expose": true,
+          "requiresConfirm": false
+        }
+      },
+      {
+        "id": "zanford_schematic_quick_tools_qa",
+        "host": "capture",
+        "runtime": "quickjs",
+        "entry": "src/index.js",
+        "execution": "managed",
+        "permissions": [
+          "capture.read"
+        ],
+        "operations": [],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 3000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": false
+        },
+        "ir": [
+          "projectMeta",
+          "pages",
+          "parts"
+        ]
+      },
+      {
+        "id": "zanford_schematic_quick_tools_refs",
+        "host": "capture",
+        "runtime": "quickjs",
+        "entry": "src/refs.js",
+        "execution": "managed",
+        "permissions": [
+          "capture.read",
+          "capture.write"
+        ],
+        "transaction": "none",
+        "backup": "on_first_write",
+        "timeoutMs": 60000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        },
+        "ir": [
+          "projectMeta",
+          "pages",
+          "parts"
+        ],
+        "operations": [
+          "setPartProp.v1"
+        ]
+      },
+      {
+        "id": "zanford_schematic_quick_tools_scan",
+        "host": "capture",
+        "runtime": "tcl",
+        "entry": "tcl/bridge.tcl",
+        "execution": "native",
+        "permissions": [
+          "capture.read"
+        ],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 60000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        },
+        "function": "::BoomFlowPlugin::zanford_schematic_quick_tools::scan"
+      },
+      {
+        "id": "zanford_schematic_quick_tools_config",
+        "host": "capture",
+        "runtime": "tcl",
+        "entry": "tcl/bridge.tcl",
+        "execution": "native",
+        "permissions": [
+          "capture.read",
+          "capture.write"
+        ],
+        "transaction": "none",
+        "backup": "on_first_write",
+        "timeoutMs": 60000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        },
+        "function": "::BoomFlowPlugin::zanford_schematic_quick_tools::config"
+      },
+      {
+        "id": "zanford_schematic_quick_tools_rename",
+        "host": "capture",
+        "runtime": "tcl",
+        "entry": "tcl/bridge.tcl",
+        "execution": "native",
+        "permissions": [
+          "capture.read",
+          "capture.write"
+        ],
+        "transaction": "none",
+        "backup": "on_first_write",
+        "timeoutMs": 60000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        },
+        "function": "::BoomFlowPlugin::zanford_schematic_quick_tools::rename"
+      },
+      {
+        "id": "zanford_schematic_quick_tools_board",
+        "host": "allegro",
+        "runtime": "skill",
+        "entry": "skill/board.il",
+        "execution": "native",
+        "permissions": [
+          "allegro.read"
+        ],
+        "transaction": "none",
+        "backup": "none",
+        "timeoutMs": 60000,
+        "mcp": {
+          "expose": false,
+          "requiresConfirm": true
+        },
+        "function": "zanford_schematic_quick_tools_board",
+        "nativeCommand": "bf_zanford_sqt_read"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "check:design_qa",
+        "command": "zanford_schematic_quick_tools_qa",
+        "priority": 10
+      }
+    ],
+    "assets": []
+  }
+}

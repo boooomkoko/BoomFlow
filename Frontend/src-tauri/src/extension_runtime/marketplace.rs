@@ -986,6 +986,7 @@ fn synthesize_installed_catalog_entry(rec: &InstalledPluginRecord) -> CatalogPlu
         size_bytes: 0,
         quality_score: 0.0,
         tags: tag_set.into_iter().collect(),
+        replaces: Vec::new(),
     }
 }
 
@@ -1139,6 +1140,7 @@ fn entry_matches_query(entry: &CatalogPluginEntry, q_lower: &str) -> bool {
         .iter()
         .chain(entry.hosts.iter())
         .chain(entry.runtimes.iter())
+        .chain(entry.replaces.iter())
         .any(|item| item.to_ascii_lowercase().contains(q_lower))
 }
 
@@ -1274,6 +1276,7 @@ mod tests {
             size_bytes,
             quality_score,
             tags: vec!["pcb".to_string(), "demo".to_string()],
+            replaces: vec![],
         }
     }
 
@@ -1511,6 +1514,26 @@ mod tests {
             "starter catalog should contain plugins"
         );
 
+        let replaced_lookup = list_marketplace_items(
+            &state,
+            Some("zanford.capture-quick-drc"),
+            None,
+            Some("starter-local"),
+        )
+        .unwrap();
+        assert!(
+            replaced_lookup
+                .items
+                .iter()
+                .any(|item| item.entry.id == "zanford.schematic-quick-tools"
+                    && item
+                        .entry
+                        .replaces
+                        .iter()
+                        .any(|old| old == "zanford.capture-quick-drc")),
+            "searching legacy replaced plugin ID should resolve its replacement entry"
+        );
+
         for item in &listed.items {
             assert!(
                 item.compatible,
@@ -1633,6 +1656,7 @@ mod tests {
             size_bytes: 100,
             quality_score: 90.0,
             tags: vec![],
+            replaces: vec![],
         };
         let expanded = expand_download_candidates(&source, &entry).unwrap();
         assert_eq!(expanded.len(), 2);
@@ -1751,6 +1775,7 @@ mod tests {
                 size_bytes: fs::metadata(&pkg_path).unwrap().len(),
                 quality_score: 80.0,
                 tags: vec![],
+                replaces: vec![],
             }],
             revocations: vec![],
         };

@@ -108,8 +108,15 @@ export function CaptureOffpageView() {
   const [selectionInfo, setSelectionInfo] = useState<CaptureOffpageSelectionResult | null>(null);
   const [lastResult, setLastResult] = useState<CaptureOffpageResult | null>(null);
   const [auditResult, setAuditResult] = useState<CaptureOffpageAuditResult | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
   const inspectingRef = useRef(false);
   const queuedInspectRef = useRef(false);
+  const auditingRef = useRef(false);
+  const autoAuditAttemptedRef = useRef(false);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const runningKeyRef = useRef<string | null>(runningKey);
+  runningKeyRef.current = runningKey;
   const activeTabRef = useRef<OffpageTab>(activeTab);
   activeTabRef.current = activeTab;
   const auditResultRef = useRef<CaptureOffpageAuditResult | null>(auditResult);
@@ -166,9 +173,11 @@ export function CaptureOffpageView() {
 
   useEffect(() => {
     if (!bridgeReady) return;
-    void inspectSelection(true);
+    if (activeTabRef.current !== "audit") {
+      void inspectSelection(true);
+    }
     const handleFocus = () => {
-      if (!busy && runningKey === null) {
+      if (activeTabRef.current !== "audit" && !busyRef.current && runningKeyRef.current === null) {
         void inspectSelection(true);
       }
     };
@@ -176,7 +185,7 @@ export function CaptureOffpageView() {
     return () => {
       window.removeEventListener("focus", handleFocus);
     };
-  }, [bridgeReady, busy, inspectSelection, runningKey]);
+  }, [bridgeReady, inspectSelection]);
 
   const showResultToast = useCallback(
     (result: CaptureOffpageResult) => {
@@ -287,12 +296,27 @@ export function CaptureOffpageView() {
     }
   }, [inspectSelection, prefs.wireLengthDoc, showResultToast, t]);
 
+  const formatAuditError = useCallback(
+    (err: unknown): string => {
+      const raw = err instanceof Error ? err.message : String(err ?? "");
+      if (/Unable to resolve active design|Unable to resolve the active schematic page|DboSession_s_pDboSession/i.test(raw)) {
+        return t("auditNoActivePage");
+      }
+      return raw || t("toastAuditFailed");
+    },
+    [t]
+  );
+
   const handleAudit = useCallback(
     async (scope: CaptureOffpageAuditScope, silent = false) => {
+      if (!bridgeReady || auditingRef.current) return;
+      auditingRef.current = true;
       setRunningKey(`audit:${scope}`);
+      setAuditError(null);
       try {
         const result = await boomflowApi.auditCaptureOffpage({ scope });
         setAuditResult(result);
+        setAuditError(null);
         if (!silent) {
           toast.success(
             t("toastAuditDone", {
@@ -303,22 +327,37 @@ export function CaptureOffpageView() {
           );
         }
       } catch (err) {
-        toast.error(t("toastAuditFailed"), {
-          description: err instanceof Error ? err.message : undefined
-        });
+        const description = formatAuditError(err);
+        setAuditError(description);
+        if (!silent) {
+          toast.error(t("toastAuditFailed"), { description });
+        }
       } finally {
+        auditingRef.current = false;
         setRunningKey(null);
       }
     },
-    [t]
+    [bridgeReady, formatAuditError, t]
   );
 
-  // Auto-run active-page audit on entering the Audit tab if no audit result is loaded yet
+  // Auto-run active-page audit at most once per Audit tab entry / bridge connect when no result is loaded yet
   useEffect(() => {
-    if (bridgeReady && activeTab === "audit" && auditResult === null && !busy && runningKey === null) {
-      void handleAudit("page", true);
+    if (!bridgeReady || activeTab !== "audit") {
+      autoAuditAttemptedRef.current = false;
+      if (!bridgeReady) {
+        setAuditError(null);
+      }
+      return;
     }
-  }, [activeTab, auditResult, bridgeReady, busy, handleAudit, runningKey]);
+    if (auditResultRef.current !== null || autoAuditAttemptedRef.current) {
+      return;
+    }
+    if (busyRef.current || runningKeyRef.current !== null || auditingRef.current) {
+      return;
+    }
+    autoAuditAttemptedRef.current = true;
+    void handleAudit("page", true);
+  }, [activeTab, bridgeReady, handleAudit]);
 
   // Proactive Capture event push (zero polling): selection, page switch, design switch, connectivity edits
   useCaptureBridgeEvents({
@@ -331,16 +370,19 @@ export function CaptureOffpageView() {
     ],
     coalesceMs: 80,
     onEvent: (envelope) => {
-      if (busy || runningKey !== null) return;
+      if (busyRef.current || runningKeyRef.current !== null || auditingRef.current) return;
       const tab = activeTabRef.current;
       const curAudit = auditResultRef.current;
 
       if (envelope.event === "capture.design.changed") {
         setLastResult(null);
+        setAuditResult(null);
+        setAuditError(null);
         if (tab === "audit") {
+          autoAuditAttemptedRef.current = true;
           void handleAudit(curAudit?.scope === "design" ? "design" : "page", true);
         } else {
-          setAuditResult(null);
+          autoAuditAttemptedRef.current = false;
           void inspectSelection(true);
         }
         return;
@@ -349,6 +391,7 @@ export function CaptureOffpageView() {
       if (envelope.event === "capture.page.changed") {
         if (tab === "audit") {
           if (!curAudit || curAudit.scope === "page") {
+            autoAuditAttemptedRef.current = true;
             void handleAudit("page", true);
           }
         } else {
@@ -683,7 +726,14 @@ export function CaptureOffpageView() {
               </ButtonGroup>
 
               {!auditResult ? (
-                <p className="text-xs text-muted-foreground">{t("auditHint")}</p>
+                <div className="space-y-2">
+                  {auditError ? (
+                    <Alert>
+                      <AlertDescription>{auditError}</AlertDescription>
+                    </Alert>
+                  ) : null}
+                  <p className="text-xs text-muted-foreground">{t("auditHint")}</p>
+                </div>
               ) : (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">

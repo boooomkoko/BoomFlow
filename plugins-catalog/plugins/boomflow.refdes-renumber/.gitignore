@@ -1,0 +1,6 @@
+dist/
+.tmp-publish/
+.bfpm-preview/
+node_modules/
+*.log
+*.bfpkg

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Capture Refdes Back Annotate Parameters",
+  "description": "Parameters for previewing or applying refdes back annotation from a renumber map in the active OrCAD Capture design.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["preview", "apply"],
+      "default": "preview",
+      "description": "preview is read-only; apply updates Part Reference properties and optionally saves the DSN."
+    },
+    "mappingFile": {
+      "type": "string",
+      "default": "",
+      "description": "Path to refdes-renumber.map.json or Rename.log; empty auto-detects in the active DSN directory."
+    },
+    "saveDesign": {
+      "type": "boolean",
+      "default": true,
+      "description": "Save touched pages and the DSN after applying changes."
+    },
+    "createBackup": {
+      "type": "boolean",
+      "default": true,
+      "description": "Copy the DSN file to a timestamped backup before applying changes."
+    }
+  },
+  "examples": [
+    {
+      "mode": "preview",
+      "mappingFile": "",
+      "saveDesign": true,
+      "createBackup": true
+    },
+    {
+      "mode": "apply",
+      "mappingFile": "",
+      "saveDesign": true,
+      "createBackup": true
+    }
+  ]
+}

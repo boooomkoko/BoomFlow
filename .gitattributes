@@ -20,6 +20,7 @@ plugins-catalog/plugins/**/*.html  text eol=lf
 plugins-catalog/plugins/**/*.css   text eol=lf
 plugins-catalog/plugins/**/*.svg   text eol=lf
 plugins-catalog/plugins/**/LICENSE text eol=lf
+plugins-catalog/plugins/**/.gitignore text eol=lf
 plugins-catalog/staged/**/*.il     text eol=lf
 plugins-catalog/staged/**/*.ils    text eol=lf
 plugins-catalog/staged/**/*.tcl    text eol=lf

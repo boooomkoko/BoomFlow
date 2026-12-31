@@ -922,6 +922,55 @@ fn scan_skill_file(
     }
 }
 
+fn strip_static_top_level_namespace_eval<'a>(
+    code: &'a str,
+    expected_namespace: &str,
+    brace_depth: usize,
+) -> Option<&'a str> {
+    if brace_depth != 0 || expected_namespace.is_empty() {
+        return None;
+    }
+    let rest = code.trim_start().strip_prefix("namespace")?;
+    if !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let rest = rest.trim_start_matches([' ', '\t']).strip_prefix("eval")?;
+    if !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let rest = rest
+        .trim_start_matches([' ', '\t'])
+        .strip_prefix(expected_namespace)?;
+    if !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let rest = rest.trim_start_matches([' ', '\t']);
+    rest.strip_prefix('{')
+}
+
+fn update_tcl_brace_depth(code: &str, brace_depth: &mut usize) {
+    let mut chars = code.chars();
+    let mut in_quotes_at_top = false;
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            let _ = chars.next();
+            continue;
+        }
+        if *brace_depth == 0 && ch == '"' {
+            in_quotes_at_top = !in_quotes_at_top;
+            continue;
+        }
+        if in_quotes_at_top {
+            continue;
+        }
+        match ch {
+            '{' => *brace_depth = brace_depth.saturating_add(1),
+            '}' => *brace_depth = brace_depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+}
+
 fn scan_tcl_file(
     rel: &str,
     bytes: &[u8],
@@ -993,6 +1042,7 @@ fn scan_tcl_file(
     });
 
     let mut found_namespace = false;
+    let mut brace_depth: usize = 0;
 
     for (idx, raw_line) in text.lines().enumerate() {
         let line_no = idx + 1;
@@ -1001,7 +1051,11 @@ fn scan_tcl_file(
             continue;
         }
 
-        if code.contains("namespace eval") && code.contains(expected_namespace) {
+        let static_ns_remainder =
+            strip_static_top_level_namespace_eval(code, expected_namespace, brace_depth);
+        if static_ns_remainder.is_some()
+            || (code.contains("namespace eval") && code.contains(expected_namespace))
+        {
             found_namespace = true;
         }
 
@@ -1100,7 +1154,8 @@ fn scan_tcl_file(
             ));
         }
 
-        if let Some(cap) = eval_tcl_re.captures(code) {
+        let eval_scan_target = static_ns_remainder.unwrap_or(code);
+        if let Some(cap) = eval_tcl_re.captures(eval_scan_target) {
             *has_dynamic_eval = true;
             let kw = cap.get(1).map(|m| m.as_str()).unwrap_or("eval");
             diagnostics.push(Diagnostic::warning(
@@ -1119,6 +1174,8 @@ fn scan_tcl_file(
         if capture_write_re.is_match(code) {
             inferred_perms.insert("capture.write".to_string());
         }
+
+        update_tcl_brace_depth(code, &mut brace_depth);
     }
 
     if !found_namespace {
@@ -1573,6 +1630,87 @@ mod tests {
         assert!(codes.contains(&"TCL_DYNAMIC_EVAL"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn allows_static_top_level_tcl_namespace_eval_without_false_positive() {
+        let dir = make_temp_dir("tcl_static_ns_ok");
+        scaffold_plugin(&dir, PluginTemplateKind::ScriptTcl, "acme", "goodtcl").unwrap();
+
+        let report = scan_plugin_dir(&dir).unwrap();
+        let codes: Vec<&str> = report.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert!(report.ok, "unexpected errors: {:?}", report.diagnostics);
+        assert!(
+            !codes.contains(&"TCL_DYNAMIC_EVAL"),
+            "static top-level namespace eval should not trigger TCL_DYNAMIC_EVAL: {:?}",
+            report.diagnostics
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flags_non_static_or_nested_tcl_namespace_eval_and_inline_eval() {
+        let cases: &[(&str, &str)] = &[
+            (
+                "inline_eval",
+                "namespace eval ::BoomFlowPlugin::acme_chk { eval $payload }\n",
+            ),
+            (
+                "trailing_eval",
+                "namespace eval ::BoomFlowPlugin::acme_chk {}; eval $payload\n",
+            ),
+            (
+                "dynamic_body",
+                "namespace eval ::BoomFlowPlugin::acme_chk $body\n",
+            ),
+            (
+                "command_subst_body",
+                "namespace eval ::BoomFlowPlugin::acme_chk [list proc p {} {}]\n",
+            ),
+            (
+                "wrong_namespace",
+                "namespace eval ::OtherNamespace {\n  proc p {} {}\n}\n",
+            ),
+            (
+                "nested_namespace_eval",
+                concat!(
+                    "namespace eval ::BoomFlowPlugin::acme_chk {\n",
+                    "  proc run {} {\n",
+                    "    namespace eval ::BoomFlowPlugin::acme_chk {\n",
+                    "      set x 1\n",
+                    "    }\n",
+                    "  }\n",
+                    "}\n"
+                ),
+            ),
+            (
+                "inner_eval",
+                concat!(
+                    "namespace eval ::BoomFlowPlugin::acme_chk {\n",
+                    "  proc run {cmd} {\n",
+                    "    eval $cmd\n",
+                    "  }\n",
+                    "}\n"
+                ),
+            ),
+        ];
+
+        for (label, tcl_src) in cases {
+            let dir = make_temp_dir(&format!("tcl_ns_{label}"));
+            scaffold_plugin(&dir, PluginTemplateKind::ScriptTcl, "acme", "chk").unwrap();
+            fs::write(dir.join("tcl/chk.tcl"), tcl_src).unwrap();
+
+            let report = scan_plugin_dir(&dir).unwrap();
+            let codes: Vec<&str> = report.diagnostics.iter().map(|d| d.code.as_str()).collect();
+            assert!(
+                codes.contains(&"TCL_DYNAMIC_EVAL"),
+                "case '{label}' must still trigger TCL_DYNAMIC_EVAL, got: {:?}",
+                report.diagnostics
+            );
+
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

@@ -1,0 +1,45 @@
+{
+  "name": "occurrence_reference",
+  "commandId": "zanford_schematic_quick_tools_refs",
+  "args": {
+    "design": "demo",
+    "changes": [
+      {
+        "key": "part/occ/42",
+        "old": "R1",
+        "next": "R101",
+        "value": "1K",
+        "footprint": "R0603"
+      }
+    ]
+  },
+  "ir": {
+    "irVersion": 1,
+    "designIdentity": "demo",
+    "complete": true,
+    "parts": [
+      {
+        "objectKey": "part/occ/42",
+        "refdes": "R1",
+        "occId": "42",
+        "occCount": 2,
+        "hierPath": "/A",
+        "footprint": "R0603",
+        "value": "1K",
+        "occOverrides": {
+          "Part Reference": "R1"
+        },
+        "instanceProps": {
+          "Part Reference": "R?"
+        }
+      }
+    ]
+  },
+  "expectOpsCount": 1,
+  "expectOpTypes": [
+    "setPartProp.v1"
+  ],
+  "expectReportKeys": [
+    "count"
+  ]
+}

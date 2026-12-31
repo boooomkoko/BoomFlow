@@ -100,6 +100,8 @@ pub struct CatalogPluginEntry {
     pub quality_score: f64,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<String>,
 }
 
 fn default_catalog_engines() -> EnginesSpec {

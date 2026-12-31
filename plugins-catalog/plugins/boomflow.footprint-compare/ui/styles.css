@@ -140,8 +140,9 @@ body {
   gap: 6px;
   width: 300px;
   min-width: 0;
+  min-height: 0;
   padding: 8px;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .import-box {
@@ -403,6 +404,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 .workspace-panel {
@@ -413,6 +416,9 @@ body {
   flex-direction: column;
   gap: 4px;
   background: var(--background);
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .workspace-head {
@@ -420,6 +426,7 @@ body {
   align-items: center;
   gap: 5px;
   min-width: 0;
+  flex: 0 0 auto;
 }
 
 .workspace-badge {
@@ -461,12 +468,22 @@ body {
 .workspace-stats {
   font-size: 10px;
   color: var(--muted-foreground);
+  flex: 0 0 auto;
 }
 
 .card-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.card-grid::-webkit-scrollbar {
+  display: none;
 }
 
 .workspace-empty {
@@ -474,6 +491,7 @@ body {
   color: var(--muted-foreground);
   text-align: center;
   padding: 10px 4px;
+  flex: 1 1 auto;
 }
 
 .fp-card {
@@ -1191,6 +1209,20 @@ body {
   }
   .left-pane {
     max-height: none;
+    overflow: visible;
+  }
+  .workspace-stack {
+    flex: none;
+    min-height: 0;
+  }
+  .workspace-panel {
+    flex: none;
+    min-height: 0;
+    overflow: visible;
+  }
+  .card-grid {
+    max-height: 320px;
+    overflow-y: auto;
   }
   .canvas-wrap {
     min-height: 260px;

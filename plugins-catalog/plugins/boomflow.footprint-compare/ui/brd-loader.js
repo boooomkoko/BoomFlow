@@ -625,6 +625,7 @@ export async function loadFilesSnapshot(files, onProgress) {
       const msg = err && err.message ? err.message : String(err);
       throw new Error("文件 " + file.name + " 解析失败：" + msg);
     }
+    await new Promise((r) => setTimeout(r, 0));
   }
   if (snapshots.length === 1) return snapshots[0];
   const names = list.map((f) => f.name).join(" + ");

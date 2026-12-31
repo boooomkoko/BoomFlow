@@ -1,7 +1,7 @@
 {
   "$schema": "https://flow.boooom.cn/schemas/plugin/v1.json",
   "id": "boomflow.footprint-compare",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publisher": "boomflow",
   "displayName": {
     "zh": "封装库对比",

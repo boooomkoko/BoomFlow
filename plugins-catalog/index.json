@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "serial": 10,
-  "issuedAtMs": 1798651011650,
-  "expiresAtMs": 1830187011650,
+  "serial": 11,
+  "issuedAtMs": 1798683500000,
+  "expiresAtMs": 1830219500000,
   "revocations": [],
   "plugins": [
     {
-      "id": "zanford.capture-quick-drc",
+      "id": "zanford.schematic-quick-tools",
       "publisher": "zanford",
       "publisherId": "github:45144851",
-      "version": "2.0.0",
+      "version": "3.0.0",
       "displayName": {
         "zh": "原理图快捷工具",
         "en": "Schematic Quick Tools"
       },
       "description": {
-        "zh": "在一个工作台中检查原理图、定位悬空引脚、预览位号与页面重标，并从 Allegro 反标位号。按前缀、逐脚网络、封装和 Value 核对，支持双端定位、快照和逐项确认。",
-        "en": "Check Capture schematics, locate open pins, preview reference and page numbering, and back-annotate Allegro references with cross-probing, snapshot and per-pin comparison."
+        "zh": "原理图 DRC 规则与报告定位、分层矢量映射、配色及智能 PDF。预览位号和页面重标，逐项核对 Allegro 反标，底面自动镜像。",
+        "en": "Schematic checks, rule editing, report navigation, themed vector maps and linked PDFs. Review reference and sheet renumbering or compare Allegro references with automatic bottom-side mirroring."
       },
       "category": "webui",
       "slot": null,
@@ -60,10 +60,10 @@
         "capture.read",
         "capture.write"
       ],
-      "downloadUrl": "packages/zanford.capture-quick-drc/2.0.0/zanford.capture-quick-drc-2.0.0.bfpkg",
+      "downloadUrl": "packages/zanford.schematic-quick-tools/3.0.0/zanford.schematic-quick-tools-3.0.0.bfpkg",
       "fallbackUrls": [],
-      "downloadSha256": "e5fb531eb0dd7ffc300a2333d25e7fb43d1d14eba6e04e2c0bacc1ea1ae50b1e",
-      "sizeBytes": 39350,
+      "downloadSha256": "89690256b57c2332952a67d431918406fa23b4172891532f6e2c203ac9458c8c",
+      "sizeBytes": 73713,
       "qualityScore": 0,
       "tags": [
         "allegro",
@@ -71,6 +71,7 @@
         "back",
         "capture",
         "drc",
+        "erc",
         "quick",
         "quickjs",
         "refdes",
@@ -78,13 +79,19 @@
         "schematic",
         "skill",
         "tcl",
+        "tools",
         "webui",
         "位号重标",
         "原理图快捷工具",
         "反标",
+        "反标镜像",
         "封装检查",
+        "智能pdf",
         "未连接引脚",
         "页面编号"
+      ],
+      "replaces": [
+        "zanford.capture-quick-drc"
       ]
     },
     {
@@ -409,7 +416,7 @@
       "id": "boomflow.footprint-compare",
       "publisher": "boomflow",
       "publisherId": "github:369915829",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "displayName": {
         "zh": "封装库对比",
         "en": "Footprint Library Compare"
@@ -440,10 +447,10 @@
         "sandbox.quickjs.v1"
       ],
       "permissions": [],
-      "downloadUrl": "packages/boomflow.footprint-compare/0.1.5/boomflow.footprint-compare-0.1.5.bfpkg",
+      "downloadUrl": "packages/boomflow.footprint-compare/0.1.6/boomflow.footprint-compare-0.1.6.bfpkg",
       "fallbackUrls": [],
-      "downloadSha256": "74a1c29d369081831f88b2b42c249cdabe744f0af46aecc7e952b340778f122e",
-      "sizeBytes": 468754,
+      "downloadSha256": "86770b59420e4617d5e75b2d71453ad13da99c3451bfc95a26ed452f3c3ae760",
+      "sizeBytes": 469180,
       "qualityScore": 0,
       "tags": [
         "brd",
@@ -525,6 +532,81 @@
         "导入",
         "查看器",
         "钻孔"
+      ]
+    },
+    {
+      "id": "boomflow.refdes-renumber",
+      "publisher": "boomflow",
+      "publisherId": "github:369915829",
+      "version": "0.4.0",
+      "displayName": {
+        "zh": "位号重排与反标",
+        "en": "Refdes Renumber & Back Annotate"
+      },
+      "description": {
+        "zh": "Allegro 原生 SKILL + OrCAD Capture 原生 Tcl 双端位号工具：Allegro 端按器件位置/层别/方向重排位号（保留前缀、Sequential、1~5 位数字），支持仅预览、冲突校验、两阶段重命名回滚并生成 Rename.log 与映射 JSON；Capture 端读取映射，预览匹配后直接回写 Part Reference（兼容多单元与层次化 Occurrence），自动备份并保存 DSN。",
+        "en": "Native Allegro SKILL + OrCAD Capture Tcl workflow plugin: renumber refdes in Allegro by position/layer/direction (preserve prefixes, sequential, 1-5 digits) with preview, conflict checks, two-phase rename rollback, and Rename.log/map JSON output; then back-annotate in Capture by matching the map, previewing, writing Part Reference via DBO (multi-unit/hierarchical Occurrence aware), backing up and saving the DSN."
+      },
+      "category": "script",
+      "slot": null,
+      "hosts": [
+        "allegro",
+        "capture"
+      ],
+      "runtimes": [
+        "skill",
+        "tcl"
+      ],
+      "trustTier": "community",
+      "riskLevel": "high",
+      "isOpaque": false,
+      "license": "MIT",
+      "repository": "https://github.com/2jvv89b9pv-ai/boomflow-refdes-renumber",
+      "engines": {
+        "boomflow": ">=0.4.0",
+        "pluginApi": 1,
+        "allegro": ">=16.6 <=25.1",
+        "capture": ">=16.6 <=25.1"
+      },
+      "requiresCapabilities": [
+        "allegro.native.skill",
+        "capture.native.tcl",
+        "bridge.dropbox.v1"
+      ],
+      "permissions": [
+        "allegro.read",
+        "allegro.write",
+        "capture.read",
+        "capture.write",
+        "fs.read",
+        "fs.write"
+      ],
+      "downloadUrl": "packages/boomflow.refdes-renumber/0.4.0/boomflow.refdes-renumber-0.4.0.bfpkg",
+      "fallbackUrls": [],
+      "downloadSha256": "317ba235a3a93df1cac5edadaef7db3de736c12dcb42b0becfd45090e967b2a8",
+      "sizeBytes": 25105,
+      "qualityScore": 0,
+      "tags": [
+        "allegro",
+        "annotate",
+        "auto",
+        "back",
+        "backannotate",
+        "capture",
+        "refdes",
+        "rename",
+        "renumber",
+        "script",
+        "skill",
+        "swp",
+        "tcl",
+        "位号",
+        "原理图",
+        "反标",
+        "回标",
+        "编号",
+        "自动编号",
+        "重排"
       ]
     }
   ]

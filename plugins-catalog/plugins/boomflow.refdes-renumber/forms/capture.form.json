@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "title": {
+    "zh": "位号重排与反标 - Capture 反标回原理图",
+    "en": "Refdes Renumber & Back Annotate - Capture Back Annotate"
+  },
+  "description": {
+    "zh": "读取 Allegro 端生成的位号映射（refdes-renumber.map.json 或 Rename.log），先「仅预览」核对将变更/未匹配/冲突项，再「执行反标」直接回写原理图 Part Reference（兼容多单元与层次化 Occurrence），默认自动备份 .dsn 并保存。",
+    "en": "Read the refdes map produced by the Allegro step (refdes-renumber.map.json or Rename.log), run Preview to review will-change/not-found/ambiguous entries, then Apply to write Part Reference via DBO (multi-unit and hierarchical Occurrence aware), backing up and saving the DSN by default."
+  },
+  "commandId": "boomflow_refdes_renumber_capture_run",
+  "submitLabel": {
+    "zh": "运行反标",
+    "en": "Run Back Annotate"
+  },
+  "fields": [
+    {
+      "key": "mode",
+      "type": "radio-card",
+      "label": {
+        "zh": "执行模式",
+        "en": "Operation Mode"
+      },
+      "defaultValue": "preview",
+      "required": true,
+      "options": [
+        {
+          "value": "preview",
+          "label": {
+            "zh": "仅预览匹配（只读）",
+            "en": "Preview Matching (Read-Only)"
+          },
+          "description": {
+            "zh": "读取映射并枚举当前原理图器件，展示匹配结果，不修改设计",
+            "en": "Load the map and enumerate current schematic parts without modifying the design"
+          }
+        },
+        {
+          "value": "apply",
+          "label": {
+            "zh": "执行反标并保存",
+            "en": "Apply Back Annotate"
+          },
+          "description": {
+            "zh": "按映射回写 Part Reference，刷新页面并按选项保存 DSN 与写出报告",
+            "en": "Write Part Reference from the map, refresh pages, save DSN per options, and write a report"
+          }
+        }
+      ]
+    },
+    {
+      "key": "mappingFile",
+      "type": "text",
+      "label": {
+        "zh": "位号映射文件（留空自动查找 DSN 目录）",
+        "en": "Mapping File (Blank = Auto-detect in DSN Directory)"
+      },
+      "description": {
+        "zh": "留空时依次查找当前 DSN 目录下的 refdes-renumber.map.json 与 Rename.log；也可填写映射文件的绝对路径。",
+        "en": "When blank, looks for refdes-renumber.map.json then Rename.log in the active DSN directory. An absolute path may also be entered."
+      },
+      "defaultValue": "",
+      "placeholder": {
+        "zh": "例如 D:/project/refdes-renumber.map.json",
+        "en": "e.g. D:/project/refdes-renumber.map.json"
+      }
+    },
+    {
+      "key": "saveDesign",
+      "type": "toggle",
+      "label": {
+        "zh": "反标后保存 DSN",
+        "en": "Save DSN After Apply"
+      },
+      "description": {
+        "zh": "执行反标后调用 SavePage 与 SaveDesign 保存当前设计；关闭后仅修改内存中的设计，需手动保存。",
+        "en": "Call SavePage and SaveDesign after applying; when off, changes stay in memory and must be saved manually."
+      },
+      "defaultValue": true
+    },
+    {
+      "key": "createBackup",
+      "type": "toggle",
+      "label": {
+        "zh": "反标前备份 .dsn",
+        "en": "Backup DSN Before Apply"
+      },
+      "description": {
+        "zh": "执行反标前在 DSN 目录复制带时间戳的 .dsn 备份文件。",
+        "en": "Copy a timestamped .dsn backup into the DSN directory before applying changes."
+      },
+      "defaultValue": true
+    }
+  ],
+  "resultViews": [
+    {
+      "id": "summary",
+      "type": "key-value",
+      "title": {
+        "zh": "反标摘要",
+        "en": "Back Annotate Summary"
+      }
+    },
+    {
+      "id": "table",
+      "type": "result-table",
+      "title": {
+        "zh": "位号反标匹配明细",
+        "en": "Back Annotate Matching Details"
+      },
+      "columns": [
+        {
+          "key": "oldRefdes",
+          "label": {
+            "zh": "旧位号",
+            "en": "Old Refdes"
+          }
+        },
+        {
+          "key": "newRefdes",
+          "label": {
+            "zh": "新位号",
+            "en": "New Refdes"
+          }
+        },
+        {
+          "key": "currentRefdes",
+          "label": {
+            "zh": "原理图当前位号",
+            "en": "Current Refdes"
+          }
+        },
+        {
+          "key": "page",
+          "label": {
+            "zh": "页面",
+            "en": "Page"
+          }
+        },
+        {
+          "key": "hierPath",
+          "label": {
+            "zh": "层次路径",
+            "en": "Hierarchy Path"
+          }
+        },
+        {
+          "key": "status",
+          "label": {
+            "zh": "状态",
+            "en": "Status"
+          }
+        }
+      ]
+    }
+  ]
+}

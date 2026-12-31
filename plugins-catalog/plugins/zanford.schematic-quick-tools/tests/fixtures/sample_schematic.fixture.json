@@ -1,0 +1,67 @@
+{
+  "name": "sample_schematic_drc",
+  "commandId": "zanford_schematic_quick_tools_run",
+  "description": "Offline Schematic IR v1 fixture validating duplicate refdes, unannotated refdes, missing footprint, and DNP audit.",
+  "args": {
+    "checkDupRef": true,
+    "checkUnannotated": true,
+    "checkIllegalChars": true,
+    "checkMissingFootprint": true,
+    "checkDnpAudit": true,
+    "highlightErrors": true,
+    "maxRows": 100
+  },
+  "expectOpsCount": 1,
+  "expectOpTypes": ["highlightItems.v1"],
+  "expectReportKeys": ["summary", "rows"],
+  "ir": {
+    "irVersion": 1,
+    "projectMeta": { "projectName": "demo.dsn" },
+    "dsnPath": "demo.dsn",
+    "rootSchematic": "SCHEMATIC1",
+    "pages": [
+      { "objectKey": "page/P1", "schematicName": "SCHEMATIC1", "pageName": "01_POWER" }
+    ],
+    "parts": [
+      {
+        "objectKey": "part/R1_a",
+        "objectId": "101",
+        "hierPath": "/",
+        "pageName": "01_POWER",
+        "refdes": "R1",
+        "value": "10K",
+        "footprint": "R0603",
+        "instanceProps": {},
+        "occOverrides": {},
+        "effectiveProps": { "Value": "10K", "PCB Footprint": "R0603" },
+        "propSources": {}
+      },
+      {
+        "objectKey": "part/R1_b",
+        "objectId": "102",
+        "hierPath": "/",
+        "pageName": "01_POWER",
+        "refdes": "R1",
+        "value": "10K",
+        "footprint": "",
+        "instanceProps": {},
+        "occOverrides": {},
+        "effectiveProps": { "Value": "10K" },
+        "propSources": {}
+      },
+      {
+        "objectKey": "part/C_unann",
+        "objectId": "103",
+        "hierPath": "/",
+        "pageName": "01_POWER",
+        "refdes": "C?",
+        "value": "NC_100nF",
+        "footprint": "C0402",
+        "instanceProps": {},
+        "occOverrides": {},
+        "effectiveProps": { "Value": "NC_100nF", "PCB Footprint": "C0402" },
+        "propSources": {}
+      }
+    ]
+  }
+}

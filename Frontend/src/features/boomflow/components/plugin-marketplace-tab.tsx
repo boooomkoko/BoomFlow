@@ -320,6 +320,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
   }, []);
 
   const isWideToolbar = useResponsiveWide(TOOLBAR_WIDE_BREAKPOINT_PX);
+  const installedPlugins = useInstalledPluginsStore((s) => s.plugins);
   const refreshInstalledPlugins = useInstalledPluginsStore((s) => s.refreshPlugins);
   const [data, setData] = useState<MarketplaceListResponseDto | null>(
     () => cachedMarketplaceData
@@ -484,6 +485,31 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
         })
       : t("marketplace.sources");
 
+  const installedPluginIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const p of installedPlugins) {
+      ids.add(p.pluginId);
+    }
+    for (const item of data?.items ?? []) {
+      if (item.installed) {
+        ids.add(item.id);
+      }
+    }
+    return ids;
+  }, [data?.items, installedPlugins]);
+
+  const replacedByMap = useMemo(() => {
+    const map = new Map<string, MarketplaceItemDto>();
+    for (const item of data?.items ?? []) {
+      for (const legacyId of item.replaces ?? []) {
+        if (!map.has(legacyId)) {
+          map.set(legacyId, item);
+        }
+      }
+    }
+    return map;
+  }, [data?.items]);
+
   const filteredItems = useMemo(() => {
     const items = data?.items ?? [];
     const q = searchQuery.trim().toLowerCase();
@@ -514,6 +540,7 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
         item.slot ?? "",
         item.slot ? slotLabel(item.slot, t) : "",
         slotTarget ? t(slotTarget.toolTitleKey) : "",
+        ...(item.replaces ?? []),
         ...item.tags,
         ...item.hosts,
       ]
@@ -1142,6 +1169,8 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
                   <CardAction>
                     {isRevoked ? (
                       <Badge variant="destructive">{t("marketplace.statusRevoked")}</Badge>
+                    ) : replacedByMap.has(item.id) ? (
+                      <Badge variant="secondary">{t("marketplace.supersededBadge")}</Badge>
                     ) : item.updateAvailable ? (
                       <Badge variant="default">{t("marketplace.updateAvailableBadge")}</Badge>
                     ) : item.slot ? (
@@ -1408,6 +1437,60 @@ export const PluginMarketplaceTab = memo(function PluginMarketplaceTab({
                     </AlertDescription>
                   </Alert>
                 ) : null}
+
+                {(() => {
+                  const replacement = replacedByMap.get(selectedItem.id);
+                  if (replacement) {
+                    const replacementName = resolveLocalized(
+                      replacement.displayName,
+                      i18n.language,
+                      replacement.id
+                    );
+                    return (
+                      <Alert>
+                        <IconPlaceholder
+                          lucide="Info"
+                          hugeicons="InformationCircleIcon"
+                          remixicon="RiInformationLine"
+                          aria-hidden="true"
+                        />
+                        <AlertTitle>{t("marketplace.supersededTitle")}</AlertTitle>
+                        <AlertDescription>
+                          {t("marketplace.supersededDesc", {
+                            name: replacementName,
+                            id: replacement.id,
+                            version: replacement.version,
+                          })}
+                        </AlertDescription>
+                      </Alert>
+                    );
+                  }
+                  const replacedIds = selectedItem.replaces ?? [];
+                  if (replacedIds.length === 0) return null;
+                  const installedLegacyIds = replacedIds.filter((id) =>
+                    installedPluginIds.has(id)
+                  );
+                  return (
+                    <Alert>
+                      <IconPlaceholder
+                        lucide="Info"
+                        hugeicons="InformationCircleIcon"
+                        remixicon="RiInformationLine"
+                        aria-hidden="true"
+                      />
+                      <AlertTitle>{t("marketplace.replacesTitle")}</AlertTitle>
+                      <AlertDescription>
+                        {installedLegacyIds.length > 0
+                          ? t("marketplace.replacesInstalledDesc", {
+                              ids: installedLegacyIds.join(", "),
+                            })
+                          : t("marketplace.replacesDesc", {
+                              ids: replacedIds.join(", "),
+                            })}
+                      </AlertDescription>
+                    </Alert>
+                  );
+                })()}
 
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {resolveLocalized(selectedItem.description, i18n.language, "")}

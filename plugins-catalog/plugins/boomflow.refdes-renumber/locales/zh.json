@@ -1,0 +1,4 @@
+{
+  "title": "位号重排与反标",
+  "description": "Allegro 原生 SKILL + OrCAD Capture 原生 Tcl 双端位号工具：Allegro 端按器件位置/层别/方向重排位号（保留前缀、Sequential、1~5 位数字），支持仅预览、冲突校验、两阶段重命名回滚并生成 Rename.log 与映射 JSON；Capture 端读取映射，预览匹配后直接回写 Part Reference（兼容多单元与层次化 Occurrence），自动备份并保存 DSN。"
+}

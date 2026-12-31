@@ -238,6 +238,7 @@ export interface MarketplaceItemDto {
   sizeBytes: number;
   qualityScore: number;
   tags: string[];
+  replaces?: string[];
   sourceId: string;
   sourceName: string;
   installed: boolean;
